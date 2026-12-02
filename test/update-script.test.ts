@@ -476,7 +476,9 @@ describe("wrangler.jsonc merge", () => {
 		expect(paths).toEqual(expect.arrayContaining(["$.triggers.crons", "$.compatibility_date:release"]));
 	});
 
-	it("parses the shipped wrangler.jsonc the same as the template build does", async () => {
+	// The template build script stays in the private repository (EXCLUDE in
+	// scripts/build-template.mjs), so the public copy skips this cross-check.
+	it.skipIf(!existsSync(join(ROOT, "scripts/build-template.mjs")))("parses the shipped wrangler.jsonc the same as the template build does", async () => {
 		// @ts-expect-error: plain JavaScript module
 		const { parseJsonc: buildParse } = await import("../scripts/build-template.mjs");
 		expect(parseJsonc(base)).toEqual(buildParse(base));
