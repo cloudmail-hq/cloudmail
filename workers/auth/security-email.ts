@@ -41,7 +41,8 @@ export type SecurityEvent =
 	| { kind: "owner_recovered" }
 	/** The password was right and the second step failed this many times in a row. */
 	| { kind: "second_step_failing"; failures: number; appCodesOff: boolean }
-	| { kind: "two_factor_reset"; by: string };
+	| { kind: "two_factor_reset"; by: string }
+	| { kind: "app_password_added"; name: string; mailbox: string };
 
 interface Copy {
 	subject: string;
@@ -80,6 +81,16 @@ function copyFor(event: SecurityEvent, app: string): Copy {
 				subject: `New passkey added to your ${app} account`,
 				lines: [`A passkey named “${event.name}” was added to your account. It can sign in without your password.`],
 				ifNotYou: `delete that passkey, ${CHANGE_PASSWORD}`,
+				maybeYou: true,
+				showDevice: true,
+			};
+		case "app_password_added":
+			return {
+				subject: `New app password added to your ${app} account`,
+				lines: [
+					`An app password named “${event.name}” was created for ${event.mailbox}. A mail app that holds it can read and send that mailbox's mail without your password or a second step.`,
+				],
+				ifNotYou: `revoke that app password, ${CHANGE_PASSWORD}`,
 				maybeYou: true,
 				showDevice: true,
 			};

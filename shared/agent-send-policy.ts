@@ -217,7 +217,7 @@ export interface ApprovalActor {
 	/** `mcp` for an MCP client, `api` for the REST API, `agent` for the in-app assistant. */
 	via: "mcp" | "api" | "agent";
 	/** How the caller authenticated. */
-	method: "token" | "oauth" | "session" | "access" | "dev" | null;
+	method: "token" | "oauth" | "session" | "access" | "dev" | "app_password" | null;
 	/** API token id, when `method` is `token`. */
 	tokenId?: string | null;
 	tokenName?: string | null;

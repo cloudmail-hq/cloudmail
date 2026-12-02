@@ -128,6 +128,7 @@ import {
 import { rateLimitGuard } from "./lib/rate-limit";
 import { resolveAuthMode } from "./auth/config";
 import { cachedSecurityPolicy, hasSecondFactor } from "./auth/security-policy";
+import type { SecurityPolicy } from "./auth/types";
 import {
 	canAccessMailbox,
 	canDo,
@@ -1214,7 +1215,7 @@ async function mfaEnrollmentRequired(c: AppContext): Promise<boolean> {
 	if (!user || c.var.authMethod !== "session" || hasSecondFactor(user) || !c.env.AUTH_STORE) return false;
 	const ns = c.env.AUTH_STORE;
 	const policy = await cachedSecurityPolicy(ns as object, () =>
-		(ns.get(ns.idFromName("global")) as unknown as { getSecurityPolicy(): Promise<{ requireMfa: boolean }> }).getSecurityPolicy(),
+		(ns.get(ns.idFromName("global")) as unknown as { getSecurityPolicy(): Promise<SecurityPolicy> }).getSecurityPolicy(),
 	);
 	return policy.requireMfa;
 }

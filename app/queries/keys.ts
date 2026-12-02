@@ -124,6 +124,7 @@ export const queryKeys = {
 		sessions: ["auth", "sessions"] as const,
 		trustedBrowsers: ["auth", "trusted-browsers"] as const,
 		tokens: ["auth", "tokens"] as const,
+		appPasswords: ["auth", "app-passwords"] as const,
 		oauthGrants: ["auth", "oauth-grants"] as const,
 		users: ["auth", "admin", "users"] as const,
 		invites: ["auth", "admin", "invites"] as const,

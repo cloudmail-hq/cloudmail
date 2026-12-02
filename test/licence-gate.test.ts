@@ -323,6 +323,8 @@ describe("API gate", () => {
 			["POST", "/api/auth/admin/invites"],
 			["GET", "/api/auth/tokens"],
 			["POST", "/api/auth/tokens"],
+			["GET", "/api/auth/app-passwords"],
+			["POST", "/api/auth/app-passwords"],
 			["GET", "/api/auth/oauth-grants"],
 		]) {
 			expect(isLicenceExempt(m, p), `${m} ${p}`).toBe(false);

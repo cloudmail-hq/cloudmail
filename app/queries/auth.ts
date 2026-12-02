@@ -10,11 +10,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import authApi, {
 	type AdminUser,
 	type ApiTokenInfo,
+	type AppPasswordInfo,
 	type AuthState,
 	type InviteInfo,
 	type InviteRole,
 	type OAuthGrantInfo,
 	type PasskeyInfo,
+	type SecurityPolicy,
 	type SessionInfo,
 	type TrustedBrowserInfo,
 	type TwoFactorStatus,
@@ -50,10 +52,11 @@ export function useChangePassword() {
 	return useMutation({
 		mutationFn: (input: { currentPassword: string; newPassword: string }) =>
 			authApi.changePassword(input),
-		// Changing the password revokes every other session and trusted browser.
+		// Changing the password revokes every other session, trusted browser and app password.
 		onSuccess: () => {
 			qc.invalidateQueries({ queryKey: queryKeys.auth.sessions });
 			qc.invalidateQueries({ queryKey: queryKeys.auth.trustedBrowsers });
+			qc.invalidateQueries({ queryKey: queryKeys.auth.appPasswords });
 		},
 	});
 }
@@ -218,6 +221,33 @@ export function useRevokeApiToken() {
 	});
 }
 
+// ------------------------------------------------------------ app passwords
+
+/** The list, whether an administrator allows them, and the server a mail app connects to. */
+export function useAppPasswords(options?: { enabled?: boolean }) {
+	return useQuery<{ appPasswords: AppPasswordInfo[]; allowed: boolean; server: string }>({
+		queryKey: queryKeys.auth.appPasswords,
+		queryFn: ({ signal }) => authApi.listAppPasswords({ signal }),
+		enabled: options?.enabled ?? true,
+	});
+}
+
+export function useCreateAppPassword() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: (input: Parameters<typeof authApi.createAppPassword>[0]) => authApi.createAppPassword(input),
+		onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.auth.appPasswords }),
+	});
+}
+
+export function useRevokeAppPassword() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: (id: string) => authApi.revokeAppPassword(id),
+		onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.auth.appPasswords }),
+	});
+}
+
 // ------------------------------------------------------- connected apps
 
 export function useOAuthGrants(options?: { enabled?: boolean }) {
@@ -334,8 +364,12 @@ export function useSecurityPolicy(enabled = true) {
 export function useSetSecurityPolicy() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: (policy: { requireMfa: boolean }) => authApi.setSecurityPolicy(policy),
-		onSuccess: (policy) => qc.setQueryData(["auth", "security-policy"], policy),
+		mutationFn: (policy: Partial<SecurityPolicy>) => authApi.setSecurityPolicy(policy),
+		onSuccess: (policy) => {
+			qc.setQueryData(["auth", "security-policy"], policy);
+			// The switch for app passwords is also what each person's own panel reads.
+			qc.invalidateQueries({ queryKey: queryKeys.auth.appPasswords });
+		},
 	});
 }
 

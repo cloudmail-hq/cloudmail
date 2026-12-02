@@ -33,6 +33,7 @@ import { liveAliasMap, loadStoredDomains } from "./routes/domains";
 import { webhookStub } from "./lib/webhooks";
 import { expireAgentInboxes } from "./lib/agent-inboxes";
 import { csrfGuard } from "./lib/csrf";
+import { createEasRoutes } from "./routes/eas";
 import { tokenCreateIdempotency } from "./lib/idempotency";
 import { withSecurityHeaders } from "./lib/security-headers";
 import { recordDeploymentOrigin } from "./lib/deployment-origin";
@@ -236,6 +237,15 @@ app.route("/", publicPushRoutes);
  * Sec-Fetch-Site, so the CSRF guard passes them. See ./routes/sending-webhooks.ts.
  */
 app.route("/", sendingWebhookRoutes);
+
+/**
+ * Mail apps over Exchange ActiveSync, and their Autodiscover. A mail app has no
+ * session: it sends an app password with every request (HTTP Basic), checked
+ * along with the licence and the mailbox in ./lib/eas/auth.ts. So it is mounted
+ * ahead of the session sign-in. Mail apps send neither Origin nor
+ * Sec-Fetch-Site, so the CSRF guard above passes them. See ./routes/eas.ts.
+ */
+app.route("/", createEasRoutes(authDeps));
 
 /**
  * Remote-image privacy proxy. The signed, expiring URL is the credential: the

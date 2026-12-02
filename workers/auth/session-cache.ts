@@ -59,6 +59,9 @@ export const AUTH_EPOCH_METHODS = [
 	// An admin's "reset two-factor" ends the member's sessions.
 	"resetSecondFactors",
 	"revokeApiToken",
+	"revokeAppPassword",
+	// Switching app passwords off must stop cached ones at once.
+	"setSecurityPolicy",
 	"createOAuthGrant",
 	"revokeOAuthGrant",
 	"scheduleAccountDeletion",

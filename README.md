@@ -80,7 +80,7 @@ licence check-in.
 **What it is not**
 
 - **Not an office suite.** Email only: no calendar, contacts sync, documents, drive or video calls.
-- **Not an IMAP or SMTP server.** Apple Mail, Outlook, Thunderbird and phone mail apps can't connect. Use the web app, which installs on your phone as an app with push notifications.
+- **Not an IMAP or SMTP server.** Mail apps that speak Exchange ActiveSync (the iPhone and Android mail apps, Outlook for Windows, Thunderbird with an add-on) can connect with an app password, for mail only. Apps that only speak IMAP can't. The web app installs on your phone too, with push notifications.
 - **Not a hosted service.** It runs in your Cloudflare account, and you need one.
 
 ## Screenshots
@@ -212,7 +212,7 @@ if (isPendingApproval(result)) console.log("held:", result.approval_url);
 | Mailboxes for AI agents | A separate address per agent, with its own token and send rules | A paid seat per agent, or API access to a person's mailbox | A user or shared mailbox through Microsoft Graph |
 | Access for AI agents | MCP server, Agent Skill, CLI, SDKs and REST | Gmail API | Microsoft Graph API |
 | Calendar, documents, calls | No, email only | Yes | Yes |
-| IMAP and SMTP apps | No, web app only | Yes | Yes |
+| Phone and desktop mail apps | Exchange ActiveSync with an app password, mail only. No IMAP | Yes | Yes |
 | Source code | Fair source, public | Proprietary | Proprietary |
 | Who runs it | You | Google | Microsoft |
 
@@ -359,7 +359,7 @@ You also need a domain on Cloudflare DNS (Cloudflare limits Email Routing to 200
 
 **What does it cost to run?** The licence is $9 or $29 once. Cloudflare bills you about $5 a month for the whole account, however many people use it. See [Cost and plan requirements](#cost-and-plan-requirements).
 
-**Can I read my mail in Outlook or Apple Mail?** No. cloudmail has no IMAP or SMTP server. Use the web app on a computer, and install it on your phone.
+**Can I read my mail in Outlook or Apple Mail?** Yes, in apps that support Exchange ActiveSync: the iPhone and Android mail apps, and Outlook for Windows. Make an app password at Settings → Account & security → App passwords and add an Exchange account with it. Mail only: no calendar or contacts. There is no IMAP, so apps that only speak IMAP can't connect.
 
 **Can an AI agent send email by itself?** Only if you allow it. By default every agent send waits for a person. An agent mailbox can send on its own to the recipients you allow.
 

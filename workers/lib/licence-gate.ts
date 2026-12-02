@@ -42,7 +42,7 @@ const EXEMPT_PREFIXES = ["/api/auth/", "/api/v1/licence/"];
  * activate. Signing in, out, setup, recovery, password, 2FA, passkeys and
  * your own sessions stay open.
  */
-const GATED_AUTH_PREFIXES = ["/api/auth/admin/", "/api/auth/tokens", "/api/auth/oauth-grants"];
+const GATED_AUTH_PREFIXES = ["/api/auth/admin/", "/api/auth/tokens", "/api/auth/app-passwords", "/api/auth/oauth-grants"];
 /** Exempt for reads only (GET/HEAD). */
 const READ_ONLY_EXEMPT = new Set(["/api/v1/me", "/api/v1/branding", "/api/v1/branding/logo", "/api/v1/openapi.json", "/api/docs"]);
 

@@ -63,6 +63,7 @@ import type { Product } from "../../shared/products";
 import type {
 	AcceptInviteResult,
 	ApiTokenInfo,
+	AppPasswordInfo,
 	AuthStoreApi,
 	AuthUser,
 	CreateOwnerResult,
@@ -526,8 +527,8 @@ export class AuthDO extends DurableObject<Env> implements AuthStoreApi, Suppress
 		return this.store.listUsers();
 	}
 
-	async updatePassword(userId: string, passwordHash: string, now: number): Promise<void> {
-		return this.store.updatePassword(userId, passwordHash, now);
+	async updatePassword(userId: string, passwordHash: string, now: number, options?: { revokeAppPasswords?: boolean }): Promise<void> {
+		return this.store.updatePassword(userId, passwordHash, now, options);
 	}
 
 	async updateProfile(userId: string, patch: { name?: string }): Promise<AuthUser | null> {
@@ -640,6 +641,35 @@ export class AuthDO extends DurableObject<Env> implements AuthStoreApi, Suppress
 		now: number,
 		ip: string | null = null,): Promise<{ user: AuthUser; token: ApiTokenInfo; epoch?: number } | null> {
 		return this.store.validateApiToken(tokenId, secretHash, now, ip);
+	}
+
+	async createAppPassword(input: {
+		id: string;
+		userId: string;
+		name: string;
+		mailbox: string;
+		secretHash: string;
+		now: number;
+	}): Promise<AppPasswordInfo> {
+		return this.store.createAppPassword(input);
+	}
+
+	async listAppPasswords(userId: string): Promise<AppPasswordInfo[]> {
+		return this.store.listAppPasswords(userId);
+	}
+
+	async revokeAppPassword(userId: string, id: string): Promise<boolean> {
+		return this.store.revokeAppPassword(userId, id);
+	}
+
+	async validateAppPassword(
+		id: string,
+		secretHash: string,
+		now: number,
+		ip: string | null = null,
+		device: string | null = null,
+	): Promise<{ user: AuthUser; appPassword: AppPasswordInfo; epoch?: number } | null> {
+		return this.store.validateAppPassword(id, secretHash, now, ip, device);
 	}
 
 	async createOAuthGrant(input: {

@@ -37,7 +37,7 @@ export async function cachedSecurityPolicy(
 		// Fail open on a read error only with a policy we have seen; with none,
 		// the safe default is the one every deployment starts with (off).
 		console.error("security policy read failed:", (e as Error).message);
-		return hit?.policy ?? { requireMfa: false };
+		return hit?.policy ?? { requireMfa: false, allowAppPasswords: true };
 	}
 }
 

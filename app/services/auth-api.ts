@@ -107,6 +107,28 @@ export interface ApiTokenInfo {
 	parentId: string | null;
 }
 
+/** A password a phone or desktop mail app signs in to one mailbox with. */
+export interface AppPasswordInfo {
+	/** Public id: the first 8 characters of the password. */
+	id: string;
+	userId: string;
+	name: string;
+	/** The one mailbox it reaches. */
+	mailbox: string;
+	createdAt: number;
+	lastUsedAt: number | null;
+	lastUsedIp: string | null;
+	/** What the mail app last called itself. */
+	lastDevice: string | null;
+}
+
+/** Deployment-wide sign-in rules an administrator sets. */
+export interface SecurityPolicy {
+	requireMfa: boolean;
+	/** Off stops every app password from working, existing ones included. */
+	allowAppPasswords: boolean;
+}
+
 /** An MCP client the user approved through OAuth ("Connected apps"). */
 export interface OAuthGrantInfo {
 	id: string;
@@ -332,6 +354,19 @@ const authApi = {
 
 	revokeToken: (id: string) => request<void>(`/api/auth/tokens/${enc(id)}`, json("DELETE")),
 
+	/** `allowed` is the administrator's switch; `server` is the host a mail app is pointed at. */
+	listAppPasswords: (opts?: { signal?: AbortSignal }) =>
+		request<{ appPasswords: AppPasswordInfo[]; allowed: boolean; server: string }>("/api/auth/app-passwords", {
+			method: "GET",
+			signal: opts?.signal,
+		}),
+
+	/** `password` is returned this once. Needs a recent step-up, like adding a passkey. */
+	createAppPassword: (input: { name: string; mailbox: string }) =>
+		request<{ appPassword: AppPasswordInfo; password: string }>("/api/auth/app-passwords", json("POST", input)),
+
+	revokeAppPassword: (id: string) => request<void>(`/api/auth/app-passwords/${enc(id)}`, json("DELETE")),
+
 	listOAuthGrants: (opts?: { signal?: AbortSignal }) =>
 		request<{ grants: OAuthGrantInfo[] }>("/api/auth/oauth-grants", {
 			method: "GET",
@@ -392,10 +427,11 @@ const authApi = {
 	}) => request<{ invite: InviteInfo; url: string }>("/api/auth/admin/invites", json("POST", input)),
 
 	getSecurityPolicy: (opts?: { signal?: AbortSignal }) =>
-		request<{ requireMfa: boolean }>("/api/auth/admin/security-policy", { signal: opts?.signal }),
+		request<SecurityPolicy>("/api/auth/admin/security-policy", { signal: opts?.signal }),
 
-	setSecurityPolicy: (policy: { requireMfa: boolean }) =>
-		request<{ requireMfa: boolean }>("/api/auth/admin/security-policy", json("PUT", policy)),
+	/** Send only what changes; the other field keeps its saved value. */
+	setSecurityPolicy: (policy: Partial<SecurityPolicy>) =>
+		request<SecurityPolicy>("/api/auth/admin/security-policy", json("PUT", policy)),
 
 	revokeInvite: (id: string) =>
 		request<void>(`/api/auth/admin/invites/${enc(id)}`, json("DELETE")),

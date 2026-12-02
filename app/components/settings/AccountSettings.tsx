@@ -46,6 +46,7 @@ import type { ApiTokenInfo, OAuthGrantInfo, SessionInfo, TrustedBrowserInfo } fr
 import { authErrorCode, authErrorMessage } from "~/services/auth-api";
 import { PasswordStrengthMeter } from "~/components/auth/AuthShell";
 import ApiTokensPanel from "./ApiTokensPanel";
+import AppPasswordsPanel from "./AppPasswordsPanel";
 import PasskeySettings from "./PasskeySettings";
 import TwoFactorSettings from "./TwoFactorSettings";
 import YourDataPanel from "./YourDataPanel";
@@ -83,6 +84,7 @@ export default function AccountSettings() {
 			<SessionsPanel />
 			{me.totpEnabled || me.hasPasskey ? <TrustedBrowsersPanel /> : null}
 			<ApiTokensPanel canCreate={me.authMethod !== "token"} />
+			<AppPasswordsPanel totpEnabled={me.totpEnabled ?? false} canManage={me.authMethod === "session"} />
 			<ConnectedAppsPanel />
 			<div className="rounded-[8px] bg-card ring-1 ring-border">
 				<YourDataPanel isOwner={me.isOwner ?? false} canManage={me.authMethod === "session"} />

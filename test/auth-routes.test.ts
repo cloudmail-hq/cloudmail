@@ -16,12 +16,14 @@ import { app as apiApp } from "../workers/index";
 import { createAuthGate, createAuthenticate, type AuthDeps } from "../workers/auth/middleware";
 import { createAuthRoutes } from "../workers/auth/routes";
 import { AuthCache, withAuthCacheInvalidation } from "../workers/auth/session-cache";
+import { sha256Hex } from "../workers/auth/crypto";
 import { AuthStore, LOCKOUT_THRESHOLD, type AuthSql } from "../workers/auth/store-core";
 import { hotp, base32Decode, totpStep } from "../workers/auth/totp";
 import { csrfGuard } from "../workers/lib/csrf";
 import { docsRoutes } from "../workers/routes/docs";
 import type { MailboxContext } from "../workers/lib/mailbox";
 import type { Env } from "../workers/types";
+import { APP_PASSWORDS_PER_USER, formatAppPassword, parseAppPassword } from "../shared/app-passwords";
 
 const ORIGIN = "https://mail.example.com";
 const SETUP_TOKEN = "correct-horse-battery-staple";
@@ -2073,7 +2075,7 @@ describe("require two-factor for everyone", () => {
 		const res = await h.request("/api/auth/admin/security-policy", { method: "PUT", body: JSON.stringify({ requireMfa: true }), cookie: owner });
 		expect(res.status).toBe(400);
 		expect(await res.json()).toMatchObject({ code: "mfa_required_first" });
-		expect(await (await h.request("/api/auth/admin/security-policy", { cookie: owner })).json()).toEqual({ requireMfa: false });
+		expect(await (await h.request("/api/auth/admin/security-policy", { cookie: owner })).json()).toEqual({ requireMfa: false, allowAppPasswords: true });
 	});
 
 	it("holds a member without two-factor at enrolment until they add a passkey, and logs the change", async () => {
@@ -2086,7 +2088,7 @@ describe("require two-factor for everyone", () => {
 
 		const on = await h.request("/api/auth/admin/security-policy", { method: "PUT", body: JSON.stringify({ requireMfa: true }), cookie: owner });
 		expect(on.status).toBe(200);
-		expect(await on.json()).toEqual({ requireMfa: true });
+		expect(await on.json()).toEqual({ requireMfa: true, allowAppPasswords: true });
 
 		const blocked = await h.request("/api/v1/mailboxes", { cookie: member });
 		expect(blocked.status).toBe(403);
@@ -2140,7 +2142,68 @@ describe("require two-factor for everyone", () => {
 		const off = await h.request("/api/auth/admin/security-policy", { method: "PUT", body: JSON.stringify({ requireMfa: false }), cookie: admin });
 		expect(off.status).toBe(403);
 		expect((await h.request("/api/auth/admin/invites", post({ email: "x@example.com", role: "member" }, { cookie: admin }))).status).toBe(403);
-		expect(await (await h.request("/api/auth/admin/security-policy", { cookie: owner })).json()).toEqual({ requireMfa: true });
+		expect(await (await h.request("/api/auth/admin/security-policy", { cookie: owner })).json()).toEqual({ requireMfa: true, allowAppPasswords: true });
+	});
+
+	it("changes one switch at a time and keeps the other", async () => {
+		const h = build();
+		const owner = await ownerWith2fa(h);
+		const put = (body: unknown) =>
+			h.request("/api/auth/admin/security-policy", { method: "PUT", body: JSON.stringify(body), cookie: owner });
+		const saved = async () => (await h.request("/api/auth/admin/security-policy", { cookie: owner })).json();
+
+		const off = await put({ allowAppPasswords: false });
+		expect(off.status).toBe(200);
+		expect(await off.json()).toEqual({ requireMfa: false, allowAppPasswords: false });
+
+		const mfa = await put({ requireMfa: true });
+		expect(mfa.status).toBe(200);
+		expect(await mfa.json()).toEqual({ requireMfa: true, allowAppPasswords: false });
+		expect(await saved()).toEqual({ requireMfa: true, allowAppPasswords: false });
+
+		const on = await put({ allowAppPasswords: true });
+		expect(await on.json()).toEqual({ requireMfa: true, allowAppPasswords: true });
+
+		// Both at once still works.
+		expect(await (await put({ requireMfa: false, allowAppPasswords: false })).json()).toEqual({
+			requireMfa: false,
+			allowAppPasswords: false,
+		});
+
+		await h.settle();
+		const logged = [...h.bucket._store.values()].map(
+			(v) => JSON.parse(v) as { action?: string; detail?: { requireMfa?: boolean; allowAppPasswords?: boolean } },
+		);
+		expect(
+			logged.some((e) => e.action === "security.policy" && e.detail?.requireMfa === true && e.detail.allowAppPasswords === false),
+		).toBe(true);
+	});
+
+	it("refuses a change that names neither switch", async () => {
+		const h = build();
+		const owner = await setupOwner(h);
+		const put = (body: unknown) =>
+			h.request("/api/auth/admin/security-policy", { method: "PUT", body: JSON.stringify(body), cookie: owner });
+		expect((await put({})).status).toBe(400);
+		expect((await put({ somethingElse: true })).status).toBe(400);
+		expect((await put({ allowAppPasswords: "no" })).status).toBe(400);
+		expect(await (await h.request("/api/auth/admin/security-policy", { cookie: owner })).json()).toEqual({
+			requireMfa: false,
+			allowAppPasswords: true,
+		});
+	});
+
+	it("lets only an administrator switch app passwords off", async () => {
+		const h = build();
+		const owner = await setupOwner(h);
+		const member = await inviteMember(h, owner, { email: "member@example.com", mailboxes: [SUPPORT] });
+		const res = await h.request("/api/auth/admin/security-policy", {
+			method: "PUT",
+			body: JSON.stringify({ allowAppPasswords: false }),
+			cookie: member,
+		});
+		expect(res.status).toBe(403);
+		expect((await h.store.getSecurityPolicy()).allowAppPasswords).toBe(true);
 	});
 
 	it("does not apply to API tokens", async () => {
@@ -2151,6 +2214,346 @@ describe("require two-factor for everyone", () => {
 		const { secret } = (await minted.json()) as { secret: string };
 		await h.request("/api/auth/admin/security-policy", { method: "PUT", body: JSON.stringify({ requireMfa: true }), cookie: owner });
 		expect((await h.request("/api/v1/mailboxes", { bearer: secret })).status).toBe(200);
+	});
+});
+
+describe("app passwords", () => {
+	type Info = {
+		id: string;
+		userId: string;
+		name: string;
+		mailbox: string;
+		createdAt: number;
+		lastUsedAt: number | null;
+		lastUsedIp: string | null;
+		lastDevice: string | null;
+	};
+	type Listing = { appPasswords: Info[]; allowed: boolean; server: string };
+
+	const create = (h: Harness, cookie: string | null, body: Record<string, unknown> = {}) =>
+		h.request("/api/auth/app-passwords", post({ name: "iPhone", mailbox: SUPPORT, ...body }, { cookie }));
+	const list = async (h: Harness, cookie: string) =>
+		(await (await h.request("/api/auth/app-passwords", { cookie })).json()) as Listing;
+	const revoke = (h: Harness, cookie: string | null, id: string) =>
+		h.request(`/api/auth/app-passwords/${id}`, { method: "DELETE", cookie });
+	const setPolicy = (h: Harness, cookie: string, body: Record<string, boolean>) =>
+		h.request("/api/auth/admin/security-policy", { method: "PUT", body: JSON.stringify(body), cookie });
+	/** Whether the password a mail app would send is accepted right now. */
+	async function accepted(h: Harness, password: string) {
+		const parsed = parseAppPassword(password)!;
+		return h.store.validateAppPassword(parsed.id, await sha256Hex(parsed.secret), h.clock.now);
+	}
+
+	it("returns the password once, and it signs in as the user to that one mailbox", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		const res = await create(h, cookie, { name: "  iPhone  ", mailbox: "Support@Example.com" });
+		expect(res.status).toBe(201);
+		const { appPassword, password } = (await res.json()) as { appPassword: Info; password: string };
+
+		expect(password).toMatch(/^([2-9a-z]{4}-){5}[2-9a-z]{4}$/);
+		expect(password).not.toMatch(/[01ilo]/);
+		const parsed = parseAppPassword(password);
+		expect(parsed).not.toBeNull();
+		expect(formatAppPassword(parsed!.id + parsed!.secret)).toBe(password);
+		// The id is public; the secret half appears nowhere but `password`.
+		expect(appPassword).toEqual({
+			id: parsed!.id,
+			userId: expect.any(String),
+			name: "iPhone",
+			mailbox: SUPPORT,
+			createdAt: h.clock.now,
+			lastUsedAt: null,
+			lastUsedIp: null,
+			lastDevice: null,
+		});
+		expect(JSON.stringify(appPassword)).not.toContain(parsed!.secret);
+
+		const ok = await accepted(h, password);
+		expect(ok!.user.email).toBe(OWNER.email);
+		expect(ok!.appPassword.mailbox).toBe(SUPPORT);
+		// However it is typed.
+		expect(await accepted(h, password.toUpperCase().replace(/-/g, " "))).not.toBeNull();
+		// One character out is refused.
+		const last = password.at(-1) === "2" ? "3" : "2";
+		expect(await accepted(h, `${password.slice(0, -1)}${last}`)).toBeNull();
+	});
+
+	it("lists them without any secret or hash, and says where a mail app connects", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		const first = (await (await create(h, cookie, { name: "iPhone" })).json()) as { appPassword: Info; password: string };
+		h.clock.now += 1000;
+		const second = (await (await create(h, cookie, { name: "Outlook", mailbox: SALES })).json()) as {
+			appPassword: Info;
+			password: string;
+		};
+
+		const res = await h.request("/api/auth/app-passwords", { cookie });
+		expect(res.status).toBe(200);
+		const raw = await res.text();
+		const body = JSON.parse(raw) as Listing;
+		expect(body.allowed).toBe(true);
+		expect(body.server).toBe("mail.example.com");
+		// Newest first.
+		expect(body.appPasswords.map((p) => [p.name, p.mailbox])).toEqual([
+			["Outlook", SALES],
+			["iPhone", SUPPORT],
+		]);
+		expect(body.appPasswords).toEqual([second.appPassword, first.appPassword]);
+		for (const item of body.appPasswords) {
+			expect(Object.keys(item).sort()).toEqual(
+				["createdAt", "id", "lastDevice", "lastUsedAt", "lastUsedIp", "mailbox", "name", "userId"].sort(),
+			);
+		}
+		for (const made of [first, second]) {
+			const parsed = parseAppPassword(made.password)!;
+			expect(raw).not.toContain(made.password);
+			expect(raw).not.toContain(parsed.secret);
+			expect(raw).not.toContain(await sha256Hex(parsed.secret));
+		}
+		expect(raw).not.toMatch(/secret|hash|password"/i);
+	});
+
+	it("revokes one, and a second revoke is harmless", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		const keep = (await (await create(h, cookie, { name: "Keep" })).json()) as { appPassword: Info; password: string };
+		const drop = (await (await create(h, cookie, { name: "Drop" })).json()) as { appPassword: Info; password: string };
+
+		const gone = await revoke(h, cookie, drop.appPassword.id);
+		expect(gone.status).toBe(204);
+		expect(await accepted(h, drop.password)).toBeNull();
+		expect((await list(h, cookie)).appPasswords.map((p) => p.name)).toEqual(["Keep"]);
+
+		const again = await revoke(h, cookie, drop.appPassword.id);
+		expect(again.status).toBe(404);
+		expect(await again.json()).toMatchObject({ code: "not_found" });
+		expect((await revoke(h, cookie, "nosuchid")).status).toBe(404);
+		// Nothing else was touched.
+		expect(await accepted(h, keep.password)).not.toBeNull();
+		expect((await list(h, cookie)).appPasswords.map((p) => p.name)).toEqual(["Keep"]);
+	});
+
+	it("keeps each person's app passwords to themselves", async () => {
+		const h = build();
+		const owner = await setupOwner(h);
+		const member = await inviteMember(h, owner, { email: "member@example.com", mailboxes: [SUPPORT] });
+		const mine = (await (await create(h, owner)).json()) as { appPassword: Info; password: string };
+
+		expect((await list(h, member)).appPasswords).toEqual([]);
+		expect((await revoke(h, member, mine.appPassword.id)).status).toBe(404);
+		expect(await accepted(h, mine.password)).not.toBeNull();
+	});
+
+	it("refuses a mailbox the person cannot read, or one that does not exist", async () => {
+		const h = build();
+		const owner = await setupOwner(h);
+		const member = await inviteMember(h, owner, { email: "member@example.com", mailboxes: [SUPPORT] });
+
+		const forbidden = await create(h, member, { mailbox: SALES });
+		expect(forbidden.status).toBe(403);
+		expect(await forbidden.json()).toMatchObject({ code: "mailbox_forbidden" });
+		// The same answer for a mailbox that is not there, for an admin too.
+		const missing = await create(h, member, { mailbox: "nobody@example.com" });
+		expect(missing.status).toBe(403);
+		expect(await missing.json()).toMatchObject({ code: "mailbox_forbidden" });
+		expect((await create(h, owner, { mailbox: "nobody@example.com" })).status).toBe(403);
+		expect((await list(h, member)).appPasswords).toEqual([]);
+
+		const allowed = await create(h, member, { mailbox: SUPPORT });
+		expect(allowed.status).toBe(201);
+		const { appPassword, password } = (await allowed.json()) as { appPassword: Info; password: string };
+		expect(appPassword.mailbox).toBe(SUPPORT);
+		expect((await accepted(h, password))!.user.email).toBe("member@example.com");
+	});
+
+	it("validates the name and the mailbox", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		expect((await create(h, cookie, { name: "" })).status).toBe(400);
+		expect((await create(h, cookie, { name: "   " })).status).toBe(400);
+		expect((await create(h, cookie, { name: "x".repeat(61) })).status).toBe(400);
+		expect((await create(h, cookie, { name: "x".repeat(60) })).status).toBe(201);
+		expect((await create(h, cookie, { mailbox: "not-an-address" })).status).toBe(400);
+		expect((await h.request("/api/auth/app-passwords", post({ name: "iPhone" }, { cookie }))).status).toBe(400);
+	});
+
+	it("answers 403 while an administrator has them off, and stops the existing ones", async () => {
+		const h = build();
+		const owner = await setupOwner(h);
+		const member = await inviteMember(h, owner, { email: "member@example.com", mailboxes: [SUPPORT] });
+		const made = (await (await create(h, member)).json()) as { appPassword: Info; password: string };
+		expect(await accepted(h, made.password)).not.toBeNull();
+
+		expect((await setPolicy(h, owner, { allowAppPasswords: false })).status).toBe(200);
+
+		const refused = await create(h, member, { name: "Another" });
+		expect(refused.status).toBe(403);
+		expect(await refused.json()).toMatchObject({ code: "app_passwords_disabled" });
+		// Administrators are held to it too.
+		expect((await create(h, owner)).status).toBe(403);
+		// Stopped at once, but kept: still listed, still removable.
+		expect(await accepted(h, made.password)).toBeNull();
+		const listing = await list(h, member);
+		expect(listing.allowed).toBe(false);
+		expect(listing.appPasswords.map((p) => p.id)).toEqual([made.appPassword.id]);
+
+		expect((await setPolicy(h, owner, { allowAppPasswords: true })).status).toBe(200);
+		expect((await list(h, member)).allowed).toBe(true);
+		expect(await accepted(h, made.password)).not.toBeNull();
+
+		expect((await setPolicy(h, owner, { allowAppPasswords: false })).status).toBe(200);
+		expect((await revoke(h, member, made.appPassword.id)).status).toBe(204);
+		expect((await list(h, member)).appPasswords).toEqual([]);
+	});
+
+	it("answers 409 at the per-account limit, until one is removed", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		const ids: string[] = [];
+		for (let i = 0; i < APP_PASSWORDS_PER_USER; i++) {
+			const res = await create(h, cookie, { name: `Device ${i + 1}` });
+			expect(res.status, `device ${i + 1}`).toBe(201);
+			ids.push(((await res.json()) as { appPassword: Info }).appPassword.id);
+		}
+		expect(new Set(ids).size).toBe(APP_PASSWORDS_PER_USER);
+
+		const over = await create(h, cookie, { name: "One too many" });
+		expect(over.status).toBe(409);
+		expect(await over.json()).toMatchObject({ code: "app_password_limit" });
+		expect((await list(h, cookie)).appPasswords).toHaveLength(APP_PASSWORDS_PER_USER);
+
+		expect((await revoke(h, cookie, ids[0])).status).toBe(204);
+		expect((await create(h, cookie, { name: "Fits again" })).status).toBe(201);
+	});
+
+	it("needs a signed-in browser session: 401 without one, 403 for an API token", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		const made = (await (await create(h, cookie)).json()) as { appPassword: Info; password: string };
+
+		expect((await h.request("/api/auth/app-passwords")).status).toBe(401);
+		expect((await create(h, null)).status).toBe(401);
+		expect((await revoke(h, null, made.appPassword.id)).status).toBe(401);
+		expect((await h.request("/api/auth/app-passwords", { cookie: "session=forged" })).status).toBe(401);
+
+		const { secret } = (await (await h.request("/api/auth/tokens", post({ name: "CLI" }, { cookie }))).json()) as {
+			secret: string;
+		};
+		const viaToken = await h.request("/api/auth/app-passwords", post({ name: "iPhone", mailbox: SUPPORT }, { bearer: secret }));
+		expect(viaToken.status).toBe(403);
+		expect(await viaToken.json()).toMatchObject({ code: "session_required" });
+		expect((await h.request("/api/auth/app-passwords", { bearer: secret })).status).toBe(403);
+		expect((await h.request(`/api/auth/app-passwords/${made.appPassword.id}`, { method: "DELETE", bearer: secret })).status).toBe(403);
+		// An app password is not an API credential either.
+		expect((await h.request("/api/v1/me", { bearer: made.password })).status).toBe(401);
+		expect((await h.request("/api/auth/app-passwords", { bearer: made.password })).status).toBe(401);
+
+		expect(await accepted(h, made.password)).not.toBeNull();
+		expect((await list(h, cookie)).appPasswords).toHaveLength(1);
+	});
+
+	it("asks to confirm with the password when the sign-in is not recent", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		h.clock.now += 16 * 60_000;
+
+		const stale = await create(h, cookie);
+		expect(stale.status).toBe(403);
+		const body = (await stale.json()) as { code: string; secondFactor?: boolean };
+		expect(body.code).toBe("reauth_required");
+		expect(body.secondFactor).toBeUndefined();
+		expect((await list(h, cookie)).appPasswords).toEqual([]);
+
+		expect((await h.request("/api/auth/passkeys/reauth", post({ password: OWNER.password }, { cookie }))).status).toBe(200);
+		expect((await create(h, cookie)).status).toBe(201);
+	});
+
+	it("asks an account with two-factor for that factor, not the password", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		const setup = await h.request("/api/auth/2fa/setup", post({ password: OWNER.password }, { cookie }));
+		const { secret } = (await setup.json()) as { secret: string };
+		expect(
+			(await h.request("/api/auth/2fa/enable", post({ code: await currentTotp(secret, h.clock.now) }, { cookie }))).status,
+		).toBe(200);
+		h.clock.now += 6 * 60_000;
+
+		const stale = await create(h, cookie);
+		expect(stale.status).toBe(403);
+		expect(await stale.json()).toMatchObject({ code: "reauth_required", secondFactor: true });
+
+		// The password alone does not unlock it.
+		expect((await h.request("/api/auth/passkeys/reauth", post({ password: OWNER.password }, { cookie }))).status).toBe(200);
+		expect(await (await create(h, cookie)).json()).toMatchObject({ code: "reauth_required", secondFactor: true });
+
+		const code = await currentTotp(secret, h.clock.now);
+		expect((await h.request("/api/auth/passkeys/reauth", post({ code }, { cookie }))).status).toBe(200);
+		expect((await create(h, cookie)).status).toBe(201);
+	});
+
+	it("cannot be made before enrolling while two-factor is required", async () => {
+		const h = build();
+		const owner = await setupOwner(h);
+		const setup = await h.request("/api/auth/2fa/setup", post({ password: OWNER.password }, { cookie: owner }));
+		const { secret } = (await setup.json()) as { secret: string };
+		await h.request("/api/auth/2fa/enable", post({ code: await currentTotp(secret, h.clock.now) }, { cookie: owner }));
+		const member = await inviteMember(h, owner, { email: "member@example.com", mailboxes: [SUPPORT] });
+		expect((await setPolicy(h, owner, { requireMfa: true })).status).toBe(200);
+
+		const res = await create(h, member);
+		expect(res.status).toBe(403);
+		expect(await res.json()).toMatchObject({ code: "mfa_enrollment_required" });
+		expect((await list(h, member)).appPasswords).toEqual([]);
+	});
+
+	it("is revoked when the account password changes", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		const made = (await (await create(h, cookie)).json()) as { appPassword: Info; password: string };
+		const changed = await h.request(
+			"/api/auth/password",
+			post({ currentPassword: OWNER.password, newPassword: "another-password-1" }, { cookie }),
+		);
+		expect(changed.status).toBeLessThan(300);
+		expect(await accepted(h, made.password)).toBeNull();
+		expect((await list(h, cookie)).appPasswords).toEqual([]);
+	});
+
+	it("logs the create and the revoke, emails a notice, and writes the secret nowhere", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		const made = (await (await create(h, cookie, { name: "Work laptop" })).json()) as { appPassword: Info; password: string };
+		expect((await revoke(h, cookie, made.appPassword.id)).status).toBe(204);
+		// A revoke that found nothing is not logged.
+		expect((await revoke(h, cookie, made.appPassword.id)).status).toBe(404);
+		await h.settle();
+
+		const stored = [...h.bucket._store.values()];
+		const logged = stored.map((v) => JSON.parse(v) as { action?: string; actor?: string; target?: string; detail?: Record<string, unknown> });
+		const created = logged.filter((e) => e.action === "auth.app_password_create");
+		expect(created).toHaveLength(1);
+		expect(created[0]).toMatchObject({
+			actor: OWNER.email,
+			target: made.appPassword.id,
+			detail: { name: "Work laptop", mailbox: SUPPORT },
+		});
+		const revoked = logged.filter((e) => e.action === "auth.app_password_revoke");
+		expect(revoked).toHaveLength(1);
+		expect(revoked[0]).toMatchObject({ actor: OWNER.email, target: made.appPassword.id });
+
+		const notice = h.sent.filter((m) => /app password/i.test(m.subject));
+		expect(notice).toHaveLength(1);
+		expect(notice[0].to).toBe(OWNER.email);
+		expect(notice[0].text).toContain("Work laptop");
+		expect(notice[0].text).toContain(SUPPORT);
+
+		const secret = parseAppPassword(made.password)!.secret;
+		const everything = `${stored.join("\n")}\n${JSON.stringify(h.sent)}`;
+		expect(everything).not.toContain(made.password);
+		expect(everything).not.toContain(secret);
+		expect(everything).not.toContain(await sha256Hex(secret));
 	});
 });
 

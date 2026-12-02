@@ -46,6 +46,14 @@ export interface SecurityPolicy {
 	 * until they set one up.
 	 */
 	requireMfa: boolean;
+	/**
+	 * People may create app passwords for phone and desktop mail apps
+	 * (`shared/app-passwords.ts`). An app password signs in to one mailbox's
+	 * mail without a second factor, so an administrator can switch them off.
+	 * Off also stops existing ones from working; they are kept, not deleted.
+	 * Absent in policies saved before this existed, which reads as on.
+	 */
+	allowAppPasswords: boolean;
 }
 
 export interface SessionInfo {
@@ -95,6 +103,25 @@ export interface ApiTokenInfo {
 	mailboxes: string[] | null;
 	/** The token that created this one, when a token minted it. */
 	parentId: string | null;
+}
+
+/**
+ * A password a mail app signs in with (`shared/app-passwords.ts`). Reaches one
+ * mailbox's mail over ActiveSync and nothing else.
+ */
+export interface AppPasswordInfo {
+	/** Public id: the first 8 characters of the password. */
+	id: string;
+	userId: string;
+	/** What the person called it ("iPhone"). */
+	name: string;
+	/** The one mailbox it reaches, lowercased. */
+	mailbox: string;
+	createdAt: number;
+	lastUsedAt: number | null;
+	lastUsedIp: string | null;
+	/** What the mail app last called itself (its device type or User-Agent). */
+	lastDevice: string | null;
 }
 
 /** An MCP client a user approved on the OAuth consent page ("Connected apps"). */
@@ -336,7 +363,8 @@ export interface AuthStoreApi {
 	getUser(userId: string): Promise<AuthUser | null>;
 	getUserByEmail(email: string): Promise<AuthUser | null>;
 	listUsers(): Promise<AuthUser[]>;
-	updatePassword(userId: string, passwordHash: string, now: number): Promise<void>;
+	/** `revokeAppPasswords`: a real password change, not the sign-in hash upgrade. */
+	updatePassword(userId: string, passwordHash: string, now: number, options?: { revokeAppPasswords?: boolean }): Promise<void>;
 	updateProfile(userId: string, patch: { name?: string }): Promise<AuthUser | null>;
 	/** Disabling also revokes every session and API token. Refuses the owner. */
 	setDisabled(userId: string, disabled: boolean): Promise<boolean>;
@@ -422,6 +450,32 @@ export interface AuthStoreApi {
 		now: number,
 		ip?: string | null,
 	): Promise<{ user: AuthUser; token: ApiTokenInfo; epoch?: number } | null>;
+
+	// -- App passwords (mail apps) -------------------------------------------
+	/** Throws `app_password_limit` at `APP_PASSWORDS_PER_USER` live ones. */
+	createAppPassword(input: {
+		id: string;
+		userId: string;
+		name: string;
+		mailbox: string;
+		secretHash: string;
+		now: number;
+	}): Promise<AppPasswordInfo>;
+	/** Unrevoked ones, newest first. */
+	listAppPasswords(userId: string): Promise<AppPasswordInfo[]>;
+	revokeAppPassword(userId: string, id: string): Promise<boolean>;
+	/**
+	 * Null when unknown, revoked, hash mismatch (constant-time), the user is
+	 * disabled or pending deletion, or the deployment has app passwords off.
+	 * Touches "last used" at most once an hour, or sooner when the IP changes.
+	 */
+	validateAppPassword(
+		id: string,
+		secretHash: string,
+		now: number,
+		ip?: string | null,
+		device?: string | null,
+	): Promise<{ user: AuthUser; appPassword: AppPasswordInfo; epoch?: number } | null>;
 
 	// -- MCP OAuth grants ----------------------------------------------------
 	/** Record a consent-page approval; replaces the user's earlier grant to the same client. */

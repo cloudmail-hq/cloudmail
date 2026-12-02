@@ -50,6 +50,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 	"auth.trusted_browser_revoke": "forgot a trusted browser",
 	"auth.token_create": "created an API token",
 	"auth.token_revoke": "revoked an API token",
+	"auth.app_password_create": "created an app password",
+	"auth.app_password_revoke": "removed an app password",
 	"auth.oauth_revoke": "disconnected an app",
 	"auth.oauth_send_auto": "changed an app's send permission",
 	"agent.write": "changed mail via an agent",

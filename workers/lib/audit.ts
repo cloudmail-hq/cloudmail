@@ -155,6 +155,9 @@ export const AUDIT_ACTIONS = [
 	"auth.trusted_browser_revoke",
 	"auth.token_create",
 	"auth.token_revoke",
+	/** A password for a mail app was made or revoked. `target` is its id; `detail.mailbox`. */
+	"auth.app_password_create",
+	"auth.app_password_revoke",
 	"auth.oauth_revoke",
 	/** An OAuth app's "send without approval" flag changed. */
 	"auth.oauth_send_auto",
@@ -372,6 +375,8 @@ export function credentialDetail(principal: Principal): Record<string, string | 
 	const out: Record<string, string | boolean> = { auth: cred.method };
 	if (cred.tokenId) out.token = cred.tokenId;
 	if (cred.tokenName) out.tokenName = cred.tokenName;
+	if (cred.appPasswordId) out.appPassword = cred.appPasswordId;
+	if (cred.appPasswordName) out.appPasswordName = cred.appPasswordName;
 	if (cred.oauthClientId) out.oauthClient = cred.oauthClientId;
 	if (cred.oauthClientName) out.oauthClientName = cred.oauthClientName;
 	return out;

@@ -264,6 +264,8 @@ describe("AuthStore auth epoch", () => {
 			deletePasskey: () => store.deletePasskey(uid, "pk_missing"),
 			resetSecondFactors: () => store.resetSecondFactors("usr_missing"),
 			revokeApiToken: () => store.revokeApiToken(uid, "tokx"),
+			revokeAppPassword: () => store.revokeAppPassword(uid, "apwx"),
+			setSecurityPolicy: () => store.setSecurityPolicy({ requireMfa: false, allowAppPasswords: true }),
 			createOAuthGrant: () =>
 				store.createOAuthGrant({ userId: uid, clientId: "c", clientName: "C", redirectHost: "h", now }),
 			revokeOAuthGrant: () => store.revokeOAuthGrant(uid, "ogr_x"),

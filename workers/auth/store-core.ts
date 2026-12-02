@@ -17,6 +17,7 @@
 
 import { normalizeEmail, randomId, randomToken, timingSafeEqualString } from "./crypto";
 import { normalizeTokenMailboxes, normalizeTokenScopes } from "../../shared/token-scopes";
+import { APP_PASSWORDS_PER_USER, APP_PASSWORD_NAME_MAX } from "../../shared/app-passwords";
 import {
 	IDEMPOTENCY_INDEX_SQL,
 	IDEMPOTENCY_TABLE_SQL,
@@ -26,6 +27,7 @@ import { PUSH_MIGRATION_STATEMENTS } from "../lib/push-store";
 import type {
 	AcceptInviteResult,
 	ApiTokenInfo,
+	AppPasswordInfo,
 	AuthStoreApi,
 	AuthUser,
 	CreateOwnerResult,
@@ -852,6 +854,27 @@ const MIGRATIONS: AuthMigration[] = [
 		)`,
 		`CREATE INDEX IF NOT EXISTS session_trusted_browsers_browser ON session_trusted_browsers (trusted_browser_id)`,
 	] },
+	/**
+	 * App passwords: what a phone or desktop mail app signs in with over
+	 * ActiveSync (`shared/app-passwords.ts`). `id` is the public half of the
+	 * password, `secret_hash` the SHA-256 of the rest. Each reaches one mailbox.
+	 * Revoked rows are kept, so the id can never be issued twice.
+	 */
+	{ name: "0031_app_passwords", statements: [
+		`CREATE TABLE IF NOT EXISTS app_passwords (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL,
+			name TEXT NOT NULL,
+			mailbox TEXT NOT NULL,
+			secret_hash TEXT NOT NULL,
+			created_at INTEGER NOT NULL,
+			last_used_at INTEGER,
+			last_used_ip TEXT,
+			last_device TEXT,
+			revoked_at INTEGER
+		)`,
+		`CREATE INDEX IF NOT EXISTS app_passwords_user ON app_passwords (user_id, created_at)`,
+	] },
 ];
 
 /** `meta` key for the deployment's security policy (JSON). See `SecurityPolicy`. */
@@ -1033,6 +1056,19 @@ function toPasskeyCredential(row: any): PasskeyCredential {
 		credentialId: row.credential_id,
 		publicKey: row.public_key,
 		counter: num(row.counter),
+	};
+}
+
+function toAppPassword(row: any): AppPasswordInfo {
+	return {
+		id: row.id,
+		userId: row.user_id,
+		name: row.name,
+		mailbox: row.mailbox,
+		createdAt: num(row.created_at),
+		lastUsedAt: numOrNull(row.last_used_at),
+		lastUsedIp: typeof row.last_used_ip === "string" ? row.last_used_ip : null,
+		lastDevice: typeof row.last_device === "string" ? row.last_device : null,
 	};
 }
 
@@ -1328,6 +1364,7 @@ export class AuthStore implements AuthStoreApi, SuppressionStoreApi, PrivacyStor
 			this.clearLoginAttempts(owner.email as string);
 			this.sql.exec(`DELETE FROM failure_windows WHERE key = ?`, RECOVERY_KEY);
 			this.deleteUserSessions(owner.id);
+			this.revokeUserAppPasswords(owner.id, input.now);
 			return { email: owner.email as string };
 		});
 	}
@@ -1786,6 +1823,7 @@ export class AuthStore implements AuthStoreApi, SuppressionStoreApi, PrivacyStor
 			this.sql.exec(`DELETE FROM recovery_codes WHERE user_id = ?`, userId);
 			this.sql.exec(`DELETE FROM passkeys WHERE user_id = ?`, userId);
 			this.deleteUserSessions(userId);
+			this.revokeUserAppPasswords(userId, Date.now());
 			return true;
 		});
 	}
@@ -1876,14 +1914,27 @@ export class AuthStore implements AuthStoreApi, SuppressionStoreApi, PrivacyStor
 	 * a successful login, and that must not wipe the backoff of someone guessing
 	 * the same account from another address.
 	 */
-	async updatePassword(userId: string, passwordHash: string, now: number): Promise<void> {
+	/**
+	 * `revokeAppPasswords` is for a real password change. The sign-in hash
+	 * upgrade calls this too, with the same password, and must not end the
+	 * account's mail apps.
+	 */
+	async updatePassword(
+		userId: string,
+		passwordHash: string,
+		now: number,
+		options: { revokeAppPasswords?: boolean } = {},
+	): Promise<void> {
 		this.bumpAuthEpoch();
-		this.sql.exec(
-			`UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ?`,
-			passwordHash,
-			now,
-			userId,
-		);
+		this.transaction(() => {
+			this.sql.exec(
+				`UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ?`,
+				passwordHash,
+				now,
+				userId,
+			);
+			if (options.revokeAppPasswords) this.revokeUserAppPasswords(userId, now);
+		});
 	}
 
 	async updateProfile(userId: string, patch: { name?: string }): Promise<AuthUser | null> {
@@ -1913,11 +1964,13 @@ export class AuthStore implements AuthStoreApi, SuppressionStoreApi, PrivacyStor
 				// so its codes would protect nothing; an app user keeps them.
 				this.deleteTwoFactorExtrasIfNoFactor(userId);
 				this.sql.exec(`DELETE FROM push_subscriptions WHERE user_key = ?`, normalizeEmail(user.email));
+				const revokedAt = Date.now();
 				this.sql.exec(
 					`UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
-					Date.now(),
+					revokedAt,
 					userId,
 				);
+				this.revokeUserAppPasswords(userId, revokedAt);
 			}
 			return true;
 		});
@@ -1936,6 +1989,7 @@ export class AuthStore implements AuthStoreApi, SuppressionStoreApi, PrivacyStor
 				userId,
 			);
 			this.sql.exec(`DELETE FROM api_tokens WHERE user_id = ?`, userId);
+			this.sql.exec(`DELETE FROM app_passwords WHERE user_id = ?`, userId);
 			this.sql.exec(`DELETE FROM passkeys WHERE user_id = ?`, userId);
 			this.deleteUserPush(user.email);
 			this.sql.exec(`DELETE FROM users WHERE id = ?`, userId);
@@ -1955,14 +2009,18 @@ export class AuthStore implements AuthStoreApi, SuppressionStoreApi, PrivacyStor
 		const row = this.one(`SELECT value FROM meta WHERE key = ?`, SECURITY_POLICY_KEY);
 		try {
 			const parsed = row ? JSON.parse(String(row.value)) : {};
-			return { requireMfa: parsed?.requireMfa === true };
+			return { requireMfa: parsed?.requireMfa === true, allowAppPasswords: parsed?.allowAppPasswords !== false };
 		} catch {
-			return { requireMfa: false };
+			return { requireMfa: false, allowAppPasswords: true };
 		}
 	}
 
 	async setSecurityPolicy(policy: SecurityPolicy): Promise<SecurityPolicy> {
-		const value: SecurityPolicy = { requireMfa: policy.requireMfa === true };
+		this.bumpAuthEpoch();
+		const value: SecurityPolicy = {
+			requireMfa: policy.requireMfa === true,
+			allowAppPasswords: policy.allowAppPasswords !== false,
+		};
 		this.sql.exec(
 			`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 			SECURITY_POLICY_KEY,
@@ -2155,6 +2213,7 @@ export class AuthStore implements AuthStoreApi, SuppressionStoreApi, PrivacyStor
 			);
 			this.clearLoginAttempts(reset.email);
 			this.deleteUserSessions(reset.userId);
+			this.revokeUserAppPasswords(reset.userId, input.now);
 			return { userId: reset.userId };
 		});
 	}
@@ -2290,6 +2349,111 @@ export class AuthStore implements AuthStoreApi, SuppressionStoreApi, PrivacyStor
 			}
 		}
 		return { user, token: toApiToken(row), epoch: this.authEpoch };
+	}
+
+	// -- App passwords ---------------------------------------------------------
+
+	async createAppPassword(input: {
+		id: string;
+		userId: string;
+		name: string;
+		mailbox: string;
+		secretHash: string;
+		now: number;
+	}): Promise<AppPasswordInfo> {
+		return this.transaction(() => {
+			const user = this.userById(input.userId);
+			if (!user || user.disabled) throw new Error("user_unavailable");
+			if (this.one(`SELECT 1 AS x FROM account_deletions WHERE user_id = ?`, input.userId)) throw new Error("deletion_pending");
+			const live = this.one(
+				`SELECT COUNT(*) AS n FROM app_passwords WHERE user_id = ? AND revoked_at IS NULL`,
+				input.userId,
+			);
+			if (num(live?.n) >= APP_PASSWORDS_PER_USER) throw new Error("app_password_limit");
+			this.sql.exec(
+				`INSERT INTO app_passwords (id, user_id, name, mailbox, secret_hash, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?)`,
+				input.id,
+				input.userId,
+				input.name.slice(0, APP_PASSWORD_NAME_MAX),
+				input.mailbox.trim().toLowerCase(),
+				input.secretHash,
+				input.now,
+			);
+			return toAppPassword(this.one(`SELECT * FROM app_passwords WHERE id = ?`, input.id));
+		});
+	}
+
+	async listAppPasswords(userId: string): Promise<AppPasswordInfo[]> {
+		return this.all(
+			`SELECT * FROM app_passwords WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC`,
+			userId,
+		).map(toAppPassword);
+	}
+
+	async revokeAppPassword(userId: string, id: string): Promise<boolean> {
+		this.bumpAuthEpoch();
+		return (
+			this.all(
+				`UPDATE app_passwords SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL RETURNING id`,
+				Date.now(),
+				id,
+				userId,
+			).length > 0
+		);
+	}
+
+	/**
+	 * Same shape as `validateApiToken`: lookup by the public id, then a
+	 * constant-time compare of the secret's hash. The policy switch is read
+	 * here, so turning app passwords off stops them on the next request.
+	 */
+	async validateAppPassword(
+		id: string,
+		secretHash: string,
+		now: number,
+		ip: string | null = null,
+		device: string | null = null,
+	): Promise<{ user: AuthUser; appPassword: AppPasswordInfo; epoch: number } | null> {
+		const row = this.one(`SELECT * FROM app_passwords WHERE id = ?`, id);
+		if (!row) return null;
+		if (!timingSafeEqualString(String(row.secret_hash), String(secretHash))) return null;
+		if (row.revoked_at !== null && row.revoked_at !== undefined) return null;
+		const user = this.userById(row.user_id);
+		if (!user || user.disabled) return null;
+		// Scheduling a deletion revokes them all, but the person may sign in during
+		// the grace period (to cancel) and could make a new one then.
+		if (this.one(`SELECT 1 AS x FROM account_deletions WHERE user_id = ?`, row.user_id)) return null;
+		if (!(await this.getSecurityPolicy()).allowAppPasswords) return null;
+		const lastIp = typeof row.last_used_ip === "string" ? row.last_used_ip : null;
+		const ipChanged = ip !== null && ip !== lastIp;
+		if (row.last_used_at === null || ipChanged || now - num(row.last_used_at) >= TOUCH_INTERVAL_MS) {
+			row.last_used_at = now;
+			if (ip !== null) row.last_used_ip = ip;
+			if (device) row.last_device = device.slice(0, 120);
+			this.sql.exec(
+				`UPDATE app_passwords SET last_used_at = ?, last_used_ip = ?, last_device = ? WHERE id = ?`,
+				now,
+				row.last_used_ip ?? null,
+				row.last_device ?? null,
+				id,
+			);
+		}
+		return { user, appPassword: toAppPassword(row), epoch: this.authEpoch };
+	}
+
+	/**
+	 * End every app password an account holds. Called wherever the account's
+	 * password stops being trusted (a change, a reset, owner recovery, an
+	 * admin's two-factor reset) and wherever its API tokens are revoked: an app
+	 * password skips the second factor, so it must not outlive either.
+	 */
+	private revokeUserAppPasswords(userId: string, now: number): void {
+		this.sql.exec(
+			`UPDATE app_passwords SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+			now,
+			userId,
+		);
 	}
 
 	// -- MCP OAuth grants ------------------------------------------------------
@@ -2836,6 +3000,7 @@ export class AuthStore implements AuthStoreApi, SuppressionStoreApi, PrivacyStor
 				input.now,
 				input.userId,
 			);
+			this.revokeUserAppPasswords(input.userId, input.now);
 			return { ok: true as const, requestedAt, purgeAfter };
 		});
 	}
@@ -2893,6 +3058,7 @@ export class AuthStore implements AuthStoreApi, SuppressionStoreApi, PrivacyStor
 					userId,
 				);
 				this.sql.exec(`DELETE FROM api_tokens WHERE user_id = ?`, userId);
+				this.sql.exec(`DELETE FROM app_passwords WHERE user_id = ?`, userId);
 				this.sql.exec(`DELETE FROM passkeys WHERE user_id = ?`, userId);
 				this.deleteUserPush(user.email);
 				this.sql.exec(`DELETE FROM users WHERE id = ?`, userId);

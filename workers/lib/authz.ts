@@ -190,9 +190,17 @@ export interface Principal {
 
 /** The credential behind a request, as the audit log and the send policy see it. */
 export interface CredentialInfo {
-	method: "session" | "token" | "oauth" | "access" | "dev";
+	/**
+	 * `app_password` is a mail app signed in over Exchange ActiveSync
+	 * (`workers/lib/eas/auth.ts`): a person's own client, so it is not held for
+	 * approval the way a token or an OAuth grant is.
+	 */
+	method: "session" | "token" | "oauth" | "access" | "dev" | "app_password";
 	tokenId?: string | null;
 	tokenName?: string | null;
+	/** The app password behind an `app_password` credential. Never the secret. */
+	appPasswordId?: string | null;
+	appPasswordName?: string | null;
 	oauthGrantId?: string | null;
 	oauthClientId?: string | null;
 	oauthClientName?: string | null;

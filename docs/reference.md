@@ -570,6 +570,24 @@ npx wrangler vectorize create-metadata-index cloudmail-semantic --property-name=
 - **Cost.** Admins can switch it off and set a per-mailbox daily embedding cap (default 500 passages, UTC day) at Settings → AI assistant, or with `semantic` / `embedDailyCapPerMailbox` on `PUT /api/v1/ai/settings`. Usage per mailbox is at `GET /api/v1/mailboxes/:id/semantic`.
 - **Agents.** MCP adds `semantic_search` and `ask_inbox`, both needing `mail:read`. The CLI is `cloudmail ask "…"`.
 
+## Mail apps (Exchange ActiveSync)
+
+Phone and desktop mail apps connect over Exchange ActiveSync (EAS), mail over HTTPS. There is no IMAP or SMTP server: Workers serve HTTP, and EAS is the mail protocol that runs over it.
+
+**Connecting.** Each person makes an app password for one mailbox at Settings → Account & security → App passwords. In the mail app, add an Exchange account: the email address is the mailbox, the password is the app password, and the server is this deployment's host (for example `mail.example.com`). Autodiscover answers at `/autodiscover/autodiscover.xml` on the app's own host. Apps that look up `autodiscover.<domain>` first need the server typed in by hand. An administrator can turn app passwords off for everyone with "Allow app passwords" in Settings → Users & invites.
+
+**What works.** Protocol versions 12.1, 14.0 and 14.1. Folder list, folder create, rename and delete, sync of every mail folder with read and flag changes both ways, move, delete (to Trash; only Trash and Spam are ever emptied for good), whole-message and attachment download, search in the mailbox, send, reply and forward, and push (Ping, and Sync with `Wait`/`HeartbeatInterval`). The Snoozed, Scheduled and Screener folders are not shown to mail apps. Calendar, contacts, tasks, notes, the global address list, out-of-office changes and remote wipe are not served.
+
+**How an app password is checked.** Every request carries it (HTTP Basic). The username must be the mailbox the password was made for. The password reaches mail in that one mailbox and nothing else: no API, no settings, no other mailbox. It holds the account's own rights there, so a person who may only read a shared mailbox gets a read-only phone. A revoked password, a disabled account, a removed mailbox grant or a locked licence stops the next request, and a long push wait re-checks the password every minute. Failed sign-ins count toward the sign-in rate limit. Revoking a password also drops the sync state of the phones that used it.
+
+**Sending.** Mail from an app goes through the same checks as the web app: licence, sending caps, suppressions and provider limits. It leaves from the mailbox address (or an alias the app picked), whatever `From` the app wrote, and it is filed in Sent with its delivery status. A retried send with the same `ClientId` is answered "already sent" instead of going out twice. Executable attachments are refused, as in the web app. App-password sends are never held for agent approval: they are a person sending.
+
+**Push and cost.** A waiting request (Ping) runs in the Worker. The mailbox's Durable Object wakes it over a hibernating WebSocket when mail changes, and the Worker checks the mailbox at most every 2 minutes as a backstop. The heartbeat a device asks for must be 60 to 900 seconds. Each wait makes a few subrequests per minute: fine on Workers Paid, but a Free account's 50 subrequests per request can end a long wait early, and the device then simply asks again.
+
+**Bodies.** The app stores each body once, as HTML or plain text, and does not keep the original MIME. A device that asks for MIME gets the message rebuilt from its stored parts: the same headers, body and attachments, not the same bytes.
+
+**Microsoft's patents.** Microsoft publishes the EAS specifications and states that it holds patents on the protocol. Microsoft licenses EAS to client makers; whether running an EAS server needs a licence is a question for your own counsel. Open-source EAS servers (Z-Push, grommunio-sync, SOGo) have been published for many years.
+
 ## Rate limits
 
 | What | Limit | Where |

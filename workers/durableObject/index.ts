@@ -44,6 +44,9 @@ import { authSecret } from "../auth/config";
 import * as analytics from "./analytics";
 import * as bulk from "./bulk";
 import * as trash from "./trash";
+import * as eas from "./eas";
+import * as easCommands from "./eas-commands";
+import type { EasCaps, EasCollectionRequest } from "./eas-sync";
 import * as dedupe from "./dedupe";
 import * as references from "./references";
 import * as folders from "./folders";
@@ -1096,7 +1099,9 @@ export class MailboxDO extends DurableObject<Env> {
 
 	/** Put binned messages back where they came from; see trash.restoreFromTrash. */
 	async restoreEmails(ids: string[]) {
-		return trash.restoreFromTrash(this.ctx, ids);
+		const restored = trash.restoreFromTrash(this.ctx, ids);
+		this.#easSignal();
+		return restored;
 	}
 
 	/** Destroy everything in Trash; returns R2 keys for the caller to clean up. */
@@ -1329,6 +1334,7 @@ export class MailboxDO extends DurableObject<Env> {
 			.set({ folder_id: folderId })
 			.where(eq(schema.emails.id, id))
 			.run();
+		this.#easSignal();
 
 		return true;
 	}
@@ -1846,6 +1852,190 @@ export class MailboxDO extends DurableObject<Env> {
 		}
 	}
 
+	// ── Exchange ActiveSync (see ./eas.ts, ./eas-sync.ts, ./eas-commands.ts) ──
+
+	/** The change counter the last ActiveSync signal was sent for. */
+	#easSignalled: number | null = null;
+
+	/**
+	 * The change signal for waiting mail apps (`workers/lib/eas/wait.ts`). The
+	 * Worker holds one WebSocket here per waiting request; it is accepted with
+	 * the hibernation API, so an idle one keeps nothing running. Only this
+	 * Worker can reach `fetch` on this object, and nothing is read from the
+	 * socket.
+	 */
+	async fetch(request: Request): Promise<Response> {
+		const url = new URL(request.url);
+		if (url.pathname !== "/eas/watch" || (request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
+			return new Response("Not found", { status: 404 });
+		}
+		if (this.ctx.getWebSockets("eas").length >= 100) return new Response("Too many watchers", { status: 503 });
+		const pair = new WebSocketPair();
+		this.ctx.acceptWebSocket(pair[1], ["eas"]);
+		this.#easSignalled = this.#easVersion();
+		return new Response(null, { status: 101, webSocket: pair[0] });
+	}
+
+	async webSocketMessage(): Promise<void> {
+		// Watchers only listen.
+	}
+
+	async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+		try {
+			ws.close(code === 1005 || code === 1006 ? 1000 : code, "closed");
+		} catch {
+			/* already closed */
+		}
+	}
+
+	async webSocketError(ws: WebSocket): Promise<void> {
+		try {
+			ws.close(1011, "error");
+		} catch {
+			/* already closed */
+		}
+	}
+
+	#easVersion(): number {
+		const row = this.ctx.storage.sql.exec(`SELECT version FROM mailbox_state WHERE id = 1`).toArray()[0] as
+			| { version?: number }
+			| undefined;
+		return Number(row?.version ?? 0);
+	}
+
+	/**
+	 * Tell waiting mail apps that mail changed. Called after the writes that
+	 * put a message into a folder; anything else is caught by the Worker's slow
+	 * backstop check. A no-op (one cheap call) when nobody is waiting.
+	 */
+	#easSignal(): void {
+		try {
+			const sockets = this.ctx.getWebSockets("eas");
+			if (sockets.length === 0) return;
+			const version = this.#easVersion();
+			if (version === this.#easSignalled) return;
+			this.#easSignalled = version;
+			for (const ws of sockets) {
+				try {
+					ws.send("1");
+				} catch {
+					/* the watcher went away */
+				}
+			}
+		} catch (e) {
+			console.error("ActiveSync signal failed:", (e as Error).message);
+		}
+	}
+
+	/** Note a device's request; creates its state on first contact. */
+	async easTouch(meta: eas.EasDeviceMeta) {
+		const device = eas.touchDevice(this.ctx, meta);
+		return { deviceId: device.device_id, createdAt: device.created_at };
+	}
+
+	async easFolderSync(deviceId: string, key: string) {
+		return eas.folderSync(this.ctx, deviceId, key);
+	}
+
+	async easFolderChange(deviceId: string, key: string, change: eas.FolderChange) {
+		return eas.folderChange(this.ctx, deviceId, key, change);
+	}
+
+	/** Sync several folders in one call. Each folder is its own transaction. */
+	async easSync(deviceId: string, requests: EasCollectionRequest[], caps: EasCaps, now: number, globalWindow: number | null = null) {
+		const results = easCommands.syncAll(
+			this.ctx,
+			deviceId,
+			requests,
+			caps,
+			{ now, mailboxAddress: this.mailboxAddress() },
+			globalWindow,
+		);
+		if (results.some((r) => r.applied > 0)) this.#armSemanticSoon();
+		return results;
+	}
+
+	async easCheckChanges(deviceId: string, folderIds: string[], now: number) {
+		return easCommands.checkChanges(this.ctx, deviceId, folderIds, now);
+	}
+
+	async easEstimate(deviceId: string, folderId: string, key: string, filterType: number | null, now: number) {
+		return easCommands.estimateChanges(this.ctx, deviceId, folderId, key, filterType, now);
+	}
+
+	async easMove(deviceId: string, moves: easCommands.MoveRequest[], caps: EasCaps, now: number) {
+		// The learning hook reads the message's folder before the move, so it runs
+		// inside the move, after every check has passed (see `beforeMove`).
+		const results = easCommands.moveItems(this.ctx, deviceId, moves, caps, {
+			now,
+			mailboxAddress: this.mailboxAddress(),
+			beforeMove: (m) => this.#learn(() => triage.noteMoved(this.ctx, [m.id], m.to)),
+		});
+		if (results.some((r) => r.status === 3)) {
+			this.#armSemanticSoon();
+			this.#easSignal();
+		}
+		return results;
+	}
+
+	async easFetchItem(id: string, bodyLimit?: number) {
+		return easCommands.fetchItem(this.ctx, id, bodyLimit);
+	}
+
+	async easFetchItems(ids: string[], bodyLimit: number) {
+		return easCommands.fetchItems(this.ctx, ids, bodyLimit);
+	}
+
+	async easAttachment(emailId: string, attachmentId: string) {
+		return easCommands.attachmentRef(this.ctx, emailId, attachmentId);
+	}
+
+	async easAttachments(emailId: string) {
+		return easCommands.attachmentRefs(this.ctx, emailId);
+	}
+
+	async easEmptyFolder(folderId: string, caps: EasCaps) {
+		const outcome = easCommands.emptyFolder(this.ctx, folderId, caps);
+		if (outcome.deleted > 0) this.#armSemanticSoon();
+		return outcome;
+	}
+
+	async easSetDeviceInfo(deviceId: string, info: Record<string, string>) {
+		eas.setDeviceInfo(this.ctx, deviceId, info);
+	}
+
+	async easSetSlot(deviceId: string, slot: "ping" | "sync_request", value: unknown) {
+		eas.setDeviceSlot(this.ctx, deviceId, slot, value);
+	}
+
+	async easGetSlots(deviceId: string) {
+		const device = eas.getDevice(this.ctx, deviceId);
+		return {
+			ping: eas.safeJson<unknown>(device?.ping ?? null),
+			syncRequest: eas.safeJson<unknown>(device?.sync_request ?? null),
+		};
+	}
+
+	async easClaimSend(deviceId: string, clientId: string, now: number) {
+		return eas.claimSend(this.ctx, deviceId, clientId, now);
+	}
+
+	async easReleaseSend(deviceId: string, clientId: string) {
+		eas.releaseSend(this.ctx, deviceId, clientId);
+	}
+
+	async easListDevices() {
+		return eas.listDevices(this.ctx);
+	}
+
+	async easForgetDevice(deviceId: string) {
+		eas.forgetDevice(this.ctx, deviceId);
+	}
+
+	async easForgetDevicesOf(appPasswordId: string) {
+		return eas.forgetDevicesOf(this.ctx, appPasswordId);
+	}
+
 	async getEmailsByLabel(
 		labelId: string,
 		options: {
@@ -1903,6 +2093,7 @@ export class MailboxDO extends DurableObject<Env> {
 
 	async unsnoozeEmail(id: string) {
 		if (!features.unsnoozeEmail(this.ctx, id)) return null;
+		this.#easSignal();
 		return this.getEmail(id);
 	}
 
@@ -2213,7 +2404,9 @@ export class MailboxDO extends DurableObject<Env> {
 
 	async bulkMoveEmails(ids: string[], folderId: string) {
 		if (Array.isArray(ids)) this.#learn(() => triage.noteMoved(this.ctx, ids.slice(0, bulk.BULK_LIMIT), folderId));
-		return bulk.bulkMove(this.ctx, ids, folderId, this.mailboxAddress());
+		const moved = bulk.bulkMove(this.ctx, ids, folderId, this.mailboxAddress());
+		this.#easSignal();
+		return moved;
 	}
 
 	/**
@@ -2503,6 +2696,8 @@ export class MailboxDO extends DurableObject<Env> {
 	async alarm(): Promise<void> {
 		try {
 			features.processDueSnoozes(this.ctx);
+			// A snooze that ended put its message back in a folder.
+			this.#easSignal();
 		} catch (e) {
 			console.error("alarm: snooze processing failed:", (e as Error).message);
 		}
@@ -3188,6 +3383,8 @@ export class MailboxDO extends DurableObject<Env> {
 		if (semantic.folderTriggersSemantic(folderId)) {
 			this.#queueSemantic(email.id);
 		}
+		// New mail: wake the mail apps waiting on it (./eas.ts).
+		this.#easSignal();
 	}
 
 	// ── Semantic search (./semantic.ts) ────────────────────────────

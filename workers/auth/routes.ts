@@ -17,7 +17,7 @@
 import { Hono, type Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
-import { deleteGrant, isAdmin, putGrant } from "../lib/authz";
+import { canDo, deleteGrant, isAdmin, putGrant } from "../lib/authz";
 import { getBranding } from "../lib/branding";
 import { getPrivacySettings, putPrivacySettings } from "../lib/privacy";
 import { mergePrivacySettings } from "../../shared/privacy";
@@ -73,6 +73,7 @@ import { recordAuditDeferred } from "../lib/audit";
 import { hasSecondFactor, invalidateSecurityPolicy, mustEnrolFirst } from "./security-policy";
 import { recordDeploymentOrigin } from "../lib/deployment-origin";
 import type { ApiTokenInfo, AuthStoreApi, AuthUser } from "./types";
+import { APP_PASSWORD_NAME_MAX, formatAppPassword, generateAppPassword } from "../../shared/app-passwords";
 import {
 	TOKEN_SCOPES,
 	effectiveTokenScopes,
@@ -177,7 +178,11 @@ const schemas = {
 		expiresInDays: z.number().int().min(1).max(30).optional(),
 	}),
 	setDisabled: z.object({ disabled: z.boolean() }),
-	securityPolicy: z.object({ requireMfa: z.boolean() }),
+	/** Either field alone is a valid change; the other keeps its saved value. */
+	securityPolicy: z
+		.object({ requireMfa: z.boolean().optional(), allowAppPasswords: z.boolean().optional() })
+		.refine((v) => v.requireMfa !== undefined || v.allowAppPasswords !== undefined, "Nothing to change"),
+	createAppPassword: z.object({ name: z.string().trim().min(1).max(APP_PASSWORD_NAME_MAX), mailbox: email }),
 };
 
 // -- helpers ---------------------------------------------------------------
@@ -959,7 +964,7 @@ export function createAuthRoutes(deps: AuthDeps) {
 		const weak = validatePassword(body.data.newPassword);
 		if (weak) return weakPassword(c, weak);
 
-		await s.updatePassword(user.id, await hashPassword(body.data.newPassword), now());
+		await s.updatePassword(user.id, await hashPassword(body.data.newPassword), now(), { revokeAppPasswords: true });
 		// Other browsers are signed out and forgotten; this one stays trusted.
 		await s.revokeOtherSessions(user.id, c.var.authSessionHash ?? null, await trustedBrowserHash(c));
 		await authAudit(c, "auth.password_change");
@@ -1279,6 +1284,107 @@ export function createAuthRoutes(deps: AuthDeps) {
 		return c.json({ token, secret: `ttk_${id}_${secret}` }, 201);
 	});
 
+	// -- App passwords (mail apps) ---------------------------------------------
+	//
+	// A password a phone or desktop mail app signs in with over ActiveSync
+	// (`shared/app-passwords.ts`, `workers/lib/eas/`). It skips the second
+	// factor by design, so everything about it needs a browser session, and
+	// making one needs the same recent factor proof as adding a passkey.
+
+	routes.get("/app-passwords", requireSession, async (c) => {
+		const s = store(c);
+		return c.json({
+			appPasswords: await s.listAppPasswords(c.var.authUser!.id),
+			allowed: (await s.getSecurityPolicy()).allowAppPasswords,
+			// The address a mail app is pointed at.
+			server: new URL(c.req.url).host,
+		});
+	});
+
+	routes.post("/app-passwords", requireSession, async (c) => {
+		const body = await parseBody(c, schemas.createAppPassword);
+		if (!body.ok) return body.res;
+		const s = store(c);
+		const user = c.var.authUser!;
+		if (!(await s.getSecurityPolicy()).allowAppPasswords) {
+			return c.json(
+				{ error: "App passwords are turned off for this deployment.", code: "app_passwords_disabled" },
+				403,
+			);
+		}
+		if (await mustEnrolFirst(user, (c.env.AUTH_STORE as object) ?? c.env, () => s.getSecurityPolicy())) {
+			return c.json(
+				{ error: "Set up two-factor sign-in before creating app passwords.", code: "mfa_enrollment_required" },
+				403,
+			);
+		}
+		const blocked = await factorChangeGuard(c, s, user, now());
+		if (blocked) return blocked;
+		// The mailbox must exist and be one this person can read. Checked again
+		// on every sync, so a grant removed later stops the app password too.
+		const mailbox = body.data.mailbox.toLowerCase();
+		const principal = await principalForUser(c.env, user);
+		if (!(await c.env.BUCKET.head(`mailboxes/${mailbox}.json`)) || !canDo(principal, mailbox, "read")) {
+			return c.json({ error: "You do not have access to this mailbox.", code: "mailbox_forbidden" }, 403);
+		}
+		const t = now();
+		const made = generateAppPassword((bytes) => crypto.getRandomValues(bytes));
+		let appPassword;
+		try {
+			appPassword = await s.createAppPassword({
+				id: made.id,
+				userId: user.id,
+				name: body.data.name,
+				mailbox,
+				secretHash: await sha256Hex(made.secret),
+				now: t,
+			});
+		} catch (e) {
+			if ((e as Error).message?.includes("deletion_pending")) {
+				return c.json(
+					{ error: "This account is scheduled for deletion. Cancel the deletion to make an app password.", code: "deletion_pending" },
+					409,
+				);
+			}
+			if ((e as Error).message?.includes("app_password_limit")) {
+				return c.json(
+					{ error: "You have reached the limit of app passwords. Revoke one you no longer use.", code: "app_password_limit" },
+					409,
+				);
+			}
+			throw e;
+		}
+		await authAudit(c, "auth.app_password_create", { target: appPassword.id, detail: { name: appPassword.name, mailbox } });
+		notifySecurityEvent(c, user.email, { kind: "app_password_added", name: appPassword.name, mailbox }, t);
+		// Shown once. Only the hash of the second half is stored.
+		return c.json({ appPassword, password: formatAppPassword(made.raw) }, 201);
+	});
+
+	routes.delete("/app-passwords/:id", requireSession, async (c) => {
+		const id = c.req.param("id");
+		const userId = c.var.authUser!.id;
+		const mailbox = (await store(c).listAppPasswords(userId)).find((p) => p.id === id)?.mailbox ?? null;
+		const ok = await store(c).revokeAppPassword(userId, id);
+		if (!ok) return c.json({ error: "App password not found", code: "not_found" }, 404);
+		await authAudit(c, "auth.app_password_revoke", { target: id });
+		// The phones that used it lose their sync state, so a new password starts
+		// clean. The revoke itself already took effect; this is tidying up.
+		if (mailbox && c.env.MAILBOX) {
+			const stub = c.env.MAILBOX.get(c.env.MAILBOX.idFromName(mailbox)) as unknown as {
+				easForgetDevicesOf(appPasswordId: string): Promise<unknown>;
+			};
+			const tidy = Promise.resolve()
+				.then(() => stub.easForgetDevicesOf(id))
+				.catch((e) => console.error("could not forget ActiveSync devices:", (e as Error)?.message));
+			try {
+				c.executionCtx.waitUntil(tidy);
+			} catch {
+				await tidy;
+			}
+		}
+		return c.body(null, 204);
+	});
+
 	/**
 	 * A session may revoke any of the user's tokens; a scoped token only itself
 	 * or tokens it minted, so a narrow token cannot cut off its siblings.
@@ -1427,15 +1533,18 @@ export function createAuthRoutes(deps: AuthDeps) {
 		}
 		const s = store(c);
 		const before = await s.getSecurityPolicy();
-		const saved = await s.setSecurityPolicy({ requireMfa: body.data.requireMfa });
+		const saved = await s.setSecurityPolicy({
+			requireMfa: body.data.requireMfa ?? before.requireMfa,
+			allowAppPasswords: body.data.allowAppPasswords ?? before.allowAppPasswords,
+		});
 		invalidateSecurityPolicy((c.env.AUTH_STORE as object) ?? c.env);
-		if (before.requireMfa !== saved.requireMfa) {
+		if (before.requireMfa !== saved.requireMfa || before.allowAppPasswords !== saved.allowAppPasswords) {
 			await recordAuditDeferred(c, {
 				action: "security.policy",
 				actor: caller.email,
 				actorRole: "admin",
 				mailboxId: null,
-				detail: { requireMfa: saved.requireMfa },
+				detail: { requireMfa: saved.requireMfa, allowAppPasswords: saved.allowAppPasswords },
 			});
 		}
 		return c.json(saved);

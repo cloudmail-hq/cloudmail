@@ -10,6 +10,7 @@
 
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
+import { APP_PASSWORDS_PER_USER } from "../shared/app-passwords";
 import {
 	AUTH_MIGRATION_NAMES,
 	AuthStore,
@@ -657,6 +658,195 @@ describe("API tokens", () => {
 		expect(await store.validateApiToken(t.id, "secret-hash", T0)).toBeNull();
 		await store.setDisabled(m.id, false);
 		expect(await store.validateApiToken(t.id, "secret-hash", T0)).toBeNull();
+	});
+});
+
+describe("app passwords", () => {
+	const BOX = "box@example.com";
+
+	async function appPassword(userId: string, id = "k7mq2xdn", secretHash = "app-hash") {
+		return store.createAppPassword({ id, userId, name: "iPhone", mailbox: BOX, secretHash, now: T0 });
+	}
+
+	it("validates the right secret and returns the user", async () => {
+		const u = await owner();
+		const made = await appPassword(u.id);
+		expect(made).toEqual({
+			id: "k7mq2xdn",
+			userId: u.id,
+			name: "iPhone",
+			mailbox: BOX,
+			createdAt: T0,
+			lastUsedAt: null,
+			lastUsedIp: null,
+			lastDevice: null,
+		});
+
+		const ok = await store.validateAppPassword(made.id, "app-hash", T0 + MIN, "203.0.113.9", "iPhone/Apple-iPhone15C2");
+		expect(ok!.user.id).toBe(u.id);
+		expect(ok!.user.email).toBe("owner@example.com");
+		expect(ok!.appPassword).toMatchObject({
+			id: made.id,
+			mailbox: BOX,
+			lastUsedAt: T0 + MIN,
+			lastUsedIp: "203.0.113.9",
+			lastDevice: "iPhone/Apple-iPhone15C2",
+		});
+		// What was touched is what the list shows.
+		expect(await store.listAppPasswords(u.id)).toEqual([ok!.appPassword]);
+	});
+
+	it("touches last used at most hourly, or sooner when the address changes", async () => {
+		const u = await owner();
+		const made = await appPassword(u.id);
+		await store.validateAppPassword(made.id, "app-hash", T0 + MIN, "203.0.113.9");
+		const soon = await store.validateAppPassword(made.id, "app-hash", T0 + 30 * MIN, "203.0.113.9");
+		expect(soon!.appPassword.lastUsedAt).toBe(T0 + MIN);
+		const moved = await store.validateAppPassword(made.id, "app-hash", T0 + 31 * MIN, "198.51.100.4");
+		expect(moved!.appPassword).toMatchObject({ lastUsedAt: T0 + 31 * MIN, lastUsedIp: "198.51.100.4" });
+		const later = await store.validateAppPassword(made.id, "app-hash", T0 + 31 * MIN + HOUR, "198.51.100.4");
+		expect(later!.appPassword.lastUsedAt).toBe(T0 + 31 * MIN + HOUR);
+	});
+
+	it("rejects a wrong secret and an unknown id, and records nothing for them", async () => {
+		const u = await owner();
+		const made = await appPassword(u.id);
+		expect(await store.validateAppPassword(made.id, "app-hasH", T0, "203.0.113.9", "phone")).toBeNull();
+		expect(await store.validateAppPassword(made.id, "", T0)).toBeNull();
+		expect(await store.validateAppPassword("zzzzzzzz", "app-hash", T0)).toBeNull();
+		expect((await store.listAppPasswords(u.id))[0]).toMatchObject({ lastUsedAt: null, lastUsedIp: null, lastDevice: null });
+	});
+
+	it("revokes (scoped to user), and a second revoke changes nothing", async () => {
+		const o = await owner();
+		const m = await member();
+		const made = await appPassword(o.id);
+		expect(await store.revokeAppPassword(m.id, made.id)).toBe(false);
+		expect(await store.validateAppPassword(made.id, "app-hash", T0)).not.toBeNull();
+		expect(await store.revokeAppPassword(o.id, made.id)).toBe(true);
+		expect(await store.revokeAppPassword(o.id, made.id)).toBe(false);
+		expect(await store.validateAppPassword(made.id, "app-hash", T0)).toBeNull();
+		expect(await store.listAppPasswords(o.id)).toEqual([]);
+	});
+
+	it("stops for a disabled user, and stays stopped when they are enabled again", async () => {
+		await owner();
+		const m = await member();
+		const made = await appPassword(m.id);
+		expect(await store.validateAppPassword(made.id, "app-hash", T0)).not.toBeNull();
+		await store.setDisabled(m.id, true);
+		expect(await store.validateAppPassword(made.id, "app-hash", T0)).toBeNull();
+		await store.setDisabled(m.id, false);
+		expect(await store.validateAppPassword(made.id, "app-hash", T0)).toBeNull();
+		expect(await store.listAppPasswords(m.id)).toEqual([]);
+	});
+
+	it("stops while the policy is off and works again when it is back on", async () => {
+		const u = await owner();
+		const made = await appPassword(u.id);
+		// On unless the policy says otherwise, also for one saved before the switch existed.
+		expect((await store.getSecurityPolicy()).allowAppPasswords).toBe(true);
+		db.prepare(`INSERT INTO meta (key, value) VALUES ('security_policy', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(
+			JSON.stringify({ requireMfa: true }),
+		);
+		expect(await store.getSecurityPolicy()).toEqual({ requireMfa: true, allowAppPasswords: true });
+		expect(await store.validateAppPassword(made.id, "app-hash", T0)).not.toBeNull();
+
+		expect(await store.setSecurityPolicy({ requireMfa: false, allowAppPasswords: false })).toEqual({
+			requireMfa: false,
+			allowAppPasswords: false,
+		});
+		expect(await store.validateAppPassword(made.id, "app-hash", T0)).toBeNull();
+		// Kept, not deleted: still listed, and removable.
+		expect(await store.listAppPasswords(u.id)).toHaveLength(1);
+
+		await store.setSecurityPolicy({ requireMfa: false, allowAppPasswords: true });
+		expect(await store.validateAppPassword(made.id, "app-hash", T0)).not.toBeNull();
+	});
+
+	it("changing the account password revokes them, for that account only", async () => {
+		const o = await owner();
+		const m = await member();
+		const mine = await appPassword(o.id, "aaaaaaaa");
+		const theirs = await appPassword(m.id, "bbbbbbbb");
+		await store.updatePassword(o.id, "new-hash", T0 + MIN, { revokeAppPasswords: true });
+		expect(await store.validateAppPassword(mine.id, "app-hash", T0 + MIN)).toBeNull();
+		expect(await store.listAppPasswords(o.id)).toEqual([]);
+		expect(await store.validateAppPassword(theirs.id, "app-hash", T0 + MIN)).not.toBeNull();
+	});
+
+	it("refuses them while the account is scheduled for deletion, and none can be made", async () => {
+		const m = await member();
+		const before = await appPassword(m.id, "eeeeeeee");
+		const ok = await store.scheduleAccountDeletion({ userId: m.id, now: T0 + MIN, graceMs: 7 * DAY, mailboxes: [] });
+		expect(ok.ok).toBe(true);
+		expect(await store.validateAppPassword(before.id, "app-hash", T0 + MIN)).toBeNull();
+		await expect(appPassword(m.id, "ffffffff")).rejects.toThrow("deletion_pending");
+		// A row made some other way (a race) is refused at validation too.
+		(store as unknown as { sql: { exec(q: string, ...b: unknown[]): unknown } }).sql.exec(
+			`INSERT INTO app_passwords (id, user_id, name, mailbox, secret_hash, created_at) VALUES ('gggggggg', ?, 'x', ?, 'app-hash', ?)`,
+			m.id,
+			BOX,
+			T0 + MIN,
+		);
+		expect(await store.validateAppPassword("gggggggg", "app-hash", T0 + 2 * MIN)).toBeNull();
+		// Cancelling the deletion lets a new one work again.
+		await store.cancelAccountDeletion(m.id);
+		const after = await appPassword(m.id, "hhhhhhhh");
+		expect(await store.validateAppPassword(after.id, "app-hash", T0 + 3 * MIN)).not.toBeNull();
+	});
+
+	it("the sign-in hash upgrade keeps them", async () => {
+		const o = await owner();
+		const mine = await appPassword(o.id, "dddddddd");
+		// Same password, new hash parameters: updatePassword without the option.
+		await store.updatePassword(o.id, "rehashed", T0 + MIN);
+		expect(await store.validateAppPassword(mine.id, "app-hash", T0 + MIN)).not.toBeNull();
+	});
+
+	it("a password reset, owner recovery and a two-factor reset revoke them too", async () => {
+		const o = await owner();
+		const m = await member();
+
+		const viaReset = await appPassword(m.id, "cccccccc");
+		await store.createPasswordReset({ userId: m.id, tokenHash: "r1", expiresAt: T0 + HOUR, now: T0 });
+		await store.consumePasswordReset({ tokenHash: "r1", passwordHash: "new-hash", now: T0 + MIN });
+		expect(await store.validateAppPassword(viaReset.id, "app-hash", T0 + MIN)).toBeNull();
+
+		const viaFactorReset = await appPassword(m.id, "dddddddd");
+		expect(await store.resetSecondFactors(m.id)).toBe(true);
+		expect(await store.validateAppPassword(viaFactorReset.id, "app-hash", T0 + MIN)).toBeNull();
+
+		const viaRecovery = await appPassword(o.id, "eeeeeeee");
+		await store.recoverOwner({ passwordHash: "recovered", now: T0 + MIN });
+		expect(await store.validateAppPassword(viaRecovery.id, "app-hash", T0 + MIN)).toBeNull();
+	});
+
+	it("caps live ones per account; revoked ones do not count", async () => {
+		const u = await owner();
+		const ids = Array.from({ length: APP_PASSWORDS_PER_USER }, (_, i) => `id${String(i).padStart(6, "2")}`);
+		for (const id of ids) await appPassword(u.id, id);
+		await expect(appPassword(u.id, "overflow")).rejects.toThrow("app_password_limit");
+		expect(await store.listAppPasswords(u.id)).toHaveLength(APP_PASSWORDS_PER_USER);
+		await store.revokeAppPassword(u.id, ids[0]);
+		expect((await appPassword(u.id, "overflow")).id).toBe("overflow");
+	});
+
+	it("refuses to make one for a disabled or unknown user", async () => {
+		await owner();
+		const m = await member();
+		await store.setDisabled(m.id, true);
+		await expect(appPassword(m.id)).rejects.toThrow("user_unavailable");
+		await expect(appPassword("usr_nobody")).rejects.toThrow("user_unavailable");
+	});
+
+	it("goes with a deleted user", async () => {
+		await owner();
+		const m = await member();
+		const made = await appPassword(m.id);
+		await store.deleteUser(m.id);
+		expect(await store.validateAppPassword(made.id, "app-hash", T0)).toBeNull();
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM app_passwords`).get()).toEqual({ n: 0 });
 	});
 });
 

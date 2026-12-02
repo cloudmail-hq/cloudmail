@@ -128,8 +128,10 @@ Workers Free. Either:
   them on.
 - **Invite people** at Settings → Users & invites.
 - **Phone.** Open the app in your phone's browser and add it to the home
-  screen. It supports Web Push notifications. There is no IMAP, so phone and
-  desktop mail apps can't connect.
+  screen. It supports Web Push notifications. Or add the mailbox to the
+  phone's own mail app as an Exchange account, with an app password from
+  Settings → Account & security → App passwords (see
+  [reference.md](reference.md#mail-apps-exchange-activesync)). There is no IMAP.
 - **Back up** regularly: Settings → Account & security → Your data → Export. See [upgrade.md](upgrade.md#back-up).
 
 ## Deploy from the command line

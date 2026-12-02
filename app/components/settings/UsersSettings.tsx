@@ -101,6 +101,45 @@ function SecurityPolicyToggle({ canTurnOn }: { canTurnOn: boolean }) {
 	);
 }
 
+/**
+ * "Allow app passwords": whether people may sign mail apps in with an app
+ * password (Account & security). Off stops the existing ones too.
+ */
+function AppPasswordsPolicyToggle() {
+	const policy = useSecurityPolicy();
+	const save = useSetSecurityPolicy();
+	// On until the policy says otherwise, which is also what the Worker assumes.
+	const on = policy.data?.allowAppPasswords !== false;
+	return (
+		<div className="flex items-start gap-3 rounded-[6px] bg-bg-subtle/60 p-3 ring-1 ring-border">
+			<input
+				id="allow-app-passwords"
+				type="checkbox"
+				checked={on}
+				disabled={policy.isLoading || save.isPending}
+				onChange={async (e) => {
+					// Read before the await: by then the checkbox shows the saved value again.
+					const allow = e.target.checked;
+					try {
+						await save.mutateAsync({ allowAppPasswords: allow });
+						toast.success(allow ? "App passwords are now allowed" : "App passwords are now off");
+					} catch (err) {
+						toast.error(authErrorMessage(err, "Couldn't change the sign-in policy."));
+					}
+				}}
+				className="mt-0.5 size-4 accent-[var(--color-accent)]"
+			/>
+			<label htmlFor="allow-app-passwords" className="min-w-0 text-sm">
+				<span className="font-medium text-text-primary">Allow app passwords</span>
+				<span className="block text-xs text-text-secondary">
+					People can connect phone and desktop mail apps with a password that skips two-factor. Turning
+					this off stops every app password from working at once.
+				</span>
+			</label>
+		</div>
+	);
+}
+
 const INVITE_MAILBOX_ROLES: InviteMailboxRole[] = ["owner", "manager", "agent", "viewer"];
 
 export const INVITE_ROLE_LABELS: Record<InviteMailboxRole, string> = {
@@ -148,6 +187,7 @@ export default function UsersSettings() {
 				) : null}
 
 				<SecurityPolicyToggle canTurnOn={Boolean(me?.totpEnabled || me?.hasPasskey)} />
+				<AppPasswordsPolicyToggle />
 
 				<UserList
 					users={users.data ?? []}
