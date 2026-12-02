@@ -1,4 +1,5 @@
 import DeliverabilityBanner from "~/components/DeliverabilityBanner";
+import UpdateBanner from "./UpdateBanner";
 import LicenceBanner from "~/components/licence/LicenceBanner";
 import RecoveryCodesBanner from "~/components/auth/RecoveryCodesBanner";
 import AddPasskeyPrompt from "~/components/auth/AddPasskeyPrompt";
@@ -44,6 +45,8 @@ export default function DashboardLayout({ children, fillViewport = false }: Dash
       <DeliverabilityBanner />
       {/* Licence check failing but still within grace; admins only. */}
       <LicenceBanner />
+      {/* A newer release fixes a security problem; admins only, dismissed per release. */}
+      <UpdateBanner />
       {/* Two-factor on but no recovery codes (passkeys added before they counted). */}
       <RecoveryCodesBanner />
       {/* No passkey yet on a device that can make one; "Not now" hides it for 30 days. */}

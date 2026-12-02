@@ -7,11 +7,16 @@
  *                               deployment has and lacks (storage reachable,
  *                               secrets and limiters configured), each with
  *                               what to do about a failure.
+ *   GET /api/v1/system/updates  admin: the version this deployment runs, the
+ *                               newest release and the notes of every newer
+ *                               one (./lib/updates.ts). `?refresh=1` asks again
+ *                               instead of answering from the hour's cache.
  */
 
 import { Hono } from "hono";
 import { APP_VERSION } from "../../shared/app-version";
 import { requireAdmin, type MailboxContext } from "../lib/mailbox";
+import { updateStatus } from "../lib/updates";
 import type { Env } from "../types";
 
 export interface StatusCheck {
@@ -125,4 +130,10 @@ systemRoutes.get("/api/v1/system/status", requireAdmin, async (c) => {
 		ok: checks.every((check) => check.ok || !check.required),
 		checks,
 	});
+});
+
+systemRoutes.get("/api/v1/system/updates", requireAdmin, async (c) => {
+	const status = await updateStatus(c.env, { force: c.req.query("refresh") === "1" });
+	c.header("cache-control", "no-store");
+	return c.json(status);
 });

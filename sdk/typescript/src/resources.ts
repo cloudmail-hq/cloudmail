@@ -100,6 +100,10 @@ export class MetaResource extends Resource {
 	status() {
 		return this.call("getSystemStatus");
 	}
+	/** The version this deployment runs, the newest release and the notes of newer ones (admin). */
+	updates(opts: { refresh?: boolean } = {}) {
+		return this.call("getSystemUpdates", { query: opts.refresh ? { refresh: "1" } : {} });
+	}
 }
 
 export class BrandingResource extends Resource {

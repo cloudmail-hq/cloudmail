@@ -190,6 +190,7 @@ var operationCommands = map[string]string{
 	"getMe":           "auth whoami",
 	"getConfig":       "auth deployment",
 	"getSystemStatus": "status",
+	"getSystemUpdates": "updates",
 
 	// Migration
 	"getMigrationStatus": "migrate status",

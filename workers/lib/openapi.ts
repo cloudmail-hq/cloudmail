@@ -5258,6 +5258,39 @@ const routes: RouteDef[] = [
 		},
 	},
 
+	{
+		method: "GET",
+		path: "/api/v1/system/updates",
+		operationId: "getSystemUpdates",
+		tag: "Meta",
+		summary: "The version this deployment runs, the newest release and the notes of every newer one (admin)",
+		description:
+			"Read from the licence server's release feed and cached for an hour; `refresh=1` asks again. Updating happens in your copy of the repository: the cloudmail-update workflow opens a pull request, or run `npm run update`.",
+		query: [{ name: "refresh", in: "query", required: false, schema: str({ enum: ["1"] }) }],
+		responses: {
+			200: json(
+				obj(
+					{
+						current: str(),
+						latest: nullable(str()),
+						updateAvailable: bool(),
+						security: bool(),
+						manual: bool(),
+						releases: arr(
+							obj(
+								{ version: str(), published_at: str(), security: bool(), manual: bool(), notes: str(), url: str() },
+								["version", "published_at", "security", "manual", "notes", "url"],
+							),
+						),
+						checkedAt: nullable(int()),
+						error: nullable(str()),
+					},
+					["current", "latest", "updateAvailable", "security", "manual", "releases", "checkedAt", "error"],
+				),
+			),
+		},
+	},
+
 	// ---- Group addresses (admin; scoped tokens need mailboxes:manage)
 	{
 		method: "GET",

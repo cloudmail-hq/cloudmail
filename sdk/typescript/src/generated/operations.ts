@@ -231,6 +231,7 @@ export const OPERATIONS = {
 	setMailboxAliases: { method: "PUT", path: "/api/v1/mailboxes/{mailboxId}/aliases" },
 	getHealth: { method: "GET", path: "/api/v1/health" },
 	getSystemStatus: { method: "GET", path: "/api/v1/system/status" },
+	getSystemUpdates: { method: "GET", path: "/api/v1/system/updates" },
 	listGroups: { method: "GET", path: "/api/v1/groups" },
 	putGroup: { method: "PUT", path: "/api/v1/groups/{address}" },
 	deleteGroup: { method: "DELETE", path: "/api/v1/groups/{address}" },

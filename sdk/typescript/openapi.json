@@ -16159,6 +16159,124 @@
 				"x-token-scope": "admin"
 			}
 		},
+		"/api/v1/system/updates": {
+			"get": {
+				"operationId": "getSystemUpdates",
+				"tags": [
+					"Meta"
+				],
+				"summary": "The version this deployment runs, the newest release and the notes of every newer one (admin)",
+				"description": "Read from the licence server's release feed and cached for an hour; `refresh=1` asks again. Updating happens in your copy of the repository: the cloudmail-update workflow opens a pull request, or run `npm run update`.",
+				"parameters": [
+					{
+						"name": "refresh",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"1"
+							]
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"current": {
+											"type": "string"
+										},
+										"latest": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"updateAvailable": {
+											"type": "boolean"
+										},
+										"security": {
+											"type": "boolean"
+										},
+										"manual": {
+											"type": "boolean"
+										},
+										"releases": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"version": {
+														"type": "string"
+													},
+													"published_at": {
+														"type": "string"
+													},
+													"security": {
+														"type": "boolean"
+													},
+													"manual": {
+														"type": "boolean"
+													},
+													"notes": {
+														"type": "string"
+													},
+													"url": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"version",
+													"published_at",
+													"security",
+													"manual",
+													"notes",
+													"url"
+												]
+											}
+										},
+										"checkedAt": {
+											"type": [
+												"integer",
+												"null"
+											]
+										},
+										"error": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"current",
+										"latest",
+										"updateAvailable",
+										"security",
+										"manual",
+										"releases",
+										"checkedAt",
+										"error"
+									]
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					}
+				},
+				"x-token-scope": "admin"
+			}
+		},
 		"/api/v1/groups": {
 			"get": {
 				"operationId": "listGroups",

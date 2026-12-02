@@ -11,6 +11,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { APP_VERSION } from "../shared/app-version";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -639,7 +640,7 @@ describe("refresh", () => {
 		const rec = await rpc.getLicence();
 		expect(rec.token).not.toBe(old);
 		expect(rec.failureCount).toBe(0);
-		expect(server.calls[0]).toEqual({ path: "/v1/licence/refresh", body: { token: old } });
+		expect(server.calls[0]).toEqual({ path: "/v1/licence/refresh", body: { token: old, app_version: APP_VERSION } });
 	});
 
 	it("failure: keeps the old token and counts failures; not locked while valid", async () => {

@@ -1,0 +1,293 @@
+name: cloudmail update
+
+# Checks once a day for a new cloudmail release and prepares it as a pull
+# request in this repository. Merging the pull request deploys it through
+# Workers Builds, like any other push to your production branch.
+#
+# What it changes and what it keeps: scripts/update.mjs (run it yourself with
+# `npm run update`). In short, the release's files, your own edits carried
+# over, and wrangler.jsonc keeping your Worker name, resource ids and routes.
+# It never removes a Durable Object migration your deployment has.
+#
+# GitHub only lets this job open the pull request when Settings → Actions →
+# General → "Allow GitHub Actions to create and approve pull requests" is on.
+# When it is off, the job pushes the branch and opens an issue with a link
+# that opens the pull request in one click.
+#
+# Pull requests this job opens don't start your other workflows by themselves
+# (GitHub's rule for its own token), so it starts CI on the update branch
+# itself, and the checks show on the pull request.
+#
+# Automatic merging is off. To have patch and minor releases merged once CI
+# passes on them, set the repository variable CLOUDMAIL_AUTO_MERGE to "true"
+# (Settings → Secrets and variables → Actions → Variables). This job then
+# waits for that CI run and merges only if it passed; with no CI workflow it
+# never merges. Security and manual-step releases, and major versions, always
+# wait for you.
+#
+# Releases come from https://github.com/cloudmail-hq/cloudmail. To use a mirror,
+# set the repository variable CLOUDMAIL_UPSTREAM to its git URL.
+#
+# To keep a release you rolled back from out, set the repository variable
+# CLOUDMAIL_SKIP_VERSIONS to it (comma-separated for several). Later releases
+# still arrive.
+#
+# To stop the daily check, disable this workflow under Actions.
+
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release to update to (empty: the newest)"
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  # To start CI on the update branch.
+  actions: write
+
+concurrency:
+  group: cloudmail-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    # The public repository is where releases come from; nothing to update there.
+    if: github.repository != 'cloudmail-hq/cloudmail'
+    runs-on: ubuntu-latest
+    # Long enough to wait for CI when automatic merging is on.
+    timeout-minutes: 60
+    steps:
+      # Pinned to commits: this workflow can push to your repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # Always the branch you deploy, even when the run was started from
+          # another branch: the update is built on it and merged into it.
+          ref: ${{ github.event.repository.default_branch }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Prepare the update
+        id: update
+        env:
+          VERSION: ${{ inputs.version }}
+          # Marks this job's commits (a trailer), so it never mistakes someone
+          # else's commit on an update branch for its own.
+          CLOUDMAIL_UPDATE_WORKFLOW: "1"
+          # Optional repository variable: releases never to take, comma-separated
+          # (e.g. "1.1.0" after rolling back from it).
+          CLOUDMAIL_SKIP_VERSIONS: ${{ vars.CLOUDMAIL_SKIP_VERSIONS }}
+          # Optional repository variable: take releases from a mirror instead of
+          # https://github.com/cloudmail-hq/cloudmail.git.
+          CLOUDMAIL_UPSTREAM: ${{ vars.CLOUDMAIL_UPSTREAM }}
+        run: |
+          set -uo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # This job's token can't push changes to workflow files, so those stay
+          # as they are here; the pull request says when a release changed one.
+          args=(--json --keep-workflows)
+          [ -n "${VERSION:-}" ] && args+=(--to "$VERSION")
+          # Actions runs this under `bash -e`: catch the exit code instead of stopping on it.
+          code=0
+          node scripts/update.mjs "${args[@]}" > "$RUNNER_TEMP/update.json" || code=$?
+          cat "$RUNNER_TEMP/update.json"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "status=$(node -p 'require(process.argv[1]).status' "$RUNNER_TEMP/update.json")" >> "$GITHUB_OUTPUT"
+          # 0 done, 2 conflicts, 3 refused: all reported below. Anything else failed.
+          case "$code" in 0|2|3) exit 0 ;; *) exit 1 ;; esac
+
+      - name: Open the pull request
+        if: steps.update.outputs.status == 'updated'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTO_MERGE: ${{ vars.CLOUDMAIL_AUTO_MERGE }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          r="$RUNNER_TEMP/update.json"
+          branch=$(node -p 'require(process.argv[1]).branch' "$r")
+          target=$(node -p 'require(process.argv[1]).target' "$r")
+          current=$(node -p 'require(process.argv[1]).current' "$r")
+          # The release's own notes and flags, from the CHANGELOG.md it ships.
+          git show "$branch:CHANGELOG.md" > "$RUNNER_TEMP/CHANGELOG.md"
+          node scripts/release-notes.mjs --json "$RUNNER_TEMP/CHANGELOG.md" > "$RUNNER_TEMP/releases.json"
+          node - "$r" "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/body.md" <<'JS'
+          const [r, all] = process.argv.slice(2).map((f) => require(f));
+          const cmp = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
+          const between = all.filter((x) => cmp(x.version, r.current) > 0 && cmp(x.version, r.target) <= 0);
+          const out = [`Updates cloudmail from **${r.current}** to **${r.target}**. Merging this deploys it.`, ""];
+          if (between.some((x) => x.security)) out.push("> **Security release.** Merge this soon.", "");
+          if (between.some((x) => x.manual)) out.push("> **A release below has a manual step.** Read it before you merge.", "");
+          out.push("Before you merge: Settings → Account & security → Your data → **Export** gives you a backup.", "");
+          if (r.carried.length) out.push("Your own changes, carried over: " + r.carried.map((p) => "`" + p + "`").join(", "), "");
+          if (r.configConflicts.length) {
+            out.push("`wrangler.jsonc` values where yours and the release's differ. Yours were kept unless marked; check them:", "");
+            for (const c of r.configConflicts) out.push(`- \`${c.path}\`: yours \`${JSON.stringify(c.ours)}\`, the release's \`${JSON.stringify(c.theirs)}\`${c.kept === "release" ? " (the release's was kept)" : ""}`);
+            out.push("");
+          }
+          for (const n of r.notes) out.push(n, "");
+          for (const x of between) out.push(`## ${x.version} (${x.date})${x.security ? " · security" : ""}${x.manual ? " · manual step" : ""}`, "", x.notes, "");
+          out.push("---", "Prepared by `.github/workflows/cloudmail-update.yml`. To roll back after merging: your Worker → Deployments → the previous version → Rollback.");
+          // Kept in the description too, so a squash merge that uses it keeps
+          // the record the next update reads.
+          if (r.workflowsKept.length) out.push("", ...r.workflowsKept.map((p) => `Kept-workflow: ${p}`));
+          console.log(out.join("\n"));
+          JS
+          node -e '
+            const [r, all] = process.argv.slice(1).map((f) => require(f));
+            const cmp = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
+            const between = all.filter((x) => cmp(x.version, r.current) > 0 && cmp(x.version, r.target) <= 0);
+            const major = r.current.split(".")[0] !== r.target.split(".")[0];
+            // Workflow files the release changed and this job could not write: merging would deploy without them.
+            const kept = (r.workflowsKept || []).length > 0;
+            console.log(between.some((x) => x.security || x.manual) || major || kept ? "hold" : "ok");
+          ' "$r" "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/automerge"
+          title="Update cloudmail to $target"
+          # Commits on an update branch that this job didn't make (a workflow
+          # file copied in, a fix, an amended commit, a local `npm run update`)
+          # are never overwritten or deleted. A commit counts as this job's only
+          # when the whole branch is exactly a commit it pushed: its SHA is in
+          # the branch's "cloudmail-update-made" ref, which nobody else writes.
+          # Anything else on the branch, amended commits included, is someone's.
+          foreign() {
+            git fetch -q origin "refs/heads/$1" 2>/dev/null || return 1
+            local tip made
+            tip="$(git rev-parse FETCH_HEAD)"
+            made="$(git ls-remote origin "refs/cloudmail-update-made/$1" | cut -f1)"
+            [ -n "$made" ] && [ "$made" = "$tip" ] && return 1
+            git log --first-parent --format='%h %an: %s' FETCH_HEAD --not HEAD
+          }
+          # The branch as it is now (empty when it doesn't exist): the push below
+          # replaces only this, so a commit pushed in between is never lost.
+          remote_sha="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
+          if theirs="$(foreign "$branch")"; then
+            echo "::notice::$branch has commits not made by this workflow; leaving it as it is."
+            existing=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+            if [ -n "$existing" ]; then
+              gh pr comment "$existing" --body "$(printf 'The update workflow ran again but left this branch alone, because it has commits it did not make:\n\n```\n%s\n```\n\nMerge this pull request as it is, or delete the branch to have the next run prepare it fresh.' "$theirs")"
+            fi
+            exit 0
+          fi
+          # Only replace the branch as it was when checked above: a commit
+          # pushed in between makes this push fail instead of being lost.
+          git push --force-with-lease="refs/heads/$branch:${remote_sha}" origin "refs/heads/$branch:refs/heads/$branch"
+          # Remember exactly what this job pushed (see foreign() above).
+          git push -q --force origin "refs/heads/$branch:refs/cloudmail-update-made/$branch"
+          # The update merged cleanly: any "needs a hand" issue is resolved.
+          for issue in $(gh issue list --state open --search 'in:title "needs a hand to update"' --json number,title --jq '.[] | select(.title | test("^cloudmail [0-9.]+ needs a hand to update$")) | .number' || true); do
+            gh issue close "$issue" --comment "Resolved: cloudmail $target is ready on branch \`$branch\`." || true
+          done
+          existing=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+            pr="$existing"
+          elif pr_url=$(gh pr create --base "$BASE" --head "$branch" --title "$title" --body-file "$RUNNER_TEMP/body.md" 2>"$RUNNER_TEMP/pr.err"); then
+            pr="${pr_url##*/}"
+          else
+            cat "$RUNNER_TEMP/pr.err"
+            # Actions may not open pull requests here: open an issue with a link instead.
+            link="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${BASE}...${branch}?expand=1"
+            { echo "cloudmail **$target** is ready on branch \`$branch\`. [Open the pull request]($link), then merge it to deploy."; echo; cat "$RUNNER_TEMP/body.md"; } > "$RUNNER_TEMP/issue.md"
+            existing_issue=$(gh issue list --state open --search "in:title \"Update cloudmail to $target\"" --json number --jq '.[0].number // empty' || true)
+            if [ -z "$existing_issue" ]; then gh issue create --title "$title" --body-file "$RUNNER_TEMP/issue.md"; fi
+            # Issues for older releases point at branches built on an old main: close them.
+            for old in $(gh issue list --state open --search 'in:title "Update cloudmail to"' --json number,title --jq ".[] | select((.title | startswith(\"Update cloudmail to \")) and .title != \"$title\") | \"\(.number):\(.title | ltrimstr(\"Update cloudmail to \"))\"" || true); do
+              n="${old%%:*}"; ref="cloudmail-update/v${old#*:}"
+              gh issue close "$n" --comment "Replaced by the issue for cloudmail $target." || true
+              foreign "$ref" >/dev/null || git push -q origin --delete "refs/heads/$ref" "refs/cloudmail-update-made/$ref" 2>/dev/null || true
+            done
+            echo "::notice::Branch $branch pushed. Turn on \"Allow GitHub Actions to create and approve pull requests\" to get a pull request instead of an issue."
+            exit 0
+          fi
+          # Issues an earlier run opened instead of a pull request are done with now.
+          for issue in $(gh issue list --state open --search 'in:title "Update cloudmail to"' --json number,title --jq '.[] | select(.title | startswith("Update cloudmail to ")) | .number' || true); do
+            gh issue close "$issue" --comment "The pull request is #$pr." || true
+          done
+          # Older update pull requests are replaced by this one. A branch with
+          # someone else's commits is kept, so nothing of theirs is lost.
+          for old in $(gh pr list --state open --json number,headRefName --jq '.[] | select(.headRefName | startswith("cloudmail-update/")) | "\(.number):\(.headRefName)"'); do
+            n="${old%%:*}"; ref="${old#*:}"
+            [ "$n" = "$pr" ] && continue
+            if foreign "$ref" >/dev/null; then
+              gh pr close "$n" --comment "Replaced by #$pr ($target). This branch has commits this workflow didn't make, so it was kept: take what you need from it into #$pr." || true
+            else
+              gh pr close "$n" --comment "Replaced by #$pr ($target)." --delete-branch || true
+              git push -q origin --delete "refs/cloudmail-update-made/$ref" 2>/dev/null || true
+            fi
+          done
+          # Start CI on the branch: its pull_request trigger doesn't fire for
+          # this job's token. The checks attach to the commit, so they show on
+          # the pull request.
+          ci_started=false
+          # Only a run created by this dispatch counts: the same update commit
+          # can be prepared again on a later day, and old runs share its SHA.
+          dispatched_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ -f .github/workflows/ci.yml ] && gh workflow run ci.yml --ref "$branch" 2>"$RUNNER_TEMP/ci.err"; then
+            ci_started=true
+          else
+            cat "$RUNNER_TEMP/ci.err" 2>/dev/null || true
+            echo "::notice::CI was not started on $branch (no .github/workflows/ci.yml, or it has no workflow_dispatch trigger)."
+          fi
+          if [ "${AUTO_MERGE:-}" = "true" ] && [ "$(cat "$RUNNER_TEMP/automerge")" = "ok" ]; then
+            if [ "$ci_started" != true ]; then
+              gh pr comment "$pr" --body "Not merged automatically: CI could not be started on this branch, and automatic merging needs it to pass first."
+              exit 0
+            fi
+            sha="$(git rev-parse "refs/heads/$branch")"
+            run_id=""
+            for _ in $(seq 1 30); do
+              run_id="$(gh run list --workflow ci.yml --branch "$branch" --event workflow_dispatch --json databaseId,headSha,createdAt --jq ".[] | select(.headSha == \"$sha\" and .createdAt >= \"$dispatched_at\") | .databaseId" | head -1)"
+              [ -n "$run_id" ] && break
+              sleep 10
+            done
+            # Poll the run itself (gh run watch can return before it finishes
+            # without a terminal). Up to 40 minutes.
+            conclusion=""
+            if [ -n "$run_id" ]; then
+              for _ in $(seq 1 240); do
+                state="$(gh run view "$run_id" --json status,conclusion --jq '"\(.status) \(.conclusion)"')"
+                case "$state" in completed*) conclusion="${state#completed }"; break ;; esac
+                sleep 10
+              done
+            fi
+            if [ "$conclusion" = "success" ]; then
+              gh pr merge "$pr" --merge --match-head-commit "$sha"
+            else
+              if [ -n "$conclusion" ]; then what="ended with \`$conclusion\`"; else what="did not finish"; fi
+              gh pr comment "$pr" --body "Not merged automatically: CI on this branch $what${run_id:+ (run $run_id)}. Check it, then merge by hand."
+            fi
+          fi
+
+      - name: Report a conflict
+        if: steps.update.outputs.status == 'conflicts' || steps.update.outputs.status == 'unsafe'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          r="$RUNNER_TEMP/update.json"
+          target=$(node -p 'require(process.argv[1]).target' "$r")
+          title="cloudmail $target needs a hand to update"
+          node - "$r" > "$RUNNER_TEMP/issue.md" <<'JS'
+          const r = require(process.argv[2]);
+          const out = [];
+          if (r.status === "conflicts") {
+            out.push(`Your changes to these files overlap the cloudmail **${r.target}** release, so no update was prepared:`, "");
+            for (const p of r.conflicts) out.push(`- \`${p}\``);
+            out.push("", "Undo your change to them (or apply it again after updating), then run this workflow again: Actions → cloudmail update → Run workflow. Or run `npm run update` locally and resolve it there.");
+          } else {
+            out.push(`The update to cloudmail **${r.target}** was stopped, because deploying it would lose data:`, "");
+            for (const p of r.problems) out.push(`- ${p}`);
+            out.push("", "Nothing was changed. Ask on https://github.com/cloudmail-hq/cloudmail/discussions.");
+          }
+          console.log(out.join("\n"));
+          JS
+          existing=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty' || true)
+          if [ -z "$existing" ]; then gh issue create --title "$title" --body-file "$RUNNER_TEMP/issue.md"; fi

@@ -338,7 +338,7 @@ You also need a domain on Cloudflare DNS (Cloudflare limits Email Routing to 200
 
 ## Upgrade, back up, uninstall
 
-- **Upgrade.** Pull the new release into your copy of the repository and push; Workers Builds redeploys. Data migrations run by themselves. Step by step, including what to check in `wrangler.jsonc`: [docs/upgrade.md](docs/upgrade.md).
+- **Upgrade.** Your copy of the repository gets a pull request for each release (the **cloudmail update** workflow); merge it and Workers Builds deploys it. Your `wrangler.jsonc` values and your own code changes are kept, and data migrations run by themselves. On GitLab or the command line, run `npm run update`. **Settings → Updates** shows what's new. Details: [docs/upgrade.md](docs/upgrade.md), release notes: [CHANGELOG.md](CHANGELOG.md).
 - **Back up.** Settings → Account & security → Your data → **Export** gives a zip with one `.mbox` per mailbox (every mailbox, for an admin). Do it before upgrades and on a schedule. [Details](docs/upgrade.md#back-up).
 - **Uninstall.** Point your domain's mail elsewhere first, export, deactivate the licence, then delete the Worker, bucket, KV namespace and index. [Checklist](docs/upgrade.md#uninstall).
 

@@ -3084,6 +3084,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The version this deployment runs, the newest release and the notes of every newer one (admin)
+         * @description Read from the licence server's release feed and cached for an hour; `refresh=1` asks again. Updating happens in your copy of the repository: the cloudmail-update workflow opens a pull request, or run `npm run update`.
+         */
+        get: operations["getSystemUpdates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/groups": {
         parameters: {
             query?: never;
@@ -13106,6 +13126,46 @@ export interface operations {
                             detail?: string | null;
                             required?: boolean;
                         }[];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getSystemUpdates: {
+        parameters: {
+            query?: {
+                refresh?: "1";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        current: string;
+                        latest: string | null;
+                        updateAvailable: boolean;
+                        security: boolean;
+                        manual: boolean;
+                        releases: {
+                            version: string;
+                            published_at: string;
+                            security: boolean;
+                            manual: boolean;
+                            notes: string;
+                            url: string;
+                        }[];
+                        checkedAt: number | null;
+                        error: string | null;
                     };
                 };
             };

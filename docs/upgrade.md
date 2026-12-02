@@ -21,48 +21,120 @@ Cloudflare token can't be decrypted) and your licence key.
 
 ## Upgrade
 
-Releases are published on [cloudmail-hq/cloudmail](https://github.com/cloudmail-hq/cloudmail).
-Read the release notes first: they say when a release changes `wrangler.jsonc`
-(a new binding, Durable Object class or migration) or needs a manual step.
+cloudmail releases have version numbers (`1.2.0`). Each one has notes in
+[CHANGELOG.md](../CHANGELOG.md) and a GitHub Release on
+[cloudmail-hq/cloudmail](https://github.com/cloudmail-hq/cloudmail/releases).
+Your licence covers every 1.x release. **Settings → Updates** shows the version
+you run and anything newer. Admins also see a banner when a release fixes a
+security problem.
 
-### If you deployed with the button
+A release can carry two flags:
 
-The button made a copy of the repository in your GitHub or GitLab account and
-connected it to Workers Builds, so a push to that copy redeploys. To upgrade,
-bring the new release into your copy and push.
+- **Security**: update soon.
+- **Manual step**: the notes describe something to do by hand, before or after
+  deploying. Read them first.
 
-Your copy's `wrangler.jsonc` is the one file that is yours: the deploy wrote
-your resource ids and names into it. Keep it, and add only what the release
-adds.
+### If you deployed with the button (GitHub)
+
+The button made a copy of the repository in your GitHub account and
+connected it to Workers Builds, so a push to its main branch redeploys. That
+copy has a workflow, **cloudmail update** (`.github/workflows/cloudmail-update.yml`),
+which checks for a new release once a day and opens a pull request,
+"Update cloudmail to X.Y.Z", with the release notes in it.
+
+1. **Export a backup** (see [Back up](#back-up)).
+2. **Read the pull request.** It lists the releases it brings, any security or
+   manual-step flag, and anything of yours it kept.
+3. **Merge it.** Workers Builds builds and deploys it (your Worker →
+   **Deployments**). Mailbox data migrates on first use, as below.
+
+To get the pull request now instead of waiting a day: repository → **Actions →
+cloudmail update → Run workflow**. It always builds on your default branch,
+whichever branch you pick there.
+
+What the update keeps:
+
+- **`wrangler.jsonc`**: your Worker name, resource ids (the KV namespace id
+  the deploy wrote), bucket and index names, routes, and any vars you set.
+  The release's new bindings, Durable Objects and migrations are added beside
+  them, and its comments come along. A value that you and the release both
+  changed keeps yours, and the pull request lists it. The Worker name is
+  always yours. Merge the pull request with a merge commit or a squash; when
+  it kept workflow files, a merge commit keeps the record the next update
+  reads.
+- **Your own code changes** carry over when they don't touch the same lines
+  as the release. When they do, no pull request is made: an issue lists the
+  files instead.
+- **Durable Object migrations.** An update that would remove or change a
+  migration your deployment already ran is refused, because deploying it would
+  delete mailbox data. The workflow opens an issue saying so.
+
+GitHub settings that change how it reports:
+
+- If **Settings → Actions → General → "Allow GitHub Actions to create and approve
+  pull requests"** is off (the default for new repositories in some
+  organisations), the workflow pushes the branch and opens an issue with a link
+  that opens the pull request in one click. Turn the setting on to get the pull
+  request directly.
+- The workflow's token can't change files under `.github/workflows/`. When a
+  release changes one of those, the pull request says so. Copy the file from
+  the release into the pull request's branch and merge it. Or merge it as it
+  is with a merge commit, then run `npm run update` on your computer: it brings
+  those files in on a branch of their own.
+- **CI on the pull request.** Pull requests the workflow opens don't start
+  your other workflows on their own (GitHub's rule for its built-in token),
+  so the workflow starts `ci.yml` on the update branch itself and its checks
+  show on the pull request. If you replaced `ci.yml`, give yours a
+  `workflow_dispatch:` trigger.
+- **Automatic merging** is off by default. To merge patch and minor releases
+  once CI passes on them, set the repository variable `CLOUDMAIL_AUTO_MERGE` to
+  `true` (Settings → Secrets and variables → Actions → Variables). The
+  workflow waits for that CI run and merges only if it passed; when CI can't
+  start, it leaves a comment and doesn't merge. Security, manual-step and
+  major releases always wait for you.
+- **Adding to the update branch.** If you push a commit to an open update
+  branch (a workflow file the release changed, a fix, a local
+  `npm run update`), later runs leave that branch alone and say so on the pull
+  request, and a newer release's pull request closes it without deleting it.
+  Delete the branch to have the next run prepare it fresh.
+- Automatic merging also waits for you when a release changed workflow files
+  the workflow couldn't write.
+
+### On your computer (GitLab, the command line, or by hand)
+
+```bash
+npm run update           # prepares the newest release on a branch
+git merge cloudmail-update/v1.2.0
+git push                 # Workers Builds deploys it; or run: npm ci && npm run deploy
+```
+
+`npm run update` does the same as the workflow: it needs git 2.40 or newer and
+nothing else, and it never touches your current branch. Other forms:
+
+```bash
+npm run update -- --check        # is anything newer? (exit code 10 if so)
+npm run update -- --to 1.2.0     # a given release rather than the newest
+```
+
+If it reports a conflict, undo your change to the listed files (or re-apply it
+after updating) and run it again.
+
+### Your first update
+
+Copies made before numbered releases (before 1.0.0, December 2026) don't have
+the workflow or `npm run update` yet. Do this once:
 
 ```bash
 git clone <your copy's URL> cloudmail && cd cloudmail
-git remote add upstream https://github.com/cloudmail-hq/cloudmail.git
-git fetch upstream
-
-cp wrangler.jsonc /tmp/wrangler.mine.jsonc
-git rm -rq . && git checkout upstream/main -- .     # take the release as a whole
-git diff --cached --stat                             # what changes
-git diff HEAD upstream/main -- wrangler.jsonc        # what the release changed in the config
-cp /tmp/wrangler.mine.jsonc wrangler.jsonc           # put yours back ...
-# ... then copy into it any new bindings, vars, "durable_objects" entries and
-# "migrations" entries from the diff above. Never remove or rename an existing
-# migration tag or Durable Object class: that deletes mailbox data.
-
-git add -A && git commit -m "Upgrade cloudmail to <version>"
+curl -fsSLo /tmp/cloudmail-update.mjs https://raw.githubusercontent.com/cloudmail-hq/cloudmail/main/scripts/update.mjs
+node /tmp/cloudmail-update.mjs
+git merge cloudmail-update/vX.Y.Z   # the branch the updater printed
 git push
 ```
 
-Workers Builds builds and deploys the push. Watch it under your Worker →
-**Deployments** (or **Builds**).
-
-### If you deploy from the command line
-
-```bash
-git fetch upstream && git merge upstream/main     # or the same steps as above
-npm ci
-npm run deploy
-```
+The updater finds the public commit your copy was made from and carries your
+own edits over. After this, the workflow is in your copy and every later
+release arrives as a pull request.
 
 ### What happens on the first request
 
@@ -72,7 +144,8 @@ run anything. Migrations run forward only, in order.
 
 ### Check it
 
-- Open the app, sign in, open a mailbox, send yourself a message.
+- **Settings → Updates** shows the new version.
+- Open a mailbox and send yourself a message.
 - **Settings → Licence** still shows the licence as active.
 - Worker → **Logs** shows no errors.
 
@@ -83,6 +156,17 @@ Dashboard → your Worker → **Deployments** → pick the previous version →
 for configuration and UI changes. If the release migrated data (the notes say
 so), an older version may not understand the newer tables. Restore from your
 export instead of rolling back across such a release, or ask on GitHub first.
+To also put the repository back, reset your deploy branch to the commit
+before the update and force-push it (`git reset --hard <commit>`, then
+`git push --force-with-lease`). Don't revert the update's merge commit: the
+updater would read the revert as your own edits and keep that release's
+changes out of every later update.
+
+After rolling back, stop the update workflow from offering the same release
+again: set the repository variable `CLOUDMAIL_SKIP_VERSIONS` to its version
+(Settings → Secrets and variables → Actions → Variables; comma-separated for
+several), and close its pull request. Later releases still arrive. On the
+command line, `npm run update -- --skip 1.1.0` does the same.
 
 ## Uninstall
 

@@ -74,6 +74,12 @@ class MetaResource(_Base):
         """getSystemStatus: version and a checklist of bindings and secrets (admin)."""
         return self._get("/api/v1/system/status")
 
+    def updates(self, *, refresh: bool = False) -> Json:
+        """getSystemUpdates: the version this deployment runs, the newest release and newer releases' notes (admin)."""
+        if refresh:
+            return self._get("/api/v1/system/updates", refresh="1")
+        return self._get("/api/v1/system/updates")
+
 
 class BrandingResource(_Base):
     def get(self) -> Json:

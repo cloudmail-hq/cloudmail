@@ -40,6 +40,7 @@ import AutoDraftSettings from "~/components/AutoDraftSettings";
 import AppBrandingSettings from "~/components/settings/AppBrandingSettings";
 import AccessSettings from "~/components/settings/AccessSettings";
 import SystemStatusSettings from "~/components/settings/SystemStatusSettings";
+import UpdatesSettings from "~/components/settings/UpdatesSettings";
 import { usePowerToolsStore, useShowPowerTools } from "~/hooks/usePowerToolsStore";
 import GroupsSettings from "~/components/settings/GroupsSettings";
 import AccessLog from "~/components/settings/AccessLog";
@@ -155,6 +156,7 @@ export default function AppSettingsPage() {
     suppressions: <SuppressionsSettings />,
     privacy: <PrivacySettingsSection />,
     status: <SystemStatusSettings />,
+    updates: <UpdatesSettings />,
   };
 
   // Wait for the identity before resolving: until then only the

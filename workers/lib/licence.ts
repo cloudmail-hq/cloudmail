@@ -33,6 +33,7 @@
  * production bundle.
  */
 
+import { APP_VERSION } from "../../shared/app-version";
 import { LICENCE_JWKS } from "../../shared/licence-keys";
 import {
 	REFRESH_GRACE_SECONDS,
@@ -505,7 +506,8 @@ export async function refreshLicence(env: LicenceEnv, deps: LicenceDeps & { forc
 	const record = await rpc.getLicence();
 	if (!record.token) return "no_token";
 	if (!deps.force && !(await rpc.claimLicenceRefresh(REFRESH_MIN_INTERVAL_SECONDS))) return "skipped";
-	const result = await callServer(env, "/v1/licence/refresh", { token: record.token }, deps);
+	// The version lets the vendor see which releases deployments run.
+	const result = await callServer(env, "/v1/licence/refresh", { token: record.token, app_version: APP_VERSION }, deps);
 	if (result.ok) {
 		await rpc.storeLicenceToken(result.token, result.refreshAfter);
 		invalidateLicenceCache(env);

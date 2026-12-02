@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The cloudmail update workflow starts CI on its update branch this way:
+  # pull requests it opens don't trigger pull_request.
+  workflow_dispatch:
 
 # Read-only: nothing here comments, tags or publishes. A pull request from
 # outside the repository runs without its secrets, and no job needs one.

@@ -10,6 +10,7 @@
  *     tokens, passwords, two-factor, licence) are readable and refuse writes.
  */
 
+import { APP_VERSION } from "../../shared/app-version";
 import { agentHistory, ask, buildBrief, extractSummary, keywords, relatedHits } from "./ai";
 import type { DemoFiles } from "./files";
 import { DemoError, type DemoStore, demoId, type Row } from "./store";
@@ -121,6 +122,8 @@ export class DemoBackend {
 				return ok(this.licence());
 			case "/api/v1/system/status":
 				return ok(this.systemStatus());
+			case "/api/v1/system/updates":
+				return ok(this.updates());
 			case "/api/v1/ai/semantic":
 				return ok({ available: true, bound: true, enabled: true });
 			case "/api/v1/push/vapid-key":
@@ -207,10 +210,25 @@ export class DemoBackend {
 		};
 	}
 
+	/** The demo always runs the newest release: it is built from it. */
+	private updates(): Row {
+		return {
+			current: APP_VERSION,
+			latest: APP_VERSION,
+			updateAvailable: false,
+			security: false,
+			manual: false,
+			releases: [],
+			checkedAt: Date.parse(this.store.now()),
+			error: null,
+		};
+	}
+
 	private systemStatus(): Row {
 		const status = this.store.fixed["/api/v1/system/status"] ?? { ok: true, checks: [] };
 		// The recording comes from an offline instance with no AI bindings.
-		return { ...status, ok: true, checks: (status.checks ?? []).map((c: Row) => ({ ...c, ok: true, detail: null })) };
+		// The recorded version is the recording's; the demo runs this build.
+		return { ...status, version: APP_VERSION, ok: true, checks: (status.checks ?? []).map((c: Row) => ({ ...c, ok: true, detail: null })) };
 	}
 
 	private brief(): Row {

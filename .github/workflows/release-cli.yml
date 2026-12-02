@@ -50,8 +50,12 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          # The template sync makes the app release for the same tag at about
+          # the same time. Whichever comes first, the archives end up attached:
+          # a create that loses the race falls back to an upload.
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" cli/dist/* --clobber
-          else
-            gh release create "$TAG" cli/dist/* --verify-tag --title "cloudmail CLI $TAG" --generate-notes
+          elif ! gh release create "$TAG" cli/dist/* --verify-tag --title "cloudmail CLI $TAG" --generate-notes; then
+            sleep 5
+            gh release upload "$TAG" cli/dist/* --clobber
           fi
