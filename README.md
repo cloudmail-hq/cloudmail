@@ -45,6 +45,9 @@ mailbox lives in its own private database, and attachments sit in your R2 bucket
 Nothing passes through our servers. The only thing the app ever sends us is the
 licence check-in.
 
+**Every new deployment runs free for 7 days**, with everything switched on and
+no card. After that it needs a licence, paid once.
+
 
 <div align="center">
   <a href="https://youtu.be/X7BcVZdHAk8">
@@ -249,7 +252,7 @@ One click to deploy, then a guided setup in the app:
 
 1. **Deploy.** The button copies this repository to your GitHub or GitLab account and creates the Worker, R2 bucket, KV namespace, Vectorize index, Durable Objects and Workers AI binding. Keep the suggested names. Fill `SETUP_TOKEN` and `AUTH_SECRET` with the output of `openssl rand -base64 32` each, and keep the setup token in a password manager. Leave the rest empty.
 2. **Create the owner.** Open the new `workers.dev` address. It goes to `/setup`, where the setup token creates your owner account.
-3. **Connect Cloudflare and activate your licence.** Press **Create token**: the Cloudflare dashboard opens with the right permissions filled in. Paste the token back, then paste your [licence key](#pricing).
+3. **Connect Cloudflare.** Press **Create token**: the Cloudflare dashboard opens with the right permissions filled in. Paste the token back. The next step shows your 7-day free trial; paste a [licence key](#pricing) there if you already have one.
 4. **Review and apply.** Pick your domains. The app shows a plan: what it will do itself (turn on Email Routing, point the catch-all at this Worker, set up sending, add a monitor-only DMARC record), what needs your OK (anything that changes a record you already have, such as another provider's MX), and anything you must do by hand. Apply it, create a mailbox, and send it a test.
 
 Before you start, turn on R2 once in the dashboard, and if another provider handles mail for the domain today, move your old mail first. The full guide, including a command-line deploy and a prompt for AI agents, is in **[docs/self-deploy.md](docs/self-deploy.md)**. Problems: **[docs/troubleshooting.md](docs/troubleshooting.md)**.
@@ -272,15 +275,15 @@ Install cloudmail from https://github.com/cloudmail-hq/cloudmail on my Cloudflar
 4. Run `npm ci`, then `npm run deploy` (it also creates the R2 bucket, the KV
    namespace and the Vectorize metadata index), then `npm run secrets -- --deploy`
    to upload SETUP_TOKEN and AUTH_SECRET. Tell me the setup token it prints, once.
-5. Give me the app URL. I will open /setup, create the owner account, connect
-   my Cloudflare token and activate my licence in the app.
+5. Give me the app URL. I will open /setup, create the owner account and connect
+   my Cloudflare token in the app. The 7-day free trial starts by itself.
 ```
 
 The deploy token needs **Workers Scripts Edit**, **Workers R2 Storage Edit**, **Workers KV Storage Edit**, **Vectorize Edit** and **Account Settings Read** on the target account. It is separate from the token you paste into the app.
 
 ## Pricing
 
-cloudmail is fair source: the code is public, and running it needs a licence key, paid once.
+cloudmail is fair source: the code is public. Every new deployment runs free for 7 days. After that, running it needs a licence key, paid once.
 
 | | Solo | Unlimited |
 | --- | --- | --- |
@@ -338,7 +341,7 @@ You also need a domain on Cloudflare DNS (Cloudflare limits Email Routing to 200
 
 - **Your account, your data.** Every resource above is in your Cloudflare account. Mailboxes are isolated from each other at the storage level.
 - **Stack.** React 19, React Router 7, Tailwind CSS 4, TanStack Query, TipTap on the front; Hono, Durable Objects (SQLite), R2, KV, Vectorize, Workers AI and the Agents SDK on the Worker.
-- **Licence check-in.** The only call to us: the key once at activation, then a daily refresh that sends the deployment id, host name and Cloudflare account id. See [Licence](#licence).
+- **Licence check-in.** The only call to us. During the free trial: the deployment id, host name, Cloudflare account id and app version, to start the trial and to read its dates again once a day. With a licence: the key once at activation, then a daily refresh that sends the same details. See [Licence](#licence).
 
 ## Upgrade, back up, uninstall
 
@@ -361,7 +364,7 @@ You also need a domain on Cloudflare DNS (Cloudflare limits Email Routing to 200
 
 **Where is my mail stored?** In your Cloudflare account: one database per mailbox, and attachments in your R2 bucket.
 
-**What does it cost to run?** The licence is $9 or $29 once. Cloudflare bills you about $5 a month for the whole account, however many people use it. See [Cost and plan requirements](#cost-and-plan-requirements).
+**What does it cost to run?** The first 7 days are free. The licence is $9 or $29 once. Cloudflare bills you about $5 a month for the whole account, however many people use it. See [Cost and plan requirements](#cost-and-plan-requirements).
 
 **Can I read my mail in Outlook or Apple Mail?** Yes, in apps that support Exchange ActiveSync: the iPhone and Android mail apps, and Outlook for Windows. Make an app password at Settings → Account & security → App passwords and add an Exchange account with it. Mail only: no calendar or contacts. There is no IMAP, so apps that only speak IMAP can't connect.
 
@@ -383,25 +386,29 @@ You also need a domain on Cloudflare DNS (Cloudflare limits Email Routing to 200
 cloudmail is fair source, under the [Fair Core License](LICENSE):
 
 - The code is public. You can read it, change it and run it for your own use.
-- Running it needs a licence key ([pricing](#pricing)). The key covers one deployment; Solo is licensed for one domain, Unlimited for any number.
+- A new deployment runs free for 7 days. After that, running it needs a licence key ([pricing](#pricing)). The key covers one deployment; Solo is licensed for one domain, Unlimited for any number.
 - The licence does not allow removing or bypassing the licence key check, or offering cloudmail to others as a competing product or service.
 - Each release becomes open source, under Apache 2.0, two years after it ships.
 
 ### How the licence check works
 
+- **The free trial.** A deployment with no licence asks the licence server to start its trial the first time someone signs in. The 7 days do not run while a deployment sits unopened: the cron only re-reads a trial that has started (once a day) and never starts one. It sends this deployment's id, its host name, the Cloudflare account id (`CF_ACCOUNT_ID`, or the connected account once there is one) and the app version, and gets back a signed statement of when the trial started and when it ends, 7 days later. The app checks that statement offline, like a licence token, and shows admins a banner with the days left. During the trial nothing is limited.
+  - The licence server remembers a trial by deployment id, host name and Cloudflare account. Deploying again on the same address or in the same account continues the first trial; it does not start another.
+  - When the 7 days are over the deployment locks (see "When locked" below) until a key is activated. Nothing is deleted, and mail keeps arriving.
+  - If the licence server can't be reached when a new deployment first asks, the deployment stays locked and asks again on the next request, at most once a minute. Once the statement is stored, the trial needs no further contact.
 - **Activation.** An administrator pastes the licence key in the onboarding wizard (after **Connect Cloudflare**) or at **Settings → Licence**. The app sends the key once to the licence server, together with this deployment's id, its host name and the connected Cloudflare account id. It gets back a signed token bound to this deployment and host. Only the token is stored, in the auth Durable Object. The key is never stored or logged.
 - **Checks.** The app verifies the token offline against public keys bundled in `shared/licence-keys.ts`, and never fetches keys at runtime. The 5-minute cron refreshes it once a day, as does the first request after `refresh_after`. A token is valid for 30 days and is extended at each refresh. That is a check-in, not a renewal: there is nothing to pay again.
 - **When a check fails.** The app keeps working, and it keeps trying. If the licence server can't be reached, or answers with an error, an activated deployment never locks, however long that lasts: your mail does not depend on our server being there. Once the token is past its 30 days, admins see a banner, "The licence server can't be reached", and nothing else changes.
-- **What does lock.** An answer from the licence server that the licence is no longer good: revoked (a lost dispute, a deactivation, a key moved to another deployment). A deployment with no licence is locked from the start.
-- **What still needs the licence server.** Activating a key, moving a licence to a new deployment or host name, and upgrading Solo to Unlimited.
+- **What does lock.** An answer from the licence server that the licence is no longer good: revoked (a lost dispute, a deactivation, a key moved to another deployment). A deployment with no licence locks when its free trial ends.
+- **What still needs the licence server.** Starting the free trial, activating a key, moving a licence to a new deployment or host name, and upgrading Solo to Unlimited.
 - **Your own `LICENCE_SERVER_URL`.** A deployment that sets this variable to another server keeps a deadline: the banner counts down 7 days after the token's 30, then the app locks.
 - **When locked:**
-  - The UI shows one "Activate your licence" screen: a key field for admins, "Ask your admin" for everyone else. API, MCP and token calls answer 402 `licence_required`.
+  - The UI shows one screen, "Your free trial has ended" or "Activate your licence": a Buy button and a key field for admins, "Ask your admin" for everyone else. API, MCP and token calls answer 402 `licence_required`.
   - Incoming mail is **always received and stored**, so nothing bounces. Forwarding, auto-replies, AI triage, push notifications and webhooks pause.
   - Sending stops. Scheduled sends that come due are held and go out after activation, and sequence steps stay pending.
   - Recipient-facing links keep working: unsubscribe, tracking, the privacy page and product logos.
   - Password reset still works, so an admin can always sign in to activate.
-- **Moving or freeing a slot.** **Settings → Licence → Deactivate** (with the key) frees this deployment's slot at the licence server, and the deployment locks.
+- **Moving or freeing a slot.** **Settings → Licence → Deactivate** (with the key) frees this deployment's slot at the licence server. The deployment then goes back to its free trial, which has usually ended by then, so it locks.
 - **Building from source.** The check is part of every build, and no setting turns it off.
 
 

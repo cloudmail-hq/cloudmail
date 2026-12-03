@@ -53,8 +53,8 @@ import {
 import { useReauth } from "~/queries/auth";
 import { useCreateMailbox } from "~/queries/mailboxes";
 import { useCurrentUser } from "~/queries/people";
-import { useLicence } from "~/queries/licence";
-import { LicenceKeyForm, PAUSED_WHILE_LOCKED, PRODUCT_NAME, statusLabel } from "~/components/licence/LicenceParts";
+import { useLicence, useRefreshLicence } from "~/queries/licence";
+import { LicenceKeyForm, PAUSED_WHILE_LOCKED, PRODUCT_NAME, TRIAL_EXPLAINED, TRIAL_NOT_STARTED, formatDay, statusLabel } from "~/components/licence/LicenceParts";
 import { ApiError } from "~/services/api";
 import { authErrorCode, authErrorMessage } from "~/services/auth-api";
 
@@ -175,7 +175,11 @@ function ConnectStep({ onContinue, onSkip }: { onContinue: () => void; onSkip: (
 }
 
 function LicenceStep({ onContinue }: { onContinue: () => void }) {
-	const { data, isLoading, error } = useLicence();
+	const { data, isLoading, error, refetch, isFetching } = useLicence();
+	// "Try again" asks the licence server now. A plain reload of the licence
+	// would not: the server-side check waits a minute between tries.
+	const recheck = useRefreshLicence();
+	const rechecking = recheck.isPending || isFetching;
 	// Enforcement off (the vendor's own deployment): nothing to activate.
 	const skipped = useRef(false);
 	useEffect(() => {
@@ -185,11 +189,20 @@ function LicenceStep({ onContinue }: { onContinue: () => void }) {
 	}, [data?.status, onContinue]);
 	if (isLoading || data?.status === "off") return <Spinner label="Checking the licence…" />;
 	const done = data && !data.locked;
+	const onTrial = data?.status === "trial";
+	// No licence and no trial on record: the licence server has not answered yet.
+	const notStarted = data?.status === "none";
 	return (
 		<div className="space-y-4">
 			<div>
-				<h2 className="text-lg font-semibold text-text-primary">Activate your licence</h2>
-				<p className="mt-1 text-sm text-text-secondary">Paste the licence key from your {PRODUCT_NAME} purchase email. It binds this deployment; the key itself isn't stored.</p>
+				<h2 className="text-lg font-semibold text-text-primary">
+					{onTrial || notStarted ? "Your free trial" : data?.status === "trial_ended" ? "Your free trial has ended" : "Activate your licence"}
+				</h2>
+				<p className="mt-1 text-sm text-text-secondary">
+					{onTrial || notStarted || data?.status === "trial_ended"
+						? TRIAL_EXPLAINED
+						: `Paste the licence key from your ${PRODUCT_NAME} purchase email. It binds this deployment; the key itself isn't stored.`}
+				</p>
 			</div>
 			<InlineError message={error ? authErrorMessage(error, "Couldn't check the licence.") : null} />
 			<Card className="space-y-4">
@@ -199,15 +212,32 @@ function LicenceStep({ onContinue }: { onContinue: () => void }) {
 							<span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-success/10 text-success"><Check size={17} aria-hidden /></span>
 							<div className="min-w-0">
 								<p className="font-medium text-text-primary">{statusLabel(data)}</p>
-								{data.host ? <p className="mt-0.5 text-sm text-text-secondary">{data.host}</p> : null}
+								{onTrial && data.trial ? <p className="mt-0.5 text-sm text-text-secondary">Ends {formatDay(data.trial.endsAt)}. No card needed.</p> : data.host ? <p className="mt-0.5 text-sm text-text-secondary">{data.host}</p> : null}
 							</div>
 						</div>
 						<button type="button" onClick={onContinue} className={cn(PRIMARY_BUTTON_CLASS, "min-h-11 w-full justify-center sm:w-auto")}>Continue</button>
+						{onTrial ? (
+							<div className="border-t border-border pt-4">
+								<p className="mb-3 text-sm font-medium text-text-primary">Already have a licence key?</p>
+								<LicenceKeyForm submitLabel="Activate" primary={false} buyHint onActivated={onContinue} />
+							</div>
+						) : null}
 					</>
 				) : (
 					<>
-						<p className="text-sm text-text-secondary">{PAUSED_WHILE_LOCKED}</p>
-						<LicenceKeyForm submitLabel="Activate and continue" onActivated={onContinue} />
+						{notStarted ? (
+							<div className="space-y-3">
+								<p role="status" className="text-sm text-text-primary">{TRIAL_NOT_STARTED}</p>
+								<button type="button" onClick={() => void recheck.mutateAsync().catch(() => refetch())} disabled={rechecking} className={cn(PRIMARY_BUTTON_CLASS, "min-h-11 w-full justify-center sm:w-auto")}>
+									{rechecking ? <Loader2 size={14} className="animate-spin" aria-hidden /> : null}
+									Try again
+								</button>
+								<p className="border-t border-border pt-4 text-sm font-medium text-text-primary">Already have a licence key?</p>
+							</div>
+						) : (
+							<p className="text-sm text-text-secondary">{PAUSED_WHILE_LOCKED}</p>
+						)}
+						<LicenceKeyForm submitLabel="Activate and continue" primary={!notStarted} buyHint onActivated={onContinue} />
 					</>
 				)}
 			</Card>

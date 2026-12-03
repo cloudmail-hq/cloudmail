@@ -151,7 +151,8 @@ export default function TopNav({
   const installApp = async () => {
     if (installOption === "ios") {
       // Safari has no install prompt to open; the steps are the whole feature.
-      showToast({ kind: "info", message: "Add cloudmail to your Home Screen", description: IOS_INSTALL_STEPS, durationMs: 0 });
+      // A fixed id: tapping again replaces the card instead of stacking another.
+      showToast({ id: "install-app-ios", kind: "info", message: "Add cloudmail to your Home Screen", description: IOS_INSTALL_STEPS, durationMs: 0 });
       return;
     }
     const outcome = await promptInstall();

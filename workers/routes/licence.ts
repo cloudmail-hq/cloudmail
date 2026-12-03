@@ -1,9 +1,9 @@
 /**
  * Settings → Licence, and the onboarding licence step.
  *
- *   GET    /api/v1/licence             status for anyone signed in (locked or not)
+ *   GET    /api/v1/licence             status for anyone signed in (locked or not); starts the free trial on a fresh deployment
  *   POST   /api/v1/licence/activate    { licenceKey }: admin, browser session
- *   POST   /api/v1/licence/refresh     admin: refresh now
+ *   POST   /api/v1/licence/refresh     admin: refresh now (without a licence: read the free trial's dates again)
  *   POST   /api/v1/licence/deactivate  { licenceKey }: admin, browser session
  *   POST   /api/v1/licence/upgrade     admin, browser session: a checkout URL for Solo → Unlimited
  *
@@ -30,6 +30,7 @@ import { resolveConnectionAccountId } from "../lib/cf-connection";
 import {
 	activateLicence,
 	deactivateLicence,
+	ensureTrial,
 	invalidateLicenceCache,
 	licenceState,
 	licenceView,
@@ -89,7 +90,14 @@ export const licenceRoutes = new Hono<MailboxContext>();
 
 licenceRoutes.get("/api/v1/licence", async (c) => {
 	const deps = licenceRouteDeps.deps(c);
-	const state = await licenceState(c.env, { ...deps, host: bindingHost(c) });
+	const host = bindingHost(c);
+	let state = await licenceState(c.env, { ...deps, host });
+	// No licence and no trial on record yet (a fresh deployment's first
+	// sign-in): start the free trial now, so the first page already has it.
+	if (state.status === "none") {
+		await ensureTrial(c.env, { ...deps, host });
+		state = await licenceState(c.env, { ...deps, host });
+	}
 	const view = licenceView(state, deps.now?.());
 	// Members see whether the app is locked, not the customer details.
 	if (!isAdminFor(c.var.principal, "admin")) {
@@ -135,6 +143,8 @@ licenceRoutes.post("/api/v1/licence/activate", async (c) => {
 licenceRoutes.post("/api/v1/licence/refresh", async (c) => {
 	const deps = licenceRouteDeps.deps(c);
 	const outcome = await refreshLicence(c.env, { ...deps, force: true });
+	// Without a licence, "check now" asks about the free trial instead.
+	if (outcome === "no_token") await ensureTrial(c.env, { ...deps, host: bindingHost(c), force: true });
 	invalidateLicenceCache(c.env);
 	const view = licenceView(await licenceState(c.env, { ...deps, host: bindingHost(c) }), deps.now?.());
 	return c.json({ outcome, ...(await adminView(c, view, deps)) });
@@ -155,7 +165,12 @@ licenceRoutes.post("/api/v1/licence/deactivate", async (c) => {
 		mailboxId: null,
 		detail: {},
 	});
-	return c.json(licenceView(await licenceState(c.env, { ...deps, host: bindingHost(c) }), deps.now?.()));
+	// Without a licence the free trial decides. A deployment that was licensed
+	// before trials existed has no statement yet: ask for it now, so the answer
+	// is `trial` or `trial_ended` and not "no trial on record".
+	const host = bindingHost(c);
+	await ensureTrial(c.env, { ...deps, host, force: true });
+	return c.json(licenceView(await licenceState(c.env, { ...deps, host }), deps.now?.()));
 });
 
 licenceRoutes.post("/api/v1/licence/upgrade", async (c) => {

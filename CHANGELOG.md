@@ -24,6 +24,33 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.2.0 - 2026-12-03
+
+### New
+
+- **A 7-day free trial for every new deployment.** A deployment with no
+  licence now runs unlocked for 7 days, with everything switched on, instead
+  of asking for a key straight away. Admins see a banner with the days left
+  and a Buy button. The 7 days start the first time someone signs in, not
+  at deploy. When the trial ends, the deployment locks as it did
+  before without a key: mail is still received and stored, and sending,
+  forwarding and the API wait for a licence. A trial belongs to the address
+  and the Cloudflare account, so deploying again does not start another.
+  Details: [README, "How the licence check works"](README.md#how-the-licence-check-works).
+- `GET /api/v1/licence` has two new `status` values, `trial` and
+  `trial_ended`, and a `trial` object with `startedAt`, `endsAt` and
+  `daysLeft`.
+
+### Changed
+
+- A deployment without a licence now contacts the licence server (to start
+  the trial, then once a day). Before, it made no call until a key was
+  entered.
+
+### Before you deploy
+
+Nothing. A deployment with an active licence is not affected.
+
 ## 1.1.1 - 2026-12-03
 
 ### Changed
@@ -45,6 +72,7 @@ a change to what a licence covers.
 - If you roll back to the release before this one, nothing has to be entered
   again: it can read every secret this release saves.
 - Webhook request headers are unchanged in this release.
+
 ## 1.1.0 - 2026-12-03
 
 ### New

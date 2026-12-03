@@ -4,7 +4,9 @@
  * Mounted in workers/app.ts right after the auth gate. Only API surfaces are
  * gated (`/api`, `/mcp`, `/agents`): pages are an SPA shell with no server
  * loaders, so they carry no data, and the shell shows the "Activate your
- * licence" screen when the API answers 402.
+ * licence" screen when the API answers 402. During the free trial nothing is
+ * locked; once it has ended, the same lock applies until a licence is
+ * activated.
  *
  * Never gated, because they run before this middleware in workers/app.ts and
  * serve recipients rather than the customer: `/t/` tracking, `/u/`
@@ -21,9 +23,13 @@
 
 import type { MiddlewareHandler } from "hono";
 import { isApiPath } from "../auth/middleware";
-import { LICENCE_REQUIRED_CODE, LICENCE_REQUIRED_MESSAGE } from "../../shared/licence";
+import { LICENCE_REQUIRED_CODE, LICENCE_REQUIRED_MESSAGE, TRIAL_ENDED_MESSAGE, type LicenceStatus } from "../../shared/licence";
 import type { MailboxContext } from "./mailbox";
-import { LicenceUnavailableError, bootLicenceCheck, isLicenceLocked, licenceCheckOff } from "./licence";
+import { configuredOrigin } from "./deployment-origin";
+import { LicenceUnavailableError, bootLicenceCheck, ensureTrial, invalidateLicenceCache, licenceCheckOff, licenceState, type TrialDeps } from "./licence";
+
+/** Overridable in tests. */
+export const licenceGateDeps: { deps: () => TrialDeps } = { deps: () => ({}) };
 
 /** Paths that stay reachable while locked. Exact matches, then prefixes. */
 const EXEMPT_EXACT = new Set([
@@ -56,23 +62,42 @@ export function isLicenceExempt(method: string, pathname: string): boolean {
 	return EXEMPT_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
-export function licenceRequiredBody() {
-	return { error: LICENCE_REQUIRED_MESSAGE, code: LICENCE_REQUIRED_CODE };
+/** The 402 body. One code for every lock; the message says when it is the free trial that ended. */
+export function licenceRequiredBody(status?: LicenceStatus) {
+	return { error: status === "trial_ended" ? TRIAL_ENDED_MESSAGE : LICENCE_REQUIRED_MESSAGE, code: LICENCE_REQUIRED_CODE };
 }
 
 export const licenceGate: MiddlewareHandler<MailboxContext> = async (c, next) => {
 	if (import.meta.env.DEV && licenceCheckOff()) return next();
-	bootLicenceCheck(c.env, (p) => c.executionCtx.waitUntil(p));
+	const deps = licenceGateDeps.deps();
+	bootLicenceCheck(c.env, (p) => c.executionCtx.waitUntil(p), deps);
 	const pathname = new URL(c.req.url).pathname;
 	if (isLicenceExempt(c.req.method, pathname)) return next();
-	let locked: boolean;
+	let state: Awaited<ReturnType<typeof licenceState>>;
 	try {
-		locked = await isLicenceLocked(c.env);
+		state = await licenceState(c.env, deps);
+		if (state.status === "none") {
+			// No licence and no trial on record: a fresh deployment's first
+			// requests, or an isolate that hasn't heard the trial started. Ask the
+			// licence server to start it (at most once a minute) and look again,
+			// so the first page loads instead of answering 402. Only for a caller
+			// with an identity: the auth gate lets a few public reads through
+			// anonymously (GET /api/v1/health, for uptime monitors), and a probe
+			// must not start the 7 days before anyone has signed in. The host is
+			// only what the trial is remembered by.
+			const outcome = c.var.authMethod
+				? await ensureTrial(c.env, { ...deps, host: new URL(configuredOrigin(c.env) ?? c.req.url).hostname })
+				: "skipped";
+			if (outcome === "started" || outcome === "kept" || outcome === "licensed") {
+				invalidateLicenceCache(c.env);
+				state = await licenceState(c.env, deps);
+			}
+		}
 	} catch (e) {
 		if (!(e instanceof LicenceUnavailableError)) throw e;
 		console.error(e.message);
 		return c.json({ error: "Licence status is unavailable. Try again shortly.", code: "licence_unavailable" }, 503);
 	}
-	if (!locked) return next();
-	return c.json(licenceRequiredBody(), 402);
+	if (!state.locked) return next();
+	return c.json(licenceRequiredBody(state.status), 402);
 };

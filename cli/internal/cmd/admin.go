@@ -946,9 +946,11 @@ usage.budget_exceeded event.`,
 
 func newLicenceCommand(a *App) *cobra.Command {
 	c := group("licence", "The deployment's licence status", `
-status shows whether the deployment is licensed and whether it is locked. Members
-see only that; administrators also see the plan, expiry and refresh state.
-refresh asks the licence server for a new token now (administrator).
+status shows whether the deployment is licensed, on its 7-day free trial or
+locked. Members see only that; administrators also see the trial's dates, the
+plan, expiry and refresh state.
+refresh asks the licence server for a new token now (administrator). Without a
+licence it reads the free trial's dates again.
 
 Activating and deactivating a licence key need a signed-in browser session, so do
 them in the app (Settings -> Licence). The key is never accepted by this CLI.`,

@@ -875,6 +875,20 @@ const MIGRATIONS: AuthMigration[] = [
 		)`,
 		`CREATE INDEX IF NOT EXISTS app_passwords_user ON app_passwords (user_id, created_at)`,
 	] },
+	/**
+	 * The free trial (`workers/lib/licence.ts`): the licence server's signed
+	 * statement of when this deployment's trial started and ends, and when the
+	 * app last asked for it. One row, like `licence`, whose `deployment_id` the
+	 * statement is for. Times are Unix seconds. Append-only.
+	 */
+	{ name: "0032_licence_trial", statements: [
+		`CREATE TABLE IF NOT EXISTS licence_trial (
+			id TEXT PRIMARY KEY CHECK (id = 'default'),
+			token TEXT,
+			checked_at INTEGER,
+			updated_at INTEGER NOT NULL
+		)`,
+	] },
 ];
 
 /** `meta` key for the deployment's security policy (JSON). See `SecurityPolicy`. */

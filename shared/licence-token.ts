@@ -1,5 +1,5 @@
 // Vendored unchanged from the licence server's src/shared/licence-token.ts
-// (SHA-256 of the original: c267a71c93c8aba4a5482da04cec1e60aac8455d8c1c6d5783e70340dc65bea0).
+// (SHA-256 of the original: fbd48e419ec04dad357ecaf00e4a1b186065d2b5289276f060286a0e42f56d43).
 // Do not edit it here. Change it in the licence server, copy it again and
 // update the hash; test/licence-gate.test.ts checks the body below this header.
 
@@ -21,9 +21,17 @@ export const RELEASE_MANIFEST_TYP = "tapetide-release+jwt";
 export const TOKEN_ISSUER = "https://tapetide.com";
 export const TOKEN_AUDIENCE = "tapetide-mail";
 export const RELEASE_AUDIENCE = "tapetide-mail-releases";
+/** The free trial's signed dates (POST /v1/trial/start). Its own `typ`, so it can never pass as a licence. */
+export const TRIAL_TOKEN_TYP = "cloudmail-trial+jwt";
+export const TRIAL_AUDIENCE = "cloudmail-trial";
 export const CLAIMS_VERSION = 1;
 
-/** How long after `exp` the licence server still accepts a token for refresh. */
+/**
+ * How long after `exp` a token counts as `grace` before it is `expired`. The
+ * licence server refreshes a token it signed at any age; this window is what a
+ * deployment with its own licence server keeps working for, and how old a
+ * token the upgrade checkout accepts.
+ */
 export const REFRESH_GRACE_SECONDS = 7 * 24 * 60 * 60;
 /** Allowed clock skew for `nbf` and `iat`. */
 export const CLOCK_SKEW_SECONDS = 60;
@@ -98,10 +106,10 @@ export interface JwsHeader {
 /**
  * - `valid`: signature, claims and binding check out and `now < exp`.
  * - `grace`: everything checks out but the token expired less than 7 days ago.
- *   The app should treat the licence as locked, and call refresh, which the
- *   server still accepts.
- * - `expired`: the token expired more than 7 days ago. Only re-activation with
- *   the licence key helps.
+ *   The check-in has been failing; call refresh.
+ * - `expired`: the token expired more than 7 days ago. Refresh still works
+ *   (the server accepts a token it signed at any age); what the app does
+ *   meanwhile is its own rule.
  * - `invalid`: malformed, bad signature, unknown `kid`, wrong audience or binding mismatch.
  */
 export type LicenceTokenState = "valid" | "grace" | "expired" | "invalid";
@@ -351,6 +359,82 @@ export async function verifyLicenceToken(token: string, jwks: Jwks, opts: Verify
 		return { ok: false, state: "invalid", reason: "host_mismatch", claims };
 	}
 	return { ok: check.state === "valid", state: check.state, reason: check.reason, claims };
+}
+
+// ---------------------------------------------------------------------------
+// Free trial
+
+/**
+ * The licence server's statement of one deployment's free trial. It has no
+ * expiry of its own: it is true for good, and `ends_at` is what the app acts
+ * on. Asking the server again returns the same dates.
+ */
+export interface TrialClaims {
+	iss: string;
+	aud: string;
+	v: number;
+	deployment_id: string;
+	/**
+	 * The host and Cloudflare account the deployment asked with. The app checks
+	 * `deployment_id` only; it reads these to tell when to ask again (it moved,
+	 * or it has since learned its account).
+	 */
+	bind: { host: string; cf_account: string | null };
+	/** Unix seconds. */
+	started_at: number;
+	/** Unix seconds. The app locks from this moment until a licence is activated. */
+	ends_at: number;
+	iat: number;
+}
+
+/**
+ * - `active`: signed by us for this deployment, and `now < ends_at`.
+ * - `ended`: the same, and the trial is over.
+ * - `invalid`: malformed, bad signature, unknown `kid`, or another deployment's.
+ */
+export type TrialTokenState = "active" | "ended" | "invalid";
+
+export interface TrialVerifyResult {
+	state: TrialTokenState;
+	reason?: LicenceTokenReason;
+	/** Present when the signature and claims verified, including for another deployment's token. */
+	claims?: TrialClaims;
+}
+
+function parseTrialClaims(payload: unknown): TrialClaims | null {
+	if (!payload || typeof payload !== "object") return null;
+	const c = payload as Record<string, unknown>;
+	const bind = c.bind as Record<string, unknown> | undefined;
+	if (
+		typeof c.iss !== "string" ||
+		typeof c.aud !== "string" ||
+		c.v !== CLAIMS_VERSION ||
+		typeof c.deployment_id !== "string" ||
+		!bind ||
+		typeof bind.host !== "string" ||
+		!(typeof bind.cf_account === "string" || bind.cf_account === null) ||
+		!isNum(c.started_at) ||
+		!isNum(c.ends_at) ||
+		c.ends_at < c.started_at ||
+		!isNum(c.iat)
+	) {
+		return null;
+	}
+	return payload as TrialClaims;
+}
+
+/** Verify a trial token offline in the app: signature, `typ`, issuer, audience and the deployment it is for. */
+export async function verifyTrialToken(token: string, jwks: Jwks, opts: { now?: number; deployment_id: string }): Promise<TrialVerifyResult> {
+	const now = opts.now ?? Math.floor(Date.now() / 1000);
+	const jws = await verifyJws(token, jwks, TRIAL_TOKEN_TYP);
+	if (!jws.ok) return { state: "invalid", reason: jws.reason };
+	const claims = parseTrialClaims(jws.payload);
+	if (!claims) return { state: "invalid", reason: "bad_claims" };
+	if (claims.iss !== TOKEN_ISSUER) return { state: "invalid", reason: "wrong_issuer", claims };
+	if (claims.aud !== TRIAL_AUDIENCE) return { state: "invalid", reason: "wrong_audience", claims };
+	if (claims.iat > now + CLOCK_SKEW_SECONDS) return { state: "invalid", reason: "not_yet_valid", claims };
+	if (claims.deployment_id !== opts.deployment_id) return { state: "invalid", reason: "deployment_mismatch", claims };
+	return { state: now >= claims.ends_at ? "ended" : "active", claims };
 }
 
 /** Verify the signed release manifest from GET /v1/releases/latest. */

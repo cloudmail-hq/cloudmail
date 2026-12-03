@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Cloudflare, Inc. Licensed under the Apache License 2.0 (LICENSES/Apache-2.0.txt).
 // This file has been modified. This file as a whole is licensed under the Fair Core License (LICENSE).
 
-import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { LICENCE_REQUIRED_CODE } from "../shared/licence";
+import { licenceKey, type LicenceResponse } from "~/queries/licence";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import {
@@ -24,8 +26,21 @@ import { ApiError } from "~/services/api";
 import { mutationFailureMessage, showToast } from "~/lib/toast";
 import "./index.css";
 
+/**
+ * The API answered 402 `licence_required` although this tab believed the app
+ * was unlocked: the free trial ended, or the licence was revoked, while the
+ * tab stayed open. Read the licence again, so the shell shows the lock screen
+ * instead of a working-looking app whose every call fails.
+ */
+function licenceLockNoticed(error: unknown, client: QueryClient): void {
+	if (!(error instanceof ApiError) || error.status !== 402 || error.body.code !== LICENCE_REQUIRED_CODE) return;
+	const view = client.getQueryData<LicenceResponse>(licenceKey);
+	if (view && !view.locked) void client.invalidateQueries({ queryKey: licenceKey });
+}
+
 function makeQueryClient() {
-	return new QueryClient({
+	const client: QueryClient = new QueryClient({
+		queryCache: new QueryCache({ onError: (error) => licenceLockNoticed(error, client) }),
 		defaultOptions: {
 			queries: {
 				staleTime: 30_000,
@@ -41,6 +56,7 @@ function makeQueryClient() {
 		},
 		mutationCache: new MutationCache({
 			onError: (error, _variables, _context, mutation) => {
+				licenceLockNoticed(error, client);
 				// Global fallback for mutations that don't handle errors themselves.
 				// Consumers using mutateAsync + try/catch handle their own errors;
 				// fire-and-forget ones declare `meta.errorMessage` and get a toast.
@@ -50,6 +66,7 @@ function makeQueryClient() {
 			},
 		}),
 	});
+	return client;
 }
 
 // The public demo's notice. Not in any other build: `DEMO` is a build-time

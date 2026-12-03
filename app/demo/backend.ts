@@ -198,6 +198,7 @@ export class DemoBackend {
 			failureCount: 0,
 			graceDaysLeft: null,
 			lockAt: null,
+			trial: null,
 			serverReason: null,
 			customerEmail: this.store.owner,
 			instances: 1,

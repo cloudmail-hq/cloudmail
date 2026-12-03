@@ -373,8 +373,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Licence status. Members see only status and locked; admins see plan, expiry and refresh state
-         * @description Reachable while the app is locked. Every other /api, /mcp and /agents call answers 402 `licence_required` then.
+         * Licence and free-trial status. Members see only status and locked; admins see the trial dates, plan, expiry and refresh state
+         * @description Reachable while the app is locked. Every other /api, /mcp and /agents call answers 402 `licence_required` then. A new deployment runs unlocked on a 7-day free trial (`status: trial`, with `trial.endsAt`); after it, the deployment is locked (`trial_ended`) until a licence is activated.
          */
         get: operations["getLicence"];
         put?: never;
@@ -416,7 +416,7 @@ export interface paths {
         put?: never;
         /**
          * Refresh the licence token now (admin)
-         * @description On failure the current token is kept. `outcome` is refreshed, failed, terminal, skipped or no_token.
+         * @description On failure the current token is kept. `outcome` is refreshed, failed, terminal, skipped or no_token. With no licence (`no_token`) it reads the free trial's dates from the licence server again.
          */
         post: operations["refreshLicence"];
         delete?: never;
@@ -436,7 +436,7 @@ export interface paths {
         put?: never;
         /**
          * Free this deployment's licence slot and remove the token (admin)
-         * @description Needs the licence key again; it is not stored. The app locks afterwards. Needs a browser session: an API token gets 403 `session_required`.
+         * @description Needs the licence key again; it is not stored. The app locks afterwards, unless its free trial is still running. Needs a browser session: an API token gets 403 `session_required`.
          */
         post: operations["deactivateLicence"];
         delete?: never;
@@ -3844,10 +3844,10 @@ export interface components {
         };
         Licence: {
             /**
-             * @description off: a development build with no licence (a deployed build never reports it). grace: the daily check-in has been failing and the token is past its expiry (not locked). none, expired, invalid and revoked lock the app.
+             * @description trial: no licence yet and the 7-day free trial is running (not locked). trial_ended: the trial is over and no licence is active. none: no licence, and the licence server has not yet confirmed the trial. off: a development build with no licence (a deployed build never reports it). grace: the daily check-in has been failing and the token is past its expiry (not locked). none, trial_ended, expired, invalid and revoked lock the app.
              * @enum {string}
              */
-            status: "off" | "none" | "active" | "grace" | "expired" | "invalid" | "revoked";
+            status: "off" | "none" | "trial" | "trial_ended" | "active" | "grace" | "expired" | "invalid" | "revoked";
             locked: boolean;
             plan?: string | null;
             /** @description Unix seconds. When the current token lapses without a refresh. Licences are one-time; this is not a renewal date. */
@@ -3858,6 +3858,15 @@ export interface components {
             graceDaysLeft?: number | null;
             /** @description Unix seconds. When the app locks if every check-in from now on fails. Null when it never does: a deployment that checks in with the default licence server keeps working however long that server is unreachable. Also null while the app is locked. */
             lockAt?: number | null;
+            /** @description The deployment's free trial, as the licence server signed its dates. Null until the server has answered. Still present once a licence is active. */
+            trial?: {
+                /** @description Unix seconds. */
+                startedAt: number;
+                /** @description Unix seconds. Without a licence the app locks from this moment. */
+                endsAt: number;
+                /** @description Whole days left, rounded up; 0 once it has ended. */
+                daysLeft: number;
+            } | null;
             serverReason?: string | null;
             customerEmail?: string | null;
             instances?: number | null;

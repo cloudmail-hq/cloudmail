@@ -18,8 +18,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { AUTH_MIGRATION_NAMES, AuthStore, type AuthSql } from "../workers/auth/store-core";
 import { LicenceStore } from "../workers/lib/licence-store";
 import {
+	TRIAL_MOVED_RETRY_SECONDS,
+	TRIAL_RECHECK_SECONDS,
+	TRIAL_RETRY_SECONDS,
 	activateLicence,
 	decideLicence,
+	ensureTrial,
 	invalidateLicenceCache,
 	licenceCheckOff,
 	licenceState,
@@ -29,16 +33,32 @@ import {
 	setLicenceEnforcementForTests,
 	type LicenceDeps,
 	type LicenceRpc,
+	type TrialDeps,
 } from "../workers/lib/licence";
-import { isLicenceExempt, licenceGate } from "../workers/lib/licence-gate";
+import { isLicenceExempt, licenceGate, licenceGateDeps } from "../workers/lib/licence-gate";
 import { preSend } from "../workers/lib/pre-send";
 import { DEV_KEY_ID, LICENCE_KEYS, PRODUCTION_KEY_ID, onlyDevKey, verificationJwks } from "../shared/licence-keys";
-import { LICENCE_TOKEN_TYP, TOKEN_AUDIENCE, TOKEN_ISSUER, base64UrlEncode, type Ed25519PublicJwk, type Jwks, type LicenceClaims } from "../shared/licence-token";
+import {
+	LICENCE_TOKEN_TYP,
+	TOKEN_AUDIENCE,
+	TOKEN_ISSUER,
+	TRIAL_AUDIENCE,
+	TRIAL_TOKEN_TYP,
+	base64UrlEncode,
+	type Ed25519PublicJwk,
+	type Jwks,
+	type LicenceClaims,
+	type TrialClaims,
+} from "../shared/licence-token";
+import { TRIAL_DAYS } from "../shared/licence";
 import type { Env } from "../workers/types";
 
 // The test runner is a development build, where the check is off. Run it the
 // way a deployed Worker does; the "development build" tests switch it back.
-afterAll(() => setLicenceEnforcementForTests(false));
+afterAll(() => {
+	setLicenceEnforcementForTests(false);
+	licenceGateDeps.deps = () => ({});
+});
 
 const ROOT = join(__dirname, "..");
 const HOST = "mail.customer.example";
@@ -74,11 +94,30 @@ async function mint(claims: Partial<LicenceClaims> & { deployment_id: string }, 
 		exp: now + 30 * DAY,
 		...claims,
 	};
+	return sign(LICENCE_TOKEN_TYP, full);
+}
+
+async function sign(typ: string, payload: object, key: CryptoKey = signingKey): Promise<string> {
 	const enc = new TextEncoder();
-	const h = base64UrlEncode(enc.encode(JSON.stringify({ alg: "EdDSA", typ: LICENCE_TOKEN_TYP, kid: KID })));
-	const p = base64UrlEncode(enc.encode(JSON.stringify(full)));
-	const sig = await crypto.subtle.sign({ name: "Ed25519" }, signingKey, enc.encode(`${h}.${p}`));
+	const h = base64UrlEncode(enc.encode(JSON.stringify({ alg: "EdDSA", typ, kid: KID })));
+	const p = base64UrlEncode(enc.encode(JSON.stringify(payload)));
+	const sig = await crypto.subtle.sign({ name: "Ed25519" }, key, enc.encode(`${h}.${p}`));
 	return `${h}.${p}.${base64UrlEncode(sig)}`;
+}
+
+/** The licence server's signed statement of a trial that started at `startedAt`. */
+async function mintTrial(claims: Partial<TrialClaims> & { deployment_id: string }, startedAt: number, key?: CryptoKey): Promise<string> {
+	const full: TrialClaims = {
+		iss: TOKEN_ISSUER,
+		aud: TRIAL_AUDIENCE,
+		v: 1,
+		bind: { host: HOST, cf_account: null },
+		started_at: startedAt,
+		ends_at: startedAt + TRIAL_DAYS * DAY,
+		iat: startedAt,
+		...claims,
+	};
+	return sign(TRIAL_TOKEN_TYP, full, key);
 }
 
 // ── storage on real SQLite ─────────────────────────────────────────
@@ -112,6 +151,14 @@ function makeRpc(s: LicenceStore): LicenceRpc {
 		recordLicenceFailure: async (status, reason) => s.recordFailure(clock, status, reason),
 		clearLicenceToken: async () => s.clearToken(clock),
 		claimLicenceRefresh: async (min) => s.claimRefresh(clock, min),
+		storeTrialToken: async (token) => {
+			s.get(clock, () => `dep_${crypto.randomUUID()}`);
+			return s.storeTrialToken(token, clock);
+		},
+		recordTrialCheck: async () => {
+			s.get(clock, () => `dep_${crypto.randomUUID()}`);
+			return s.recordTrialCheck(clock);
+		},
 	};
 }
 
@@ -125,6 +172,8 @@ beforeEach(() => {
 	setLicenceEnforcementForTests(true);
 	env = { APP_URL: `https://${HOST}`, AUTH_STORE: {} } as unknown as Env;
 	invalidateLicenceCache(env);
+	// The gate asks the licence server to start a trial when there is none. By default that server is down.
+	licenceGateDeps.deps = () => trialDeps({ fetch: fakeServer(() => ({ status: 503, body: { error: "upstream_busy" } })).fetch });
 	vi.restoreAllMocks();
 	vi.spyOn(console, "warn").mockImplementation(() => {});
 	vi.spyOn(console, "log").mockImplementation(() => {});
@@ -132,6 +181,16 @@ beforeEach(() => {
 });
 
 const deps = (extra: Partial<LicenceDeps> = {}): LicenceDeps => ({ rpc, jwks, now: () => clock, ...extra });
+const trialDeps = (extra: Partial<TrialDeps> = {}): TrialDeps => ({ rpc, jwks, now: () => clock, cfAccount: null, ...extra });
+
+/** A licence server that starts a trial at `startedAt()` for whoever asks. */
+function trialServer(startedAt: () => number = () => clock) {
+	return fakeServer(async (path, body) =>
+		path === "/v1/trial/start"
+			? { status: 201, body: { token: await mintTrial({ deployment_id: body.deployment_id, bind: { host: body.host, cf_account: body.cf_account } }, startedAt()), trial: {} } }
+			: { status: 404, body: { error: "not_found" } },
+	);
+}
 
 /** The same deployment, pointed at a licence server that is not the vendor's. */
 function ownServerEnv(): Env {
@@ -341,6 +400,340 @@ describe("gate states", () => {
 	});
 });
 
+// ── the free trial ─────────────────────────────────────────────────
+
+describe("free trial", () => {
+	it("a deployment with no licence starts a 7-day trial and runs unlocked", async () => {
+		const server = trialServer();
+		expect(await licenceState(env, deps())).toMatchObject({ status: "none", locked: true });
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch }))).toBe("started");
+		const rec = await rpc.getLicence();
+		expect(server.calls).toEqual([
+			{ path: "/v1/trial/start", body: { deployment_id: rec.deploymentId, host: HOST, cf_account: null, app_version: APP_VERSION } },
+		]);
+		expect(rec.token).toBeNull();
+		const s = await licenceState(env, deps());
+		expect(s).toMatchObject({ status: "trial", locked: false });
+		expect(licenceView(s, clock)).toMatchObject({
+			status: "trial",
+			locked: false,
+			planName: null,
+			trial: { startedAt: clock, endsAt: clock + 7 * DAY, daysLeft: 7 },
+		});
+		// Nothing is limited during the trial.
+		const gate = await preSend(env, { kind: "transactional", from: "a@x.example", mailboxId: null, to: "b@y.example", text: "hi" }, { licence: deps(), suppressions: { findSuppressions: async () => [] } });
+		expect(gate.ok).toBe(true);
+	});
+
+	it("counts the days down, and locks when the 7 days are over", async () => {
+		await ensureTrial(env, trialDeps({ fetch: trialServer().fetch }));
+		const start = clock;
+		for (const [after, daysLeft] of [[1, 7], [DAY, 6], [6 * DAY, 1], [7 * DAY - 1, 1]] as const) {
+			clock = start + after;
+			invalidateLicenceCache(env);
+			const s = await licenceState(env, deps());
+			expect(s, String(after)).toMatchObject({ status: "trial", locked: false });
+			expect(licenceView(s, clock).trial?.daysLeft, String(after)).toBe(daysLeft);
+		}
+		clock = start + 7 * DAY;
+		invalidateLicenceCache(env);
+		const ended = await licenceState(env, deps());
+		expect(ended).toMatchObject({ status: "trial_ended", locked: true });
+		expect(licenceView(ended, clock)).toMatchObject({ locked: true, trial: { daysLeft: 0, endsAt: start + 7 * DAY } });
+		// Sends are refused, as on any locked deployment.
+		const gate = await preSend(env, { kind: "transactional", from: "a@x.example", mailboxId: null, to: "b@y.example", text: "hi" }, { licence: deps() });
+		expect(gate).toMatchObject({ ok: false, code: "licence_required", status: 402 });
+	});
+
+	it("a redeploy gets the dates the licence server remembers, not a new week", async () => {
+		// The server knows this address: its trial started 10 days ago.
+		const server = trialServer(() => clock - 10 * DAY);
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch }))).toBe("started");
+		expect(await licenceState(env, deps())).toMatchObject({ status: "trial_ended", locked: true });
+	});
+
+	it("while the licence server is down a fresh deployment stays locked and asks again a minute later", async () => {
+		const down = fakeServer(() => ({ status: 503, body: { error: "upstream_busy" } }));
+		expect(await ensureTrial(env, trialDeps({ fetch: down.fetch }))).toBe("failed");
+		expect(await licenceState(env, deps())).toMatchObject({ status: "none", locked: true });
+		// Not again within the minute, however many requests arrive.
+		clock += TRIAL_RETRY_SECONDS - 1;
+		expect(await ensureTrial(env, trialDeps({ fetch: down.fetch }))).toBe("skipped");
+		expect(down.calls.length).toBe(1);
+		clock += 1;
+		const up = trialServer();
+		expect(await ensureTrial(env, trialDeps({ fetch: up.fetch }))).toBe("started");
+		expect(await licenceState(env, deps())).toMatchObject({ status: "trial", locked: false });
+	});
+
+	it("once the statement is stored the trial needs no server", async () => {
+		await ensureTrial(env, trialDeps({ fetch: trialServer().fetch }));
+		const down = fakeServer(() => ({ status: 503, body: { error: "upstream_busy" } }));
+		clock += TRIAL_RECHECK_SECONDS;
+		expect(await ensureTrial(env, trialDeps({ fetch: down.fetch }))).toBe("kept");
+		invalidateLicenceCache(env);
+		expect(await licenceState(env, deps())).toMatchObject({ status: "trial", locked: false });
+	});
+
+	it("refuses a statement it can't verify: another deployment's, another signer's, or a licence token", async () => {
+		const other = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+		const rec = await rpc.getLicence();
+		const answers = [
+			await mintTrial({ deployment_id: "dep_someone_else" }, clock),
+			await mintTrial({ deployment_id: rec.deploymentId }, clock, other.privateKey),
+			await mint({ deployment_id: rec.deploymentId }, clock),
+			"not.a.token",
+		];
+		for (const token of answers) {
+			const server = fakeServer(() => ({ status: 201, body: { token } }));
+			expect(await ensureTrial(env, trialDeps({ fetch: server.fetch, force: true }))).toBe("failed");
+			expect((await rpc.getLicence()).trialToken).toBeNull();
+		}
+		expect(await licenceState(env, deps())).toMatchObject({ status: "none", locked: true });
+	});
+
+	it("a statement edited in storage counts as none", async () => {
+		await ensureTrial(env, trialDeps({ fetch: trialServer().fetch }));
+		const [h, p, sig] = (await rpc.getLicence()).trialToken!.split(".");
+		const claims = JSON.parse(atob(p!.replace(/-/g, "+").replace(/_/g, "/")));
+		claims.ends_at += 365 * DAY;
+		const longer = base64UrlEncode(new TextEncoder().encode(JSON.stringify(claims)));
+		await rpc.storeTrialToken(`${h}.${longer}.${sig}`);
+		invalidateLicenceCache(env);
+		expect(await licenceState(env, deps())).toMatchObject({ status: "none", locked: true, trial: null });
+	});
+
+	it("a licence replaces the trial, and deactivating falls back to it", async () => {
+		await ensureTrial(env, trialDeps({ fetch: trialServer().fetch }));
+		clock += 2 * DAY;
+		await storeValid();
+		invalidateLicenceCache(env);
+		const licensed = await licenceState(env, deps());
+		expect(licensed).toMatchObject({ status: "active", locked: false });
+		expect(licenceView(licensed, clock).trial).toMatchObject({ daysLeft: 5 });
+		// With a licence the app never asks about the trial.
+		const server = trialServer();
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch, force: true }))).toBe("licensed");
+		expect(server.calls).toEqual([]);
+
+		await rpc.clearLicenceToken();
+		invalidateLicenceCache(env);
+		expect(await licenceState(env, deps())).toMatchObject({ status: "trial", locked: false });
+		clock += 6 * DAY;
+		invalidateLicenceCache(env);
+		expect(await licenceState(env, deps())).toMatchObject({ status: "trial_ended", locked: true });
+	});
+
+	it("deactivating a deployment that was licensed before trials existed asks for its trial", async () => {
+		// Licensed under an older version: no trial statement was ever stored.
+		await storeValid();
+		expect((await rpc.getLicence()).trialToken).toBeNull();
+		await rpc.clearLicenceToken();
+		invalidateLicenceCache(env);
+		expect(await licenceState(env, deps())).toMatchObject({ status: "none", locked: true });
+		// What the deactivate route does next. The server counts such a trial from the first activation.
+		const server = trialServer(() => clock - 30 * DAY);
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch, host: HOST, force: true }))).toBe("started");
+		expect(await licenceState(env, deps())).toMatchObject({ status: "trial_ended", locked: true });
+		const route = readFileSync(join(ROOT, "workers/routes/licence.ts"), "utf8");
+		const deactivate = route.slice(route.indexOf('licenceRoutes.post("/api/v1/licence/deactivate"'), route.indexOf('licenceRoutes.post("/api/v1/licence/upgrade"'));
+		expect(deactivate).toMatch(/await ensureTrial\(c\.env, \{ \.\.\.deps, host, force: true \}\)/);
+	});
+
+	it("a revoked licence locks even while the trial would still be running", async () => {
+		await ensureTrial(env, trialDeps({ fetch: trialServer().fetch }));
+		await storeValid();
+		await rpc.recordLicenceFailure("revoked", null);
+		invalidateLicenceCache(env);
+		expect(await licenceState(env, deps())).toMatchObject({ status: "revoked", locked: true });
+	});
+
+	it("tells the server once it knows its Cloudflare account, and reads the dates again daily", async () => {
+		const server = trialServer();
+		await ensureTrial(env, trialDeps({ fetch: server.fetch }));
+		const account = "0123456789abcdef0123456789abcdef";
+		// Just asked: wait before asking again, even with news.
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch, cfAccount: account }))).toBe("kept");
+		clock += TRIAL_MOVED_RETRY_SECONDS;
+		// The account already had a trial 5 days ago: the server answers with those dates.
+		const older = trialServer(() => clock - 5 * DAY);
+		expect(await ensureTrial(env, trialDeps({ fetch: older.fetch, cfAccount: account }))).toBe("started");
+		expect(older.calls[0]!.body).toMatchObject({ cf_account: account });
+		invalidateLicenceCache(env);
+		expect(licenceView(await licenceState(env, deps()), clock).trial).toMatchObject({ daysLeft: 2 });
+		// Now the statement matches: nothing more until a day has passed.
+		clock += TRIAL_MOVED_RETRY_SECONDS;
+		expect(await ensureTrial(env, trialDeps({ fetch: older.fetch, cfAccount: account }))).toBe("kept");
+		expect(older.calls.length).toBe(1);
+		clock += TRIAL_RECHECK_SECONDS;
+		await ensureTrial(env, trialDeps({ fetch: older.fetch, cfAccount: account }));
+		expect(older.calls.length).toBe(2);
+		// An account id that isn't one is never sent.
+		clock += TRIAL_RECHECK_SECONDS;
+		const plain = trialServer();
+		await ensureTrial(env, trialDeps({ fetch: plain.fetch, cfAccount: "not-an-account", force: true }));
+		expect(plain.calls[0]!.body.cf_account).toBeNull();
+	});
+
+	it("a deployment set up with CF_ACCOUNT_ID sends that account, with no connection stored", async () => {
+		const account = "ABCDEF0123456789abcdef0123456789";
+		const server = trialServer();
+		const configured = { ...env, CF_ACCOUNT_ID: ` ${account} ` };
+		expect(await ensureTrial(configured, { rpc, jwks, now: () => clock, host: HOST, fetch: server.fetch })).toBe("started");
+		expect(server.calls[0]!.body.cf_account).toBe(account.toLowerCase());
+	});
+
+	it("requests at the same moment make one call", async () => {
+		const server = trialServer();
+		const d = trialDeps({ fetch: server.fetch });
+		const outcomes = await Promise.all([ensureTrial(env, d), ensureTrial(env, d), ensureTrial(env, d)]);
+		expect(outcomes).toEqual(["started", "started", "started"]);
+		expect(server.calls.length).toBe(1);
+	});
+
+	it("a check that can't know the host yet doesn't swallow the request that does", async () => {
+		// No APP_URL and no recorded origin: the boot check and the cron have no host.
+		const e = { AUTH_STORE: {} } as unknown as Env;
+		invalidateLicenceCache(e);
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		const slow: LicenceRpc = { ...rpc, getLicence: async () => (await gate, rpc.getLicence()) };
+		const server = trialServer();
+		const boot = ensureTrial(e, trialDeps({ rpc: slow, fetch: server.fetch }));
+		const request = ensureTrial(e, trialDeps({ fetch: server.fetch, host: HOST }));
+		release();
+		expect(await boot).toBe("skipped");
+		expect(await request).toBe("started");
+		expect(server.calls.map((c) => c.body.host)).toEqual([HOST]);
+	});
+
+	it("the cron and the boot check never start a trial; they keep one that is on record up to date", async () => {
+		const server = trialServer();
+		// A deployment nobody has opened yet, with its address known (APP_URL): no call, still no trial.
+		expect(await maybeRefreshLicence(env, trialDeps({ fetch: server.fetch }))).toBe("no_token");
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch, background: true, force: true }))).toBe("skipped");
+		expect(server.calls).toEqual([]);
+		expect(await licenceState(env, deps())).toMatchObject({ status: "none", locked: true });
+		// The first signed-in request starts it.
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch, host: HOST }))).toBe("started");
+		expect(server.calls.length).toBe(1);
+		expect(await licenceState(env, deps())).toMatchObject({ status: "trial", locked: false });
+		// From then on the cron re-reads it once a day.
+		expect(await maybeRefreshLicence(env, trialDeps({ fetch: server.fetch }))).toBe("no_token");
+		expect(server.calls.length).toBe(1);
+		clock += TRIAL_RECHECK_SECONDS;
+		expect(await maybeRefreshLicence(env, trialDeps({ fetch: server.fetch }))).toBe("no_token");
+		expect(server.calls.map((c) => c.path)).toEqual(["/v1/trial/start", "/v1/trial/start"]);
+	});
+
+	it("a request that joins a background check still starts the trial", async () => {
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		const slow: LicenceRpc = { ...rpc, getLicence: async () => (await gate, rpc.getLicence()) };
+		const server = trialServer();
+		const boot = ensureTrial(env, trialDeps({ rpc: slow, fetch: server.fetch, background: true }));
+		const request = ensureTrial(env, trialDeps({ fetch: server.fetch, host: HOST }));
+		release();
+		expect(await boot).toBe("skipped");
+		expect(await request).toBe("started");
+		expect(server.calls.length).toBe(1);
+	});
+
+	it("a request that comes in while another isolate's check is in flight waits for its answer", async () => {
+		const server = trialServer();
+		// Isolate A noted its check a moment ago and is waiting for the licence server.
+		await rpc.recordTrialCheck();
+		clock += 1;
+		const rec = await rpc.getLicence();
+		const token = await mintTrial({ deployment_id: rec.deploymentId }, clock);
+		let sleeps = 0;
+		const sleep = async () => {
+			sleeps += 1;
+			// A's answer lands while B waits.
+			if (sleeps === 3) await rpc.storeTrialToken(token);
+		};
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch, host: HOST, sleep }))).toBe("kept");
+		expect(sleeps).toBe(3);
+		expect(server.calls).toEqual([]);
+		invalidateLicenceCache(env);
+		expect(await licenceState(env, deps())).toMatchObject({ status: "trial", locked: false });
+	});
+
+	it("waits a few seconds at most, and not at all for a check made long enough ago", async () => {
+		const server = trialServer();
+		await rpc.recordTrialCheck();
+		let sleeps = 0;
+		const sleep = async () => void (sleeps += 1);
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch, host: HOST, sleep }))).toBe("skipped");
+		expect(sleeps).toBe(20);
+		// A check from 30 seconds ago is not in flight any more: no wait, and no call before the minute is up.
+		clock += 30;
+		sleeps = 0;
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch, host: HOST, sleep }))).toBe("skipped");
+		expect(sleeps).toBe(0);
+		// The cron never waits.
+		clock -= 29;
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch, background: true, sleep }))).toBe("skipped");
+		expect(sleeps).toBe(0);
+		expect(server.calls).toEqual([]);
+	});
+
+	it("a development build never asks", async () => {
+		setLicenceEnforcementForTests(false);
+		const server = trialServer();
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch, force: true }))).toBe("skipped");
+		expect(server.calls).toEqual([]);
+	});
+
+	it("the gate starts the trial on a fresh deployment's first request, and answers 402 once it has ended", async () => {
+		const e = { ...env, AUTH_STORE: { idFromName: () => "g", get: () => rpc } } as unknown as Env;
+		invalidateLicenceCache(e);
+		const server = trialServer();
+		licenceGateDeps.deps = () => trialDeps({ fetch: server.fetch });
+		const app = new Hono<any>();
+		// What the auth gate leaves: a sign-in method for a signed-in caller, none for the public reads it lets through.
+		app.use("*", async (c, next) => {
+			if (c.req.header("x-test-signed-in")) c.set("authMethod", "session");
+			return next();
+		});
+		app.use("*", licenceGate);
+		app.all("*", (c) => c.json({ ok: true }));
+		const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
+		const call = (path: string, signedIn = true) => app.fetch(new Request(`https://${HOST}${path}`, { headers: signedIn ? { "x-test-signed-in": "1" } : {} }), e, ctx);
+
+		// An anonymous uptime check before anyone signs in starts nothing.
+		expect((await call("/api/v1/health", false)).status).toBe(402);
+		expect(server.calls).toEqual([]);
+
+		expect((await call("/api/v1/mailboxes")).status).toBe(200);
+		expect((await call("/api/v1/mailboxes")).status).toBe(200);
+		expect(server.calls.length).toBe(1);
+		expect(server.calls[0]!.body.host).toBe(HOST);
+
+		clock += 7 * DAY;
+		invalidateLicenceCache(e);
+		const res = await call("/api/v1/mailboxes");
+		expect(res.status).toBe(402);
+		expect(await res.json()).toEqual({ error: "This deployment's free trial has ended. An administrator can activate a licence.", code: "licence_required" });
+		expect((await call("/api/v1/licence")).status).toBe(200);
+
+		// A key ends it.
+		await storeValid();
+		invalidateLicenceCache(e);
+		expect((await call("/api/v1/mailboxes")).status).toBe(200);
+	});
+
+	it("0032_licence_trial is the newest auth migration, and its row is separate from the licence row", async () => {
+		expect(AUTH_MIGRATION_NAMES.at(-1)).toBe("0032_licence_trial");
+		await ensureTrial(env, trialDeps({ fetch: trialServer().fetch }));
+		await storeValid();
+		await rpc.clearLicenceToken();
+		const rec = await rpc.getLicence();
+		expect(rec.token).toBeNull();
+		expect(rec.trialToken).not.toBeNull();
+	});
+});
+
 // ── the API gate and its exemptions ────────────────────────────────
 
 describe("API gate", () => {
@@ -419,6 +812,8 @@ describe("API gate", () => {
 		const call = gatedApp({} as unknown as Env);
 		expect((await call("GET", "/api/v1/mailboxes")).status).toBe(200);
 		setLicenceEnforcementForTests(true);
+		// No licence storage at all: fails closed.
+		licenceGateDeps.deps = () => ({});
 		expect((await gatedApp({ LICENCE_CHECK: "off" } as unknown as Env)("GET", "/api/v1/mailboxes")).status).toBe(503);
 	});
 

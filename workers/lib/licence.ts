@@ -12,7 +12,18 @@
  * Licences are one-time purchases: `exp` (30 days) is a refresh horizon, not
  * a billing period.
  *
- * Locked when there is no token; the token is `invalid` (bad signature,
+ * The free trial. A deployment with no token asks the licence server to start
+ * its trial (`ensureTrial`, `POST /v1/trial/start`) and stores the answer: a
+ * signed statement of when the trial started and ends, bound to this
+ * deployment's `deployment_id` and verified offline like a licence token.
+ * Until `ends_at` the app runs unlocked (`trial`); after it, it is locked
+ * (`trial_ended`) until a licence is activated. The app keeps no clock of its
+ * own: the server remembers the trial by deployment id, address and
+ * Cloudflare account, so a redeploy gets the same dates back. With no
+ * statement at all (the server has not answered yet) the app is locked
+ * (`none`) and keeps asking.
+ *
+ * Locked when there is no token and no running trial; the token is `invalid` (bad signature,
  * unknown key, wrong deployment or host); or the licence server's last answer
  * was terminal (`revoked`, `expired`, `payment_required`, `invalid_token`,
  * `token_expired`).
@@ -47,12 +58,15 @@ import {
 	normaliseHost,
 	planLimits,
 	verifyLicenceToken,
+	verifyTrialToken,
 	type Jwks,
 	type LicenceClaims,
+	type TrialClaims,
 	type VerifyResult,
 } from "../../shared/licence-token";
 import { isLockedStatus, type LicenceInUse, type LicenceStatus, type LicenceView } from "../../shared/licence";
 import type { Env } from "../types";
+import { resolveConnectionAccountId } from "./cf-connection";
 import { deploymentOrigin } from "./deployment-origin";
 import type { LicenceRecord } from "./licence-store";
 
@@ -70,6 +84,12 @@ export const REFRESH_MIN_INTERVAL_SECONDS = 15 * 60;
 /** Daily refresh cadence when the server gave no `refresh_after`. */
 export const REFRESH_EVERY_SECONDS = 24 * 60 * 60;
 const SERVER_TIMEOUT_MS = 10_000;
+/** With no trial statement yet: the shortest time between two requests for one. */
+export const TRIAL_RETRY_SECONDS = 60;
+/** The statement names another host or account than the deployment has now: ask again this often until it matches. */
+export const TRIAL_MOVED_RETRY_SECONDS = 15 * 60;
+/** While there is no licence, the trial's dates are read again this often. */
+export const TRIAL_RECHECK_SECONDS = 24 * 60 * 60;
 
 /** Licence server answers that lock the app until the next successful activation or refresh. */
 export const TERMINAL_SERVER_ERRORS: ReadonlySet<string> = new Set([
@@ -147,6 +167,8 @@ export interface LicenceRpc {
 	recordLicenceFailure(serverStatus: string | null, serverReason: string | null): Promise<LicenceRecord | null>;
 	clearLicenceToken(): Promise<LicenceRecord | null>;
 	claimLicenceRefresh(minIntervalSeconds: number): Promise<boolean>;
+	storeTrialToken(token: string): Promise<LicenceRecord | null>;
+	recordTrialCheck(): Promise<LicenceRecord | null>;
 }
 
 export function defaultLicenceRpc(env: LicenceEnv): LicenceRpc | null {
@@ -178,6 +200,12 @@ export interface LicenceState {
 	verify: VerifyResult | null;
 	/** The host the token was checked against. */
 	host: string | null;
+	/**
+	 * The free trial's dates, when a statement signed for this deployment is
+	 * stored. Read whether or not a licence is active; it decides the status
+	 * only when there is no licence token.
+	 */
+	trial: TrialClaims | null;
 	/**
 	 * Unix seconds: when a token that is never refreshed again locks the app.
 	 * Null when the app is already locked, and null with the vendor's licence
@@ -224,15 +252,30 @@ function peekClaims(token: string): LicenceClaims | null {
 	}
 }
 
+/**
+ * The stored trial statement, when it is one the licence server signed for
+ * this deployment. Anything else (none stored, a bad signature, another
+ * deployment's) counts as no statement.
+ */
+async function readTrial(record: LicenceRecord | null, deps: LicenceDeps, now: number): Promise<{ claims: TrialClaims; ended: boolean } | null> {
+	if (!record?.trialToken) return null;
+	const check = await verifyTrialToken(record.trialToken, deps.jwks ?? LICENCE_JWKS, { deployment_id: record.deploymentId, now });
+	if (check.state === "invalid" || !check.claims) return null;
+	return { claims: check.claims, ended: check.state === "ended" };
+}
+
 export async function decideLicence(env: LicenceEnv, record: LicenceRecord | null, deps: LicenceDeps = {}): Promise<LicenceState> {
-	const base = { record, claims: null, verify: null, host: null, lockAt: null } as const;
+	const now = deps.now?.() ?? nowSeconds();
+	const trial = await readTrial(record, deps, now);
+	const base = { record, claims: null, verify: null, host: null, lockAt: null, trial: trial?.claims ?? null } as const;
 	if (!record?.token) {
 		if (import.meta.env.DEV && !enforcedInDev) return { ...base, status: "off", locked: false };
-		return { ...base, status: "none", locked: true };
+		// No licence: the trial decides. Without a statement the app is locked and keeps asking for one.
+		if (!trial) return { ...base, status: "none", locked: true };
+		return trial.ended ? { ...base, status: "trial_ended", locked: true } : { ...base, status: "trial", locked: false };
 	}
 	const host = await expectedHost(env, peekClaims(record.token), deps);
 	const jwks = deps.jwks ?? LICENCE_JWKS;
-	const now = deps.now?.() ?? nowSeconds();
 	let verify = await verifyLicenceToken(record.token, jwks, { deployment_id: record.deploymentId, host: host ?? "", now });
 	/**
 	 * The deployment moved to another address (most often workers.dev to a
@@ -372,6 +415,9 @@ export function licenceView(state: LicenceState, now = nowSeconds()): LicenceVie
 		failureCount: state.record?.failureCount ?? 0,
 		graceDaysLeft,
 		lockAt: state.lockAt,
+		trial: state.trial
+			? { startedAt: state.trial.started_at, endsAt: state.trial.ends_at, daysLeft: Math.max(0, Math.ceil((state.trial.ends_at - now) / 86_400)) }
+			: null,
 		serverReason: state.record?.serverStatus
 			? [state.record.serverStatus, state.record.serverReason].filter(Boolean).join(": ")
 			: null,
@@ -429,6 +475,167 @@ async function callServer(env: LicenceEnv, path: string, body: unknown, deps: Li
 		reason: typeof json?.reason === "string" ? json.reason : null,
 		body: json,
 	};
+}
+
+// ── the free trial ─────────────────────────────────────────────────
+
+/**
+ * - `started`: the licence server answered and its statement is stored.
+ * - `kept`: a statement is already stored and nothing new was learned.
+ * - `failed`: asked, and got no usable answer.
+ * - `skipped`: not asked (too soon after the last request, or the deployment's address is not known yet).
+ * - `licensed`: a licence token is stored; the trial does not matter.
+ */
+export type TrialOutcome = "started" | "kept" | "failed" | "skipped" | "licensed";
+
+export interface TrialDeps extends LicenceDeps {
+	/** Ask now, whatever the last request's time. */
+	force?: boolean;
+	/** The Cloudflare account id (tests). Defaults to the connected account. */
+	cfAccount?: string | null;
+	/**
+	 * A run with no signed-in request behind it (the cron, the boot check). It
+	 * keeps a trial that is on record up to date and never starts one: the 7
+	 * days begin when someone first uses the deployment, not while it sits
+	 * unopened after a deploy.
+	 */
+	background?: boolean;
+	/** Waits between reads while another isolate's check is in flight (tests). */
+	sleep?: (ms: number) => Promise<void>;
+}
+
+/** A check noted this recently may still be waiting for the licence server (its call times out after 10 s). */
+const TRIAL_IN_FLIGHT_SECONDS = Math.ceil(SERVER_TIMEOUT_MS / 1000) + 2;
+/** How long a request waits for that answer, and how often it looks. */
+const TRIAL_WAIT_MS = 5_000;
+const TRIAL_WAIT_STEP_MS = 250;
+
+/** The deployment's own address: the recorded origin first, so every caller names the same host; else the caller's. */
+async function trialHost(env: LicenceEnv, deps: LicenceDeps): Promise<string | null> {
+	const origin = await deploymentOrigin(env as Env);
+	if (origin) {
+		try {
+			return normaliseHost(new URL(origin).hostname);
+		} catch {
+			/* fall through */
+		}
+	}
+	return deps.host ? normaliseHost(deps.host) : null;
+}
+
+/** The Cloudflare account this deployment runs in, as far as it knows: `CF_ACCOUNT_ID`, else the connected account. */
+async function trialAccount(env: LicenceEnv): Promise<string | null> {
+	const configured = (env as { CF_ACCOUNT_ID?: string }).CF_ACCOUNT_ID?.trim().toLowerCase();
+	if (configured) return configured;
+	return resolveConnectionAccountId(env as Env).catch(() => null);
+}
+
+function trialCheckDue(record: LicenceRecord, held: TrialClaims | null, host: string, cfAccount: string | null, now: number): boolean {
+	const since = record.trialCheckedAt === null ? Number.POSITIVE_INFINITY : now - record.trialCheckedAt;
+	if (!held) return since >= TRIAL_RETRY_SECONDS;
+	// The server remembers a trial by address and account. Tell it when either is new.
+	const moved = normaliseHost(held.bind.host) !== host || (cfAccount !== null && held.bind.cf_account !== cfAccount);
+	return since >= (moved ? TRIAL_MOVED_RETRY_SECONDS : TRIAL_RECHECK_SECONDS);
+}
+
+/**
+ * Make sure this deployment's free trial is on record: ask the licence server
+ * to start it, or to say again when it started, and store the signed answer.
+ * Does nothing while a licence token is stored. Cheap to call often: it asks
+ * only when there is no statement yet (at most once a minute), when the
+ * deployment's address or Cloudflare account changed, or once a day. A
+ * `background` run never starts a trial. Never throws.
+ */
+export function ensureTrial(env: LicenceEnv, deps: TrialDeps = {}): Promise<TrialOutcome> {
+	if (import.meta.env.DEV && !enforcedInDev) return Promise.resolve("skipped");
+	return sharedTrialCheck(env, deps, true);
+}
+
+/**
+ * One check at a time per isolate: the first page of a fresh deployment fires
+ * many API calls at once, and they all wait for the same answer. The check a
+ * caller joins may have been unable to ask (the boot check and the cron start
+ * no trial, and know no host until an origin is recorded). A request, which
+ * knows its host, then asks once itself, instead of taking "skipped" for an
+ * answer.
+ */
+function sharedTrialCheck(env: LicenceEnv, deps: TrialDeps, mayAskAgain: boolean): Promise<TrialOutcome> {
+	const key = keyOf(env);
+	const running = trialInFlight.get(key);
+	if (running) {
+		return running.then((outcome) => (outcome === "skipped" && deps.host && mayAskAgain ? sharedTrialCheck(env, deps, false) : outcome));
+	}
+	const run = checkTrial(env, deps).finally(() => trialInFlight.delete(key));
+	trialInFlight.set(key, run);
+	return run;
+}
+
+const trialInFlight = new WeakMap<object, Promise<TrialOutcome>>();
+
+/** Read the store until another isolate's trial check has stored its answer, for up to TRIAL_WAIT_MS. */
+async function waitForTrial(rpc: LicenceRpc, deps: TrialDeps): Promise<TrialOutcome> {
+	const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+	for (let waited = 0; waited < TRIAL_WAIT_MS; waited += TRIAL_WAIT_STEP_MS) {
+		await sleep(TRIAL_WAIT_STEP_MS);
+		const record = await rpc.getLicence();
+		if (record.token) return "licensed";
+		if (await readTrial(record, deps, deps.now?.() ?? nowSeconds())) return "kept";
+	}
+	return "skipped";
+}
+
+async function checkTrial(env: LicenceEnv, deps: TrialDeps): Promise<TrialOutcome> {
+	try {
+		const rpc = deps.rpc === undefined ? defaultLicenceRpc(env) : deps.rpc;
+		if (!rpc) return "skipped";
+		const record = await rpc.getLicence();
+		if (record.token) return "licensed";
+		const now = deps.now?.() ?? nowSeconds();
+		const held = await readTrial(record, deps, now);
+		const none: TrialOutcome = held ? "kept" : "skipped";
+		// Only a signed-in request starts a trial.
+		if (!held && deps.background) return none;
+		if (!held && !deps.force && record.trialCheckedAt !== null && now - record.trialCheckedAt < TRIAL_RETRY_SECONDS) {
+			// Asked a moment ago. If that was another isolate a few seconds ago,
+			// its call may still be running: on a fresh deployment's first page,
+			// a request wait for the answer rather than lock the page.
+			if (deps.host && now - record.trialCheckedAt < TRIAL_IN_FLIGHT_SECONDS) return waitForTrial(rpc, deps);
+			// The common case on a locked deployment: nothing to do.
+			return none;
+		}
+		const host = await trialHost(env, deps);
+		if (!host) return none;
+		const account = deps.cfAccount !== undefined ? deps.cfAccount : await trialAccount(env);
+		const cfAccount = account && /^[a-f0-9]{32}$/.test(account) ? account : null;
+		if (!deps.force && !trialCheckDue(record, held?.claims ?? null, host, cfAccount, now)) return none;
+		// Noted before the call. A request in another isolate that comes in
+		// while this call runs waits for its answer (waitForTrial). Isolates that
+		// find the check due at the very same moment may each ask once; the
+		// server gives them all the same dates.
+		await rpc.recordTrialCheck();
+		const result = await callServer(
+			env,
+			"/v1/trial/start",
+			{ deployment_id: record.deploymentId, host, cf_account: cfAccount, app_version: APP_VERSION },
+			deps,
+		);
+		if (!result.ok) {
+			console.warn(`trial check failed: ${result.error}${result.reason ? ` (${result.reason})` : ""}`);
+			return held ? "kept" : "failed";
+		}
+		// Refuse a statement this deployment would itself reject, before storing it.
+		const check = await verifyTrialToken(result.token, deps.jwks ?? LICENCE_JWKS, { deployment_id: record.deploymentId, now });
+		if (check.state === "invalid") {
+			console.error(`trial: the server's statement failed verification (${check.reason ?? "invalid"})`);
+			return held ? "kept" : "failed";
+		}
+		await rpc.storeTrialToken(result.token);
+		invalidateLicenceCache(env);
+		return "started";
+	} catch (e) {
+		console.error("trial check failed:", (e as Error).message);
+		return "failed";
+	}
 }
 
 /** Messages for the activation form. Never echo the key. */
@@ -581,15 +788,22 @@ export function refreshDue(record: LicenceRecord, now = nowSeconds()): boolean {
 }
 
 /**
- * The cron tick and the boot check: refresh when due. Never throws. The
- * AuthDO claim keeps every isolate from calling at once.
+ * The cron tick and the boot check: refresh when due, or, with no licence,
+ * keep the free trial on record. Never throws. The AuthDO claim keeps every
+ * isolate from calling at once.
  */
 export async function maybeRefreshLicence(env: LicenceEnv, deps: LicenceDeps = {}): Promise<RefreshOutcome> {
 	try {
 		const rpc = deps.rpc === undefined ? defaultLicenceRpc(env) : deps.rpc;
 		if (!rpc) return "skipped";
 		const record = await rpc.getLicence();
-		if (!refreshDue(record, deps.now?.() ?? nowSeconds())) return record.token ? "skipped" : "no_token";
+		if (!record.token) {
+			// No licence: keep the free trial's dates on record instead. Never
+			// starts one: that takes a signed-in request.
+			await ensureTrial(env, { ...deps, rpc, background: true });
+			return "no_token";
+		}
+		if (!refreshDue(record, deps.now?.() ?? nowSeconds())) return "skipped";
 		return await refreshLicence(env, { ...deps, rpc });
 	} catch (e) {
 		console.error("licence refresh check failed:", (e as Error).message);
@@ -600,11 +814,11 @@ export async function maybeRefreshLicence(env: LicenceEnv, deps: LicenceDeps = {
 let bootChecked = new WeakSet<object>();
 
 /** Once per isolate: start a refresh when the token is due. Off the request path. */
-export function bootLicenceCheck(env: LicenceEnv, waitUntil: (p: Promise<unknown>) => void): void {
+export function bootLicenceCheck(env: LicenceEnv, waitUntil: (p: Promise<unknown>) => void, deps: LicenceDeps = {}): void {
 	const key = keyOf(env);
 	if (bootChecked.has(key)) return;
 	bootChecked.add(key);
-	waitUntil(maybeRefreshLicence(env));
+	waitUntil(maybeRefreshLicence(env, deps));
 }
 
 /** Tests. */

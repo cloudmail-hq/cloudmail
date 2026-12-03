@@ -1,7 +1,8 @@
 /**
  * Licence state in the global AuthDO (migration `0025_licence`): this
  * deployment's `deployment_id` and the signed token the licence server
- * issued for it. One row.
+ * issued for it. One row. Beside it, the free trial's signed dates
+ * (migration `0032_licence_trial`).
  *
  * The licence KEY is never stored: it is sent once to the licence server on
  * activation (and deactivation) and dropped. Only the token it buys is kept.
@@ -28,6 +29,15 @@ export interface LicenceRecord {
 	serverStatus: string | null;
 	/** The server's `reason` alongside it, e.g. `key_replaced`. */
 	serverReason: string | null;
+	/**
+	 * The free trial: the licence server's signed statement of its dates
+	 * (migration `0032_licence_trial`). Null until the server has answered.
+	 * Kept after a licence is activated, so a deactivated deployment does not
+	 * look like one that never had a trial.
+	 */
+	trialToken: string | null;
+	/** Unix seconds: the last time the app asked the licence server about the trial, whatever the answer. */
+	trialCheckedAt: number | null;
 	updatedAt: number;
 }
 
@@ -43,6 +53,8 @@ function toRecord(row: Record<string, unknown>): LicenceRecord {
 		failureCount: Number(row.failure_count ?? 0),
 		serverStatus: str(row.server_status),
 		serverReason: str(row.server_reason),
+		trialToken: str(row.trial_token),
+		trialCheckedAt: num(row.trial_checked_at),
 		updatedAt: Number(row.updated_at),
 	};
 }
@@ -54,8 +66,36 @@ export class LicenceStore {
 	) {}
 
 	private read(): LicenceRecord | null {
-		const row = this.sql.exec(`SELECT * FROM licence WHERE id = 'default'`).toArray()[0];
+		const row = this.sql
+			.exec(
+				`SELECT l.*, t.token AS trial_token, t.checked_at AS trial_checked_at
+				   FROM licence l LEFT JOIN licence_trial t ON t.id = l.id WHERE l.id = 'default'`,
+			)
+			.toArray()[0];
 		return row ? toRecord(row) : null;
+	}
+
+	/** The licence server answered: keep its signed statement of the trial's dates. */
+	storeTrialToken(token: string, now: number): LicenceRecord | null {
+		this.sql.exec(
+			`INSERT INTO licence_trial (id, token, checked_at, updated_at) VALUES ('default', ?, ?, ?)
+			 ON CONFLICT (id) DO UPDATE SET token = excluded.token, checked_at = excluded.checked_at, updated_at = excluded.updated_at`,
+			token,
+			now,
+			now,
+		);
+		return this.read();
+	}
+
+	/** The app asked about the trial and got no usable answer. A statement it already holds is kept. */
+	recordTrialCheck(now: number): LicenceRecord | null {
+		this.sql.exec(
+			`INSERT INTO licence_trial (id, token, checked_at, updated_at) VALUES ('default', NULL, ?, ?)
+			 ON CONFLICT (id) DO UPDATE SET checked_at = excluded.checked_at, updated_at = excluded.updated_at`,
+			now,
+			now,
+		);
+		return this.read();
 	}
 
 	/**

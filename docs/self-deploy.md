@@ -20,8 +20,9 @@ You need:
   receive mail, and you can send through your own
   [Resend](https://resend.com) or [Amazon SES](https://aws.amazon.com/ses/)
   account instead. See [Cost and plan requirements](../README.md#cost-and-plan-requirements).
-- **A licence key** from your purchase email
-  ([buy one](https://licence.trycloudmail.com/cloudmail/buy/solo)).
+- **No licence key to start.** A new deployment runs free for 7 days. After
+  that it needs a key, paid once
+  ([pricing](https://trycloudmail.com/pricing)).
 - **A GitHub or GitLab account.** The button copies the repository into it and
   builds from there.
 
@@ -87,9 +88,10 @@ After setup you land on **Guided setup** (also at `/onboarding`).
 
    On a Workers Free account the app says Email Sending is not enabled. That
    is the plan, not the token; see step 5.
-2. **Activate your licence.** Paste the key from your purchase email. The app
-   sends it to the licence server once and stores only the signed token it
-   gets back.
+2. **Licence.** The step shows your 7-day free trial and the day it ends;
+   press Continue. If you already bought a key, paste it here instead: the
+   app sends it to the licence server once and stores only the signed token
+   it gets back. You can also paste it later at **Settings → Licence**.
 3. **Pick domains.** Every zone the token can see is listed with a one-line
    status, such as "Gmail handles mail here today" or "Nameservers pending".
 4. **Review the plan.** Nothing changes until you press Apply.

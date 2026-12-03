@@ -96,12 +96,19 @@ characters if you want recovery.
 Copy the token again without spaces. If you set `SETUP_TOKEN` after the first
 visit, the secret now wins over the generated one.
 
-### "Activate your licence" and 402 `licence_required`
+### "Your free trial has ended", "Activate your licence" and 402 `licence_required`
 
-Until a licence is active, the app shows only the activation screen and the API
-answers 402. Incoming mail is still received and stored. Paste the key from
-your purchase email at the **Licence** step of the guided setup or at
-**Settings → Licence**.
+A new deployment runs free for 7 days. After that, until a licence is active,
+the app shows only this screen and the API answers 402. Incoming mail is still
+received and stored, and nothing is deleted. Buy a key from the screen's
+**Buy a licence** button, then paste it there or at **Settings → Licence**.
+
+- "The free trial hasn't started yet": the app could not reach the licence
+  server (`licence.trycloudmail.com`) to start the trial. Reload the page; the
+  app asks again, at most once a minute.
+- The trial ended sooner than 7 days after you deployed: a trial belongs to
+  the address and the Cloudflare account, not to one deployment. If cloudmail
+  ran there before, the new deployment continues that trial.
 
 - "That licence key wasn't recognised": check for missing characters, or that
   you copied the key and not the order number.

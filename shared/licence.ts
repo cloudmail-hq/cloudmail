@@ -2,6 +2,9 @@
  * Licence status as the API reports it and the UI shows it. Pure: no
  * storage, no network. The server side is `workers/lib/licence.ts`.
  *
+ * A deployment starts on a free trial (TRIAL_DAYS days, counted by the
+ * licence server) and needs a licence after it.
+ *
  * Licences are one-time purchases. The token is still short-lived (30 days)
  * and refreshed daily, but `exp` is never tied to a billing period, so there
  * is nothing to "renew": the token stays valid as long as refresh succeeds.
@@ -29,8 +32,15 @@ export interface LicenceInUse {
 export type LicenceStatus =
 	/** A development build (the local dev server) with no licence: the check is off. Never reported by a deployed Worker. */
 	| "off"
-	/** No licence activated on this deployment. */
+	/**
+	 * No licence, and no free trial on record: the licence server has not yet
+	 * answered this deployment's request to start one. Locked; the app keeps asking.
+	 */
 	| "none"
+	/** No licence yet; the 7-day free trial is running. Not locked. */
+	| "trial"
+	/** No licence, and the free trial is over. Locked until a licence is activated. */
+	| "trial_ended"
 	| "active"
 	/**
 	 * The token is past `exp` because the daily check-in has been failing. Not
@@ -47,7 +57,20 @@ export type LicenceStatus =
 	| "revoked";
 
 /** Statuses that lock the app. */
-export const LOCKED_STATUSES: ReadonlySet<LicenceStatus> = new Set(["none", "expired", "invalid", "revoked"]);
+export const LOCKED_STATUSES: ReadonlySet<LicenceStatus> = new Set(["none", "trial_ended", "expired", "invalid", "revoked"]);
+
+/** Length of the free trial, for copy. The dates themselves come signed from the licence server. */
+export const TRIAL_DAYS = 7;
+
+/** The free trial's dates, as the licence server signed them. */
+export interface LicenceTrial {
+	/** Unix seconds. */
+	startedAt: number;
+	/** Unix seconds. Without a licence the app locks from this moment. */
+	endsAt: number;
+	/** Whole days left, rounded up; 0 once it has ended. */
+	daysLeft: number;
+}
 
 export function isLockedStatus(status: LicenceStatus): boolean {
 	return LOCKED_STATUSES.has(status);
@@ -72,6 +95,12 @@ export interface LicenceView {
 	 * null while the app is locked.
 	 */
 	lockAt: number | null;
+	/**
+	 * This deployment's free trial, when the licence server has stated its
+	 * dates. Null until then. Still reported once a licence is active, so the
+	 * app can say what deactivating would leave.
+	 */
+	trial: LicenceTrial | null;
 	/** Why the licence server last refused, when it did (e.g. `revoked`). */
 	serverReason: string | null;
 	customerEmail: string | null;
@@ -106,6 +135,7 @@ export interface LicenceView {
 export const LICENCE_REQUIRED_CODE = "licence_required";
 
 export const LICENCE_REQUIRED_MESSAGE = "This deployment needs an active licence. An administrator can activate it.";
+export const TRIAL_ENDED_MESSAGE = "This deployment's free trial has ended. An administrator can activate a licence.";
 
 /** Licence keys are opaque strings from Dodo; bound only to keep requests sane. */
 export function normaliseLicenceKey(raw: unknown): string | null {

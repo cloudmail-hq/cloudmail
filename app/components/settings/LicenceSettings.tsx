@@ -16,6 +16,8 @@ import {
 	LicenceGraceBanner,
 	LicenceMovedBanner,
 	LicenceKeyForm,
+	TRIAL_EXPLAINED,
+	TRIAL_NOT_STARTED,
 	ManageLink,
 	PAUSED_WHILE_LOCKED,
 	PRODUCT_NAME,
@@ -111,14 +113,16 @@ export default function LicenceSettings() {
 		}
 	}
 
-	const hasToken = !!data && data.status !== "none" && data.status !== "off";
+	// A licence is (or was) activated here, as opposed to the free trial or nothing.
+	const hasToken = !!data && !["none", "off", "trial", "trial_ended"].includes(data.status);
+	const onTrial = data?.status === "trial" || data?.status === "trial_ended";
 
 	return (
 		<section className="space-y-3">
 			<SectionHeading icon={BadgeCheck} title="Licence" busy={isLoading} />
 			<p className="text-sm text-text-secondary">
 				{PRODUCT_NAME} is licensed per deployment, as a one-time purchase.
-				{data && data.locked ? (
+				{data && (data.locked || data.status === "trial") ? (
 					<>
 						{" "}
 						<a href={BUY_URL} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-2 hover:text-accent-hover sm:min-h-0">
@@ -143,6 +147,21 @@ export default function LicenceSettings() {
 					) : null}
 
 					{data.locked ? <p className="text-sm text-text-secondary">{PAUSED_WHILE_LOCKED}</p> : null}
+
+					{data.status === "none" ? (
+						<p className="text-sm text-text-secondary">{TRIAL_NOT_STARTED}</p>
+					) : null}
+
+					{onTrial && data.trial ? (
+						<dl className="divide-y divide-border/60">
+							<Row label="Trial started">{formatDay(data.trial.startedAt)}</Row>
+							<Row label={data.status === "trial" ? "Trial ends" : "Trial ended"}>
+								{formatDay(data.trial.endsAt)}
+								<span className="block text-xs text-text-secondary">{TRIAL_EXPLAINED}</span>
+							</Row>
+							{data.host ? <Row label="Deployment">{data.host}</Row> : null}
+						</dl>
+					) : null}
 
 					{hasToken ? (
 						<dl className="divide-y divide-border/60">
@@ -233,7 +252,7 @@ export default function LicenceSettings() {
 					{deactivating ? (
 						<form onSubmit={submitDeactivate} className="space-y-3 rounded-[6px] bg-bg-subtle p-4 ring-1 ring-border">
 							<p className="text-sm text-text-secondary">
-								Deactivating frees this deployment's slot so you can use the licence elsewhere. This deployment locks straight away. Paste the licence key to confirm; it isn't stored.
+								Deactivating frees this deployment's slot so you can use the licence elsewhere. This deployment then locks, unless its free trial is still running. Paste the licence key to confirm; it isn't stored.
 							</p>
 							<SettingsField label="Licence key" type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} disabled={deactivate.isPending} inputClassName="min-h-11 sm:min-h-9 font-mono" />
 							<div className="flex flex-wrap gap-2">

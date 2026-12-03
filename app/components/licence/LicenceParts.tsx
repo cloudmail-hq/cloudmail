@@ -6,11 +6,11 @@
  * Licences are one-time purchases: there is no renewal date to show.
  */
 
-import { AlertTriangle, ExternalLink, KeyRound, Loader2 } from "lucide-react";
+import { AlertTriangle, Clock, ExternalLink, KeyRound, Loader2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { PRIMARY_BUTTON_CLASS, SettingsField } from "~/components/settings/settings-ui";
+import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS, SettingsField } from "~/components/settings/settings-ui";
 import { cn } from "~/lib/utils";
-import type { LicenceInUse } from "../../../shared/licence";
+import { TRIAL_DAYS, type LicenceInUse } from "../../../shared/licence";
 import { type LicenceResponse, useActivateLicence } from "~/queries/licence";
 import { ApiError } from "~/services/api";
 import { authErrorMessage } from "~/services/auth-api";
@@ -27,8 +27,18 @@ export function planLabel(plan: LicenceResponse["planName"]): string | null {
 export const PAUSED_WHILE_LOCKED =
 	"Incoming mail is still received and stored. Sending, forwarding, auto-replies and webhooks are paused until the licence is active.";
 
-export function statusLabel(view: Pick<LicenceResponse, "status">): string {
+/** "3 days left", "1 day left", "ends today". */
+export function trialDaysLabel(days: number | null | undefined): string {
+	if (!days || days < 1) return "ends today";
+	return `${days} ${days === 1 ? "day" : "days"} left`;
+}
+
+export function statusLabel(view: Pick<LicenceResponse, "status" | "trial">): string {
 	switch (view.status) {
+		case "trial":
+			return `Free trial: ${trialDaysLabel(view.trial?.daysLeft)}`;
+		case "trial_ended":
+			return "Free trial ended";
 		case "active":
 			return "One-time licence: active";
 		case "grace":
@@ -52,7 +62,19 @@ export function formatDay(seconds: number | null | undefined): string | null {
 }
 
 /** The key form. Never keeps the key after submit. */
-export function LicenceKeyForm({ onActivated, submitLabel = "Activate" }: { onActivated?: () => void; submitLabel?: string }) {
+export function LicenceKeyForm({
+	onActivated,
+	submitLabel = "Activate",
+	primary = true,
+	buyHint = primary,
+}: {
+	onActivated?: () => void;
+	submitLabel?: string;
+	/** False where another button is the page's main action. */
+	primary?: boolean;
+	/** The "Don't have a key? Buy" line under the field. Off where a Buy button sits next to the form. */
+	buyHint?: boolean;
+}) {
 	const activate = useActivateLicence();
 	const [key, setKey] = useState("");
 	const [error, setError] = useState<string | null>(null);
@@ -101,7 +123,8 @@ export function LicenceKeyForm({ onActivated, submitLabel = "Activate" }: { onAc
 				error={error}
 				inputClassName="min-h-11 sm:min-h-9 font-mono"
 				hint={
-					<>
+					// Where a Buy button sits next to the form, the field doesn't repeat it.
+					!buyHint ? undefined : <>
 						Don't have a key?{" "}
 						<a href={BUY_URL} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-2 hover:text-accent-hover sm:min-h-0">
 							Buy {PRODUCT_NAME}
@@ -109,7 +132,7 @@ export function LicenceKeyForm({ onActivated, submitLabel = "Activate" }: { onAc
 					</>
 				}
 			/>
-			<button type="submit" disabled={activate.isPending || !key.trim()} className={cn(PRIMARY_BUTTON_CLASS, "min-h-11 w-full justify-center sm:min-h-9 sm:w-auto")}>
+			<button type="submit" disabled={activate.isPending || !key.trim()} className={cn(primary ? PRIMARY_BUTTON_CLASS : SECONDARY_BUTTON_CLASS, "min-h-11 w-full justify-center sm:min-h-9 sm:w-auto")}>
 				{activate.isPending ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <KeyRound size={14} aria-hidden />}
 				{submitLabel}
 			</button>
@@ -131,6 +154,50 @@ export function LicenceKeyForm({ onActivated, submitLabel = "Activate" }: { onAc
 		</form>
 	);
 }
+
+/** The Buy button: the storefront, in a new tab. */
+export function BuyLink({ className, children = "Buy a licence" }: { className?: string; children?: React.ReactNode }) {
+	return (
+		<a href={BUY_URL} target="_blank" rel="noopener noreferrer" className={className}>
+			{children}
+		</a>
+	);
+}
+
+/** Admin banner during the free trial: how long is left, and where to buy. */
+export function LicenceTrialBanner({ view, strip = false }: { view: LicenceResponse; strip?: boolean }) {
+	if (view.status !== "trial") return null;
+	const days = view.trial?.daysLeft ?? 0;
+	// The last two days read as a warning; before that, as information.
+	const urgent = days <= 2;
+	return (
+		<div
+			role="status"
+			className={cn(
+				"flex items-start gap-3 text-sm",
+				urgent ? "bg-warning-bg text-warning-text" : "bg-accent-subtle text-accent-subtle-fg",
+				strip ? cn("border-b px-4 py-2", urgent ? "border-warning-border" : "border-border") : "rounded-[8px] px-3 py-2.5 ring-1 ring-border",
+			)}
+		>
+			<Clock size={16} className="mt-0.5 shrink-0" aria-hidden />
+			<p className="min-w-0 flex-1">
+				<span className="font-medium">Free trial: {trialDaysLabel(days)}.</span>{" "}
+				{view.trial?.endsAt ? `It ends ${formatDay(view.trial.endsAt)}; then this deployment needs a one-time licence. ` : null}
+				<BuyLink className="whitespace-nowrap font-semibold underline underline-offset-2" />
+				{" · "}
+				<a href="/settings/licence" className="whitespace-nowrap font-semibold underline underline-offset-2">
+					Enter key
+				</a>
+			</p>
+		</div>
+	);
+}
+
+/** Shown to admins while the status is `none`: no licence, and no trial on record yet. */
+export const TRIAL_NOT_STARTED = "The free trial hasn't started yet: the licence server hasn't confirmed it. Reload the page to try again.";
+
+/** One sentence on what the trial is, for onboarding and Settings. */
+export const TRIAL_EXPLAINED = `Every new deployment runs free for ${TRIAL_DAYS} days with everything switched on. After that it needs a one-time licence.`;
 
 /**
  * Admin banner while refresh is failing but the app still works. With the
