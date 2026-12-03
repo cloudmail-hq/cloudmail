@@ -218,6 +218,10 @@ if (isPendingApproval(result)) console.log("held:", result.approval_url);
 
 Full comparisons: [Google Workspace](https://trycloudmail.com/compare/google-workspace), [Microsoft 365 and Outlook](https://trycloudmail.com/compare/microsoft-365), [Fastmail](https://trycloudmail.com/compare/fastmail), [Proton Mail](https://trycloudmail.com/compare/proton-mail), [Front](https://trycloudmail.com/compare/front), [Help Scout](https://trycloudmail.com/compare/help-scout), [Missive](https://trycloudmail.com/compare/missive), [AgentMail](https://trycloudmail.com/compare/agentmail) and [Mailcow](https://trycloudmail.com/compare/mailcow).
 
+## Replacing Gmail "Send mail as"
+
+Google removes Gmail's "Send mail as" for addresses it does not host in January 2027. If your domain forwards into Gmail through Cloudflare Email Routing, cloudmail keeps receiving there and sends from your own address through Amazon SES or Resend. [What changes, and what each alternative costs](https://trycloudmail.com/gmail-send-as-alternative).
+
 ## Deploy
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cloudmail-hq/cloudmail)
