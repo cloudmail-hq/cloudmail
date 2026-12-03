@@ -70,10 +70,10 @@ export const LEGACY_MBOX_ATTACHMENT_HEADER = "X-Tapetide-Attachment";
 export const LEGACY_EVENTS_GRANT_HEADER = "x-tapetide-events-grant";
 
 /**
- * Sent: the prefix of the headers on a webhook delivery. Not renamed yet:
- * workers/lib/webhooks-deliver.ts still sends only these names. The SDK and
- * webhook rename change adds the cloudmail successors and keeps these too,
- * because receivers written for an older build read them.
+ * Sent: the prefix the headers on a webhook delivery had before 1.3.0. Every
+ * delivery carries its values under the cloudmail prefix and under this one
+ * (workers/lib/webhooks-deliver.ts), because receivers written for an older
+ * build read these names. The SDKs read only the cloudmail names.
  */
 export const LEGACY_WEBHOOK_HEADER_PREFIX = "X-Tapetide-";
 

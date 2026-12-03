@@ -106,11 +106,13 @@ A test delivery has the same shape with `"test": true` at the top level.
 
 | Header | Value |
 | --- | --- |
-| `X-Tapetide-Event` | The event type. |
-| `X-Tapetide-Delivery` | The delivery id. It is the same on every retry, so use it to drop repeats. |
-| `X-Tapetide-Timestamp` | Unix time in seconds when this attempt was signed. |
-| `X-Tapetide-Attempt` | The attempt number, starting at 1. |
-| `X-Tapetide-Signature` | `v1=<hex>`, the signature described below. |
+| `X-Cloudmail-Event` | The event type. |
+| `X-Cloudmail-Delivery` | The delivery id. It is the same on every retry, so use it to drop repeats. |
+| `X-Cloudmail-Timestamp` | Unix time in seconds when this attempt was signed. |
+| `X-Cloudmail-Attempt` | The attempt number, starting at 1. |
+| `X-Cloudmail-Signature` | `v1=<hex>`, the signature described below. |
+
+These names are sent from cloudmail 1.3.0. Each delivery also carries the same five values under the names earlier versions used, so a receiver written before 1.3.0 keeps working without a change. Read the `X-Cloudmail-*` names in new code.
 
 ## Verify the signature
 
@@ -119,7 +121,7 @@ The signature is HMAC-SHA256 of `<timestamp>.<raw body>`, keyed with the whole e
 To verify a delivery:
 
 1. Read the raw request body as bytes. Do not parse and re-serialise the JSON first; that changes the bytes and breaks the signature.
-2. Reject it if `X-Tapetide-Timestamp` is more than five minutes from your clock.
+2. Reject it if `X-Cloudmail-Timestamp` is more than five minutes from your clock.
 3. Compute the HMAC and compare it to the header in constant time.
 
 **Node:**
@@ -128,8 +130,8 @@ To verify a delivery:
 import crypto from "node:crypto";
 
 export function verify(rawBody: string, headers: Record<string, string>, secret: string): boolean {
-	const timestamp = headers["x-tapetide-timestamp"];
-	const signature = headers["x-tapetide-signature"];
+	const timestamp = headers["x-cloudmail-timestamp"];
+	const signature = headers["x-cloudmail-signature"];
 	if (!timestamp || !signature) return false;
 	const age = Math.abs(Date.now() / 1000 - Number(timestamp));
 	if (!(age <= 300)) return false; // also false when the header is not a number
@@ -152,8 +154,8 @@ import time
 
 
 def verify(raw_body: bytes, headers: dict, secret: str) -> bool:
-    timestamp = headers.get("x-tapetide-timestamp")
-    signature = headers.get("x-tapetide-signature")
+    timestamp = headers.get("x-cloudmail-timestamp")
+    signature = headers.get("x-cloudmail-signature")
     if not timestamp or not signature:
         return False
     try:
@@ -174,7 +176,7 @@ Both SDKs ship this check: `verifyWebhook` in the [TypeScript SDK](/docs/sdks/ty
 
 Answer with any `2xx` within 10 seconds. Do the real work after you respond.
 
-Anything else counts as a failure and is retried after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours. That is six attempts in all. Because a delivery can be retried, make your handler safe to run twice: keep the `X-Tapetide-Delivery` ids you have processed and skip one you have seen.
+Anything else counts as a failure and is retried after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours. That is six attempts in all. Because a delivery can be retried, make your handler safe to run twice: keep the `X-Cloudmail-Delivery` ids you have processed and skip one you have seen.
 
 An endpoint that fails 20 times in a row over at least 12 hours is switched off. Its `enabled` becomes `false` and `disabledReason` says why. Switching it back on resets the count.
 

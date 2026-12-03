@@ -14,7 +14,7 @@ EMPTY_SIG = "v1=2506f3d663603affe43e5062872df8aa9a3cf7347139786c82ca46130f0adf92
 
 
 def headers(sig, ts=TS):
-    return {"X-Tapetide-Signature": sig, "X-Tapetide-Timestamp": str(ts)}
+    return {"X-Cloudmail-Signature": sig, "X-Cloudmail-Timestamp": str(ts)}
 
 
 def test_signer_matches_server_vectors():
@@ -31,7 +31,7 @@ def test_verify_returns_parsed_payload_for_bytes_and_str():
 
 
 def test_header_lookup_is_case_insensitive():
-    lower = {"x-tapetide-signature": BODY_SIG, "x-tapetide-timestamp": str(TS)}
+    lower = {"x-cloudmail-signature": BODY_SIG, "x-cloudmail-timestamp": str(TS)}
     assert verify_webhook(BODY, lower, SECRET, now=TS)["id"] == "evt_1"
 
 
@@ -70,9 +70,9 @@ def test_tolerance_window():
 
 def test_missing_headers():
     with pytest.raises(WebhookVerificationError, match="Signature"):
-        verify_webhook(BODY, {"X-Tapetide-Timestamp": str(TS)}, SECRET, now=TS)
+        verify_webhook(BODY, {"X-Cloudmail-Timestamp": str(TS)}, SECRET, now=TS)
     with pytest.raises(WebhookVerificationError, match="Timestamp"):
-        verify_webhook(BODY, {"X-Tapetide-Signature": BODY_SIG}, SECRET, now=TS)
+        verify_webhook(BODY, {"X-Cloudmail-Signature": BODY_SIG}, SECRET, now=TS)
     with pytest.raises(WebhookVerificationError, match="Invalid"):
         verify_webhook(BODY, headers(BODY_SIG, "soon"), SECRET, now=TS)
     with pytest.raises(WebhookVerificationError, match="secret"):

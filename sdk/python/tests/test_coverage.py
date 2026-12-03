@@ -18,7 +18,7 @@ import httpx
 import pytest
 import respx
 
-from cloudmail import Tapetide
+from cloudmail import Cloudmail
 
 SPEC = Path(__file__).resolve().parents[2] / "typescript" / "openapi.json"
 
@@ -123,7 +123,7 @@ def _exercise():
     covered, unmatched = {}, []
     with respx.mock(assert_all_called=False) as mock:
         mock.route().mock(side_effect=handler)
-        client = Tapetide("https://mail.example.com", "ttk_test_secret", max_retries=0, sleep=lambda s: None)
+        client = Cloudmail("https://mail.example.com", "ttk_test_secret", max_retries=0, sleep=lambda s: None)
         for attr, resource in vars(client).items():
             if attr.startswith("_") or not hasattr(resource, "_client"):
                 continue

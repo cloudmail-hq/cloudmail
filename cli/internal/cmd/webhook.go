@@ -16,8 +16,8 @@ Webhooks POST a signed JSON event to your backend when something happens to mail
 
   `+strings.Join(api.WebhookEvents, "\n  ")+`
 
-Each request carries X-Tapetide-Event, X-Tapetide-Delivery, X-Tapetide-Timestamp and
-X-Tapetide-Signature: v1=<hex HMAC-SHA256 of "${timestamp}.${body}"> keyed with the
+Each request carries X-Cloudmail-Event, X-Cloudmail-Delivery, X-Cloudmail-Timestamp and
+X-Cloudmail-Signature: v1=<hex HMAC-SHA256 of "${timestamp}.${body}"> keyed with the
 endpoint's secret. Failed deliveries retry after 1m, 5m, 30m, 2h and 6h.
 
 Administrators may create webhooks for every mailbox. Anyone else may create them

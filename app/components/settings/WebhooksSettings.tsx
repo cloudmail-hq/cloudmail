@@ -549,7 +549,7 @@ function WebhookDialog({
 						value={url}
 						onChange={(e) => setUrl(e.target.value)}
 						onBlur={() => setTouchedUrl(true)}
-						placeholder="https://api.example.com/hooks/tapetide"
+						placeholder="https://api.example.com/hooks/cloudmail"
 						error={urlError}
 						hint="HTTPS only. Private and internal addresses are refused."
 						spellCheck={false}
@@ -665,9 +665,9 @@ function WebhookDialog({
 const NODE_SNIPPET = `import crypto from "node:crypto";
 
 // Use the raw request body, before any JSON parsing.
-export function verifyTapetide(rawBody, headers, secret) {
-  const ts = headers["x-tapetide-timestamp"];
-  const header = headers["x-tapetide-signature"] ?? "";
+export function verifyCloudmail(rawBody, headers, secret) {
+  const ts = headers["x-cloudmail-timestamp"];
+  const header = headers["x-cloudmail-signature"] ?? "";
   if (!ts || Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
   const expected = "v1=" + crypto
     .createHmac("sha256", secret)
@@ -692,8 +692,8 @@ const GO_SNIPPET = `import (
 )
 
 // body is the raw request body, read before decoding.
-func VerifyTapetide(r *http.Request, body []byte, secret string) bool {
-	ts := r.Header.Get("X-Tapetide-Timestamp")
+func VerifyCloudmail(r *http.Request, body []byte, secret string) bool {
+	ts := r.Header.Get("X-Cloudmail-Timestamp")
 	n, err := strconv.ParseInt(ts, 10, 64)
 	if err != nil || math.Abs(float64(time.Now().Unix()-n)) > 300 {
 		return false
@@ -701,7 +701,7 @@ func VerifyTapetide(r *http.Request, body []byte, secret string) bool {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(ts + "." + string(body)))
 	expected := "v1=" + hex.EncodeToString(mac.Sum(nil))
-	for _, sig := range strings.Split(r.Header.Get("X-Tapetide-Signature"), ",") {
+	for _, sig := range strings.Split(r.Header.Get("X-Cloudmail-Signature"), ",") {
 		if hmac.Equal([]byte(strings.TrimSpace(sig)), []byte(expected)) {
 			return true
 		}
@@ -720,11 +720,11 @@ function VerifySnippet() {
 			</summary>
 			<div className="space-y-3 border-t border-border px-3 pb-3 pt-3">
 				<p className="text-xs text-text-secondary [overflow-wrap:anywhere]">
-					Each request carries <code className="font-mono">X-Tapetide-Event</code>,{" "}
-					<code className="font-mono">X-Tapetide-Delivery</code>, <code className="font-mono">X-Tapetide-Timestamp</code>{" "}
-					and <code className="font-mono">X-Tapetide-Signature: v1=&lt;hex&gt;</code>, an HMAC-SHA256 of{" "}
+					Each request carries <code className="font-mono">X-Cloudmail-Event</code>,{" "}
+					<code className="font-mono">X-Cloudmail-Delivery</code>, <code className="font-mono">X-Cloudmail-Timestamp</code>{" "}
+					and <code className="font-mono">X-Cloudmail-Signature: v1=&lt;hex&gt;</code>, an HMAC-SHA256 of{" "}
 					<code className="font-mono">{"${timestamp}.${body}"}</code> keyed with your secret. Answer 2xx within 10
-					seconds; use <code className="font-mono">X-Tapetide-Delivery</code> to ignore repeats.
+					seconds; use <code className="font-mono">X-Cloudmail-Delivery</code> to ignore repeats.
 				</p>
 				<div className="flex items-center gap-2">
 					<div role="tablist" aria-label="Language" className="inline-flex rounded-[6px] p-0.5 ring-1 ring-border">

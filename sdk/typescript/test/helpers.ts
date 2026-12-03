@@ -1,4 +1,4 @@
-import { Tapetide, type ClientOptions } from "../src/index.js";
+import { Cloudmail, type ClientOptions } from "../src/index.js";
 
 export interface Call {
 	url: string;
@@ -37,8 +37,8 @@ export function mockFetch(...responders: Responder[]) {
 	return { fetch, calls };
 }
 
-export function client(fetch: ClientOptions["fetch"], extra: Partial<ClientOptions> = {}): Tapetide {
-	return new Tapetide({
+export function client(fetch: ClientOptions["fetch"], extra: Partial<ClientOptions> = {}): Cloudmail {
+	return new Cloudmail({
 		baseUrl: "https://mail.example.com/",
 		token: "ttk_abc_secret",
 		fetch,

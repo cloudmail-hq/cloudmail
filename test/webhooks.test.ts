@@ -3,7 +3,7 @@
  * store's scheduling decisions against real SQLite.
  */
 
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -28,7 +28,8 @@ import {
 	WebhookStore,
 	type WebhookSql,
 } from "../workers/lib/webhooks-store";
-import { attemptDelivery } from "../workers/lib/webhooks-deliver";
+import { LEGACY_WEBHOOK_HEADER_PREFIX } from "../shared/legacy-names";
+import { HEADER_PREFIX, attemptDelivery } from "../workers/lib/webhooks-deliver";
 import { canManageEndpoint, canManageWebhooks, CreateWebhookSchema } from "../workers/lib/webhooks";
 import { flushLedgerToWebhooks } from "../workers/durableObject/webhook-events";
 import type { Principal } from "../workers/lib/authz";
@@ -76,7 +77,7 @@ describe("payload shape", () => {
 		id: "m1",
 		thread_id: "t1",
 		sender: "Alice@Example.com",
-		recipient: "support@tapetide.com, Bob@Example.org",
+		recipient: "support@example.com, Bob@Example.org",
 		cc: null,
 		subject: "Invoice",
 		body: "<p>Hello&nbsp;<b>there</b></p><script>x()</script><p>Second &amp; last</p>",
@@ -90,7 +91,7 @@ describe("payload shape", () => {
 			thread_id: "t1",
 			from: "alice@example.com",
 			from_name: null,
-			to: ["support@tapetide.com", "bob@example.org"],
+			to: ["support@example.com", "bob@example.org"],
 			cc: [],
 			subject: "Invoice",
 			snippet: "Hello there Second & last",
@@ -123,7 +124,7 @@ describe("payload shape", () => {
 			id: "evt_1",
 			type: "message.bounced",
 			createdAt: "2026-10-25T12:00:00.000Z",
-			mailbox: "support@tapetide.com",
+			mailbox: "support@example.com",
 			data: summary,
 			detail: { recipient: "bob@example.org", reason: "550 no such user", url: null, cause: "" },
 		});
@@ -151,7 +152,7 @@ describe("payload shape", () => {
 
 describe("validateWebhookUrl (SSRF guard)", () => {
 	it.each([
-		"https://hooks.example.com/tapetide",
+		"https://hooks.example.com/cloudmail",
 		"https://api.example.co.uk:8443/in?x=1",
 		"https://8.8.8.8/hook",
 		"https://[2606:4700:4700::1111]/hook",
@@ -217,10 +218,10 @@ describe("validateWebhookUrl (SSRF guard)", () => {
 			name: "x",
 			url: "https://hooks.example.com/",
 			events: ["message.sent"],
-			mailboxes: ["Support@Tapetide.com"],
+			mailboxes: ["Support@Example.com"],
 		});
 		expect(good.success).toBe(true);
-		if (good.success) expect(good.data.mailboxes).toEqual(["support@tapetide.com"]);
+		if (good.success) expect(good.data.mailboxes).toEqual(["support@example.com"]);
 		expect(CreateWebhookSchema.safeParse({ name: "x", url: "https://a.example.com", events: [] }).success).toBe(false);
 		expect(
 			CreateWebhookSchema.safeParse({ name: "x", url: "https://a.example.com", events: ["message.nope"] }).success,
@@ -287,7 +288,7 @@ describe("WebhookStore", () => {
 			events: ["message.received", "message.sent"],
 			mailboxes: null,
 			enabled: true,
-			createdBy: "owner@tapetide.com",
+			createdBy: "owner@example.com",
 			now: T0,
 			...overrides,
 		});
@@ -483,12 +484,20 @@ describe("attemptDelivery", () => {
 		expect(init.body).toBe(due.payload);
 		const headers = init.headers as Record<string, string>;
 		const ts = String(Math.floor(T0 / 1000));
-		expect(headers["X-Tapetide-Event"]).toBe("message.sent");
-		expect(headers["X-Tapetide-Delivery"]).toBe("whd_1");
-		expect(headers["X-Tapetide-Timestamp"]).toBe(ts);
-		expect(headers["X-Tapetide-Attempt"]).toBe("2");
-		expect(headers["X-Tapetide-Signature"]).toBe(
-			`v1=${createHmac("sha256", "whsec_k").update(`${ts}.${due.payload}`).digest("hex")}`,
+		const signature = `v1=${createHmac("sha256", "whsec_k").update(`${ts}.${due.payload}`).digest("hex")}`;
+		const expected = { Event: "message.sent", Delivery: "whd_1", Timestamp: ts, Attempt: "2", Signature: signature };
+		// Both sets, same values: receivers written before 1.3.0 read the old names.
+		for (const prefix of [HEADER_PREFIX, LEGACY_WEBHOOK_HEADER_PREFIX]) {
+			for (const [name, value] of Object.entries(expected)) expect(headers[`${prefix}${name}`], `${prefix}${name}`).toBe(value);
+		}
+		expect(HEADER_PREFIX).toBe("X-Cloudmail-");
+		// The old prefix is pinned by its SHA-256, so this file does not spell the
+		// retired name and a changed constant still fails here: receivers written
+		// before 1.3.0 read exactly these header names.
+		expect(createHash("sha256").update(LEGACY_WEBHOOK_HEADER_PREFIX).digest("hex")).toBe("fdee15338f6753f97ee04b854caac575cb52ef14a23da80c30c4d5a250dc0e7a");
+		expect(headers["User-Agent"]).toBe("cloudmail-webhooks/1.0");
+		expect(Object.keys(headers).sort()).toEqual(
+			["Content-Type", "User-Agent", ...Object.keys(expected).flatMap((n) => [`${HEADER_PREFIX}${n}`, `${LEGACY_WEBHOOK_HEADER_PREFIX}${n}`])].sort(),
 		);
 	});
 
@@ -612,7 +621,7 @@ describe("flushLedgerToWebhooks", () => {
 				occurred_at TEXT, created_at TEXT DEFAULT (datetime('now')));
 		`);
 		db.prepare(
-			`INSERT INTO emails VALUES ('m1','sent','Hi','support@tapetide.com','bob@example.org',NULL,'d','<p>Hello</p>','t1','Hello','Support Team')`,
+			`INSERT INTO emails VALUES ('m1','sent','Hi','support@example.com','bob@example.org',NULL,'d','<p>Hello</p>','t1','Hello','Support Team')`,
 		).run();
 		kv = new Map();
 		ctx = {
@@ -644,19 +653,19 @@ describe("flushLedgerToWebhooks", () => {
 		ledger("sent");
 		ledger("delivered");
 		ledger("clicked", { metadata: JSON.stringify({ url: "https://example.com/x" }) });
-		expect(await flushLedgerToWebhooks(ctx, "support@tapetide.com", sink, wanted)).toBe(2);
+		expect(await flushLedgerToWebhooks(ctx, "support@example.com", sink, wanted)).toBe(2);
 
 		const events = (enqueue.mock.calls[0] as unknown as [any[]])[0];
 		expect(events.map((e) => e.type)).toEqual(["message.sent", "message.clicked"]);
 		const clicked = JSON.parse(events[1].payload);
-		expect(clicked.mailbox).toBe("support@tapetide.com");
+		expect(clicked.mailbox).toBe("support@example.com");
 		expect(clicked.data.snippet).toBe("Hello");
 		expect(clicked.data.from_name).toBe("Support Team");
 		expect(clicked.data.detail.url).toBe("https://example.com/x");
 		expect(events[0].eventId).not.toBe(events[1].eventId);
 
 		// Nothing new: no second hand-off.
-		expect(await flushLedgerToWebhooks(ctx, "support@tapetide.com", sink, wanted)).toBe(0);
+		expect(await flushLedgerToWebhooks(ctx, "support@example.com", sink, wanted)).toBe(0);
 		expect(enqueue).toHaveBeenCalledTimes(1);
 	});
 
@@ -669,11 +678,11 @@ describe("flushLedgerToWebhooks", () => {
 		};
 		ledger("bounced", { recipient: "bob@example.org", error: "550" });
 		await expect(
-			flushLedgerToWebhooks(ctx, "support@tapetide.com", sink, async () => ["message.bounced"] as never),
+			flushLedgerToWebhooks(ctx, "support@example.com", sink, async () => ["message.bounced"] as never),
 		).rejects.toThrow("down");
 		const ok = vi.fn(async () => ({ queued: 1 }));
 		expect(
-			await flushLedgerToWebhooks(ctx, "support@tapetide.com", { ...sink, enqueue: ok }, async () => ["message.bounced"] as never),
+			await flushLedgerToWebhooks(ctx, "support@example.com", { ...sink, enqueue: ok }, async () => ["message.bounced"] as never),
 		).toBe(1);
 	});
 
@@ -684,7 +693,7 @@ describe("flushLedgerToWebhooks", () => {
 		).run();
 		const enqueue = vi.fn(async () => ({ queued: 0 }));
 		expect(
-			await flushLedgerToWebhooks(ctx, "support@tapetide.com", { enqueue, wantedTypes: async () => [] }, async () => ["message.sent"] as never),
+			await flushLedgerToWebhooks(ctx, "support@example.com", { enqueue, wantedTypes: async () => [] }, async () => ["message.sent"] as never),
 		).toBe(0);
 		expect(enqueue).not.toHaveBeenCalled();
 	});

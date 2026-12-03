@@ -1,0 +1,194 @@
+name: Release SDKs
+
+# Publishes the SDKs in sdk/ to their registries:
+#
+#   sdk/typescript  ->  npm   @cloudmail/sdk
+#   sdk/python      ->  PyPI  cloudmail
+#
+# To release: change the version (sdk/typescript/package.json with SDK_VERSION
+# in src/http.ts, or sdk/python/pyproject.toml with src/cloudmail/_version.py)
+# and merge. A version the registry already has is skipped, so the two SDKs
+# release independently and a re-run publishes nothing twice.
+#
+# No tokens. Both registries trust this workflow file in this repository,
+# running in the `release` environment (npm "trusted publisher", PyPI
+# "trusted publisher"), and take a short-lived OIDC identity from GitHub
+# instead, which is also what signs the npm provenance and the PyPI
+# attestations. Renaming this file, the environment or the repository breaks
+# that trust until the registries are told.
+#
+# This only works in cloudmail-hq/cloudmail. In your own copy of the
+# repository every job is skipped, so the file does nothing there.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - sdk/typescript/package.json
+      - sdk/python/pyproject.toml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-sdks
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'cloudmail-hq/cloudmail'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      npm: ${{ steps.check.outputs.npm }}
+      pypi: ${{ steps.check.outputs.pypi }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Which versions are new
+        id: check
+        run: |
+          set -euo pipefail
+          # 200: the registry has this version. 404: it doesn't. Anything else
+          # is the registry having a bad day, and guessing would be wrong.
+          decide() { # <output name> <label> <url>
+            code="$(curl -sS -o /dev/null -w '%{http_code}' "$3")"
+            case "$code" in
+              200) echo "::notice::$2 is already published."; echo "$1=false" >> "$GITHUB_OUTPUT" ;;
+              404) echo "::notice::$2 will be published."; echo "$1=true" >> "$GITHUB_OUTPUT" ;;
+              *) echo "::error::Checking $2 failed: HTTP $code from $3"; exit 1 ;;
+            esac
+          }
+          npm_version="$(jq -r .version sdk/typescript/package.json)"
+          py_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' sdk/python/pyproject.toml | head -n 1)"
+          [ -n "$npm_version" ] && [ -n "$py_version" ]
+          decide npm "@cloudmail/sdk ${npm_version} on npm" "https://registry.npmjs.org/@cloudmail%2Fsdk/${npm_version}"
+          decide pypi "cloudmail ${py_version} on PyPI" "https://pypi.org/pypi/cloudmail/${py_version}/json"
+
+  # Build and publish are separate jobs: the build installs dependencies and
+  # runs their scripts, so it gets no publishing identity. The publish job has
+  # the identity and runs nothing but the upload of the file the build made.
+  build-npm:
+    needs: plan
+    if: needs.plan.outputs.npm == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      # Root dependencies too: the generator imports workers/lib/openapi.ts.
+      - run: npm ci
+      - run: npm ci
+        working-directory: sdk/typescript
+      - name: Version and SDK_VERSION agree
+        working-directory: sdk/typescript
+        run: |
+          set -euo pipefail
+          version="$(jq -r .version package.json)"
+          if ! grep -qF "export const SDK_VERSION = \"${version}\";" src/http.ts; then
+            echo "::error::package.json says ${version}, but SDK_VERSION in src/http.ts does not."
+            exit 1
+          fi
+      - name: Generated types are up to date
+        run: npm run check:generated
+        working-directory: sdk/typescript
+      - run: npm run typecheck
+        working-directory: sdk/typescript
+      - run: npm test
+        working-directory: sdk/typescript
+      - run: npm run build
+        working-directory: sdk/typescript
+      - name: Pack
+        working-directory: sdk/typescript
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/npm"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/npm"
+          # Only dist/, the README, the licence and package.json may ship.
+          tar tzf "$RUNNER_TEMP"/npm/*.tgz | sed 's|^package/||' | sort > "$RUNNER_TEMP/npm-files.txt"
+          cat "$RUNNER_TEMP/npm-files.txt"
+          if grep -vE '^(dist/.+|README\.md|LICENSE|package\.json)$' "$RUNNER_TEMP/npm-files.txt"; then
+            echo "::error::The package would ship the files listed above, which are not dist/, README.md, LICENSE or package.json."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/npm/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-npm:
+    needs: build-npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          # Trusted publishing needs npm 11.5.1 or newer, which Node 24 carries.
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+          path: package
+      - name: Publish
+        run: |
+          set -euo pipefail
+          npm --version
+          npm publish package/*.tgz --access public
+
+  build-pypi:
+    needs: plan
+    if: needs.plan.outputs.pypi == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          python-version: "3.12"
+      - name: Test and build
+        working-directory: sdk/python
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -n 1)"
+          if ! grep -qxF "__version__ = \"${version}\"" src/cloudmail/_version.py; then
+            echo "::error::pyproject.toml says ${version}, but src/cloudmail/_version.py does not."
+            exit 1
+          fi
+          uv venv
+          uv pip install -e '.[dev]'
+          uv run pytest -q
+          rm -rf dist
+          uv build
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pypi-package
+          path: sdk/python/dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-pypi:
+    needs: build-pypi
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      id-token: write # PyPI trusted publishing and attestations
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pypi-package
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          packages-dir: dist

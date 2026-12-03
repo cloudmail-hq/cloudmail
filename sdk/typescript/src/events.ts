@@ -21,7 +21,7 @@
 
 import type { HttpClient } from "./http.js";
 import type { WebhookEvent, WebhookEventType } from "./types.js";
-import { TapetideError } from "./errors.js";
+import { CloudmailError } from "./errors.js";
 
 export const CLOSE_CREDENTIAL_REVOKED = 4401;
 export const CLOSE_REAUTHENTICATE = 4001;
@@ -69,7 +69,7 @@ export interface Subscription {
 }
 
 /** The credential was revoked or refused; reconnecting cannot help. */
-export class StreamRevokedError extends TapetideError {
+export class StreamRevokedError extends CloudmailError {
 	override name = "StreamRevokedError";
 }
 
@@ -182,7 +182,7 @@ export class EventsResource {
 				return "stop";
 			}
 			if (!res.ok || !res.body) {
-				report(new TapetideError(`Event stream failed: HTTP ${res.status}`, { status: res.status }), false);
+				report(new CloudmailError(`Event stream failed: HTTP ${res.status}`, { status: res.status }), false);
 				return "retry";
 			}
 			const parser = new SseParser();

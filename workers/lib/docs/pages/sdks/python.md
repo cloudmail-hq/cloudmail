@@ -6,13 +6,11 @@ The SDK covers the REST API that API tokens can use: sending and reading mail, m
 
 ## Install
 
-The package is named `cloudmail`. It is not on PyPI yet, so install it from the `sdk/python` folder of the cloudmail source you deployed from. From the root of that source:
-
 ```bash
-pip install ./sdk/python
+pip install cloudmail
 ```
 
-That also installs its two dependencies, `httpx` and `pydantic` v2.
+The package is [`cloudmail`](https://pypi.org/project/cloudmail/) on PyPI. That also installs its two dependencies, `httpx` and `pydantic` v2. Its source is the `sdk/python` folder of the cloudmail source you deployed from.
 
 ## Configure
 

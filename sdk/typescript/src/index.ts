@@ -1,4 +1,4 @@
-export { Tapetide, Tapetide as Cloudmail } from "./client.js";
+export { Cloudmail } from "./client.js";
 export type {
 	CallOptions,
 	SendInput,
@@ -15,8 +15,7 @@ export type { OperationId } from "./generated/operations.js";
 export { HttpClient, IDEMPOTENT_POST_PATHS, SEND_POST_PATHS, SDK_VERSION, buildPath, buildQuery, retryAfterMs } from "./http.js";
 export type { ClientOptions, RequestOptions, ApiResponse, FetchLike } from "./http.js";
 export {
-	TapetideError,
-	TapetideError as CloudmailError,
+	CloudmailError,
 	AuthenticationError,
 	PermissionDeniedError,
 	NotFoundError,

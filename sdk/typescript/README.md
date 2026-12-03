@@ -1,12 +1,26 @@
+<p align="center">
+  <a href="https://trycloudmail.com"><img src="https://raw.githubusercontent.com/cloudmail-hq/cloudmail/main/docs/images/logo.svg" alt="cloudmail" height="64"></a>
+</p>
+
 # @cloudmail/sdk
 
-Typed TypeScript client for the cloudmail API. Types are generated from the deployment's OpenAPI document (`GET /api/v1/openapi.json`). The client is a small fetch wrapper with no runtime dependencies. Runs on Node 20.3+, Cloudflare Workers, Deno, Bun and browsers.
+The TypeScript and JavaScript SDK for [cloudmail](https://trycloudmail.com): send and read email, run AI agent inboxes with human approval, verify webhooks and follow realtime events, from Node, Cloudflare Workers, Deno, Bun or a browser.
+
+[cloudmail](https://trycloudmail.com) is self-hosted email on your own Cloudflare account: a full webmail app on Cloudflare Workers, with mail for your domains arriving through Cloudflare Email Routing. Every deployment has a REST API, signed webhooks, a realtime event stream and an MCP server, and AI agents get their own mailboxes whose sends wait for a person's approval. This package is the client for that API. It talks to your deployment, not to a service of ours.
+
+[Website](https://trycloudmail.com) · [Live demo](https://demo.trycloudmail.com) · [API docs](https://trycloudmail.com/docs) · [For AI agents](https://trycloudmail.com/agents) · [Pricing](https://trycloudmail.com/pricing) · [GitHub](https://github.com/cloudmail-hq/cloudmail) · [Agent Skill](https://github.com/cloudmail-hq/skills)
+
+## Install
 
 ```bash
 npm install @cloudmail/sdk
 ```
 
-This package was previously `@tapetide/mail`. The class is still exported as `Tapetide`, and `Cloudmail` is the same class under the new name.
+Types are generated from the deployment's OpenAPI document (`GET /api/v1/openapi.json`). The client is a small `fetch` wrapper with no runtime dependencies. It needs Node 20.3 or later, or any runtime with `fetch` and Web Crypto.
+
+Works with every cloudmail 1.x deployment. Verifying webhooks needs a deployment that sends the `X-Cloudmail-*` headers this package reads. The [changelog](https://github.com/cloudmail-hq/cloudmail/blob/main/CHANGELOG.md) names the release that added them; update your deployment to it or later.
+
+You need a cloudmail deployment and an API token from it (Settings → API tokens). To get a deployment, see [trycloudmail.com/deploy](https://trycloudmail.com/deploy), or look around the [live demo](https://demo.trycloudmail.com) first. The [SDK guide](https://demo.trycloudmail.com/docs/sdks/typescript) has more examples.
 
 ## Use
 
@@ -147,7 +161,7 @@ A held send returns HTTP 202 `{ status: "pending_approval", approval_id, approva
 
 ### Errors
 
-Each error is a `TapetideError` (also exported as `CloudmailError`) with `status`, `code`, `message`, `body` and `headers`:
+Each error is a `CloudmailError` with `status`, `code`, `message`, `body` and `headers`:
 
 | Class | When |
 |---|---|
@@ -169,7 +183,7 @@ import { verifyWebhook } from "@cloudmail/sdk/webhooks";
 const event = await verifyWebhook(await request.text(), request.headers, process.env.CLOUDMAIL_WEBHOOK_SECRET!);
 ```
 
-- It checks `X-Tapetide-Signature: v1=<hex HMAC-SHA256(secret, "${timestamp}.${body}")>` against `X-Tapetide-Timestamp`, with a 300 s tolerance by default. The header names are part of the wire format and haven't changed.
+- It checks `X-Cloudmail-Signature: v1=<hex HMAC-SHA256(secret, "${timestamp}.${body}")>` against `X-Cloudmail-Timestamp`, with a 300 s tolerance by default. Older deployments don't send these headers; see the [changelog](https://github.com/cloudmail-hq/cloudmail/blob/main/CHANGELOG.md) for the release that added them.
 - It returns the parsed event, or throws `WebhookVerificationError` with a `reason`.
 - Pass the raw body, not re-serialised JSON. In Express, use `express.raw({ type: "application/json" })`.
 
@@ -190,9 +204,26 @@ const sub = mail.events.subscribe(
 - A `subscription_revoked` frame (you lost access to one mailbox) goes to `onControl`, and the stream continues.
 - A revoked credential ends the subscription and calls `onError(StreamRevokedError, { fatal: true })`.
 
-See `examples/` for a sender, a webhook receiver and an agent inbox that follows its own mail.
+See [examples/](https://github.com/cloudmail-hq/cloudmail/tree/main/sdk/typescript/examples) for a sender, a webhook receiver and an agent inbox that follows its own mail.
+
+<p align="center">
+  <a href="https://trycloudmail.com/features/agent-inboxes"><img src="https://raw.githubusercontent.com/cloudmail-hq/cloudmail/main/docs/images/shot-approvals.webp" alt="A send from an AI agent waiting for a person's approval in cloudmail" width="720"></a>
+</p>
+
+## More ways in
+
+- **MCP server.** Every deployment serves one at `https://<your-host>/mcp` for Claude, Cursor, Codex and other MCP clients: [trycloudmail.com/features/email-mcp-server](https://trycloudmail.com/features/email-mcp-server).
+- **Agent Skill.** Instructions that teach a coding agent to use your mailbox: [github.com/cloudmail-hq/skills](https://github.com/cloudmail-hq/skills).
+- **CLI.** The `cloudmail` command for macOS, Linux and Windows: [releases](https://github.com/cloudmail-hq/cloudmail/releases).
+- **REST API and webhooks.** [trycloudmail.com/features/email-api](https://trycloudmail.com/features/email-api).
+
+## Licence
+
+Fair source, under the Fair Core License (FCL-1.0-ALv2). The text is in the `LICENSE` file of this package. The source is in [cloudmail-hq/cloudmail](https://github.com/cloudmail-hq/cloudmail), and issues go to its [issue tracker](https://github.com/cloudmail-hq/cloudmail/issues).
 
 ## Develop
+
+From `sdk/typescript` in a checkout of [cloudmail-hq/cloudmail](https://github.com/cloudmail-hq/cloudmail), after `npm ci` at the repository root (the generator reads the server's OpenAPI source):
 
 ```bash
 npm ci --ignore-scripts
@@ -201,10 +232,6 @@ npm run check:generated  # CI: fail if they are stale
 npm run typecheck && npm test && npm run build
 ```
 
-## Publish
+## Release
 
-A maintainer publishes by hand; CI never publishes.
-
-1. Bump `version` in `package.json` and `SDK_VERSION` in `src/http.ts`.
-2. Run `npm ci && npm publish` from `sdk/typescript`. `publishConfig.access` is `public`, and `prepublishOnly` checks the generated files, typechecks, tests and builds first. You need publish rights on the `@cloudmail` npm org (`npm login`).
-3. Tag the release, for example `git tag sdk-ts-v0.2.0`.
+The version is in `package.json` and in `SDK_VERSION` in `src/http.ts`; a test fails when they differ. Change both and merge: `.github/workflows/release-sdks.yml` in [cloudmail-hq/cloudmail](https://github.com/cloudmail-hq/cloudmail) publishes any version npm does not have yet, through npm trusted publishing, with a provenance statement.

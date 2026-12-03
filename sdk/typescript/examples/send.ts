@@ -1,10 +1,10 @@
 // Send a message, handling the approval hold.
-//   TAPETIDE_URL=https://mail.example.com TAPETIDE_TOKEN=ttk_… npx tsx examples/send.ts
-import { Tapetide, isPendingApproval } from "../src/index.js";
+//   CLOUDMAIL_URL=https://mail.example.com CLOUDMAIL_TOKEN=ttk_… npx tsx examples/send.ts
+import { Cloudmail, isPendingApproval } from "../src/index.js";
 
-const tapetide = new Tapetide({ baseUrl: process.env.TAPETIDE_URL!, token: process.env.TAPETIDE_TOKEN! });
+const cloudmail = new Cloudmail({ baseUrl: process.env.CLOUDMAIL_URL!, token: process.env.CLOUDMAIL_TOKEN! });
 
-const result = await tapetide.mail.send("support@example.com", {
+const result = await cloudmail.mail.send("support@example.com", {
 	to: "customer@example.org",
 	subject: "Your order shipped",
 	text: "It's on the way. Tracking: 1Z999.",
@@ -17,5 +17,5 @@ if (isPendingApproval(result)) {
 	console.log(`Sent ${result.id}`);
 }
 
-const inbox = await tapetide.mail.list("support@example.com", { unread: true, limit: 10 });
+const inbox = await cloudmail.mail.list("support@example.com", { unread: true, limit: 10 });
 for (const email of inbox.emails) console.log(email.date, email.sender, email.subject);

@@ -217,7 +217,7 @@ export function sampleEmailSummary(mailbox: string): WebhookEmailSummary {
 
 export const SIGNATURE_VERSION = "v1";
 
-/** How far a receiver should let `X-Tapetide-Timestamp` drift, in seconds. */
+/** How far a receiver should let `X-Cloudmail-Timestamp` drift, in seconds. */
 export const SIGNATURE_TOLERANCE_SECONDS = 300;
 
 function toHex(bytes: ArrayBuffer): string {

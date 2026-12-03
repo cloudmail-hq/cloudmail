@@ -2,7 +2,7 @@ import httpx
 import pytest
 import respx
 
-from cloudmail import StreamRevoked, Tapetide, parse_sse
+from cloudmail import StreamRevoked, Cloudmail, parse_sse
 
 BASE = "https://mail.example.com"
 
@@ -65,7 +65,7 @@ def test_iter_sse_reconnects_with_last_event_id():
         return httpx.Response(200, content=sse_body(event(3)))
 
     respx.get(f"{BASE}/api/v1/events/sse").mock(side_effect=handler)
-    tt = Tapetide(BASE, "ttk_x", sleep=lambda s: None)
+    tt = Cloudmail(BASE, "ttk_x", sleep=lambda s: None)
     got = []
     for ev in tt.events.iter_sse(mailboxes=["a@x.com"], events=["message.received"], max_reconnects=1):
         got.append(ev.id)
@@ -90,7 +90,7 @@ def test_iter_sse_reconnects_after_transport_error():
         return httpx.Response(200, content=sse_body(event(5)))
 
     respx.get(f"{BASE}/api/v1/events/sse").mock(side_effect=handler)
-    tt = Tapetide(BASE, "ttk_x", sleep=lambda s: None)
+    tt = Cloudmail(BASE, "ttk_x", sleep=lambda s: None)
     it = tt.events.iter_sse(since=4, max_reconnects=3)
     assert next(it).id == 5
 
@@ -99,7 +99,7 @@ def test_iter_sse_reconnects_after_transport_error():
 def test_iter_sse_stops_on_credential_revoked():
     body = sse_body(event(1), "event: credential_revoked\ndata: {}\n\n", event(2))
     respx.get(f"{BASE}/api/v1/events/sse").mock(return_value=httpx.Response(200, content=body))
-    tt = Tapetide(BASE, "ttk_x", sleep=lambda s: None)
+    tt = Cloudmail(BASE, "ttk_x", sleep=lambda s: None)
     seen = []
     with pytest.raises(StreamRevoked):
         for ev in tt.events.iter_sse():
@@ -110,7 +110,7 @@ def test_iter_sse_stops_on_credential_revoked():
 @respx.mock
 def test_iter_sse_stops_on_401():
     respx.get(f"{BASE}/api/v1/events/sse").mock(return_value=httpx.Response(401, json={"error": "nope"}))
-    tt = Tapetide(BASE, "ttk_x", sleep=lambda s: None)
+    tt = Cloudmail(BASE, "ttk_x", sleep=lambda s: None)
     with pytest.raises(StreamRevoked):
         next(tt.events.iter_sse())
 
@@ -119,7 +119,7 @@ def test_iter_sse_stops_on_401():
 def test_iter_sse_subscription_revoked_continues():
     body = sse_body(event(1), 'event: subscription_revoked\ndata: {"mailbox":"a@x.com"}\n\n', event(2))
     respx.get(f"{BASE}/api/v1/events/sse").mock(return_value=httpx.Response(200, content=body))
-    tt = Tapetide(BASE, "ttk_x", sleep=lambda s: None)
+    tt = Cloudmail(BASE, "ttk_x", sleep=lambda s: None)
     controls = []
     ids = [e.id for e in tt.events.iter_sse(max_reconnects=0, on_control=lambda f: controls.append(f.json()))]
     assert ids == [1, 2]
@@ -137,7 +137,7 @@ def test_iter_sse_replay_truncated_resumes_from_cursor():
         return httpx.Response(200, content=sse_body(event(41)))
 
     respx.get(f"{BASE}/api/v1/events/sse").mock(side_effect=handler)
-    tt = Tapetide(BASE, "ttk_x", sleep=lambda s: None)
+    tt = Cloudmail(BASE, "ttk_x", sleep=lambda s: None)
     it = tt.events.iter_sse(max_reconnects=2)
     assert next(it).id == 1
     assert next(it).id == 41

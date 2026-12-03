@@ -4,16 +4,45 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cloudmail"
-version = "0.2.0"
-description = "Python client for the cloudmail API: send, read, agent inboxes, webhooks, approvals and the rest of the REST API."
+version = "1.0.0"
+description = "Python SDK for cloudmail, self-hosted email on your own Cloudflare account: send and read mail, AI agent inboxes with approval, webhooks and realtime events."
 readme = "README.md"
 license = "LicenseRef-FCL-1.0-ALv2"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
-authors = [{ name = "Tapetide" }]
-keywords = ["email", "cloudmail", "tapetide", "cloudflare", "agents", "webhooks"]
+authors = [{ name = "cloudmail" }]
+keywords = [
+    "cloudmail",
+    "email",
+    "email-api",
+    "self-hosted",
+    "self-hosted-email",
+    "cloudflare",
+    "cloudflare-workers",
+    "cloudflare-email",
+    "email-routing",
+    "transactional-email",
+    "webmail",
+    "inbox",
+    "ai-agents",
+    "agent-inbox",
+    "mcp",
+    "webhooks",
+    "sdk",
+]
 classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Communications :: Email",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Framework :: Pydantic :: 2",
     "Typing :: Typed",
 ]
 dependencies = [
@@ -30,10 +59,23 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/cloudmail-hq/cloudmail"
+Homepage = "https://trycloudmail.com"
+Documentation = "https://trycloudmail.com/docs"
+Repository = "https://github.com/cloudmail-hq/cloudmail"
+Demo = "https://demo.trycloudmail.com"
+Changelog = "https://github.com/cloudmail-hq/cloudmail/blob/main/CHANGELOG.md"
+Issues = "https://github.com/cloudmail-hq/cloudmail/issues"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/cloudmail", "src/tapetide"]
+packages = ["src/cloudmail"]
+
+# The source distribution carries the package and the tests that run from it,
+# and nothing else from the folder (no virtualenv, caches or build output).
+# tests/test_coverage.py is left out: it compares the client with the OpenAPI
+# document in sdk/typescript, which only a checkout of the repository has.
+[tool.hatch.build.targets.sdist]
+include = ["src/cloudmail", "tests", "README.md", "LICENSE", "pyproject.toml"]
+exclude = ["tests/test_coverage.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -11,7 +11,7 @@ const BODY =
 const BODY_SIG = "v1=6fdd771f8f974ef2e6519907a8c1c30ec56752d3eeb12b067b7fe6cac72df768";
 const EMPTY_SIG = "v1=2506f3d663603affe43e5062872df8aa9a3cf7347139786c82ca46130f0adf92";
 
-const headers = (sig: string, ts: number | string = TS) => ({ "X-Tapetide-Signature": sig, "X-Tapetide-Timestamp": String(ts) });
+const headers = (sig: string, ts: number | string = TS) => ({ "X-Cloudmail-Signature": sig, "X-Cloudmail-Timestamp": String(ts) });
 
 describe("verifyWebhook", () => {
 	it("matches the fixed vectors", async () => {
@@ -39,7 +39,7 @@ describe("verifyWebhook", () => {
 	});
 
 	it("reads headers case-insensitively, including Node's lower-case form", async () => {
-		const lower = { "x-tapetide-signature": BODY_SIG, "x-tapetide-timestamp": String(TS) };
+		const lower = { "x-cloudmail-signature": BODY_SIG, "x-cloudmail-timestamp": String(TS) };
 		await expect(verifyWebhook(BODY, lower, SECRET, { nowSeconds: TS })).resolves.toBeTruthy();
 	});
 
@@ -62,6 +62,6 @@ describe("verifyWebhook", () => {
 	it("honours a custom tolerance", async () => {
 		await expect(verifyWebhook(BODY, headers(BODY_SIG), SECRET, { nowSeconds: TS + 1000, toleranceSeconds: 1200 })).resolves.toBeTruthy();
 	});
-	it("rejects missing headers", () => reject(verifyWebhook(BODY, { "X-Tapetide-Signature": BODY_SIG }, SECRET), "missing_header"));
+	it("rejects missing headers", () => reject(verifyWebhook(BODY, { "X-Cloudmail-Signature": BODY_SIG }, SECRET), "missing_header"));
 	it("rejects a malformed timestamp", () => reject(verifyWebhook(BODY, headers(BODY_SIG, "12abc"), SECRET), "bad_timestamp"));
 });

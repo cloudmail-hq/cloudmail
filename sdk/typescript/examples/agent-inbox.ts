@@ -1,8 +1,8 @@
 // Create a short-lived inbox for an agent and follow its mail in realtime.
 // Needs an admin token (agent inboxes are admin-only).
-import { Tapetide } from "../src/index.js";
+import { Cloudmail } from "../src/index.js";
 
-const admin = new Tapetide({ baseUrl: process.env.TAPETIDE_URL!, token: process.env.TAPETIDE_TOKEN! });
+const admin = new Cloudmail({ baseUrl: process.env.CLOUDMAIL_URL!, token: process.env.CLOUDMAIL_TOKEN! });
 
 const created = await admin.agentInboxes.create({
 	domain: "example.com",
@@ -15,7 +15,7 @@ console.log("address:", created.address, created.warnings);
 // The scoped token is returned once (null on an idempotent replay).
 const agentToken = created.token?.secret;
 if (!agentToken) throw new Error("Token secret already shown; create a new inbox");
-const agent = new Tapetide({ baseUrl: process.env.TAPETIDE_URL!, token: agentToken });
+const agent = new Cloudmail({ baseUrl: process.env.CLOUDMAIL_URL!, token: agentToken });
 
 const sub = agent.events.subscribe(
 	{

@@ -2,8 +2,8 @@
 
 The scheme (see `shared/webhooks.ts` on the server):
 
-- `X-Tapetide-Timestamp`: unix seconds when the delivery was signed.
-- `X-Tapetide-Signature`: `v1=<hex hmac-sha256(secret, f"{timestamp}.{body}")>`.
+- `X-Cloudmail-Timestamp`: unix seconds when the delivery was signed.
+- `X-Cloudmail-Signature`: `v1=<hex hmac-sha256(secret, f"{timestamp}.{body}")>`.
   The key is the whole secret string, `whsec_` prefix included. The header may
   carry several comma-separated signatures (for example during a rotation).
 
@@ -23,8 +23,8 @@ from .errors import WebhookVerificationError
 
 SIGNATURE_VERSION = "v1"
 DEFAULT_TOLERANCE_SECONDS = 300
-SIGNATURE_HEADER = "x-tapetide-signature"
-TIMESTAMP_HEADER = "x-tapetide-timestamp"
+SIGNATURE_HEADER = "x-cloudmail-signature"
+TIMESTAMP_HEADER = "x-cloudmail-timestamp"
 
 
 def sign_webhook(secret: str, timestamp: int, body: Union[str, bytes]) -> str:
@@ -63,13 +63,13 @@ def verify_webhook(
     signature = _header(headers, SIGNATURE_HEADER)
     timestamp = _header(headers, TIMESTAMP_HEADER)
     if not signature:
-        raise WebhookVerificationError("Missing X-Tapetide-Signature header")
+        raise WebhookVerificationError("Missing X-Cloudmail-Signature header")
     if not timestamp:
-        raise WebhookVerificationError("Missing X-Tapetide-Timestamp header")
+        raise WebhookVerificationError("Missing X-Cloudmail-Timestamp header")
     try:
         ts = int(timestamp.strip())
     except ValueError:
-        raise WebhookVerificationError("Invalid X-Tapetide-Timestamp header") from None
+        raise WebhookVerificationError("Invalid X-Cloudmail-Timestamp header") from None
     current = time.time() if now is None else now
     if abs(current - ts) > tolerance:
         raise WebhookVerificationError("Timestamp outside the allowed tolerance")

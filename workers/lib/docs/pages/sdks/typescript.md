@@ -6,21 +6,11 @@ The SDK is a small `fetch` wrapper with no runtime dependencies. Its types are g
 
 ## Install
 
-The package is named `@cloudmail/sdk`. It is not published to npm yet, so install it from the `sdk/typescript` folder of the cloudmail source you deployed from.
-
-Build it once:
-
 ```bash
-cd sdk/typescript
-npm ci --ignore-scripts
-npm run build
+npm install @cloudmail/sdk
 ```
 
-Then add the folder to your project:
-
-```bash
-npm install /path/to/cloudmail/sdk/typescript
-```
+The package is [`@cloudmail/sdk`](https://www.npmjs.com/package/@cloudmail/sdk) on npm. Its source is the `sdk/typescript` folder of the cloudmail source you deployed from.
 
 ## Configure
 

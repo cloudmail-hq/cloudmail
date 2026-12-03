@@ -3,10 +3,10 @@
 import { verifyWebhook, WebhookVerificationError } from "../src/webhooks.js";
 
 export default {
-	async fetch(request: Request, env: { TAPETIDE_WEBHOOK_SECRET: string }): Promise<Response> {
+	async fetch(request: Request, env: { CLOUDMAIL_WEBHOOK_SECRET: string }): Promise<Response> {
 		const raw = await request.text();
 		try {
-			const event = await verifyWebhook(raw, request.headers, env.TAPETIDE_WEBHOOK_SECRET);
+			const event = await verifyWebhook(raw, request.headers, env.CLOUDMAIL_WEBHOOK_SECRET);
 			if (event.test) return new Response("ok");
 			switch (event.type) {
 				case "message.received":
@@ -25,7 +25,7 @@ export default {
 };
 
 // Express: use the raw body, not express.json():
-//   app.post("/hooks/tapetide", express.raw({ type: "application/json" }), async (req, res) => {
-//     const event = await verifyWebhook(req.body, req.headers, process.env.TAPETIDE_WEBHOOK_SECRET!);
+//   app.post("/hooks/cloudmail", express.raw({ type: "application/json" }), async (req, res) => {
+//     const event = await verifyWebhook(req.body, req.headers, process.env.CLOUDMAIL_WEBHOOK_SECRET!);
 //     res.sendStatus(200);
 //   });

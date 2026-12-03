@@ -10,7 +10,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { Tapetide } from "../src/index.js";
+import { Cloudmail } from "../src/index.js";
 
 /** Operations an API token cannot use, so the SDK leaves them out. */
 const EXCLUDED: Record<string, string> = {
@@ -103,7 +103,7 @@ const SKIP_METHODS = new Set(["constructor", "post"]);
 
 async function exercise(): Promise<{ covered: Map<string, string>; unmatched: string[] }> {
 	const rec = recorder();
-	const t = new Tapetide({ baseUrl: "https://mail.example.com", token: "ttk_test_secret", fetch: rec.fetch, sleep: async () => {}, maxRetries: 0 });
+	const t = new Cloudmail({ baseUrl: "https://mail.example.com", token: "ttk_test_secret", fetch: rec.fetch, sleep: async () => {}, maxRetries: 0 });
 	const covered = new Map<string, string>();
 	const unmatched: string[] = [];
 	const note = (label: string) => {

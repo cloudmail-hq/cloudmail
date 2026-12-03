@@ -24,6 +24,40 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.3.0 - 2026-12-03
+
+### New
+
+- **Webhook headers are named `X-Cloudmail-*`.** Each delivery carries
+  `X-Cloudmail-Event`, `X-Cloudmail-Delivery`, `X-Cloudmail-Timestamp`,
+  `X-Cloudmail-Attempt` and `X-Cloudmail-Signature`. It also still carries the
+  same five values under the header names earlier versions used, so a receiver
+  you already run keeps working without a change. Read the new names in new
+  code. The signature itself is unchanged.
+- **SDKs.** The TypeScript SDK (`@cloudmail/sdk` 1.0.1, which also knows
+  the free-trial licence statuses from 1.2.0) and the Python SDK
+  (`cloudmail` 1.0.0) read the new header names when they verify a webhook,
+  so webhook verification with them needs this release or later. The client
+  class is `Cloudmail` and the base error is `CloudmailError`.
+
+### Changed
+
+- Webhook requests identify themselves as `User-Agent: cloudmail-webhooks/1.0`.
+  If your receiver or firewall allows webhooks by User-Agent, allow the new
+  value.
+
+### Before you deploy
+
+This update needs one manual step. It adds a workflow file,
+`.github/workflows/release-sdks.yml`, and the **cloudmail update** workflow
+can't write workflow files. So its pull request for 1.3.0 lists the file as
+left behind and doesn't merge on its own, even with automatic merging on.
+Bring the file in once: copy it from the release into the pull request's
+branch and merge, or run `npm run update` on your computer. Until the file is
+in your copy, later update pull requests stop the same way. The file
+publishes the SDKs from cloudmail-hq/cloudmail and does nothing in your
+copy.
+
 ## 1.2.0 - 2026-12-03
 
 ### New

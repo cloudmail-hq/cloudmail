@@ -1,8 +1,8 @@
 /**
  * The ergonomic layer over the generated types.
  *
- *   const tapetide = new Tapetide({ baseUrl, token });
- *   const result = await tapetide.mail.send("support@example.com", { to, subject, text });
+ *   const cloudmail = new Cloudmail({ baseUrl, token });
+ *   const result = await cloudmail.mail.send("support@example.com", { to, subject, text });
  *   if (isPendingApproval(result)) console.log("held:", result.approval_url);
  */
 
@@ -592,7 +592,7 @@ function asApprovalChanged(err: unknown): unknown {
 	});
 }
 
-export class Tapetide {
+export class Cloudmail {
 	readonly http: HttpClient;
 	readonly mail: MailResource;
 	readonly mailboxes: MailboxesResource;

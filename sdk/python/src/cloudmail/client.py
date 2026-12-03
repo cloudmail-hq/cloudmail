@@ -17,7 +17,7 @@ from .errors import (
     APIConnectionError,
     ApprovalChangedError,
     ConflictError,
-    TapetideError,
+    CloudmailError,
     error_for_status,
     parse_retry_after,
 )
@@ -85,12 +85,12 @@ def _is_send(method: str, path: str) -> bool:
     return method == "POST" and any(r.match(path) for r in _SEND_RES)
 
 
-class Tapetide:
+class Cloudmail:
     """Client for a cloudmail deployment.
 
     ```python
-    tt = Tapetide("https://mail.example.com", token="ttk_...")
-    result = tt.mail.send("support@example.com", to="a@b.com", subject="Hi", text="Hello")
+    cm = Cloudmail("https://mail.example.com", token="ttk_...")
+    result = cm.mail.send("support@example.com", to="a@b.com", subject="Hi", text="Hello")
     ```
     """
 
@@ -167,7 +167,7 @@ class Tapetide:
         if self._owns_client:
             self._http.close()
 
-    def __enter__(self) -> "Tapetide":
+    def __enter__(self) -> "Cloudmail":
         return self
 
     def __exit__(self, *exc: Any) -> None:
@@ -207,7 +207,7 @@ class Tapetide:
         headers: Optional[Mapping[str, str]] = None,
         retry_server_errors: Optional[bool] = None,
     ) -> httpx.Response:
-        """Send a request; raise `TapetideError` on a non-2xx response.
+        """Send a request; raise `CloudmailError` on a non-2xx response.
 
         `idempotent=True` attaches an `Idempotency-Key` (a fresh UUID unless one
         is given). Only GETs and keyed requests are retried, on transport
@@ -275,7 +275,7 @@ class Tapetide:
     ) -> Optional[bytes]:
         """GET a binary resource. Returns the bytes, or streams them into `dest` (a binary file) and returns None.
 
-        Raises `TapetideError` on a non-2xx. Transport errors before the body starts are retried.
+        Raises `CloudmailError` on a non-2xx. Transport errors before the body starts are retried.
         """
         url = f"{self.base_url}{path}"
         query = {k: v for k, v in (params or {}).items() if v is not None}
@@ -326,7 +326,7 @@ def _email_page(body: Any) -> EmailPage:
 
 
 class _Resource:
-    def __init__(self, client: Tapetide) -> None:
+    def __init__(self, client: Cloudmail) -> None:
         self._client = client
 
 
@@ -915,7 +915,7 @@ class StreamEvent:
         return f"StreamEvent(id={self.id!r}, type={self.type!r})"
 
 
-class StreamRevoked(TapetideError):
+class StreamRevoked(CloudmailError):
     """The stream's credential was revoked or expired (or the server refused it)."""
 
 

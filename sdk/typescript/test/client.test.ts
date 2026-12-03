@@ -8,7 +8,7 @@ import {
 	PermissionDeniedError,
 	RateLimitError,
 	ServerError,
-	TapetideError,
+	CloudmailError,
 	ValidationError,
 	buildQuery,
 	isPendingApproval,
@@ -236,7 +236,7 @@ describe("idempotency and retries", () => {
 	it("stops after maxRetries and reports the last error", async () => {
 		const m = mockFetch(() => json(503, { error: "down" }));
 		const err = await client(m.fetch, { maxRetries: 3 }).mail.list("s@example.com").catch((e) => e);
-		expect(err).toBeInstanceOf(TapetideError);
+		expect(err).toBeInstanceOf(CloudmailError);
 		expect(err.status).toBe(503);
 		expect(m.calls).toHaveLength(4);
 	});
@@ -305,7 +305,7 @@ describe("errors", () => {
 		const m = mockFetch(() => json(status, { error: "nope", code: "some_code" }));
 		const err = await client(m.fetch, { maxRetries: 0 }).mail.get("s@example.com", "x").catch((e) => e);
 		expect(err).toBeInstanceOf(cls);
-		expect(err).toBeInstanceOf(TapetideError);
+		expect(err).toBeInstanceOf(CloudmailError);
 		expect(err.message).toBe("nope");
 		expect(err.code).toBe("some_code");
 		expect(err.status).toBe(status);

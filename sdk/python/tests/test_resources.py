@@ -1,6 +1,5 @@
 import io
 import json
-import warnings
 
 import httpx
 import pytest
@@ -12,7 +11,6 @@ from cloudmail import (
     ConflictError,
     RateLimitError,
     ServerError,
-    Tapetide,
     ValidationError,
     is_pending_approval,
 )
@@ -36,25 +34,6 @@ def cm(sleeps):
 
 def body_of(request):
     return json.loads(request.content) if request.content else None
-
-
-def test_cloudmail_is_tapetide():
-    assert Cloudmail is Tapetide
-
-
-def test_tapetide_shim_warns_and_reexports():
-    import importlib
-    import sys
-
-    sys.modules.pop("tapetide", None)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        shim = importlib.import_module("tapetide")
-    assert any(issubclass(w.category, DeprecationWarning) for w in caught)
-    assert shim.Tapetide is Tapetide
-    from tapetide.webhooks import verify_webhook  # submodules still import
-
-    assert verify_webhook.__module__ == "cloudmail.webhooks"
 
 
 @respx.mock

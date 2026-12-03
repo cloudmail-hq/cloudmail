@@ -1,10 +1,7 @@
 """Python client for the cloudmail API."""
 
 from ._version import __version__
-from .client import SEND_POST_PATHS, StreamEvent, StreamRevoked, Tapetide
-
-#: The product is cloudmail; `Cloudmail` and `Tapetide` are the same client.
-Cloudmail = Tapetide
+from .client import SEND_POST_PATHS, Cloudmail, StreamEvent, StreamRevoked
 from .errors import (
     APIConnectionError,
     ApprovalChangedError,
@@ -17,7 +14,6 @@ from .errors import (
     NotFoundError,
     PermissionDeniedError,
     RateLimitError,
-    TapetideError,
     WebhookVerificationError,
 )
 from .models import (
@@ -41,7 +37,6 @@ from .webhooks import sign_webhook, verify_webhook
 
 __all__ = [
     "__version__",
-    "Tapetide",
     "Cloudmail",
     "SEND_POST_PATHS",
     "ApprovalChangedError",
@@ -57,7 +52,6 @@ __all__ = [
     "NotFoundError",
     "PermissionDeniedError",
     "RateLimitError",
-    "TapetideError",
     "WebhookVerificationError",
     "AgentInbox",
     "AgentInboxCreated",

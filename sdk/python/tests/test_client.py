@@ -14,8 +14,8 @@ from cloudmail import (
     RateLimitError,
     SendAccepted,
     ServerError,
-    Tapetide,
-    TapetideError,
+    Cloudmail,
+    CloudmailError,
     __version__,
     is_pending_approval,
 )
@@ -32,7 +32,7 @@ def sleeps():
 
 @pytest.fixture
 def tt(sleeps):
-    client = Tapetide(BASE + "/", "ttk_abc_def", sleep=sleeps.append)
+    client = Cloudmail(BASE + "/", "ttk_abc_def", sleep=sleeps.append)
     yield client
     client.close()
 
@@ -170,7 +170,7 @@ def test_retry_on_503_reuses_the_same_key_for_a_keyed_create(tt, sleeps):
 @respx.mock
 def test_send_is_not_retried_on_5xx_or_408(tt, status):
     route = respx.post(f"{BASE}{MB_PATH}/emails").mock(return_value=httpx.Response(status, json={"error": "upstream"}))
-    with pytest.raises(TapetideError) as err:
+    with pytest.raises(CloudmailError) as err:
         tt.mail.send(MB, to="a@b.com", subject="s", text="t")
     assert err.value.status == status
     if status >= 500:
@@ -252,7 +252,7 @@ def test_transport_error_after_retries_is_connection_error(tt):
 @respx.mock
 def test_no_retry_on_400(tt):
     route = respx.post(f"{BASE}{MB_PATH}/emails").mock(return_value=httpx.Response(400, json={"error": "bad to"}))
-    with pytest.raises(TapetideError) as err:
+    with pytest.raises(CloudmailError) as err:
         tt.mail.send(MB, to="nope", subject="s", text="t")
     assert route.call_count == 1 and err.value.status == 400
 

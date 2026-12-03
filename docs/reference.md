@@ -653,7 +653,7 @@ OAuth needs the `OAUTH_KV` KV namespace binding from `wrangler.jsonc`. `wrangler
 
 **CLI** (`cli/`): export `CLOUDMAIL_TOKEN=ttk_...` and `CLOUDMAIL_BASE_URL=https://mail.example.com`. See [cli/README.md](../cli/README.md).
 
-**SDKs** (`sdk/`): [TypeScript](../sdk/typescript/README.md) (`@cloudmail/sdk`, types generated from the OpenAPI document) and [Python](../sdk/python/README.md) (`cloudmail`). Both cover every REST operation an API token can use; each README lists the browser-only routes left out, and a coverage test fails when a new operation has no method. Both send an idempotency key with every send and create and retry with that same key, but never retry a send on a 5xx. A 202 `pending_approval` comes back as a typed result, and an agent can `revise` its held send. Both include `verifyWebhook` / `verify_webhook` and a reconnecting event-stream client (SSE in Python, SSE or WebSocket in TypeScript). Neither is published to a registry yet; each README has the publish steps.
+**SDKs** (`sdk/`): [TypeScript](../sdk/typescript/README.md) (`npm install @cloudmail/sdk`, types generated from the OpenAPI document) and [Python](../sdk/python/README.md) (`pip install cloudmail`). Both cover every REST operation an API token can use; each README lists the browser-only routes left out, and a coverage test fails when a new operation has no method. Both send an idempotency key with every send and create and retry with that same key, but never retry a send on a 5xx. A 202 `pending_approval` comes back as a typed result, and an agent can `revise` its held send. Both include `verifyWebhook` / `verify_webhook` and a reconnecting event-stream client (SSE in Python, SSE or WebSocket in TypeScript). They are published as [`@cloudmail/sdk`](https://www.npmjs.com/package/@cloudmail/sdk) on npm and [`cloudmail`](https://pypi.org/project/cloudmail/) on PyPI.
 
 ## Idempotency keys
 
@@ -757,7 +757,7 @@ Each endpoint has a name, an `https://` URL, the events it wants, and either eve
 
 The "Send test" button and `POST /:id/test` send the same shape with `"test": true`.
 
-**Headers.** `X-Tapetide-Event`, `X-Tapetide-Delivery` (stable across retries; use it to drop repeats), `X-Tapetide-Timestamp` (Unix seconds), `X-Tapetide-Attempt`, and `X-Tapetide-Signature: v1=<hex>`. The signature is HMAC-SHA256 of `${timestamp}.${raw body}` keyed with the endpoint secret (`whsec_…`, shown once on create and on rotate). Verify it against the raw body and reject timestamps more than five minutes old:
+**Headers.** `X-Cloudmail-Event`, `X-Cloudmail-Delivery` (stable across retries; use it to drop repeats), `X-Cloudmail-Timestamp` (Unix seconds), `X-Cloudmail-Attempt`, and `X-Cloudmail-Signature: v1=<hex>`. These names are sent from 1.3.0; each delivery also carries the same values under the names earlier versions used, so older receivers keep working. The signature is HMAC-SHA256 of `${timestamp}.${raw body}` keyed with the endpoint secret (`whsec_…`, shown once on create and on rotate). Verify it against the raw body and reject timestamps more than five minutes old:
 
 ```js
 import crypto from "node:crypto";

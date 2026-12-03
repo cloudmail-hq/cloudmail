@@ -7,7 +7,7 @@ import time
 from typing import Any, Mapping, Optional
 
 
-class TapetideError(Exception):
+class CloudmailError(Exception):
     """An error response from the API, or a failure to reach it.
 
     `status` is the HTTP status (None when no response arrived), `code` the
@@ -34,27 +34,23 @@ class TapetideError(Exception):
         return f"{type(self).__name__}(status={self.status!r}, code={self.code!r}, message={self.message!r})"
 
 
-# The product is cloudmail; this name is the stable base class for every error.
-CloudmailError = TapetideError
-
-
-class ValidationError(TapetideError):
+class ValidationError(CloudmailError):
     """400 or 422: the request was refused as invalid."""
 
 
-class AuthenticationError(TapetideError):
+class AuthenticationError(CloudmailError):
     """401: missing, invalid, revoked or expired token."""
 
 
-class PermissionDeniedError(TapetideError):
+class PermissionDeniedError(CloudmailError):
     """403: the grant or token scope does not allow this (`insufficient_scope`, `session_required`, ...)."""
 
 
-class NotFoundError(TapetideError):
+class NotFoundError(CloudmailError):
     """404."""
 
 
-class ConflictError(TapetideError):
+class ConflictError(CloudmailError):
     """409: conflicts with existing state, or an Idempotency-Key was reused."""
 
 
@@ -74,7 +70,7 @@ class ApprovalChangedError(ConflictError):
         return SendApproval.model_validate(raw) if isinstance(raw, dict) else None
 
 
-class RateLimitError(TapetideError):
+class RateLimitError(CloudmailError):
     """429: rate limited or over a send cap. `retry_after` is the server's hint in seconds, or None."""
 
     @property
@@ -82,11 +78,11 @@ class RateLimitError(TapetideError):
         return parse_retry_after((self.headers or {}).get("retry-after"))
 
 
-class ServerError(TapetideError):
+class ServerError(CloudmailError):
     """5xx. On a send this can mean the message went out, so the client does not retry it."""
 
 
-class APIConnectionError(TapetideError):
+class APIConnectionError(CloudmailError):
     """The request could not be completed (network error or timeout) after retries."""
 
 
@@ -122,7 +118,7 @@ _BY_STATUS = {
 }
 
 
-def error_for_status(status: int, body: Any, headers: Optional[Mapping[str, str]] = None) -> TapetideError:
+def error_for_status(status: int, body: Any, headers: Optional[Mapping[str, str]] = None) -> CloudmailError:
     code = None
     message = f"HTTP {status}"
     if isinstance(body, dict):
@@ -132,6 +128,6 @@ def error_for_status(status: int, body: Any, headers: Optional[Mapping[str, str]
             message = err
     elif isinstance(body, str) and body.strip():
         message = body.strip()[:500]
-    cls = _BY_STATUS.get(status) or (ServerError if status >= 500 else TapetideError)
+    cls = _BY_STATUS.get(status) or (ServerError if status >= 500 else CloudmailError)
     lowered = {k.lower(): v for k, v in headers.items()} if headers is not None else None
     return cls(status, code, message, body, lowered)

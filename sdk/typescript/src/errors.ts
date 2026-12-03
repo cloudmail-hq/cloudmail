@@ -1,4 +1,4 @@
-/** Errors thrown by the client. Every HTTP failure is a `TapetideError`. */
+/** Errors thrown by the client. Every HTTP failure is a `CloudmailError`. */
 
 export interface ErrorInit {
 	status: number;
@@ -8,7 +8,7 @@ export interface ErrorInit {
 	cause?: unknown;
 }
 
-export class TapetideError extends Error {
+export class CloudmailError extends Error {
 	/** HTTP status, or 0 when no response arrived. */
 	readonly status: number;
 	/** Machine-readable `code` from the error body, when the server sent one. */
@@ -19,7 +19,7 @@ export class TapetideError extends Error {
 
 	constructor(message: string, init: ErrorInit) {
 		super(message, init.cause === undefined ? undefined : { cause: init.cause });
-		this.name = "TapetideError";
+		this.name = "CloudmailError";
 		this.status = init.status;
 		this.code = init.code;
 		this.body = init.body;
@@ -28,18 +28,18 @@ export class TapetideError extends Error {
 }
 
 /** 401: no credentials, or the token is invalid, expired or revoked. */
-export class AuthenticationError extends TapetideError {
+export class AuthenticationError extends CloudmailError {
 	override name = "AuthenticationError";
 }
 /** 403: authenticated, but the grant or token scope does not allow it (`insufficient_scope`, `session_required`, ...). */
-export class PermissionDeniedError extends TapetideError {
+export class PermissionDeniedError extends CloudmailError {
 	override name = "PermissionDeniedError";
 }
-export class NotFoundError extends TapetideError {
+export class NotFoundError extends CloudmailError {
 	override name = "NotFoundError";
 }
 /** 409, including `idempotency_key_reused`. */
-export class ConflictError extends TapetideError {
+export class ConflictError extends CloudmailError {
 	override name = "ConflictError";
 }
 /**
@@ -57,11 +57,11 @@ export class ApprovalChangedError extends ConflictError {
 	}
 }
 /** 400 or 422: the request was refused as invalid. */
-export class ValidationError extends TapetideError {
+export class ValidationError extends CloudmailError {
 	override name = "ValidationError";
 }
 /** 429: rate limited or over a send cap. */
-export class RateLimitError extends TapetideError {
+export class RateLimitError extends CloudmailError {
 	override name = "RateLimitError";
 	/** The server's `Retry-After` hint in seconds, or null when it sent none. */
 	readonly retryAfter: number | null;
@@ -72,11 +72,11 @@ export class RateLimitError extends TapetideError {
 	}
 }
 /** 5xx. On a send this can mean the message went out, so the client does not retry it. */
-export class ServerError extends TapetideError {
+export class ServerError extends CloudmailError {
 	override name = "ServerError";
 }
 /** No response: DNS, TCP, TLS, timeout or abort. */
-export class APIConnectionError extends TapetideError {
+export class APIConnectionError extends CloudmailError {
 	override name = "APIConnectionError";
 }
 
@@ -89,7 +89,7 @@ export function retryAfterSeconds(header: string | null, now = Date.now()): numb
 	return Number.isFinite(at) ? Math.max(0, Math.ceil((at - now) / 1000)) : null;
 }
 
-export function errorFor(status: number, body: unknown, headers?: Headers): TapetideError {
+export function errorFor(status: number, body: unknown, headers?: Headers): CloudmailError {
 	const obj = body && typeof body === "object" ? (body as { error?: unknown; message?: unknown; code?: unknown }) : null;
 	const message =
 		typeof obj?.error === "string" && obj.error
@@ -116,6 +116,6 @@ export function errorFor(status: number, body: unknown, headers?: Headers): Tape
 		case status >= 500:
 			return new ServerError(message, init);
 		default:
-			return new TapetideError(message, init);
+			return new CloudmailError(message, init);
 	}
 }

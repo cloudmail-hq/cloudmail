@@ -2,8 +2,8 @@
  * Webhook signature verification, matching the server's signer
  * (`shared/webhooks.ts`):
  *
- *   X-Tapetide-Timestamp: <unix seconds>
- *   X-Tapetide-Signature: v1=<hex HMAC-SHA256(secret, `${timestamp}.${rawBody}`)>
+ *   X-Cloudmail-Timestamp: <unix seconds>
+ *   X-Cloudmail-Signature: v1=<hex HMAC-SHA256(secret, `${timestamp}.${rawBody}`)>
  *
  * The HMAC key is the whole secret string, `whsec_` prefix included. The
  * signature header may carry several comma-separated values (during a secret
@@ -13,8 +13,8 @@
 
 import type { WebhookEvent } from "./types.js";
 
-export const SIGNATURE_HEADER = "X-Tapetide-Signature";
-export const TIMESTAMP_HEADER = "X-Tapetide-Timestamp";
+export const SIGNATURE_HEADER = "X-Cloudmail-Signature";
+export const TIMESTAMP_HEADER = "X-Cloudmail-Timestamp";
 export const DEFAULT_TOLERANCE_SECONDS = 300;
 
 export class WebhookVerificationError extends Error {

@@ -15,7 +15,7 @@ from typing import IO, TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequen
 from urllib.parse import quote
 
 if TYPE_CHECKING:  # pragma: no cover
-    from .client import Tapetide
+    from .client import Cloudmail
 
 Json = Any
 
@@ -37,7 +37,7 @@ def _mb(mailbox: str) -> str:
 
 
 class _Base:
-    def __init__(self, client: "Tapetide") -> None:
+    def __init__(self, client: "Cloudmail") -> None:
         self._client = client
 
     def _get(self, path: str, **params: Any) -> Json:

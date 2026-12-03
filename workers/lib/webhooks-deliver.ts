@@ -3,11 +3,24 @@
  * outcome with `WebhookStore.recordAttempt`, which decides what happens next.
  */
 
+import { LEGACY_WEBHOOK_HEADER_PREFIX } from "../../shared/legacy-names";
 import { signWebhook, validateWebhookUrl } from "../../shared/webhooks";
 import type { AttemptOutcome, DueDelivery } from "./webhooks-store";
 
 export const WEBHOOK_TIMEOUT_MS = 10_000;
-export const WEBHOOK_USER_AGENT = "Tapetide-Webhooks/1.0";
+export const WEBHOOK_USER_AGENT = "cloudmail-webhooks/1.0";
+
+/** The names a delivery's headers are sent under, after `X-Cloudmail-`. */
+const DELIVERY_HEADERS = ["Event", "Delivery", "Timestamp", "Signature", "Attempt"] as const;
+
+/**
+ * The prefix of a delivery's headers. Every delivery also carries the same
+ * values under the prefix these headers had before 1.3.0
+ * (LEGACY_WEBHOOK_HEADER_PREFIX), because receivers written before then read
+ * those names; a receiver that never sees them would reject every event.
+ * New code and the SDKs read `X-Cloudmail-*`.
+ */
+export const HEADER_PREFIX = "X-Cloudmail-";
 
 const RESPONSE_SNIPPET_LENGTH = 200;
 
@@ -18,15 +31,19 @@ export function buildDeliveryHeaders(input: {
 	signature: string;
 	attempt: number;
 }): Record<string, string> {
-	return {
-		"Content-Type": "application/json",
-		"User-Agent": WEBHOOK_USER_AGENT,
-		"X-Tapetide-Event": input.eventType,
-		"X-Tapetide-Delivery": input.deliveryId,
-		"X-Tapetide-Timestamp": String(input.timestamp),
-		"X-Tapetide-Signature": input.signature,
-		"X-Tapetide-Attempt": String(input.attempt),
+	const values: Record<(typeof DELIVERY_HEADERS)[number], string> = {
+		Event: input.eventType,
+		Delivery: input.deliveryId,
+		Timestamp: String(input.timestamp),
+		Signature: input.signature,
+		Attempt: String(input.attempt),
 	};
+	const headers: Record<string, string> = { "Content-Type": "application/json", "User-Agent": WEBHOOK_USER_AGENT };
+	for (const name of DELIVERY_HEADERS) {
+		headers[`${HEADER_PREFIX}${name}`] = values[name];
+		headers[`${LEGACY_WEBHOOK_HEADER_PREFIX}${name}`] = values[name];
+	}
+	return headers;
 }
 
 async function responseSnippet(res: Response): Promise<string> {

@@ -1,18 +1,26 @@
-# cloudmail (Python)
+<p align="center">
+  <a href="https://trycloudmail.com"><img src="https://raw.githubusercontent.com/cloudmail-hq/cloudmail/main/docs/images/logo.svg" alt="cloudmail" height="64"></a>
+</p>
 
-A typed Python client for the cloudmail API. It is synchronous, built on `httpx` and `pydantic` v2, and needs Python 3.10+.
+# cloudmail
 
-It covers the REST API that API tokens can use: sending and reading mail, mailboxes, agent inboxes, approvals, webhooks, labels, threads, folders, rules, templates, sequences, domains, analytics and the rest. It sends idempotency keys automatically, retries safely, and includes `verify_webhook` and an SSE event-stream iterator.
+The Python SDK for [cloudmail](https://trycloudmail.com): send and read email, run AI agent inboxes with human approval, verify webhooks and follow realtime events.
 
-This package was previously `tapetide-mail`, imported as `tapetide`. `import tapetide` still works but emits a `DeprecationWarning`; switch to `import cloudmail`. The client class is `Tapetide`, and `Cloudmail` is the same class under the new name.
+[cloudmail](https://trycloudmail.com) is self-hosted email on your own Cloudflare account: a full webmail app on Cloudflare Workers, with mail for your domains arriving through Cloudflare Email Routing. Every deployment has a REST API, signed webhooks, a realtime event stream and an MCP server, and AI agents get their own mailboxes whose sends wait for a person's approval. This package is the client for that API. It talks to your deployment, not to a service of ours.
+
+[Website](https://trycloudmail.com) · [Live demo](https://demo.trycloudmail.com) · [API docs](https://trycloudmail.com/docs) · [For AI agents](https://trycloudmail.com/agents) · [Pricing](https://trycloudmail.com/pricing) · [GitHub](https://github.com/cloudmail-hq/cloudmail) · [Agent Skill](https://github.com/cloudmail-hq/skills)
 
 ## Install
 
-Not on PyPI yet. Install from a checkout:
-
 ```bash
-pip install ./sdk/python
+pip install cloudmail
 ```
+
+A typed, synchronous client built on `httpx` and `pydantic` v2. It needs Python 3.10 or later. It covers the REST API that API tokens can use: sending and reading mail, mailboxes, agent inboxes, approvals, webhooks, labels, threads, folders, rules, templates, sequences, domains, analytics and the rest. It sends idempotency keys automatically and retries safely.
+
+Works with every cloudmail 1.x deployment. Verifying webhooks needs a deployment that sends the `X-Cloudmail-*` headers this package reads. The [changelog](https://github.com/cloudmail-hq/cloudmail/blob/main/CHANGELOG.md) names the release that added them; update your deployment to it or later.
+
+You need a cloudmail deployment and an API token from it (Settings → API tokens). To get a deployment, see [trycloudmail.com/deploy](https://trycloudmail.com/deploy), or look around the [live demo](https://demo.trycloudmail.com) first. The [SDK guide](https://demo.trycloudmail.com/docs/sdks/python) has more examples.
 
 ## Usage
 
@@ -119,7 +127,7 @@ For any other route, use `cm.request(method, path, params=..., json=...)`.
 
 ### Errors
 
-Non-2xx responses raise `TapetideError` (also exported as `CloudmailError`) with `status`, `code`, `message`, `body` and `headers`:
+Non-2xx responses raise `CloudmailError` with `status`, `code`, `message`, `body` and `headers`:
 
 | Class | When |
 |---|---|
@@ -135,7 +143,7 @@ Non-2xx responses raise `TapetideError` (also exported as `CloudmailError`) with
 
 ## Verifying webhooks
 
-Each delivery carries `X-Tapetide-Timestamp` and `X-Tapetide-Signature: v1=<hex hmac-sha256 of "{timestamp}.{body}">`. The header names are part of the wire format and haven't changed. Pass the raw body bytes, not re-serialised JSON.
+Each delivery carries `X-Cloudmail-Timestamp` and `X-Cloudmail-Signature: v1=<hex hmac-sha256 of "{timestamp}.{body}">`. Older deployments don't send these headers; see the [changelog](https://github.com/cloudmail-hq/cloudmail/blob/main/CHANGELOG.md) for the release that added them. Pass the raw body bytes, not re-serialised JSON.
 
 ```python
 from fastapi import FastAPI, HTTPException, Request
@@ -167,18 +175,32 @@ except StreamRevoked:
     ...  # the token was revoked or expired
 ```
 
-It reconnects with `Last-Event-ID` after a dropped connection and resumes from the last id it yielded. See `docs/realtime.md` for the frames.
+It reconnects with `Last-Event-ID` after a dropped connection and resumes from the last id it yielded. See [docs/realtime.md](https://github.com/cloudmail-hq/cloudmail/blob/main/docs/realtime.md) for the frames.
+
+<p align="center">
+  <a href="https://trycloudmail.com/features/agent-inboxes"><img src="https://raw.githubusercontent.com/cloudmail-hq/cloudmail/main/docs/images/shot-approvals.webp" alt="A send from an AI agent waiting for a person's approval in cloudmail" width="720"></a>
+</p>
+
+## More ways in
+
+- **MCP server.** Every deployment serves one at `https://<your-host>/mcp` for Claude, Cursor, Codex and other MCP clients: [trycloudmail.com/features/email-mcp-server](https://trycloudmail.com/features/email-mcp-server).
+- **Agent Skill.** Instructions that teach a coding agent to use your mailbox: [github.com/cloudmail-hq/skills](https://github.com/cloudmail-hq/skills).
+- **CLI.** The `cloudmail` command for macOS, Linux and Windows: [releases](https://github.com/cloudmail-hq/cloudmail/releases).
+- **REST API and webhooks.** [trycloudmail.com/features/email-api](https://trycloudmail.com/features/email-api).
+
+## Licence
+
+Fair source, under the Fair Core License (FCL-1.0-ALv2). The text is in the `LICENSE` file of this package. The source is in [cloudmail-hq/cloudmail](https://github.com/cloudmail-hq/cloudmail), and issues go to its [issue tracker](https://github.com/cloudmail-hq/cloudmail/issues).
 
 ## Development
 
+From `sdk/python` in a checkout of [cloudmail-hq/cloudmail](https://github.com/cloudmail-hq/cloudmail):
+
 ```bash
-cd sdk/python
 uv venv && uv pip install -e '.[dev]'
 uv run pytest
 ```
 
-## Publishing (not done automatically)
+## Release
 
-1. Bump `version` in `pyproject.toml` and `src/cloudmail/_version.py`.
-2. Run `uv build`. It writes the wheel and sdist to `dist/`; the wheel contains `cloudmail` and the `tapetide` shim.
-3. Run `uv publish` with a PyPI token for the `cloudmail` project. Try TestPyPI first with `--publish-url https://test.pypi.org/legacy/`.
+The version is in `pyproject.toml` and in `src/cloudmail/_version.py`; the release workflow refuses to publish when they differ. Change both and merge: `.github/workflows/release-sdks.yml` in [cloudmail-hq/cloudmail](https://github.com/cloudmail-hq/cloudmail) publishes any version PyPI does not have yet, through PyPI trusted publishing, with attestations.

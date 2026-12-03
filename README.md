@@ -177,7 +177,7 @@ Give every agent [its own mailbox](https://trycloudmail.com/features/agent-inbox
 
 - **[MCP server](https://trycloudmail.com/features/email-mcp-server).** 73 tools at `https://<your-host>/mcp`, with OAuth sign-in. Works with Claude Code, Claude, Cursor, Codex, Gemini CLI and GitHub Copilot. Setup for each client: [docs/mcp.md](docs/mcp.md).
 - **[CLI](cli/README.md).** The `cloudmail` command for macOS, Linux and Windows, from the [releases](https://github.com/cloudmail-hq/cloudmail/releases). Tables at a terminal, JSON in a pipe.
-- **SDKs.** [TypeScript](sdk/typescript/README.md) and [Python](sdk/python/README.md) clients in this repository, typed from the API's OpenAPI document.
+- **SDKs.** [TypeScript](sdk/typescript/README.md) (`npm install @cloudmail/sdk`) and [Python](sdk/python/README.md) (`pip install cloudmail`) clients, typed from the API's OpenAPI document.
 - **[REST API](https://trycloudmail.com/features/email-api) and webhooks.** Idempotency keys, realtime events and signed webhooks. Reference: [trycloudmail.com/docs](https://trycloudmail.com/docs).
 
 Connect Claude Code to your mailbox:

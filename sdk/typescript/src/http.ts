@@ -17,7 +17,7 @@
  *   (`idempotency_unavailable`, `licence_unavailable`).
  */
 
-import { APIConnectionError, TapetideError, errorFor } from "./errors.js";
+import { APIConnectionError, CloudmailError, errorFor } from "./errors.js";
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -54,7 +54,7 @@ export interface RequestOptions {
 	contentType?: string;
 	/**
 	 * Hand back the unread `Response` as `data` (binary downloads: attachments,
-	 * mbox exports). Error responses still throw a `TapetideError`.
+	 * mbox exports). Error responses still throw a `CloudmailError`.
 	 */
 	raw?: boolean;
 	/** Explicit key; `false` turns the automatic key off for this call. */
@@ -125,7 +125,7 @@ export const SEND_POST_PATHS: ReadonlySet<string> = new Set([
 /** 503 codes the server answers before running the handler; safe to retry anywhere. */
 const REFUSED_BEFORE_RUNNING = new Set(["idempotency_unavailable", "licence_unavailable"]);
 
-export const SDK_VERSION = "0.2.0";
+export const SDK_VERSION = "1.0.1";
 
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const MAX_RETRY_AFTER_MS = 30_000;
@@ -299,4 +299,4 @@ export class HttpClient {
 	}
 }
 
-export { TapetideError };
+export { CloudmailError };
