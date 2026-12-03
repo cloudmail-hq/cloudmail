@@ -12,8 +12,13 @@
 import type { AuthSql, AuthTransaction } from "../auth/store-core";
 import { decryptSecret, encryptSecret, type SecretPurpose } from "../auth/crypto";
 import type { CfCapability, CfTokenKind } from "../../shared/cf-connection";
+import { LEGACY_CF_CONNECTION_INFO } from "../../shared/legacy-names";
 
-export const CF_CONNECTION_PURPOSE: SecretPurpose = { info: "tapetide/cf-connection/v1", aad: "default" };
+export const CF_CONNECTION_PURPOSE: SecretPurpose = {
+	info: "cloudmail/cf-connection/v1",
+	legacyInfo: LEGACY_CF_CONNECTION_INFO,
+	aad: "default",
+};
 
 export function sealCloudflareToken(token: string, keyMaterial: string): Promise<string> {
 	return encryptSecret(token, keyMaterial, CF_CONNECTION_PURPOSE);

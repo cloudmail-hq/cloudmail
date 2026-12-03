@@ -11,11 +11,12 @@
 
 import type { AuthSql, AuthTransaction } from "../auth/store-core";
 import { decryptSecret, encryptSecret, type SecretPurpose } from "../auth/crypto";
+import { LEGACY_IMPORT_IMAP_INFO } from "../../shared/legacy-names";
 
-const PURPOSE_INFO = "tapetide-import-imap-v1";
+const PURPOSE_INFO = "cloudmail-import-imap-v1";
 
 function purpose(jobId: string): SecretPurpose {
-	return { info: PURPOSE_INFO, aad: `import:${jobId}` };
+	return { info: PURPOSE_INFO, legacyInfo: LEGACY_IMPORT_IMAP_INFO, aad: `import:${jobId}` };
 }
 
 export function sealImportPassword(password: string, keyMaterial: string, jobId: string): Promise<string> {

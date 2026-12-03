@@ -159,7 +159,7 @@ describe("the provider header contract", () => {
 	});
 
 	it("accepts any X- prefixed header, including underscores", () => {
-		for (const name of ["X-Mailer", "X-Campaign-ID", "X-Tapetide_Trace"]) {
+		for (const name of ["X-Mailer", "X-Campaign-ID", "X-Cloudmail_Trace"]) {
 			expect(isSendableHeader(name), name).toBe(true);
 		}
 	});

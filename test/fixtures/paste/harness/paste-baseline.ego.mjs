@@ -24,7 +24,7 @@
 
 const ROOT = "/absolute/path/to/your/checkout";
 const BASE = "http://localhost:5197";
-const MAILBOX = "paste-baseline@tapetide.com";
+const MAILBOX = "paste-baseline@example.org";
 const SPACE = "cloudmail paste baseline";
 
 const fs = await import("node:fs/promises");

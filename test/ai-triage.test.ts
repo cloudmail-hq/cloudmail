@@ -89,7 +89,7 @@ describe("screener decision matrix", () => {
 		inKnownThread: false,
 		hasSentTo: false,
 		sender: "new@stranger.example",
-		localMailboxes: ["founder@tapetide.com", "support@tapetide.com"],
+		localMailboxes: ["founder@example.org", "support@example.org"],
 	};
 
 	it("screens an unknown sender", () => {
@@ -109,7 +109,7 @@ describe("screener decision matrix", () => {
 	});
 
 	it("never screens the domain's own mailboxes", () => {
-		expect(screenerDecision({ ...base, sender: "Support@Tapetide.com" })).toEqual({
+		expect(screenerDecision({ ...base, sender: "Support@Example.org" })).toEqual({
 			screen: false,
 			reason: "own_mailbox",
 		});

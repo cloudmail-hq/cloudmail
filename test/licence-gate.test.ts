@@ -33,7 +33,7 @@ import {
 import { isLicenceExempt, licenceGate } from "../workers/lib/licence-gate";
 import { preSend } from "../workers/lib/pre-send";
 import { DEV_KEY_ID, LICENCE_KEYS, PRODUCTION_KEY_ID, onlyDevKey, verificationJwks } from "../shared/licence-keys";
-import { base64UrlEncode, type Ed25519PublicJwk, type Jwks, type LicenceClaims } from "../shared/licence-token";
+import { LICENCE_TOKEN_TYP, TOKEN_AUDIENCE, TOKEN_ISSUER, base64UrlEncode, type Ed25519PublicJwk, type Jwks, type LicenceClaims } from "../shared/licence-token";
 import type { Env } from "../workers/types";
 
 // The test runner is a development build, where the check is off. Run it the
@@ -59,8 +59,8 @@ beforeAll(async () => {
 
 async function mint(claims: Partial<LicenceClaims> & { deployment_id: string }, now: number): Promise<string> {
 	const full: LicenceClaims = {
-		iss: "https://tapetide.com",
-		aud: "tapetide-mail",
+		iss: TOKEN_ISSUER,
+		aud: TOKEN_AUDIENCE,
 		v: 1,
 		licence_id: "tlc_test",
 		customer: { id: "cus_test", email: "buyer@example.org" },
@@ -75,7 +75,7 @@ async function mint(claims: Partial<LicenceClaims> & { deployment_id: string }, 
 		...claims,
 	};
 	const enc = new TextEncoder();
-	const h = base64UrlEncode(enc.encode(JSON.stringify({ alg: "EdDSA", typ: "tapetide-lic+jwt", kid: KID })));
+	const h = base64UrlEncode(enc.encode(JSON.stringify({ alg: "EdDSA", typ: LICENCE_TOKEN_TYP, kid: KID })));
 	const p = base64UrlEncode(enc.encode(JSON.stringify(full)));
 	const sig = await crypto.subtle.sign({ name: "Ed25519" }, signingKey, enc.encode(`${h}.${p}`));
 	return `${h}.${p}.${base64UrlEncode(sig)}`;
@@ -868,7 +868,7 @@ describe("vendored verifier and keys", () => {
 	it("shared/licence-token.ts is the licence server's file, unchanged below the header", () => {
 		const text = readFileSync(join(ROOT, "shared/licence-token.ts"), "utf8");
 		const pinned = text.match(/SHA-256 of the original: ([0-9a-f]{64})/)![1];
-		const body = text.slice(text.indexOf("/**\n * Tapetide licence token"));
+		const body = text.slice(text.indexOf("/**\n"));
 		expect(createHash("sha256").update(body).digest("hex")).toBe(pinned);
 	});
 

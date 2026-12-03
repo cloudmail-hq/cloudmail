@@ -147,7 +147,7 @@ function sqliteCtx(database: DatabaseSync) {
 function seedEmail(id: string, folder: string) {
 	db.prepare(
 		`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body)
-		 VALUES (?, ?, 'Subject', 'me@tapetide.com', 'them@example.com', '2026-08-20T10:00:00.000Z', 'text')`,
+		 VALUES (?, ?, 'Subject', 'me@example.org', 'them@example.com', '2026-08-20T10:00:00.000Z', 'text')`,
 	).run(id, folder);
 }
 
@@ -266,9 +266,9 @@ describe("destroySupersededDraft", () => {
 
 // ── Part two: through the real send route ──────────────────────────
 
-const ADMIN = "owner@tapetide.com";
-const AGENT = "agent@tapetide.com";
-const SUPPORT = "support@tapetide.com";
+const ADMIN = "owner@example.org";
+const AGENT = "agent@example.org";
+const SUPPORT = "support@example.org";
 
 /**
  * Bucket double covering what the send path touches: mailbox records, grants,
@@ -360,7 +360,7 @@ function buildApp(
 
 	const bindings = {
 		ADMIN_EMAILS: ADMIN,
-		DOMAINS: "tapetide.com",
+		DOMAINS: "example.org",
 		BUCKET: bucket,
 		MAILBOX: {
 			idFromName: (name: string) => ({ name }),
@@ -391,7 +391,7 @@ function buildApp(
 	const send = async (body: Record<string, unknown>) => {
 		const res = await outer.fetch(
 			new Request(
-				`https://mailer.tapetide.com/api/v1/mailboxes/${SUPPORT}/scheduled-sends`,
+				`https://mailer.example.org/api/v1/mailboxes/${SUPPORT}/scheduled-sends`,
 				{
 					method: "POST",
 					headers: {
@@ -690,7 +690,7 @@ describe("the move routes refuse Drafts", () => {
 
 		const bindings = {
 			ADMIN_EMAILS: ADMIN,
-			DOMAINS: "tapetide.com",
+			DOMAINS: "example.org",
 			BUCKET: bucket,
 			MAILBOX: {
 				idFromName: (name: string) => ({ name }),
@@ -717,7 +717,7 @@ describe("the move routes refuse Drafts", () => {
 
 		const post = (path: string, body: unknown) =>
 			outer.fetch(
-				new Request(`https://mailer.tapetide.com${path}`, {
+				new Request(`https://mailer.example.org${path}`, {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",

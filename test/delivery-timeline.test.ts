@@ -87,10 +87,10 @@ describe("buildDeliveryTimeline", () => {
 		const steps = buildDeliveryTimeline([
 			ev({
 				event_type: "clicked",
-				metadata: JSON.stringify({ url: "https://tapetide.com/pricing" }),
+				metadata: JSON.stringify({ url: "https://example.net/pricing" }),
 			}),
 		]);
-		expect(steps[0].detail).toBe("https://tapetide.com/pricing");
+		expect(steps[0].detail).toBe("https://example.net/pricing");
 	});
 
 	it("passes an unknown event type through instead of dropping it", () => {

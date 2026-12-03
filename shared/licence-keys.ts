@@ -8,7 +8,7 @@
  * their own key.
  *
  * Rotating: generate a key with `node scripts/gen-signing-key.mjs --kid <kid>`
- * in tapetide-licence-server, add its public JWK here next to the current
+ * in the licence server's repository, add its public JWK here next to the current
  * one, and set PRODUCTION_KEY_ID once the server signs with it (README
  * "Licence"). `LICENCE_ENV=production npm test` fails while the development
  * key is the only bundled key (test/licence-gate.test.ts).

@@ -168,7 +168,7 @@ describe("fetchRemoteImage", () => {
 		expect(sent.headers.get("referer")).toBeNull();
 		expect(sent.headers.get("authorization")).toBeNull();
 		expect(sent.headers.get("user-agent")).toMatch(/MailImageProxy/);
-		expect(sent.headers.get("user-agent")).not.toMatch(/tapetide/i);
+		expect(sent.headers.get("user-agent")).not.toMatch(/cloudmail/i);
 		expect(sent.redirect).toBe("manual");
 	});
 
@@ -324,12 +324,12 @@ describe("handleImageProxy", () => {
 
 	it("refuses this deployment's own hosts, which a Worker fetch would reach at the origin", async () => {
 		const { fetcher, seen } = stub({});
-		for (const target of ["https://mailer.example/api/v1/me", "https://tapetide.com/x.png", "https://assets.tapetide.com/x.png"]) {
+		for (const target of ["https://mailer.example/api/v1/me", "https://example.org/x.png", "https://assets.example.org/x.png"]) {
 			const res = await handleImageProxy(await proxyRequest(target), env, noWait, {
 				fetcher,
 				cache: null,
 				secret: SECRET,
-				ownDomains: ["tapetide.com"],
+				ownDomains: ["example.org"],
 			});
 			expect(res.status, target).toBe(403);
 		}

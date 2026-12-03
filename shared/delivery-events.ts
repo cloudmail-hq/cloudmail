@@ -229,7 +229,7 @@ export function latestTerminalStatus(
  * Map a Cloudflare Email Service `status` string to a lifecycle event type.
  *
  * The GraphQL datasets report `delivered` and `deliveryFailed` (confirmed live
- * against the tapetide.com zone). `deferred`, `failed` and `rejected` come from
+ * against a production zone). `deferred`, `failed` and `rejected` come from
  * the activity log and Queues vocabulary and are mapped defensively.
  *
  * Anything else maps to `provider_status`, never null: an unrecognised status

@@ -120,8 +120,8 @@ describe("MCP tool registrations", () => {
 
 describe("triage_inbox prompt", () => {
 	it("names the mailbox and the tools, and never asks to send", () => {
-		const text = triagePrompt("support@tapetide.com");
-		expect(text).toContain("support@tapetide.com");
+		const text = triagePrompt("support@example.org");
+		expect(text).toContain("support@example.org");
 		for (const tool of ["get_mailbox_summary", "list_emails", "bulk_update", "draft_reply"]) {
 			expect(text).toContain(tool);
 		}

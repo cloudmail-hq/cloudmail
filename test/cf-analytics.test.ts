@@ -74,7 +74,7 @@ describe("cache key", () => {
 		const a = analyticsCacheKey("overview", { zones: ["z2", "z1"], start: "s", end: "e" });
 		const b = analyticsCacheKey("overview", { end: "e", start: "s", zones: ["z1", "z2"] });
 		expect(a).toBe(b);
-		expect(a).toBe("https://analytics-cache.tapetide.internal/v1/overview?end=e&start=s&zones=z1%2Cz2");
+		expect(a).toBe("https://analytics-cache.cloudmail.internal/v1/overview?end=e&start=s&zones=z1%2Cz2");
 	});
 
 	it("differs by section, window and zones, and drops null/undefined", () => {

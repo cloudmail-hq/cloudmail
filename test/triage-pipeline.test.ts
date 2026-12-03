@@ -43,7 +43,7 @@ function sqlStorage(db: DatabaseSync): DurableObjectState {
 		};
 	};
 	return {
-		id: { name: "founder@tapetide.com" },
+		id: { name: "founder@example.org" },
 		storage: {
 			sql: { exec },
 			transactionSync: <T>(fn: () => T) => fn(),
@@ -76,7 +76,7 @@ function store(row: {
 }) {
 	db.prepare(
 		`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, raw_headers, read)
-		 VALUES (?, ?, ?, ?, 'founder@tapetide.com', ?, ?, ?, 0)`,
+		 VALUES (?, ?, ?, ?, 'founder@example.org', ?, ?, ?, 0)`,
 	).run(
 		row.id,
 		row.folder ?? "inbox",
@@ -427,7 +427,7 @@ describe("screener: inbound decision", () => {
 		senderAllowed: false,
 		inKnownThread: false,
 		sender: "new@stranger.example",
-		localMailboxes: ["founder@tapetide.com"],
+		localMailboxes: ["founder@example.org"],
 		headers: [],
 		contentTypes: [],
 		envelopeSender: null,
@@ -448,7 +448,7 @@ describe("screener: inbound decision", () => {
 		const stub = { hasSentTo: vi.fn(async () => false) };
 		expect(await decideInboundScreening(stub, input({ senderAllowed: true }))).toBe("inbox");
 		expect(await decideInboundScreening(stub, input({ inKnownThread: true }))).toBe("inbox");
-		expect(await decideInboundScreening(stub, input({ sender: "founder@tapetide.com" }))).toBe("inbox");
+		expect(await decideInboundScreening(stub, input({ sender: "founder@example.org" }))).toBe("inbox");
 		expect(stub.hasSentTo).not.toHaveBeenCalled();
 	});
 
@@ -592,9 +592,9 @@ describe("post-ingest queue (shared alarm job with summaries)", () => {
 		customLabel("Bug reports", "Customer bug reports");
 		for (let i = 0; i < 7; i++) {
 			store({ id: `q${i}` });
-			triage.enqueueTriage(ctx, `q${i}`, "founder@tapetide.com", new Date(NOW.getTime() + i));
+			triage.enqueueTriage(ctx, `q${i}`, "founder@example.org", new Date(NOW.getTime() + i));
 		}
-		triage.enqueueTriage(ctx, "q0", "founder@tapetide.com"); // idempotent
+		triage.enqueueTriage(ctx, "q0", "founder@example.org"); // idempotent
 		expect(triage.pendingTriageCount(ctx)).toBe(7);
 		const first = await drainTriageQueue(fakeAi().env, stubFor(ctx), queue(), settings());
 		expect(first.processed).toBe(triage.TRIAGE_BATCH);
@@ -607,7 +607,7 @@ describe("post-ingest queue (shared alarm job with summaries)", () => {
 	it("retries a model failure, then gives up", async () => {
 		customLabel("Bug reports", "Customer bug reports");
 		store({ id: "r1" });
-		triage.enqueueTriage(ctx, "r1", "founder@tapetide.com");
+		triage.enqueueTriage(ctx, "r1", "founder@example.org");
 		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
 		// Scanner passes, classifier throws: model_failed.
 		const run = vi.fn(async (model: string) => {
@@ -628,17 +628,17 @@ describe("post-ingest queue (shared alarm job with summaries)", () => {
 		const { schedulePostIngest } = await import("../workers/lib/inbound-triage");
 		const waitUntil = vi.fn();
 		const stub = { enqueueTriage: vi.fn(async () => {}) };
-		expect(schedulePostIngest({ waitUntil }, stub, "founder@tapetide.com", "m", "inbox", defaultMailboxSettings())).toBe(false);
-		expect(schedulePostIngest({ waitUntil }, stub, "founder@tapetide.com", "m", "spam", settings())).toBe(false);
-		expect(schedulePostIngest({ waitUntil }, stub, "founder@tapetide.com", "m", "inbox", settings())).toBe(true);
+		expect(schedulePostIngest({ waitUntil }, stub, "founder@example.org", "m", "inbox", defaultMailboxSettings())).toBe(false);
+		expect(schedulePostIngest({ waitUntil }, stub, "founder@example.org", "m", "spam", settings())).toBe(false);
+		expect(schedulePostIngest({ waitUntil }, stub, "founder@example.org", "m", "inbox", settings())).toBe(true);
 		const verdictOnly = { ...settings({ enabled: false }), screener: "unknown_only" as const };
-		expect(schedulePostIngest({ waitUntil }, stub, "founder@tapetide.com", "m", "screener", verdictOnly)).toBe(true);
+		expect(schedulePostIngest({ waitUntil }, stub, "founder@example.org", "m", "screener", verdictOnly)).toBe(true);
 		expect(stub.enqueueTriage).toHaveBeenCalledTimes(2);
 	});
 
 	it("drops a message that no longer exists", async () => {
-		triage.enqueueTriage(ctx, "gone", "Founder@Tapetide.com");
-		expect(triage.queuedMailboxId(ctx)).toBe("founder@tapetide.com");
+		triage.enqueueTriage(ctx, "gone", "Founder@Example.org");
+		expect(triage.queuedMailboxId(ctx)).toBe("founder@example.org");
 		await drainTriageQueue(fakeAi().env, stubFor(ctx), queue(), settings());
 		expect(triage.pendingTriageCount(ctx)).toBe(0);
 	});
@@ -763,7 +763,7 @@ describe("folder moves (spam and sales pitches)", () => {
 	it("never moves mail from someone the mailbox has written to", async () => {
 		triage.setPreset(ctx, "cold_outreach", { enabled: true });
 		db.prepare(
-			`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, read) VALUES ('out1', 'sent', 'Hi', 'founder@tapetide.com', 'partner@agency.example', ?, '<p>x</p>', 1)`,
+			`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, read) VALUES ('out1', 'sent', 'Hi', 'founder@example.org', 'partner@agency.example', ?, '<p>x</p>', 1)`,
 		).run(NOW.toISOString());
 		store({ id: "p2", sender: "partner@agency.example", body: pitch });
 		await run("p2", fakeAi({ labelConfidence: "high" }).env);
@@ -773,7 +773,7 @@ describe("folder moves (spam and sales pitches)", () => {
 	it("never moves a reply in a conversation the mailbox took part in", async () => {
 		triage.setPreset(ctx, "cold_outreach", { enabled: true });
 		db.prepare(
-			`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, read, thread_id, message_id) VALUES ('out2', 'sent', 'Hi', 'founder@tapetide.com', 'someone@else.example', ?, '<p>x</p>', 1, 't1', '<m1@tapetide.com>')`,
+			`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, read, thread_id, message_id) VALUES ('out2', 'sent', 'Hi', 'founder@example.org', 'someone@else.example', ?, '<p>x</p>', 1, 't1', '<m1@example.org>')`,
 		).run(NOW.toISOString());
 		store({ id: "p3", sender: "new-person@agency.example", body: pitch });
 		db.prepare(`UPDATE emails SET thread_id = 't1' WHERE id = 'p3'`).run();

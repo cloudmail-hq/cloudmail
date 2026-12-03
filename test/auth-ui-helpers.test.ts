@@ -130,8 +130,8 @@ describe("misc", () => {
 			),
 		).toBe("Chrome on macOS");
 		expect(describeUserAgent("curl/8.4.0")).toBe("curl");
-		expect(describeUserAgent("cloudmail/v1.2.0 (+https://github.com/tapetide/cloudmail)")).toBe("cloudmail CLI");
-		expect(describeUserAgent("tapemail/v1.1.0 (+https://github.com/tapetide/tapemail)")).toBe("cloudmail CLI");
+		expect(describeUserAgent("cloudmail/v1.2.0 (+https://github.com/cloudmail-hq/cloudmail)")).toBe("cloudmail CLI");
+		expect(describeUserAgent("tapemail/v1.1.0")).toBe("cloudmail CLI");
 		expect(describeUserAgent(null)).toBe("Unknown device");
 	});
 });

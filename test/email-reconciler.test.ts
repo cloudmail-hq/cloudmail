@@ -17,12 +17,12 @@ import type { ProviderSendEvent } from "../workers/lib/email-analytics";
 function event(overrides: Partial<ProviderSendEvent>): ProviderSendEvent {
 	return {
 		datetime: "2026-08-21T10:00:00Z",
-		messageId: "<m1@tapetide.com>",
-		from: '"Support" <support@tapetide.com>',
+		messageId: "<m1@example.net>",
+		from: '"Support" <support@example.net>',
 		to: "user@example.org",
 		status: "delivered",
 		eventType: "newEmailSending",
-		sendingDomain: "tapetide.com",
+		sendingDomain: "example.net",
 		errorCause: "",
 		errorDetail: "",
 		...overrides,
@@ -35,10 +35,10 @@ describe("providerEventToLedgerInput", () => {
 		expect(input).not.toBeNull();
 		expect(input!.type).toBe("delivered");
 		expect(input!.source).toBe("graphql");
-		expect(input!.providerMessageId).toBe("m1@tapetide.com");
+		expect(input!.providerMessageId).toBe("m1@example.net");
 		expect(input!.errorCause).toBeNull(); // delivery has no fault
 		expect(input!.occurredAt).toBe("2026-08-21T10:00:00Z");
-		expect(input!.dedupeKey).toBe("graphql:delivered:m1@tapetide.com:user@example.org");
+		expect(input!.dedupeKey).toBe("graphql:delivered:m1@example.net:user@example.org");
 	});
 
 	it("maps a failure and attaches the fault bucket", () => {
@@ -60,7 +60,7 @@ describe("providerEventToLedgerInput", () => {
 			errorCause: null,
 			errorDetail: "status: queuedSomewhere",
 			metadata: { providerStatus: "queuedSomewhere" },
-			dedupeKey: "graphql:provider_status:queuedSomewhere:m1@tapetide.com:user@example.org",
+			dedupeKey: "graphql:provider_status:queuedSomewhere:m1@example.net:user@example.org",
 		});
 	});
 
@@ -99,9 +99,9 @@ describe("reconcileDeliveryEvents", () => {
 							zones: [
 								{
 									emailSendingAdaptive: [
-										event({ from: "support@tapetide.com", messageId: "<a@t>" }),
-										event({ from: "hiromi@tapetide.com", messageId: "<b@t>" }),
-										event({ from: "support@tapetide.com", messageId: "<c@t>" }),
+										event({ from: "support@example.net", messageId: "<a@t>" }),
+										event({ from: "hiromi@example.net", messageId: "<b@t>" }),
+										event({ from: "support@example.net", messageId: "<c@t>" }),
 									],
 								},
 							],
@@ -129,8 +129,8 @@ describe("reconcileDeliveryEvents", () => {
 		expect(result.mailboxes).toBe(2);
 		expect(result.applied).toBe(3);
 		// support@ got two events in one call, hiromi@ got one.
-		expect((stubs.get("support@tapetide.com")!.received[0] as unknown[])).toHaveLength(2);
-		expect((stubs.get("hiromi@tapetide.com")!.received[0] as unknown[])).toHaveLength(1);
+		expect((stubs.get("support@example.net")!.received[0] as unknown[])).toHaveLength(2);
+		expect((stubs.get("hiromi@example.net")!.received[0] as unknown[])).toHaveLength(1);
 	});
 
 	it("files a send from an alias in the owning mailbox", async () => {
@@ -156,9 +156,9 @@ describe("reconcileDeliveryEvents", () => {
 				seen.push(mailboxId);
 				return fakeStub();
 			},
-			{ fetchImpl: fetchImpl as unknown as typeof fetch, aliases: { "support@producta.com": "support@tapetide.com" } },
+			{ fetchImpl: fetchImpl as unknown as typeof fetch, aliases: { "support@producta.com": "support@example.net" } },
 		);
-		expect(seen).toEqual(["support@tapetide.com"]);
+		expect(seen).toEqual(["support@example.net"]);
 	});
 
 	it("splits the window when a response saturates the row limit", async () => {
@@ -219,8 +219,8 @@ describe("reconcileDeliveryEvents", () => {
 							zones: [
 								{
 									emailSendingAdaptive: [
-										event({ from: "good@tapetide.com", messageId: "<a@t>" }),
-										event({ from: "bad@tapetide.com", messageId: "<b@t>" }),
+										event({ from: "good@example.net", messageId: "<a@t>" }),
+										event({ from: "bad@example.net", messageId: "<b@t>" }),
 									],
 								},
 							],
@@ -233,7 +233,7 @@ describe("reconcileDeliveryEvents", () => {
 
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const resolve = (mailboxId: string): ReconcilerMailboxStub => {
-			if (mailboxId === "bad@tapetide.com") {
+			if (mailboxId === "bad@example.net") {
 				return {
 					async reconcileProviderEvents() {
 						throw new Error("DO unreachable");

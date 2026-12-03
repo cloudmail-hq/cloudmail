@@ -61,7 +61,7 @@ import type { EmailTemplate } from "../workers/lib/templates";
 import type { Env } from "../workers/types";
 import { prepareOutgoingHtml } from "../shared/outgoing-html";
 
-const MB = "support@tapetide.com";
+const MB = "support@example.org";
 
 /** An env whose MAILBOX binding returns `stub` for every address. */
 function envWith(

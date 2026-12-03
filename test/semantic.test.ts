@@ -596,6 +596,6 @@ describe("semanticIndexName", () => {
 		expect(VECTORIZE_INDEX_NAME).toBe("cloudmail-semantic");
 		expect(semanticIndexName({})).toBe("cloudmail-semantic");
 		expect(semanticIndexName({ SEMANTIC_INDEX_NAME: "  " })).toBe("cloudmail-semantic");
-		expect(semanticIndexName({ SEMANTIC_INDEX_NAME: " tapetide-mail-semantic " })).toBe("tapetide-mail-semantic");
+		expect(semanticIndexName({ SEMANTIC_INDEX_NAME: " my-mail-index " })).toBe("my-mail-index");
 	});
 });

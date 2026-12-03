@@ -238,7 +238,7 @@ describe("applied to responses", () => {
 		});
 
 		return (path: string, init?: RequestInit) =>
-			app.fetch(new Request(`https://mailer.tapetide.com${path}`, init));
+			app.fetch(new Request(`https://mailer.example.org${path}`, init));
 	}
 
 	/** A response whose headers reject mutation, as workerd's do. */
@@ -320,7 +320,7 @@ describe("applied to responses", () => {
 		expect(
 			withSecurityHeaders(
 				upgrade as unknown as Response,
-				"https://mailer.tapetide.com/agents/email-agent/a@b.com",
+				"https://mailer.example.org/agents/email-agent/a@b.com",
 			),
 		).toBe(upgrade);
 	});

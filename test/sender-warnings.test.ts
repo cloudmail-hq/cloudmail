@@ -31,10 +31,10 @@ const base: SenderWarningInput = {
 	from: "alice@vendor.example",
 	fromName: "Alice",
 	html: "<p>Hello</p>",
-	ownDomains: ["tapetide.com"],
-	ownMailboxes: ["support@tapetide.com", "gordon@tapetide.com"],
+	ownDomains: ["northwind.example"],
+	ownMailboxes: ["support@northwind.example", "gordon@northwind.example"],
 	knownNames: new Map([
-		["gordon sharma", ["gordon@tapetide.com"]],
+		["gordon sharma", ["gordon@northwind.example"]],
 		["stripe", ["notifications@stripe.com"]],
 	]),
 	frequentDomains: ["stripe.com", "github.com"],
@@ -70,24 +70,24 @@ describe("domain-safety", () => {
 	});
 
 	it("measures edit distance with transpositions", () => {
-		expect(editDistance("tapetide", "tapetide")).toBe(0);
-		expect(editDistance("tapetide", "tapetlde")).toBe(1);
-		expect(editDistance("tapetide", "taeptide")).toBe(1);
-		expect(editDistance("tapetide", "tapetidee")).toBe(1);
+		expect(editDistance("northwind", "northwind")).toBe(0);
+		expect(editDistance("northwind", "northwlnd")).toBe(1);
+		expect(editDistance("northwind", "nrothwind")).toBe(1);
+		expect(editDistance("northwind", "northwindd")).toBe(1);
 		expect(editDistance("a", "abcdef", 2)).toBe(3);
 	});
 
 	it("finds typo, homograph, suffix-swap and embedded lookalikes", () => {
-		const trusted = ["tapetide.com", "stripe.com"];
-		expect(findLookalike("tapetlde.com", trusted)).toMatchObject({ reason: "typo", imitates: "tapetide.com" });
+		const trusted = ["northwind.example", "stripe.com"];
+		expect(findLookalike("northwlnd.example", trusted)).toMatchObject({ reason: "typo", imitates: "northwind.example" });
 		expect(findLookalike("xn--strpe-p2e.com", ["stripe.com"])?.imitates).toBe("stripe.com");
-		expect(findLookalike("tapetide.co", trusted)).toMatchObject({ reason: "suffix_swap" });
+		expect(findLookalike("northwind.co", trusted)).toMatchObject({ reason: "suffix_swap" });
 		expect(findLookalike("stripe.com.billing-update.xyz", trusted)).toMatchObject({ reason: "embedded", imitates: "stripe.com" });
 	});
 
 	it("does not flag our own subdomains or unrelated domains", () => {
-		const trusted = ["tapetide.com", "stripe.com"];
-		expect(findLookalike("mail.tapetide.com", trusted)).toBeNull();
+		const trusted = ["northwind.example", "stripe.com"];
+		expect(findLookalike("mail.northwind.example", trusted)).toBeNull();
 		expect(findLookalike("example.org", trusted)).toBeNull();
 		// Short names: one edit apart is a different word, not a lookalike.
 		expect(findLookalike("ab.com", ["ac.com"])).toBeNull();
@@ -142,9 +142,9 @@ describe("display-name spoofing", () => {
 
 describe("lookalike sender", () => {
 	it("flags a sender one letter off our own domain", () => {
-		const w = detectLookalikeSender({ ...base, from: "ceo@tapetlde.com" });
+		const w = detectLookalikeSender({ ...base, from: "ceo@northwlnd.example" });
 		expect(w?.kind).toBe("lookalike_domain");
-		expect(w?.detail?.imitates).toBe("tapetide.com");
+		expect(w?.detail?.imitates).toBe("northwind.example");
 	});
 
 	it("flags an IDN homograph of a frequent correspondent and shows it decoded", () => {
@@ -170,7 +170,7 @@ describe("first-time sender", () => {
 	it("does not flag known history, a known thread, or a colleague", () => {
 		expect(detectFirstTimeSender({ ...base, hasHistory: true })).toBeNull();
 		expect(detectFirstTimeSender({ ...base, hasHistory: false, inKnownThread: true })).toBeNull();
-		expect(detectFirstTimeSender({ ...base, hasHistory: false, from: "new@tapetide.com" })).toBeNull();
+		expect(detectFirstTimeSender({ ...base, hasHistory: false, from: "new@northwind.example" })).toBeNull();
 	});
 });
 
@@ -208,9 +208,9 @@ describe("assessSenderWarnings", () => {
 	it("combines warnings, most serious first", () => {
 		const kinds = assessSenderWarnings({
 			...base,
-			from: "ceo@tapetlde.com",
+			from: "ceo@northwlnd.example",
 			fromName: "Gordon Sharma",
-			html: '<a href="https://evil.test">tapetide.com/invoice</a>',
+			html: '<a href="https://evil.test">stripe.com/invoice</a>',
 			hasHistory: false,
 		}).map((w) => w.kind);
 		expect(kinds).toEqual(["lookalike_domain", "display_name_spoof", "link_mismatch", "first_time_sender"]);

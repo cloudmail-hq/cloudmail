@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { LEGACY_NAME } from "../shared/legacy-names";
 import { openApiDocument } from "../workers/lib/openapi";
 import { exampleValue, listOperations, operationSlug, tagSlug } from "../workers/lib/docs/api-pages";
 import { isSafeHref, renderInline, renderMarkdown, splitTableRow } from "../workers/lib/docs/markdown";
@@ -138,7 +139,8 @@ describe("docs pages", () => {
 
 	it("never names a fixed host: examples use the base URL placeholder", () => {
 		for (const page of pages) {
-			expect(page.body, page.slug).not.toMatch(/mail\.example\.com|your-worker|tapetide\.com|sightradar|trycloudmail/i);
+			expect(page.body, page.slug).not.toMatch(/mail\.example\.com|your-worker|sightradar|trycloudmail/i);
+			expect(page.body.toLowerCase(), page.slug).not.toContain(`${LEGACY_NAME}.com`);
 		}
 		expect(getDocPage("quickstart")!.body).toContain(BASE_URL_TOKEN);
 	});

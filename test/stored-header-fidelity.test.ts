@@ -29,7 +29,7 @@ import { isSendableHeader } from "../shared/email-headers";
 
 /** The header shape the send routes now persist for a plain outgoing message. */
 const STORED_AFTER_SEND = JSON.stringify([
-	{ key: "from", value: "Support <support@tapetide.com>" },
+	{ key: "from", value: "Support <support@example.net>" },
 	{ key: "to", value: "user@example.org" },
 	{ key: "subject", value: "Your invoice" },
 	{ key: "date", value: "2026-08-21T09:00:00.000Z" },
@@ -40,7 +40,7 @@ const SENT_ROW = {
 	id: "local-uuid-1",
 	folder_id: "sent",
 	subject: "Your invoice",
-	sender: "support@tapetide.com",
+	sender: "support@example.net",
 	recipient: "user@example.org",
 	cc: null,
 	bcc: null,
@@ -91,13 +91,13 @@ describe("mbox export after a real send", () => {
 		const stale = {
 			...SENT_ROW,
 			raw_headers: JSON.stringify([
-				{ key: "from", value: "Support <support@tapetide.com>" },
-				{ key: "message-id", value: "<locally-minted@tapetide.com>" },
-				{ key: "sender", value: "agent@tapetide.com" },
+				{ key: "from", value: "Support <support@example.net>" },
+				{ key: "message-id", value: "<locally-minted@example.net>" },
+				{ key: "sender", value: "agent@example.net" },
 			]),
 		};
 		const map = headerMap(exportHeaders(stale));
-		expect(map.get("message-id")).toEqual(["<locally-minted@tapetide.com>"]);
+		expect(map.get("message-id")).toEqual(["<locally-minted@example.net>"]);
 		expect(map.has("sender")).toBe(true);
 	});
 });

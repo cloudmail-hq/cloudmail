@@ -655,7 +655,7 @@ const MIGRATIONS: AuthMigration[] = [
 	/**
 	 * The Cloudflare connection (`workers/lib/cf-connection-store.ts`): one
 	 * API token pasted in Settings → Cloudflare connection, encrypted with
-	 * AUTH_SECRET-derived key material (purpose `tapetide/cf-connection/v1`).
+	 * AUTH_SECRET-derived key material (purpose `cloudmail/cf-connection/v1`).
 	 * A single row (`id = 'default'`). `last4` is kept in clear for display
 	 * and audit so reading the view never decrypts. `CF_API_TOKEN` in env
 	 * still wins over this row (`workers/lib/cf-connection.ts`). Append-only.
@@ -741,7 +741,7 @@ const MIGRATIONS: AuthMigration[] = [
 	 * row means Cloudflare Email Service. `provider = 'ses'` sends through
 	 * Amazon SES with the stored IAM key: `secret_enc` is the secret access key
 	 * sealed with AUTH_SECRET-derived key material (purpose
-	 * `tapetide/domain-sending/v1`, AAD bound to the hostname), never returned.
+	 * `cloudmail/domain-sending/v1`, AAD bound to the hostname), never returned.
 	 * `last_test` is the JSON of the last connection test, without credentials.
 	 * Keyed by hostname, so the send path can look it up from a From address.
 	 * Append-only.

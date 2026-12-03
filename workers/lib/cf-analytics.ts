@@ -145,7 +145,7 @@ export function analyticsCacheKey(section: string, parts: Record<string, KeyPart
 		if (value === undefined || value === null) continue;
 		params.set(name, Array.isArray(value) ? [...value].sort().join(",") : String(value));
 	}
-	return `https://analytics-cache.tapetide.internal/v1/${encodeURIComponent(section)}?${params.toString()}`;
+	return `https://analytics-cache.cloudmail.internal/v1/${encodeURIComponent(section)}?${params.toString()}`;
 }
 
 export interface Cached<T> {

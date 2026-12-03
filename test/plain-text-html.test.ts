@@ -11,17 +11,17 @@ describe("plainTextToHtml", () => {
 			"- Daily prices for NSE and BSE equities",
 			"- Quarterly and annual financials",
 			"",
-			"Docs: https://developers.tapetide.com/",
-			"Username: tapetide",
+			"Docs: https://developers.example.org/",
+			"Username: northwind",
 			"",
-			"Regards, Team Tapetide",
+			"Regards, Team Northwind",
 		].join("\n");
 		expect(plainTextToHtml(text)).toBe(
 			"<p>Hi Shantanu,</p>" +
 				"<p>Our API covers the data you listed:</p>" +
 				"<ul><li><p>Daily prices for NSE and BSE equities</p></li><li><p>Quarterly and annual financials</p></li></ul>" +
-				'<p>Docs: <a href="https://developers.tapetide.com/">https://developers.tapetide.com/</a><br>Username: tapetide</p>' +
-				"<p>Regards, Team Tapetide</p>",
+				'<p>Docs: <a href="https://developers.example.org/">https://developers.example.org/</a><br>Username: northwind</p>' +
+				"<p>Regards, Team Northwind</p>",
 		);
 	});
 

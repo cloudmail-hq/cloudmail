@@ -52,7 +52,7 @@ let ctx: DurableObjectState;
 function seedSent(id: string, deliveryStatus: string | null = null) {
 	db.prepare(
 		`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, delivery_status)
-		 VALUES (?, 'sent', 'Hello', 'support@tapetide.com', 'user@example.org',
+		 VALUES (?, 'sent', 'Hello', 'support@example.net', 'user@example.org',
 		         '2026-08-21T09:00:00.000Z', '<p>Hi</p>', ?)`,
 	).run(id, deliveryStatus);
 }
@@ -64,7 +64,7 @@ function seedSentWithProviderId(
 ) {
 	db.prepare(
 		`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, message_id, delivery_status)
-		 VALUES (?, 'sent', 'Hello', 'support@tapetide.com', 'user@example.org',
+		 VALUES (?, 'sent', 'Hello', 'support@example.net', 'user@example.org',
 		         '2026-08-21T09:00:00.000Z', '<p>Hi</p>', ?, ?)`,
 	).run(id, messageId, deliveryStatus);
 }
@@ -156,11 +156,11 @@ describe("appendDeliveryEvent", () => {
 			emailId: "m4",
 			type: "clicked",
 			source: "redirect",
-			metadata: { url: "https://tapetide.com/pricing" },
+			metadata: { url: "https://example.net/pricing" },
 		});
 		const events = getDeliveryEvents(ctx, "m4");
 		expect(JSON.parse(events[0].metadata!).url).toBe(
-			"https://tapetide.com/pricing",
+			"https://example.net/pricing",
 		);
 	});
 
@@ -317,9 +317,9 @@ describe("reconcileProviderEvents", () => {
 	});
 
 	it("matches a row whose message_id was stored with angle brackets (agent/MCP send path)", () => {
-		// `toolSendReply` stored send()'s messageId verbatim: `<…@tapetide.com>`.
-		seedSentWithProviderId("agent-1", "<dtFllLaBeJTT8dNLWcPPzuAls2pVHT43oT91@tapetide.com>", "sent");
-		const result = reconcileProviderEvents(ctx, [liveVerdict("dtFllLaBeJTT8dNLWcPPzuAls2pVHT43oT91@tapetide.com")]);
+		// `toolSendReply` stored send()'s messageId verbatim: `<…@example.net>`.
+		seedSentWithProviderId("agent-1", "<dtFllLaBeJTT8dNLWcPPzuAls2pVHT43oT91@example.net>", "sent");
+		const result = reconcileProviderEvents(ctx, [liveVerdict("dtFllLaBeJTT8dNLWcPPzuAls2pVHT43oT91@example.net")]);
 		expect(result).toEqual({ applied: 1, matched: 1 });
 		expect(readStatus("agent-1")).toBe("delivered");
 	});
@@ -327,21 +327,21 @@ describe("reconcileProviderEvents", () => {
 	it("matches a sent message the user archived out of Sent", () => {
 		db.prepare(
 			`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, message_id)
-			 VALUES ('arch-1', 'archive', 'Re: x', 'support@tapetide.com', 'user@example.org', '2026-10-19T04:29:47Z', '', 'ivCE@tapetide.com')`,
+			 VALUES ('arch-1', 'archive', 'Re: x', 'support@example.net', 'user@example.org', '2026-10-19T04:29:47Z', '', 'ivCE@example.net')`,
 		).run();
-		appendDeliveryEvent(ctx, { emailId: "arch-1", type: "sent", source: "send", providerMessageId: "ivCE@tapetide.com" });
-		expect(reconcileProviderEvents(ctx, [liveVerdict("<ivCE@tapetide.com>")]).applied).toBe(1);
+		appendDeliveryEvent(ctx, { emailId: "arch-1", type: "sent", source: "send", providerMessageId: "ivCE@example.net" });
+		expect(reconcileProviderEvents(ctx, [liveVerdict("<ivCE@example.net>")]).applied).toBe(1);
 		expect(readStatus("arch-1")).toBe("delivered");
 	});
 
 	it("prefers the ledger-proven outbound row over another row in Sent with the same id", () => {
-		seedSentWithProviderId("filed-in-sent", "dup@tapetide.com"); // no send event
+		seedSentWithProviderId("filed-in-sent", "dup@example.net"); // no send event
 		db.prepare(
 			`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, message_id)
-			 VALUES ('real-send', 'archive', 'x', 'support@tapetide.com', 'user@example.org', '2026-08-20T00:00:00Z', '', 'dup@tapetide.com')`,
+			 VALUES ('real-send', 'archive', 'x', 'support@example.net', 'user@example.org', '2026-08-20T00:00:00Z', '', 'dup@example.net')`,
 		).run();
-		appendDeliveryEvent(ctx, { emailId: "real-send", type: "sent", source: "send", providerMessageId: "dup@tapetide.com" });
-		reconcileProviderEvents(ctx, [liveVerdict("dup@tapetide.com")]);
+		appendDeliveryEvent(ctx, { emailId: "real-send", type: "sent", source: "send", providerMessageId: "dup@example.net" });
+		reconcileProviderEvents(ctx, [liveVerdict("dup@example.net")]);
 		expect(readStatus("real-send")).toBe("delivered");
 		expect(getDeliveryEvents(ctx, "filed-in-sent")).toHaveLength(0);
 	});
@@ -349,9 +349,9 @@ describe("reconcileProviderEvents", () => {
 	it("never matches an inbound copy of our own mail (a self-send) by message id", () => {
 		db.prepare(
 			`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, message_id)
-			 VALUES ('in-1', 'inbox', 'x', 'support@tapetide.com', 'support@tapetide.com', '2026-10-26T04:32:50Z', '', 'self@tapetide.com')`,
+			 VALUES ('in-1', 'inbox', 'x', 'support@example.net', 'support@example.net', '2026-10-26T04:32:50Z', '', 'self@example.net')`,
 		).run();
-		expect(reconcileProviderEvents(ctx, [liveVerdict("self@tapetide.com")])).toEqual({ applied: 0, matched: 0 });
+		expect(reconcileProviderEvents(ctx, [liveVerdict("self@example.net")])).toEqual({ applied: 0, matched: 0 });
 		expect(getDeliveryEvents(ctx, "in-1")).toHaveLength(0);
 	});
 
@@ -359,9 +359,9 @@ describe("reconcileProviderEvents", () => {
 		// Pre-#103 the reconciler wrote the verdict and set delivery_status NULL.
 		// Every later tick dedupes the verdict, which used to skip the recompute
 		// forever. A deduped re-read must still bring the cache forward.
-		seedSentWithProviderId("old-1", "SM8nQq@tapetide.com", null);
-		appendDeliveryEvent(ctx, { ...liveVerdict("SM8nQq@tapetide.com"), emailId: "old-1" });
-		const result = reconcileProviderEvents(ctx, [liveVerdict("SM8nQq@tapetide.com")]);
+		seedSentWithProviderId("old-1", "SM8nQq@example.net", null);
+		appendDeliveryEvent(ctx, { ...liveVerdict("SM8nQq@example.net"), emailId: "old-1" });
+		const result = reconcileProviderEvents(ctx, [liveVerdict("SM8nQq@example.net")]);
 		expect(result).toEqual({ applied: 0, matched: 1 });
 		expect(readStatus("old-1")).toBe("delivered");
 	});
@@ -449,7 +449,7 @@ describe("getSentAnalytics", () => {
 		// its events stay out — this is what keeps rates from exceeding 100%.
 		db.prepare(
 			`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body)
-			 VALUES ('old', 'sent', 'Hello', 'support@tapetide.com', 'user@example.org',
+			 VALUES ('old', 'sent', 'Hello', 'support@example.net', 'user@example.org',
 			         '2026-06-01T09:00:00.000Z', '<p>Hi</p>')`,
 		).run();
 		appendDeliveryEvent(ctx, {
@@ -468,7 +468,7 @@ describe("getSentAnalytics", () => {
 		// current folder — archiving must not turn 1 sent/1 delivered into 0/1.
 		db.prepare(
 			`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body)
-			 VALUES ('arch', 'archive', 'Hello', 'support@tapetide.com', 'user@example.org',
+			 VALUES ('arch', 'archive', 'Hello', 'support@example.net', 'user@example.org',
 			         '2026-08-21T09:00:00.000Z', '<p>Hi</p>')`,
 		).run();
 		appendDeliveryEvent(ctx, {

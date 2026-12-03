@@ -18,7 +18,7 @@ import { Hono, type Context } from "hono";
 import type { MailboxContext } from "../lib/mailbox";
 import { hasTokenScope } from "../lib/authz";
 import { listMailboxes } from "../lib/email-helpers";
-import { EVENTS_GRANT_HEADER, buildGrant, encodeGrant, eventsStub, readableMailboxes } from "../lib/events";
+import { buildGrant, encodeGrant, eventsStub, readableMailboxes, setGrantHeader } from "../lib/events";
 import { credentialRefFor } from "../lib/events-auth";
 import { WEBHOOK_EVENT_TYPES } from "../../shared/webhooks";
 import { MAX_CONNECTIONS_PER_PRINCIPAL, EVENT_RETENTION_MS, MAX_REPLAY } from "../lib/events-hub";
@@ -59,7 +59,7 @@ async function forward(c: AppContext, path: "/ws" | "/sse"): Promise<Response> {
 		const value = c.req.header(name);
 		if (value) headers.set(name, value);
 	}
-	headers.set(EVENTS_GRANT_HEADER, encodeGrant(grant));
+	setGrantHeader(headers, encodeGrant(grant));
 	return eventsStub(c.env)!.fetch(new Request(target.toString(), { method: "GET", headers }));
 }
 

@@ -266,7 +266,7 @@ const ProvisionBody = z
 		overwriteCatchAll: z.boolean().optional(),
 		/**
 		 * Required for a domain from DOMAINS/ZONES. Those are already live
-		 * (tapetide.com in production), so a provisioning run against them is
+		 * (they already receive mail), so a provisioning run against them is
 		 * changing a working setup and has to be asked for explicitly.
 		 */
 		confirmEnvDomain: z.boolean().optional(),

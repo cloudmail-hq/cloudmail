@@ -17,18 +17,18 @@ const SECRET = "a".repeat(64);
 const OTHER_SECRET = "b".repeat(64);
 
 const openPayload: TrackingTokenPayload = {
-	mailboxId: "support@tapetide.com",
+	mailboxId: "support@example.net",
 	emailId: "local-123",
 	recipient: "user@example.org",
 	kind: "opened",
 };
 
 const clickPayload: TrackingTokenPayload = {
-	mailboxId: "support@tapetide.com",
+	mailboxId: "support@example.net",
 	emailId: "local-123",
 	recipient: "user@example.org",
 	kind: "clicked",
-	url: "https://tapetide.com/pricing",
+	url: "https://example.net/pricing",
 };
 
 describe("round trip", () => {
@@ -41,7 +41,7 @@ describe("round trip", () => {
 	it("preserves the signed click URL", async () => {
 		const token = await signTrackingToken(clickPayload, SECRET);
 		const verified = await verifyTrackingToken(token, SECRET);
-		expect(verified?.url).toBe("https://tapetide.com/pricing");
+		expect(verified?.url).toBe("https://example.net/pricing");
 	});
 
 	it("carries a null recipient for a message-level pixel", async () => {
@@ -56,7 +56,7 @@ describe("round trip", () => {
 describe("readClaimedMailbox", () => {
 	it("reads the mailbox in the clear without a secret", async () => {
 		const token = await signTrackingToken(openPayload, SECRET);
-		expect(readClaimedMailbox(token)).toBe("support@tapetide.com");
+		expect(readClaimedMailbox(token)).toBe("support@example.net");
 	});
 
 	it("returns null for a garbage token", () => {
@@ -111,7 +111,7 @@ describe("rejection", () => {
 		const token = await signTrackingToken(openPayload, SECRET);
 		const [, sig] = token.split(".");
 		const swapped = btoa(
-			JSON.stringify({ m: "ceo@tapetide.com", e: "local-123", r: null, k: "opened" }),
+			JSON.stringify({ m: "ceo@example.net", e: "local-123", r: null, k: "opened" }),
 		)
 			.replace(/\+/g, "-")
 			.replace(/\//g, "_")

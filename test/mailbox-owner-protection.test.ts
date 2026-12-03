@@ -12,11 +12,11 @@ import { describe, expect, it } from "vitest";
 import { app } from "../workers/index";
 import type { Env } from "../workers/types";
 
-const ADMIN = "boss@tapetide.com";
-const ALICE = "alice@tapetide.com";
-const BOB = "bob@tapetide.com";
-const VIEWER = "viewer@tapetide.com";
-const SALES = "sales@tapetide.com";
+const ADMIN = "boss@example.net";
+const ALICE = "alice@example.net";
+const BOB = "bob@example.net";
+const VIEWER = "viewer@example.net";
+const SALES = "sales@example.net";
 
 function fakeBucket(initial: Record<string, unknown>) {
 	const store = new Map<string, string>(Object.entries(initial).map(([k, v]) => [k, JSON.stringify(v)]));
@@ -59,7 +59,7 @@ function build(identity: string) {
 	const env = {
 		AUTH_MODE: "access",
 		ADMIN_EMAILS: ADMIN,
-		DOMAINS: "tapetide.com",
+		DOMAINS: "example.net",
 		BUCKET: bucket,
 		MAILBOX: { idFromName: (n: string) => ({ n }), get: () => ({}) },
 	} as unknown as Env;
@@ -71,7 +71,7 @@ function build(identity: string) {
 	outer.route("/", app);
 	const request = (path: string, init: RequestInit = {}) =>
 		outer.fetch(
-			new Request(`https://mailer.tapetide.com${path}`, {
+			new Request(`https://mailer.example.net${path}`, {
 				...init,
 				headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
 			}),
@@ -97,8 +97,8 @@ describe("mailbox owners are peers", () => {
 
 	it("an owner cannot make someone an owner, but can share it in a lesser role and remove that", async () => {
 		const { request } = build(ALICE);
-		expect((await request(delegates, put("carol@tapetide.com", "owner"))).status).toBe(403);
-		expect((await request(delegates, put("carol@tapetide.com", "agent"))).status).toBe(200);
+		expect((await request(delegates, put("carol@example.net", "owner"))).status).toBe(403);
+		expect((await request(delegates, put("carol@example.net", "agent"))).status).toBe(200);
 		expect((await request(`${delegates}/user/${encodeURIComponent(VIEWER)}`, { method: "DELETE" })).status).toBe(204);
 	});
 
@@ -107,21 +107,21 @@ describe("mailbox owners are peers", () => {
 		for (const extra of [["manageDelegates"], ["manageSettings"], ["manageSettings", "manageDelegates"]]) {
 			const res = await request(delegates, {
 				method: "PUT",
-				body: JSON.stringify({ kind: "user", id: "carol@tapetide.com", role: "manager", extra }),
+				body: JSON.stringify({ kind: "user", id: "carol@example.net", role: "manager", extra }),
 			});
 			expect(res.status, extra.join("+")).toBe(403);
 		}
-		expect(bucket.store.has("access/users/carol@tapetide.com.json")).toBe(false);
+		expect(bucket.store.has("access/users/carol@example.net.json")).toBe(false);
 	});
 
 	it("an owner-level entry under another role name is protected like an owner", async () => {
 		const { request, bucket } = build(ALICE);
 		bucket.store.set(
-			"access/users/dan@tapetide.com.json",
-			JSON.stringify({ id: "dan@tapetide.com", role: "member", mailboxes: [{ id: SALES, role: "manager", extra: ["manageDelegates"] }] }),
+			"access/users/dan@example.net.json",
+			JSON.stringify({ id: "dan@example.net", role: "member", mailboxes: [{ id: SALES, role: "manager", extra: ["manageDelegates"] }] }),
 		);
-		expect((await request(`${delegates}/user/${encodeURIComponent("dan@tapetide.com")}`, { method: "DELETE" })).status).toBe(403);
-		expect((await request(delegates, put("dan@tapetide.com", "viewer"))).status).toBe(403);
+		expect((await request(`${delegates}/user/${encodeURIComponent("dan@example.net")}`, { method: "DELETE" })).status).toBe(403);
+		expect((await request(delegates, put("dan@example.net", "viewer"))).status).toBe(403);
 	});
 
 	it("an owner may still remove themselves", async () => {
@@ -132,7 +132,7 @@ describe("mailbox owners are peers", () => {
 	it("an administrator can change and remove owners", async () => {
 		const { request } = build(ADMIN);
 		expect((await request(delegates, put(BOB, "viewer"))).status).toBe(200);
-		expect((await request(delegates, put("carol@tapetide.com", "owner"))).status).toBe(200);
+		expect((await request(delegates, put("carol@example.net", "owner"))).status).toBe(200);
 		expect((await request(`${delegates}/user/${encodeURIComponent(ALICE)}`, { method: "DELETE" })).status).toBe(204);
 	});
 });

@@ -36,7 +36,7 @@ import {
 	type DomainUsageDeps,
 } from "../workers/lib/licence-plan";
 import { preSend } from "../workers/lib/pre-send";
-import { base64UrlEncode, planLimits, type Jwks, type LicenceClaims } from "../shared/licence-token";
+import { LICENCE_TOKEN_TYP, TOKEN_AUDIENCE, TOKEN_ISSUER, base64UrlEncode, planLimits, type Jwks, type LicenceClaims } from "../shared/licence-token";
 import type { PlanItem } from "../shared/cf-setup";
 import type { Env } from "../workers/types";
 
@@ -61,8 +61,8 @@ const LEGACY = { plan: "standard", instances: 3 } as const;
 
 async function mint(claims: Partial<LicenceClaims> & { deployment_id: string }, now: number): Promise<string> {
 	const full = {
-		iss: "https://tapetide.com",
-		aud: "tapetide-mail",
+		iss: TOKEN_ISSUER,
+		aud: TOKEN_AUDIENCE,
 		v: 1,
 		licence_id: "tlc_test",
 		customer: { id: "cus_test", email: "buyer@example.org" },
@@ -77,7 +77,7 @@ async function mint(claims: Partial<LicenceClaims> & { deployment_id: string }, 
 		...claims,
 	};
 	const enc = new TextEncoder();
-	const h = base64UrlEncode(enc.encode(JSON.stringify({ alg: "EdDSA", typ: "tapetide-lic+jwt", kid: KID })));
+	const h = base64UrlEncode(enc.encode(JSON.stringify({ alg: "EdDSA", typ: LICENCE_TOKEN_TYP, kid: KID })));
 	const p = base64UrlEncode(enc.encode(JSON.stringify(full)));
 	const sig = await crypto.subtle.sign({ name: "Ed25519" }, signingKey, enc.encode(`${h}.${p}`));
 	return `${h}.${p}.${base64UrlEncode(sig)}`;

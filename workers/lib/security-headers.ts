@@ -96,11 +96,11 @@ export const ATTACHMENT_CSP = "default-src 'none'; sandbox";
  * unconditionally is safe; `preload` is deliberately omitted because it is a
  * commitment to a browser-vendor list that cannot easily be walked back.
  *
- * Why production shows `max-age=31536000` without `includeSubDomains`: the
- * tapetide.com zone has Cloudflare's zone-level HSTS (the `security_header`
+ * Why a deployment can show `max-age=31536000` without `includeSubDomains`:
+ * its zone has Cloudflare's zone-level HSTS (the `security_header`
  * setting, SSL/TLS → Edge Certificates) turned on with
  * `include_subdomains: false`. Cloudflare applies it at the edge to every
- * response in the zone (Worker, static assets, and `tapetide.com` itself) and
+ * response in the zone (Worker, static assets, and the apex itself) and
  * it replaces this header, so nothing set here can win while it is on. That is
  * a zone-wide decision for the account owner, deliberately not changed from
  * code: either turn on "Include subdomains" there (every subdomain must then

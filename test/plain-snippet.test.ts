@@ -65,7 +65,7 @@ describe("toPlainSnippet", () => {
 	it("drops a Gmail quoted reply", () => {
 		const html =
 			'<div dir="ltr">Sounds good, ship it.</div><br>' +
-			'<div class="gmail_quote"><div class="gmail_attr">On Sun, 25 Oct 2026 at 18:31, Tapetide &lt;tech@tapetide.com&gt; wrote:</div>' +
+			'<div class="gmail_quote"><div class="gmail_attr">On Sun, 25 Oct 2026 at 18:31, Northwind &lt;tech@example.org&gt; wrote:</div>' +
 			"<blockquote>Second QA test</blockquote></div>";
 		expect(toPlainSnippet(html)).toBe("Sounds good, ship it.");
 	});

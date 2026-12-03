@@ -17,9 +17,10 @@
 
 import type { AuthSql, AuthTransaction } from "../auth/store-core";
 import { decryptSecret, encryptSecret, type SecretPurpose } from "../auth/crypto";
+import { LEGACY_DOMAIN_SENDING_INFO } from "../../shared/legacy-names";
 import type { SendingLastEvent, SendingProvider, SendingTestResult } from "../../shared/ses-sending";
 
-export const DOMAIN_SENDING_INFO = "tapetide/domain-sending/v1";
+export const DOMAIN_SENDING_INFO = "cloudmail/domain-sending/v1";
 
 /** `meta` key: "1" when any domain is set to a provider other than Cloudflare. */
 export const ANY_NON_CLOUDFLARE_META = "sending.any_non_cloudflare";
@@ -27,7 +28,11 @@ export const ANY_NON_CLOUDFLARE_META = "sending.any_non_cloudflare";
 type SecretColumn = "ses-secret" | "resend-key" | "resend-webhook-secret";
 
 function purpose(hostname: string, column: SecretColumn): SecretPurpose {
-	return { info: DOMAIN_SENDING_INFO, aad: `domain-sending:${hostname.toLowerCase()}:${column}` };
+	return {
+		info: DOMAIN_SENDING_INFO,
+		legacyInfo: LEGACY_DOMAIN_SENDING_INFO,
+		aad: `domain-sending:${hostname.toLowerCase()}:${column}`,
+	};
 }
 
 export function sealSesSecret(secret: string, keyMaterial: string, hostname: string): Promise<string> {

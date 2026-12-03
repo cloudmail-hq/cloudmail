@@ -25,7 +25,7 @@ import type { MailboxContext } from "../workers/lib/mailbox";
 import type { Env } from "../workers/types";
 import type { Principal } from "../workers/lib/authz";
 
-const MEMBER = "member@tapetide.com";
+const MEMBER = "member@example.org";
 const SERVICE = "e367826f93b8d71185e03fe518aff3b4.access";
 
 describe("rateLimitKey", () => {
@@ -133,7 +133,7 @@ function buildApp(options: {
 
 	return () =>
 		app.fetch(
-			new Request("https://mailer.tapetide.com/api/v1/config", {
+			new Request("https://mailer.example.org/api/v1/config", {
 				headers: options.ip ? { "cf-connecting-ip": options.ip } : {},
 			}),
 			{} as Env,
@@ -191,7 +191,7 @@ describe("rateLimitGuard", () => {
 		const { binding } = countingLimiter(1);
 
 		const first = buildApp({ limiter: binding, identityId: MEMBER });
-		const second = buildApp({ limiter: binding, identityId: "other@tapetide.com" });
+		const second = buildApp({ limiter: binding, identityId: "other@example.org" });
 
 		expect((await first()).status).toBe(200);
 		// Exhausted for the first caller, untouched for the second.

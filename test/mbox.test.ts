@@ -17,6 +17,8 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import {
+	ATTACHMENT_HEADER,
+	FOLDER_HEADER,
 	exportHeaders,
 	mboxFromLine,
 	messageToMbox,
@@ -178,7 +180,7 @@ describe("exportHeaders", () => {
 
 	it("records the folder and the read/starred flags", () => {
 		const headers = exportHeaders(message);
-		expect(headerValue(headers, "X-Tapetide-Folder")).toBe("inbox");
+		expect(headerValue(headers, FOLDER_HEADER)).toBe("inbox");
 		// `R` read, `O` old — what mutt and Thunderbird read.
 		expect(headerValue(headers, "Status")).toBe("RO");
 		expect(headerValue(headers, "X-Status")).toBe("F");
@@ -341,7 +343,7 @@ describe("messageToMbox", () => {
 			[{ filename: "budget.pdf", mimetype: "application/pdf", size: 12345 }],
 		);
 
-		expect(headerValue(parseHeaderLines(splitMbox(text)[0]!.headers), "X-Tapetide-Attachment")).toBe(
+		expect(headerValue(parseHeaderLines(splitMbox(text)[0]!.headers), ATTACHMENT_HEADER)).toBe(
 			"budget.pdf; type=application/pdf; size=12345",
 		);
 	});
@@ -457,7 +459,7 @@ function exportApp(pages: (
 
 	return {
 		pulls,
-		fetch: () => app.fetch(new Request("https://mailer.tapetide.com/export")),
+		fetch: () => app.fetch(new Request("https://mailer.example.org/export")),
 	};
 }
 
@@ -676,7 +678,7 @@ describe("synthesized headers are not duplicated", () => {
 				From: "a@example.com",
 				Status: "O",
 				"X-Status": "F",
-				"X-Tapetide-Folder": "archive",
+				[FOLDER_HEADER]: "archive",
 			}),
 		});
 
@@ -685,7 +687,7 @@ describe("synthesized headers are not duplicated", () => {
 		// Not starred now, so no X-Status at all — the stored `F` must not survive.
 		expect(headerValue(headers, "X-Status")).toBeNull();
 		// And the folder is the one the row says, not the one the blob remembered.
-		expect(headerValue(headers, "X-Tapetide-Folder")).toBe("inbox");
+		expect(headerValue(headers, FOLDER_HEADER)).toBe("inbox");
 	});
 
 	it("drops a stored attachment header, since those are rebuilt", () => {
@@ -694,10 +696,10 @@ describe("synthesized headers are not duplicated", () => {
 				id: "e1",
 				sender: "a@example.com",
 				body: "hi",
-				raw_headers: storedHeaders({ "X-Tapetide-Attachment": "ghost.pdf; type=x; size=1" }),
+				raw_headers: storedHeaders({ [ATTACHMENT_HEADER]: "ghost.pdf; type=x; size=1" }),
 			},
 		);
-		expect(headerValue(headers, "X-Tapetide-Attachment")).toBeNull();
+		expect(headerValue(headers, ATTACHMENT_HEADER)).toBeNull();
 	});
 });
 

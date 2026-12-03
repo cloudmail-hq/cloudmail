@@ -147,7 +147,7 @@ describe("sendEmail chokepoint", () => {
 		await expect(
 			sendEmail({ send } as unknown as SendEmail, {
 				to: addrs(51),
-				from: "a@tapetide.com",
+				from: "a@example.org",
 				subject: "s",
 				html: "x",
 			}, clearanceForTest()),

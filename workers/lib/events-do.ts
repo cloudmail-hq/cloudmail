@@ -24,7 +24,7 @@ import {
 	type HubSocket,
 	type SseClient,
 } from "./events-hub";
-import { EVENTS_GRANT_HEADER, decodeGrant } from "./events";
+import { decodeGrant, grantHeader } from "./events";
 import { createRevalidator } from "./events-auth";
 
 /** Bytes an SSE stream may queue before the client counts as too slow. */
@@ -60,7 +60,7 @@ export class EventsDO extends DurableObject<Env> {
 
 	async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
-		const grant = decodeGrant(request.headers.get(EVENTS_GRANT_HEADER));
+		const grant = decodeGrant(grantHeader(request.headers));
 		if (!grant) return Response.json({ error: "missing grant" }, { status: 400 });
 
 		const admitted = this.hub.admit(grant);

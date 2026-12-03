@@ -25,7 +25,7 @@ import type { AuthStoreApi } from "../workers/auth/types";
 import type { Env } from "../workers/types";
 
 const SECRET = "c".repeat(64);
-const MAILBOX = "support@tapetide.com";
+const MAILBOX = "support@example.net";
 
 function fakeEnv(recorded: unknown[]) {
 	const stub = {
@@ -38,7 +38,7 @@ function fakeEnv(recorded: unknown[]) {
 	return {
 		BUCKET: { head: async (key: string) => ({ key }), get: async () => null },
 		MAILBOX: { idFromName: (name: string) => ({ name }), get: () => stub },
-		ADMIN_EMAILS: "owner@tapetide.com",
+		ADMIN_EMAILS: "owner@example.net",
 		AUTH_MODE: "password",
 	} as unknown as Env;
 }
@@ -89,7 +89,7 @@ describe("self-open filter", () => {
 		const recorded: unknown[] = [];
 		const wu = flusher();
 		const token = await signTrackingToken(
-			{ mailboxId: MAILBOX, emailId: "e1", recipient: null, kind: "clicked", url: "https://tapetide.com" },
+			{ mailboxId: MAILBOX, emailId: "e1", recipient: null, kind: "clicked", url: "https://example.net" },
 			SECRET,
 		);
 		const res = await handleClickRedirect(token, fakeEnv(recorded), wu.waitUntil, {
@@ -113,12 +113,12 @@ describe("self-open filter", () => {
 			return () => store as unknown as AuthStoreApi;
 		}
 		const request = (cookie?: string) =>
-			new Request("https://mailer.tapetide.com/t/o/x", {
+			new Request("https://mailer.example.net/t/o/x", {
 				headers: { ...(cookie ? { cookie } : {}), "user-agent": "Mozilla/5.0" },
 			});
 
 		it("no cookie: no check at all", async () => {
-			const ctx = trackingRequestContext(request(), fakeEnv([]), await storeFor("owner@tapetide.com"));
+			const ctx = trackingRequestContext(request(), fakeEnv([]), await storeFor("owner@example.net"));
 			expect(ctx.isOwnSession).toBeUndefined();
 		});
 
@@ -126,7 +126,7 @@ describe("self-open filter", () => {
 			const ctx = trackingRequestContext(
 				request(`__Host-tt_session=${sessionToken}`),
 				fakeEnv([]),
-				await storeFor("owner@tapetide.com"),
+				await storeFor("owner@example.net"),
 			);
 			expect(await ctx.isOwnSession!(MAILBOX)).toBe(true);
 		});
@@ -135,7 +135,7 @@ describe("self-open filter", () => {
 			const ctx = trackingRequestContext(
 				request(`__Host-tt_session=${sessionToken}`),
 				fakeEnv([]),
-				await storeFor("owner@tapetide.com", false),
+				await storeFor("owner@example.net", false),
 			);
 			expect(await ctx.isOwnSession!(MAILBOX)).toBe(false);
 		});

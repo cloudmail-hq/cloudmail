@@ -1,8 +1,20 @@
 /** Pure presentation rules behind the Cloudflare onboarding wizard. */
 
 import type { ApplyItemResult, CfPlanResponse, PlanItem, PlanTier, ZoneDiscovery } from "../../../shared/cf-setup";
+import { LEGACY_ONBOARDING_DISMISS_KEY } from "../../../shared/legacy-names";
 
-export const ONBOARDING_DISMISS_KEY = "tapetide:onboarding-dismissed";
+export const ONBOARDING_DISMISS_KEY = "cloudmail:onboarding-dismissed";
+
+/** The slice of `localStorage` the banner needs. */
+type DismissStore = Pick<Storage, "getItem">;
+
+/**
+ * Whether the setup banner was dismissed in this browser. Also reads the key
+ * older builds wrote, so a banner dismissed before an update stays dismissed.
+ */
+export function onboardingDismissed(store: DismissStore): boolean {
+	return store.getItem(ONBOARDING_DISMISS_KEY) === "1" || store.getItem(LEGACY_ONBOARDING_DISMISS_KEY) === "1";
+}
 
 export function zoneStatusLine(zone: ZoneDiscovery): string {
 	if (zone.status !== "active") return "Nameservers not switched yet";

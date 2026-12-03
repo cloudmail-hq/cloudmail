@@ -78,11 +78,11 @@ describe("verifyTotp", () => {
 
 describe("totpUri", () => {
 	it("builds an otpauth URI authenticators accept", () => {
-		const uri = totpUri({ secret: "JBSWY3DPEHPK3PXP", account: "a@b.example", issuer: "Tapetide" });
-		expect(uri.startsWith("otpauth://totp/Tapetide%3Aa%40b.example?")).toBe(true);
+		const uri = totpUri({ secret: "JBSWY3DPEHPK3PXP", account: "a@b.example", issuer: "cloudmail" });
+		expect(uri.startsWith("otpauth://totp/cloudmail%3Aa%40b.example?")).toBe(true);
 		const params = new URL(uri).searchParams;
 		expect(params.get("secret")).toBe("JBSWY3DPEHPK3PXP");
-		expect(params.get("issuer")).toBe("Tapetide");
+		expect(params.get("issuer")).toBe("cloudmail");
 		expect(params.get("digits")).toBe("6");
 		expect(params.get("period")).toBe("30");
 	});

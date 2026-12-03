@@ -3,13 +3,33 @@
  * the fan-out in MailboxDO. No `cloudflare:workers` import.
  */
 
+import { LEGACY_EVENTS_GRANT_HEADER } from "../../shared/legacy-names";
 import type { Env } from "../types";
 import type { EnqueueInput } from "./webhooks-store";
 import { canAccessMailbox, canDo, normalizeAddress, type Principal } from "./authz";
 import { MAX_CONNECTION_LIFETIME_MS, type ConnectionGrant } from "./events-hub";
 
 /** Set by the Worker on the request it forwards to the object; never by a client. */
-export const EVENTS_GRANT_HEADER = "x-tapetide-events-grant";
+export const EVENTS_GRANT_HEADER = "x-cloudmail-events-grant";
+
+/**
+ * The Worker and its events object can run different versions for a few
+ * minutes after a deploy: the Worker switches at once, while an object with
+ * open streams keeps its code until it is restarted. So the header's older
+ * name is handled in both directions. Once every deployment has been on a
+ * version with both functions below, the older name can go from each.
+ */
+
+/** Put the grant on a request to the events object, under both names (an object on an older version reads only the older one). */
+export function setGrantHeader(headers: Headers, encoded: string): void {
+	headers.set(EVENTS_GRANT_HEADER, encoded);
+	headers.set(LEGACY_EVENTS_GRANT_HEADER, encoded);
+}
+
+/** The grant on a forwarded request, under either name (a Worker on an older version sends only the older one). */
+export function grantHeader(headers: Headers): string | null {
+	return headers.get(EVENTS_GRANT_HEADER) ?? headers.get(LEGACY_EVENTS_GRANT_HEADER);
+}
 
 /** The slice of the EventsDO stub the fan-out uses. */
 export interface EventsSink {

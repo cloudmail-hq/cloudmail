@@ -88,7 +88,7 @@ function insertLegacy(row: {
 }) {
 	db.prepare(
 		`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, thread_id, raw_headers)
-		 VALUES (?, ?, ?, ?, 'me@tapetide.com', ?, ?, ?, ?)`,
+		 VALUES (?, ?, ?, ?, 'me@example.org', ?, ?, ?, ?)`,
 	).run(
 		row.id,
 		row.folder ?? "inbox",

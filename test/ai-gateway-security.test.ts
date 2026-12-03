@@ -32,13 +32,13 @@ const TOKEN = "sk-test-0123456789abcdef";
 
 describe("validatePublicHttpsUrl (ai-gateway)", () => {
 	const ai = (raw: string, extra: Partial<OutboundUrlOptions> = {}) =>
-		validatePublicHttpsUrl(raw, { purpose: "ai-gateway", ownHosts: ["mail.example.com", "*.tapetide.test2"], ...extra });
+		validatePublicHttpsUrl(raw, { purpose: "ai-gateway", ownHosts: ["mail.example.com", "*.northwind.test2"], ...extra });
 
 	it("refuses this deployment's own hosts", () => {
 		expect(ai("https://mail.example.com/v1").ok).toBe(false);
 		expect(ai("https://MAIL.example.com./v1").ok).toBe(false);
-		expect(ai("https://a.tapetide.test2/v1").ok).toBe(false);
-		expect(ai("https://tapetide.test2/v1").ok).toBe(false);
+		expect(ai("https://a.northwind.test2/v1").ok).toBe(false);
+		expect(ai("https://northwind.test2/v1").ok).toBe(false);
 		expect(ai("https://other.example.com/v1").ok).toBe(true);
 	});
 
@@ -354,13 +354,13 @@ describe("provider token encryption", () => {
 			auth: { scheme: "bearer" },
 			tokenEnc: await sealProviderToken(TOKEN, KEY, "gw"),
 			headers: [
-				{ name: "X-Title", value: "Tapetide" },
+				{ name: "X-Title", value: "cloudmail" },
 				{ name: "cf-aig-authorization", secret: true, valueEnc: await sealProviderHeader("Bearer gwtok", KEY, "gw", "cf-aig-authorization") },
 			],
 		});
 		expect(await openProviderSecrets(provider, KEY)).toEqual({
 			token: TOKEN,
-			headers: { "X-Title": "Tapetide", "cf-aig-authorization": "Bearer gwtok" },
+			headers: { "X-Title": "cloudmail", "cf-aig-authorization": "Bearer gwtok" },
 		});
 	});
 

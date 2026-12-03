@@ -406,7 +406,7 @@ describe("toolDraftReply recipient", () => {
 			}),
 		});
 
-		const result = await toolDraftReply(env, "desk@tapetide.com", {
+		const result = await toolDraftReply(env, "desk@example.org", {
 			originalEmailId: "e1",
 			// What a model reading only the From line would send.
 			to: "no-reply@tickets.example.com",
@@ -425,7 +425,7 @@ describe("toolDraftReply recipient", () => {
 		// failing outright.
 		const { env, created } = stub(null);
 
-		await toolDraftReply(env, "desk@tapetide.com", {
+		await toolDraftReply(env, "desk@example.org", {
 			originalEmailId: "missing",
 			to: "someone@example.com",
 			subject: "Re: Hi",

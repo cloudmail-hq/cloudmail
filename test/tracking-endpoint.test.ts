@@ -81,7 +81,7 @@ describe("open pixel", () => {
 		const env = fakeEnv(recorded);
 		const token = await signTrackingToken(
 			{
-				mailboxId: "support@tapetide.com",
+				mailboxId: "support@example.net",
 				emailId: "local-1",
 				recipient: "user@example.org",
 				kind: "opened",
@@ -152,7 +152,7 @@ describe("open pixel", () => {
 		const env = fakeEnv(recorded, { secret: null });
 		const token = await signTrackingToken(
 			{
-				mailboxId: "support@tapetide.com",
+				mailboxId: "support@example.net",
 				emailId: "x",
 				recipient: null,
 				kind: "opened",
@@ -183,11 +183,11 @@ describe("click redirect", () => {
 		const env = fakeEnv(recorded);
 		const token = await signTrackingToken(
 			{
-				mailboxId: "support@tapetide.com",
+				mailboxId: "support@example.net",
 				emailId: "local-2",
 				recipient: "user@example.org",
 				kind: "clicked",
-				url: "https://tapetide.com/pricing",
+				url: "https://example.net/pricing",
 			},
 			SECRET,
 		);
@@ -197,7 +197,7 @@ describe("click redirect", () => {
 		await wu.flush();
 
 		expect(res.status).toBe(302);
-		expect(res.headers.get("Location")).toBe("https://tapetide.com/pricing");
+		expect(res.headers.get("Location")).toBe("https://example.net/pricing");
 		expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
 		expect((recorded[0] as { type: string }).type).toBe("clicked");
 	});
@@ -215,7 +215,7 @@ describe("click redirect", () => {
 		const env = fakeEnv([]);
 		const token = await signTrackingToken(
 			{
-				mailboxId: "support@tapetide.com",
+				mailboxId: "support@example.net",
 				emailId: "local-3",
 				recipient: null,
 				kind: "clicked",
@@ -231,7 +231,7 @@ describe("click redirect", () => {
 		const env = fakeEnv([]);
 		const token = await signTrackingToken(
 			{
-				mailboxId: "support@tapetide.com",
+				mailboxId: "support@example.net",
 				emailId: "local-4",
 				recipient: null,
 				kind: "clicked",

@@ -14,11 +14,11 @@ import { describe, expect, it } from "vitest";
 import { app } from "../workers/index";
 import type { Env } from "../workers/types";
 
-const ADMIN = "owner@tapetide.com";
-const VIEWER = "viewer@tapetide.com";
-const AGENT = "agent@tapetide.com";
-const SUPPORT = "support@tapetide.com";
-const SALES = "sales@tapetide.com";
+const ADMIN = "owner@example.net";
+const VIEWER = "viewer@example.net";
+const AGENT = "agent@example.net";
+const SUPPORT = "support@example.net";
+const SALES = "sales@example.net";
 
 function fakeBucket(initial: Record<string, unknown>) {
 	const store = new Map<string, string>(Object.entries(initial).map(([k, v]) => [k, JSON.stringify(v)]));
@@ -72,7 +72,7 @@ function build(identity: string) {
 	const env = {
 		AUTH_MODE: "access",
 		ADMIN_EMAILS: ADMIN,
-		DOMAINS: "tapetide.com",
+		DOMAINS: "example.net",
 		BUCKET: bucket,
 		MAILBOX: { idFromName: (n: string) => ({ n }), get: () => ({}) },
 	} as unknown as Env;
@@ -84,7 +84,7 @@ function build(identity: string) {
 	outer.route("/", app);
 	const request = (path: string, init: RequestInit = {}) =>
 		outer.fetch(
-			new Request(`https://mailer.tapetide.com${path}`, {
+			new Request(`https://mailer.example.net${path}`, {
 				...init,
 				headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
 			}),

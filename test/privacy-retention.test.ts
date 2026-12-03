@@ -52,7 +52,7 @@ beforeEach(() => {
 	applyMigrations(ctx.storage.sql as unknown as SqlStorage, mailboxMigrations, ctx.storage as never);
 	db.prepare(
 		`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, read)
-		 VALUES ('e1', 'sent', 'Hi', 'a@tapetide.com', 'b@example.org', '2025-01-01T00:00:00.000Z', '<p>x</p>', 1)`,
+		 VALUES ('e1', 'sent', 'Hi', 'a@example.net', 'b@example.org', '2025-01-01T00:00:00.000Z', '<p>x</p>', 1)`,
 	).run();
 });
 
@@ -171,7 +171,7 @@ async function auditAt(bucket: ReturnType<typeof fakeBucket>, ms: number, mailbo
 	try {
 		await recordAudit(bucket as unknown as R2Bucket, {
 			action: "mail.send",
-			actor: "a@tapetide.com",
+			actor: "a@example.net",
 			actorRole: "owner",
 			mailboxId,
 		});
@@ -184,9 +184,9 @@ describe("audit log purge", () => {
 	it("removes entries older than the cutoff in every scope and keeps the rest", async () => {
 		const bucket = fakeBucket();
 		const cutoff = NOW - 365 * DAY;
-		await auditAt(bucket, cutoff - DAY, "support@tapetide.com");
+		await auditAt(bucket, cutoff - DAY, "support@example.net");
 		await auditAt(bucket, cutoff - 1, null);
-		await auditAt(bucket, cutoff + DAY, "support@tapetide.com");
+		await auditAt(bucket, cutoff + DAY, "support@example.net");
 		await auditAt(bucket, NOW, null);
 		const result = await purgeExpiredAudit(bucket as unknown as R2Bucket, cutoff);
 		expect(result).toEqual({ deleted: 2, more: false });
@@ -195,7 +195,7 @@ describe("audit log purge", () => {
 
 	it("stops at maxDeletes and reports more", async () => {
 		const bucket = fakeBucket();
-		for (let i = 0; i < 5; i++) await auditAt(bucket, NOW - (400 + i) * DAY, "support@tapetide.com");
+		for (let i = 0; i < 5; i++) await auditAt(bucket, NOW - (400 + i) * DAY, "support@example.net");
 		const first = await purgeExpiredAudit(bucket as unknown as R2Bucket, NOW - 365 * DAY, { maxDeletes: 3 });
 		expect(first).toEqual({ deleted: 3, more: true });
 		const rest = await purgeExpiredAudit(bucket as unknown as R2Bucket, NOW - 365 * DAY, { maxDeletes: 3 });

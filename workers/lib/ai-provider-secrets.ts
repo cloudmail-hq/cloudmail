@@ -15,16 +15,21 @@
 import { authSecret } from "../auth/config";
 import { decryptSecret, encryptSecret, type SecretPurpose } from "../auth/crypto";
 import type { AiProvider } from "../../shared/ai-providers";
+import { LEGACY_AI_PROVIDER_KEY_INFO } from "../../shared/legacy-names";
 import type { Env } from "../types";
 
-export const AI_PROVIDER_KEY_INFO = "tapetide-ai-provider-v1";
+export const AI_PROVIDER_KEY_INFO = "cloudmail-ai-provider-v1";
+
+function purpose(aad: string): SecretPurpose {
+	return { info: AI_PROVIDER_KEY_INFO, legacyInfo: LEGACY_AI_PROVIDER_KEY_INFO, aad };
+}
 
 function tokenPurpose(providerId: string): SecretPurpose {
-	return { info: AI_PROVIDER_KEY_INFO, aad: `ai-provider:${providerId}:token` };
+	return purpose(`ai-provider:${providerId}:token`);
 }
 
 function headerPurpose(providerId: string, header: string): SecretPurpose {
-	return { info: AI_PROVIDER_KEY_INFO, aad: `ai-provider:${providerId}:header:${header.toLowerCase()}` };
+	return purpose(`ai-provider:${providerId}:header:${header.toLowerCase()}`);
 }
 
 export function sealProviderToken(token: string, keyMaterial: string, providerId: string): Promise<string> {

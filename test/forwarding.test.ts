@@ -82,7 +82,7 @@ describe("decideForward", () => {
 			decideForward({
 				...base,
 				settings: { enabled: true, email: "ops@example.com" },
-				inboundHeaderKeys: ["X-TAPETIDE-FORWARDED-FOR"],
+				inboundHeaderKeys: [FORWARDED_HEADER.toUpperCase()],
 			}).skip,
 		).toBe("loop-already-forwarded");
 	});

@@ -31,7 +31,7 @@ describe("senderDisplayName", () => {
 	});
 
 	it("passes through something that is not an address", () => {
-		expect(senderDisplayName("Team Tapetide")).toBe("Team Tapetide");
+		expect(senderDisplayName("Team Northwind")).toBe("Team Northwind");
 	});
 });
 

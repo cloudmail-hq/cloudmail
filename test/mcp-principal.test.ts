@@ -27,10 +27,10 @@ const {
 	sessionBindingOf,
 } = await import("../workers/mcp/index");
 
-const SUPPORT = "support@tapetide.com";
-const SALES = "sales@tapetide.com";
+const SUPPORT = "support@example.org";
+const SALES = "sales@example.org";
 
-function identity(id = "alice@tapetide.com", subject: string | null = "uuid-alice"): AccessIdentity {
+function identity(id = "alice@example.org", subject: string | null = "uuid-alice"): AccessIdentity {
 	return { kind: "user", id, subject };
 }
 
@@ -65,15 +65,15 @@ describe("MCP principal header", () => {
 	});
 
 	it("round-trips a principal, including non-ASCII addresses", () => {
-		const p = member(identity("zoë@tapetide.com"), [{ id: SUPPORT, role: "viewer" }]);
+		const p = member(identity("zoë@example.org"), [{ id: SUPPORT, role: "viewer" }]);
 		const decoded = decodeMcpPrincipal(encodeMcpPrincipal(p), undefined);
-		expect(decoded?.identity).toEqual({ kind: "user", id: "zoë@tapetide.com", subject: "uuid-alice" });
+		expect(decoded?.identity).toEqual({ kind: "user", id: "zoë@example.org", subject: "uuid-alice" });
 		expect(decoded?.access).toEqual([{ id: SUPPORT, role: "viewer" }]);
 		expect(decoded?.role).toBe("member");
 	});
 
 	it("produces a header-safe value", () => {
-		const value = encodeMcpPrincipal(member(identity("zoë@tapetide.com")));
+		const value = encodeMcpPrincipal(member(identity("zoë@example.org")));
 		expect(() => new Headers({ [MCP_PRINCIPAL_HEADER]: value })).not.toThrow();
 	});
 
@@ -99,9 +99,9 @@ describe("MCP principal header", () => {
 
 describe("sessionBindingOf / sameSessionBinding", () => {
 	it("binds to kind, normalized id and subject", () => {
-		expect(sessionBindingOf(member(identity("Alice@Tapetide.com ")))).toEqual({
+		expect(sessionBindingOf(member(identity("Alice@Example.org ")))).toEqual({
 			kind: "user",
-			id: "alice@tapetide.com",
+			id: "alice@example.org",
 			subject: "uuid-alice",
 		});
 	});
@@ -119,8 +119,8 @@ describe("sessionBindingOf / sameSessionBinding", () => {
 	it("distinguishes a different address", () => {
 		expect(
 			sameSessionBinding(
-				sessionBindingOf(member(identity("alice@tapetide.com"))),
-				sessionBindingOf(member(identity("bob@tapetide.com"))),
+				sessionBindingOf(member(identity("alice@example.org"))),
+				sessionBindingOf(member(identity("bob@example.org"))),
 			),
 		).toBe(false);
 	});
@@ -128,8 +128,8 @@ describe("sessionBindingOf / sameSessionBinding", () => {
 	it("distinguishes a re-created account under the same address", () => {
 		expect(
 			sameSessionBinding(
-				sessionBindingOf(member(identity("alice@tapetide.com", "uuid-old"))),
-				sessionBindingOf(member(identity("alice@tapetide.com", "uuid-new"))),
+				sessionBindingOf(member(identity("alice@example.org", "uuid-old"))),
+				sessionBindingOf(member(identity("alice@example.org", "uuid-new"))),
 			),
 		).toBe(false);
 	});
@@ -178,7 +178,7 @@ describe("selectCallerPrincipal", () => {
 	});
 
 	it("refuses another authenticated user presenting this session's id", () => {
-		const bob = admin(identity("bob@tapetide.com", "uuid-bob"));
+		const bob = admin(identity("bob@example.org", "uuid-bob"));
 		const verdict = selectCallerPrincipal({
 			header: encodeMcpPrincipal(bob),
 			bound: aliceBinding,

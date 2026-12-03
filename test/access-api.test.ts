@@ -31,10 +31,10 @@ import {
 } from "../workers/lib/capabilities";
 import type { Env } from "../workers/types";
 
-const ADMIN = "owner@tapetide.com";
-const MEMBER = "member@tapetide.com";
-const SUPPORT = "support@tapetide.com";
-const SALES = "sales@tapetide.com";
+const ADMIN = "owner@example.org";
+const MEMBER = "member@example.org";
+const SUPPORT = "support@example.org";
+const SALES = "sales@example.org";
 
 /** R2 double holding mailboxes and grants. */
 function fakeBucket(initial: Record<string, unknown> = {}) {
@@ -83,7 +83,7 @@ function buildApp(options: { identity?: string; grants?: Record<string, unknown>
 
 	const bindings = {
 		ADMIN_EMAILS: ADMIN,
-		DOMAINS: "tapetide.com",
+		DOMAINS: "example.org",
 		BUCKET: bucket,
 		MAILBOX: { idFromName: (name: string) => ({ name }), get: () => ({}) },
 	} as unknown as Env;
@@ -117,7 +117,7 @@ function buildApp(options: { identity?: string; grants?: Record<string, unknown>
 
 	const request = async (path: string, init?: RequestInit) => {
 		const res = await outer.fetch(
-			new Request(`https://mailer.tapetide.com${path}`, {
+			new Request(`https://mailer.example.org${path}`, {
 				...init,
 				headers: {
 					"Content-Type": "application/json",
@@ -331,7 +331,7 @@ describe("PUT /api/v1/access", () => {
 		// A typo should fail now rather than as an inexplicably empty sidebar later.
 		const { request } = buildApp({ identity: ADMIN });
 
-		for (const entry of ["nope@tapetide.com", { id: "nope@tapetide.com", role: "agent" }]) {
+		for (const entry of ["nope@example.org", { id: "nope@example.org", role: "agent" }]) {
 			const res = await saveGrant(request, {
 				id: MEMBER,
 				kind: "user",
@@ -340,7 +340,7 @@ describe("PUT /api/v1/access", () => {
 			});
 			expect(res.status, JSON.stringify(entry)).toBe(400);
 			await expect(res.json()).resolves.toEqual({
-				error: "No such mailbox: nope@tapetide.com",
+				error: "No such mailbox: nope@example.org",
 			});
 		}
 	});

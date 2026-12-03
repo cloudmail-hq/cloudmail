@@ -77,7 +77,7 @@ function manifestApp(record?: Record<string, unknown>) {
 
 	return async () => {
 		const res = await app.fetch(
-			new Request("https://mailer.tapetide.com/manifest.webmanifest"),
+			new Request("https://mailer.example.org/manifest.webmanifest"),
 			{ BUCKET: bucket(record) },
 		);
 		return { res, body: (await res.json()) as Record<string, unknown> };
@@ -264,7 +264,7 @@ describe("the real route", () => {
 			expect(route).toContain(field);
 		}
 		// The point of generating it: no hard-coded product name.
-		expect(route).not.toContain('name: "Tapetide');
+		expect(route).not.toMatch(/\bname: "/);
 	});
 
 	it("declares the fields an installer requires", () => {

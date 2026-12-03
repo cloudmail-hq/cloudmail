@@ -234,7 +234,7 @@ describe("buildQuotedReplyBlock", () => {
 
 		const block = buildQuotedReplyBlock({
 			date: "2026-08-15T00:56:00.000Z",
-			sender: "devops@tapetide.com",
+			sender: "devops@example.org",
 			body: previousReply,
 		});
 

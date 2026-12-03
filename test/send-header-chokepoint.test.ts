@@ -31,7 +31,7 @@ function fakeBinding() {
 
 const BASE = {
 	to: "someone@example.com",
-	from: "support@tapetide.com",
+	from: "support@example.org",
 	subject: "Hello",
 	html: "<p>Hi</p>",
 };
@@ -60,7 +60,7 @@ describe("sendEmail header guard", () => {
 	it("refuses Sender, the other header that was failing every delegated send", async () => {
 		const { binding, send } = fakeBinding();
 		await expect(
-			sendEmail(binding, { ...BASE, headers: { Sender: "agent@tapetide.com" } }, CLEAR),
+			sendEmail(binding, { ...BASE, headers: { Sender: "agent@example.org" } }, CLEAR),
 		).rejects.toBeInstanceOf(UnsendableHeaderError);
 		expect(send).not.toHaveBeenCalled();
 	});
@@ -116,7 +116,7 @@ describe("sendEmail header guard", () => {
 		}, CLEAR);
 		await sendEmail(binding, {
 			...BASE,
-			headers: { "X-Tapetide-Forwarded-For": "support@tapetide.com" },
+			headers: { "X-Cloudmail-Forwarded-For": "support@example.org" },
 		}, CLEAR);
 		expect(send).toHaveBeenCalledTimes(2);
 	});

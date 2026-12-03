@@ -104,11 +104,11 @@ const ok = (result: unknown) => ({ body: { success: true, errors: [], result } }
 
 describe("zone union", () => {
 	it("keeps env domains first and appends stored ones", () => {
-		const zones = mergeZones(getEnvZones(env({ DOMAINS: "tapetide.com" })), [
+		const zones = mergeZones(getEnvZones(env({ DOMAINS: "example.org" })), [
 			{ hostname: "producta.com", displayName: "Product A", zoneId: "z1" },
-			{ hostname: "tapetide.com", displayName: "tapetide.com", zoneId: null },
+			{ hostname: "example.org", displayName: "example.org", zoneId: null },
 		]);
-		expect(zones.map((z) => z.domain)).toEqual(["tapetide.com", "producta.com"]);
+		expect(zones.map((z) => z.domain)).toEqual(["example.org", "producta.com"]);
 		expect(zones[1]).toEqual({ id: "producta.com", domain: "producta.com", name: "Product A", zoneId: "z1" });
 	});
 
@@ -126,12 +126,12 @@ describe("zone union", () => {
 	});
 
 	it("getZones serves env only until stored domains are loaded", async () => {
-		const e = env({ DOMAINS: "tapetide.com" });
-		expect(getZones(e).map((z) => z.domain)).toEqual(["tapetide.com"]);
+		const e = env({ DOMAINS: "example.org" });
+		expect(getZones(e).map((z) => z.domain)).toEqual(["example.org"]);
 		expect(isDomainAllowed(e, "producta.com")).toBe(false);
 
 		await refreshStoredDomains(e, async () => [{ hostname: "producta.com", displayName: "A", zoneId: null }]);
-		expect(getZones(e).map((z) => z.domain)).toEqual(["tapetide.com", "producta.com"]);
+		expect(getZones(e).map((z) => z.domain)).toEqual(["example.org", "producta.com"]);
 		expect(isDomainAllowed(e, "PRODUCTA.com")).toBe(true);
 	});
 
@@ -149,12 +149,12 @@ describe("zone union", () => {
 	});
 
 	it("a failed load keeps env domains and the last good list", async () => {
-		const e = env({ DOMAINS: "tapetide.com" });
+		const e = env({ DOMAINS: "example.org" });
 		setStoredDomains(e, [{ hostname: "b.com", displayName: "b.com", zoneId: null }], 0);
 		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
 		await refreshStoredDomains(e, async () => { throw new Error("DO down"); }, STORED_DOMAINS_TTL_MS + 1);
 		spy.mockRestore();
-		expect(getZones(e).map((z) => z.domain)).toEqual(["tapetide.com", "b.com"]);
+		expect(getZones(e).map((z) => z.domain)).toEqual(["example.org", "b.com"]);
 	});
 
 	it("an empty config still allows every domain (existing dev behaviour)", () => {
@@ -309,15 +309,15 @@ describe("DNS audit", () => {
 // -- inbound routing --------------------------------------------------------------
 
 describe("inbound routing", () => {
-	const mailboxes = new Set(["support@tapetide.com", "hello@producta.com", "catch@productb.com", "alice@tapetide.com"]);
+	const mailboxes = new Set(["support@example.org", "hello@producta.com", "catch@productb.com", "alice@example.org"]);
 	const table: RoutingLookup = {
-		aliases: { "support@producta.com": "support@tapetide.com", "support@productb.com": "support@tapetide.com" },
+		aliases: { "support@producta.com": "support@example.org", "support@productb.com": "support@example.org" },
 		catchAll: { "productb.com": "catch@productb.com" },
 	};
 	const deps = (over: Partial<InboundRoutingDeps> = {}): InboundRoutingDeps => ({
 		mailboxExists: async (a) => mailboxes.has(a),
 		lookup: async () => table,
-		isServed: (d) => ["tapetide.com", "producta.com", "productb.com"].includes(d),
+		isServed: (d) => ["example.org", "producta.com", "productb.com"].includes(d),
 		...over,
 	});
 
@@ -331,7 +331,7 @@ describe("inbound routing", () => {
 
 	it("delivers an alias on another domain into its mailbox", async () => {
 		expect(await resolveInboundMailbox(["support@producta.com"], deps())).toEqual({
-			mailboxId: "support@tapetide.com",
+			mailboxId: "support@example.org",
 			deliveredTo: "support@producta.com",
 			via: "alias",
 		});
@@ -348,17 +348,17 @@ describe("inbound routing", () => {
 	it("routes only on the envelope recipient when it is on a served domain", async () => {
 		// Envelope: an unknown address. Header: alice, a real mailbox. Must not
 		// land in alice's inbox just because the sender also listed her.
-		expect(await resolveInboundMailbox(["nobody@producta.com", "alice@tapetide.com"], deps())).toBeNull();
+		expect(await resolveInboundMailbox(["nobody@producta.com", "alice@example.org"], deps())).toBeNull();
 		// Envelope: an alias. Header: alice. The alias wins.
-		expect(await resolveInboundMailbox(["support@producta.com", "alice@tapetide.com"], deps())).toMatchObject({
-			mailboxId: "support@tapetide.com",
+		expect(await resolveInboundMailbox(["support@producta.com", "alice@example.org"], deps())).toMatchObject({
+			mailboxId: "support@example.org",
 			via: "alias",
 		});
 	});
 
 	it("falls back to header addresses only when the envelope is unserved or missing", async () => {
-		expect(await resolveInboundMailbox(["fwd@elsewhere.net", "alice@tapetide.com"], deps())).toMatchObject({ mailboxId: "alice@tapetide.com" });
-		expect(selectTargetAddress(["fwd@elsewhere.net", "alice@tapetide.com"], (d) => d === "tapetide.com")).toBe("alice@tapetide.com");
+		expect(await resolveInboundMailbox(["fwd@elsewhere.net", "alice@example.org"], deps())).toMatchObject({ mailboxId: "alice@example.org" });
+		expect(selectTargetAddress(["fwd@elsewhere.net", "alice@example.org"], (d) => d === "example.org")).toBe("alice@example.org");
 	});
 
 	it("never consults the AuthDO for an exact mailbox", async () => {
@@ -371,7 +371,7 @@ describe("inbound routing", () => {
 		const lookup = async () => {
 			throw new Error("AuthDO unavailable");
 		};
-		await expect(resolveInboundMailbox(["support@producta.com", "alice@tapetide.com"], deps({ lookup }))).rejects.toThrow(
+		await expect(resolveInboundMailbox(["support@producta.com", "alice@example.org"], deps({ lookup }))).rejects.toThrow(
 			"AuthDO unavailable",
 		);
 	});
@@ -389,11 +389,11 @@ describe("inbound routing", () => {
 	});
 
 	it("ignores recipients on domains this deployment does not serve", async () => {
-		expect(await resolveInboundMailbox(["support@other.com"], deps({ lookup: async () => ({ aliases: { "support@other.com": "support@tapetide.com" }, catchAll: {} }) }))).toBeNull();
+		expect(await resolveInboundMailbox(["support@other.com"], deps({ lookup: async () => ({ aliases: { "support@other.com": "support@example.org" }, catchAll: {} }) }))).toBeNull();
 	});
 
 	it("ignores an alias or catch-all pointing at a deleted mailbox", async () => {
-		expect(await resolveInboundMailbox(["a@producta.com"], deps({ lookup: async () => ({ aliases: { "a@producta.com": "gone@tapetide.com" }, catchAll: {} }) }))).toBeNull();
+		expect(await resolveInboundMailbox(["a@producta.com"], deps({ lookup: async () => ({ aliases: { "a@producta.com": "gone@example.org" }, catchAll: {} }) }))).toBeNull();
 		expect(await resolveInboundMailbox(["a@productb.com"], deps({ lookup: async () => ({ aliases: {}, catchAll: { "productb.com": "gone@productb.com" } }) }))).toBeNull();
 	});
 
@@ -407,41 +407,41 @@ describe("inbound routing", () => {
 });
 
 describe("inbound routing: group addresses", () => {
-	const mailboxes = new Set(["alice@tapetide.com", "bob@tapetide.com", "team@tapetide.com", "catch@tapetide.com"]);
+	const mailboxes = new Set(["alice@example.org", "bob@example.org", "team@example.org", "catch@example.org"]);
 	const lookup = async (): Promise<RoutingLookup> => ({
-		aliases: { "founders@tapetide.com": "alice@tapetide.com" },
-		catchAll: { "tapetide.com": "catch@tapetide.com" },
+		aliases: { "founders@example.org": "alice@example.org" },
+		catchAll: { "example.org": "catch@example.org" },
 		groups: {
-			"everyone@tapetide.com": ["alice@tapetide.com", "gone@tapetide.com", "bob@tapetide.com"],
-			"founders@tapetide.com": ["alice@tapetide.com", "bob@tapetide.com"],
-			"team@tapetide.com": ["alice@tapetide.com"],
-			"empty@tapetide.com": ["gone@tapetide.com"],
+			"everyone@example.org": ["alice@example.org", "gone@example.org", "bob@example.org"],
+			"founders@example.org": ["alice@example.org", "bob@example.org"],
+			"team@example.org": ["alice@example.org"],
+			"empty@example.org": ["gone@example.org"],
 		},
 	});
 	const deps: InboundRoutingDeps = {
 		mailboxExists: async (a) => mailboxes.has(a),
 		lookup,
-		isServed: (d) => d === "tapetide.com",
+		isServed: (d) => d === "example.org",
 	};
 
 	it("delivers to every member mailbox that exists, in order", async () => {
-		const route = await resolveInboundMailbox(["everyone@tapetide.com"], deps);
+		const route = await resolveInboundMailbox(["everyone@example.org"], deps);
 		expect(route).toEqual({
-			mailboxId: "alice@tapetide.com",
-			deliveredTo: "everyone@tapetide.com",
+			mailboxId: "alice@example.org",
+			deliveredTo: "everyone@example.org",
 			via: "group",
-			members: ["alice@tapetide.com", "bob@tapetide.com"],
+			members: ["alice@example.org", "bob@example.org"],
 		});
-		expect(routeTargets(route!)).toEqual(["alice@tapetide.com", "bob@tapetide.com"]);
+		expect(routeTargets(route!)).toEqual(["alice@example.org", "bob@example.org"]);
 	});
 
 	it("an exact mailbox wins over a group; a group wins over an alias", async () => {
-		expect(await resolveInboundMailbox(["team@tapetide.com"], deps)).toMatchObject({ via: "direct", mailboxId: "team@tapetide.com" });
-		expect(await resolveInboundMailbox(["founders@tapetide.com"], deps)).toMatchObject({ via: "group" });
+		expect(await resolveInboundMailbox(["team@example.org"], deps)).toMatchObject({ via: "direct", mailboxId: "team@example.org" });
+		expect(await resolveInboundMailbox(["founders@example.org"], deps)).toMatchObject({ via: "group" });
 	});
 
 	it("a group with no remaining members delivers nowhere, not to the catch-all", async () => {
-		expect(await resolveInboundMailbox(["empty@tapetide.com"], deps)).toBeNull();
+		expect(await resolveInboundMailbox(["empty@example.org"], deps)).toBeNull();
 	});
 
 	it("routes a single mailbox to just itself", () => {
@@ -451,9 +451,9 @@ describe("inbound routing: group addresses", () => {
 
 describe("stale aliases", () => {
 	it("drops an alias that has become a real mailbox", async () => {
-		const real = new Set(["sales@tapetide.com"]);
+		const real = new Set(["sales@example.org"]);
 		expect(
-			await withoutRealMailboxes(["sales@tapetide.com", "sales@producta.com"], async (a) => real.has(a)),
+			await withoutRealMailboxes(["sales@example.org", "sales@producta.com"], async (a) => real.has(a)),
 		).toEqual(["sales@producta.com"]);
 	});
 });
@@ -474,9 +474,9 @@ describe("strict stored-domain refresh", () => {
 
 describe("sending from an alias", () => {
 	it("accepts the mailbox address or an alias, refuses others", () => {
-		expect(validateSender("a@b.com", "support@producta.com", "support@tapetide.com", ["support@producta.com"]).fromDomain).toBe("producta.com");
-		expect(validateSender("a@b.com", { email: "Support@Tapetide.com", name: "S" }, "support@tapetide.com", []).fromEmail).toBe("support@tapetide.com");
-		expect(() => validateSender("a@b.com", "x@producta.com", "support@tapetide.com", ["support@producta.com"])).toThrow(SenderValidationError);
+		expect(validateSender("a@b.com", "support@producta.com", "support@example.org", ["support@producta.com"]).fromDomain).toBe("producta.com");
+		expect(validateSender("a@b.com", { email: "Support@Example.org", name: "S" }, "support@example.org", []).fromEmail).toBe("support@example.org");
+		expect(() => validateSender("a@b.com", "x@producta.com", "support@example.org", ["support@producta.com"])).toThrow(SenderValidationError);
 	});
 });
 
@@ -712,11 +712,11 @@ describe("DomainStore", () => {
 	});
 
 	it("seeds env domains once without clobbering edits", () => {
-		expect(store.seedDomains([{ domain: "tapetide.com", name: "tapetide.com" }], 1)).toBe(1);
-		const d = store.getDomain("tapetide.com")!;
-		store.updateDomain(d.id, { displayName: "Tapetide" }, 2);
-		expect(store.seedDomains([{ domain: "tapetide.com", name: "tapetide.com" }], 3)).toBe(0);
-		expect(store.getDomain("tapetide.com")?.displayName).toBe("Tapetide");
+		expect(store.seedDomains([{ domain: "example.org", name: "example.org" }], 1)).toBe(1);
+		const d = store.getDomain("example.org")!;
+		store.updateDomain(d.id, { displayName: "Northwind" }, 2);
+		expect(store.seedDomains([{ domain: "example.org", name: "example.org" }], 3)).toBe(0);
+		expect(store.getDomain("example.org")?.displayName).toBe("Northwind");
 	});
 
 	it("persists provisioning results and JSON caches", () => {
@@ -739,20 +739,20 @@ describe("DomainStore", () => {
 	});
 
 	it("manages aliases, refusing one already owned by another mailbox", () => {
-		expect(store.setAliases("support@tapetide.com", ["Support@ProductA.com", "support@productb.com", "support@tapetide.com"], 1)).toEqual({
+		expect(store.setAliases("support@example.org", ["Support@ProductA.com", "support@productb.com", "support@example.org"], 1)).toEqual({
 			ok: true,
 			aliases: ["support@producta.com", "support@productb.com"],
 		});
-		expect(store.setAliases("help@tapetide.com", ["support@producta.com"], 2)).toMatchObject({ ok: false, owner: "support@tapetide.com" });
-		expect(store.listAliases("support@tapetide.com")).toHaveLength(2);
+		expect(store.setAliases("help@example.org", ["support@producta.com"], 2)).toMatchObject({ ok: false, owner: "support@example.org" });
+		expect(store.listAliases("support@example.org")).toHaveLength(2);
 	});
 
 	it("routingLookup returns aliases and catch-alls in one call", () => {
 		const r = store.createDomain({ hostname: "productb.com", catchAllMailbox: "catch@productb.com", now: 1 });
 		if (!r.ok) throw new Error();
-		store.setAliases("support@tapetide.com", ["support@producta.com"], 1);
+		store.setAliases("support@example.org", ["support@producta.com"], 1);
 		expect(store.routingLookup(["support@producta.com", "x@productb.com"])).toEqual({
-			aliases: { "support@producta.com": "support@tapetide.com" },
+			aliases: { "support@producta.com": "support@example.org" },
 			catchAll: { "productb.com": "catch@productb.com" },
 			groups: {},
 		});
@@ -760,28 +760,28 @@ describe("DomainStore", () => {
 
 	it("deleting a domain drops its aliases; forgetting a mailbox clears its catch-all", () => {
 		const a = store.createDomain({ hostname: "producta.com", now: 1 });
-		const b = store.createDomain({ hostname: "productb.com", catchAllMailbox: "support@tapetide.com", now: 1 });
+		const b = store.createDomain({ hostname: "productb.com", catchAllMailbox: "support@example.org", now: 1 });
 		if (!a.ok || !b.ok) throw new Error();
-		store.setAliases("support@tapetide.com", ["support@producta.com", "support@productb.com"], 1);
+		store.setAliases("support@example.org", ["support@producta.com", "support@productb.com"], 1);
 		store.deleteDomain(a.domain.id);
-		expect(store.listAliases("support@tapetide.com")).toEqual(["support@productb.com"]);
-		store.forgetMailbox("support@tapetide.com", 2);
-		expect(store.listAliases("support@tapetide.com")).toEqual([]);
+		expect(store.listAliases("support@example.org")).toEqual(["support@productb.com"]);
+		store.forgetMailbox("support@example.org", 2);
+		expect(store.listAliases("support@example.org")).toEqual([]);
 		expect(store.getDomain("productb.com")?.catchAllMailbox).toBeNull();
 	});
 
 	it("stores groups, lists them for routing, and drops a deleted mailbox from them", () => {
-		const g = store.putGroup({ address: " Team@Tapetide.com ", name: "Team", members: ["Alice@tapetide.com", "bob@tapetide.com", "alice@tapetide.com", "team@tapetide.com"] }, 1);
-		expect(g).toMatchObject({ address: "team@tapetide.com", name: "Team", members: ["alice@tapetide.com", "bob@tapetide.com"] });
-		expect(store.listGroups().map((x) => x.address)).toEqual(["team@tapetide.com"]);
-		expect(store.routingLookup(["team@tapetide.com"]).groups).toEqual({ "team@tapetide.com": ["alice@tapetide.com", "bob@tapetide.com"] });
+		const g = store.putGroup({ address: " Team@Example.org ", name: "Team", members: ["Alice@example.org", "bob@example.org", "alice@example.org", "team@example.org"] }, 1);
+		expect(g).toMatchObject({ address: "team@example.org", name: "Team", members: ["alice@example.org", "bob@example.org"] });
+		expect(store.listGroups().map((x) => x.address)).toEqual(["team@example.org"]);
+		expect(store.routingLookup(["team@example.org"]).groups).toEqual({ "team@example.org": ["alice@example.org", "bob@example.org"] });
 
-		store.putGroup({ address: "team@tapetide.com", name: "Everyone", members: ["bob@tapetide.com"] }, 2);
-		expect(store.getGroup("team@tapetide.com")).toMatchObject({ name: "Everyone", members: ["bob@tapetide.com"], createdAt: 1, updatedAt: 2 });
+		store.putGroup({ address: "team@example.org", name: "Everyone", members: ["bob@example.org"] }, 2);
+		expect(store.getGroup("team@example.org")).toMatchObject({ name: "Everyone", members: ["bob@example.org"], createdAt: 1, updatedAt: 2 });
 
-		store.forgetMailbox("bob@tapetide.com", 3);
-		expect(store.getGroup("team@tapetide.com")?.members).toEqual([]);
-		expect(store.deleteGroup("team@tapetide.com")).toBe(true);
-		expect(store.deleteGroup("team@tapetide.com")).toBe(false);
+		store.forgetMailbox("bob@example.org", 3);
+		expect(store.getGroup("team@example.org")?.members).toEqual([]);
+		expect(store.deleteGroup("team@example.org")).toBe(true);
+		expect(store.deleteGroup("team@example.org")).toBe(false);
 	});
 });

@@ -41,7 +41,7 @@ export function safeNextPath(next: string | null | undefined, fallback = "/"): s
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: matching them is the point.
 	if (/[\u0000-\u001f\u007f\\]/.test(next)) return fallback;
 
-	const base = "https://tapetide.invalid";
+	const base = "https://cloudmail.invalid";
 	let url: URL;
 	try {
 		url = new URL(next, base);

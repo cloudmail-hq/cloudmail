@@ -19,11 +19,11 @@ import { requiredTokenScope } from "../workers/lib/token-scope-guard";
 import type { Env } from "../workers/types";
 import { mailboxSqlite } from "./helpers/mailbox-sqlite";
 
-const ADMIN = "owner@tapetide.com";
-const VIEWER = "viewer@tapetide.com";
-const NO_READ = "noread@tapetide.com";
-const STRANGER = "stranger@tapetide.com";
-const SUPPORT = "support@tapetide.com";
+const ADMIN = "owner@example.org";
+const VIEWER = "viewer@example.org";
+const NO_READ = "noread@example.org";
+const STRANGER = "stranger@example.org";
+const SUPPORT = "support@example.org";
 
 function fakeBucket(initial: Record<string, unknown>) {
 	const store = new Map<string, string>(Object.entries(initial).map(([k, v]) => [k, JSON.stringify(v)]));
@@ -83,7 +83,7 @@ function build(options: { identity: string; config?: Partial<AiConfig> }) {
 
 	const bindings = {
 		ADMIN_EMAILS: ADMIN,
-		DOMAINS: "tapetide.com",
+		DOMAINS: "example.org",
 		BUCKET: fakeBucket({
 			[`mailboxes/${SUPPORT}.json`]: { fromName: "Support" },
 			[`access/users/${VIEWER}.json`]: grant(VIEWER, [{ id: SUPPORT, role: "viewer" }]),
@@ -106,7 +106,7 @@ function build(options: { identity: string; config?: Partial<AiConfig> }) {
 		Promise.resolve(
 			outer.fetch(
 				new Request(
-					`https://mailer.tapetide.com/api/v1/mailboxes/${encodeURIComponent(mailbox)}/threads/${thread}/summary/generate`,
+					`https://mailer.example.org/api/v1/mailboxes/${encodeURIComponent(mailbox)}/threads/${thread}/summary/generate`,
 					{ method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" } },
 				),
 				bindings,

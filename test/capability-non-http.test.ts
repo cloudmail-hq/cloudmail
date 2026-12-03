@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Cloudflare, Inc. Licensed under the Apache License 2.0 (LICENSES/Apache-2.0.txt).
-// Modified by Tapetide. This file as a whole is licensed under the Fair Core License (LICENSE).
+// This file has been modified. This file as a whole is licensed under the Fair Core License (LICENSE).
 
 /**
  * Capability enforcement on the two surfaces that are not the REST API.
@@ -41,8 +41,8 @@ import { toolDeleteEmail } from "../workers/lib/tools";
 import { Folders } from "../shared/folders";
 import type { Env } from "../workers/types";
 
-const SUPPORT = "support@tapetide.com";
-const OPERATOR = "agent@tapetide.com";
+const SUPPORT = "support@example.org";
+const OPERATOR = "agent@example.org";
 
 function identity(id = OPERATOR): AccessIdentity {
 	return { kind: "user", id, subject: "uuid-1" };
@@ -193,10 +193,10 @@ describe("MCP tool gating", () => {
 
 	it("refuses a mailbox the session does not hold at all", () => {
 		const agent = member("agent", SUPPORT);
-		expect(canAccessMailbox(agent, "sales@tapetide.com")).toBe(false);
+		expect(canAccessMailbox(agent, "sales@example.org")).toBe(false);
 		// And the capability check agrees, so a missing reachability check upstream
 		// does not leave the tool open.
-		expect(canDo(agent, "sales@tapetide.com", "read")).toBe(false);
+		expect(canDo(agent, "sales@example.org", "read")).toBe(false);
 	});
 
 	/**
@@ -476,7 +476,7 @@ function agentApp(principal: Principal) {
 	});
 
 	return (path: string) =>
-		app.fetch(new Request(`https://mailer.tapetide.com${path}`));
+		app.fetch(new Request(`https://mailer.example.org${path}`));
 }
 
 describe("agent socket gating", () => {
@@ -522,7 +522,7 @@ describe("agent socket gating", () => {
 
 	it("refuses a mailbox the caller does not hold, without naming the capability", async () => {
 		const res = await agentApp(member("agent", SUPPORT))(
-			"/agents/email-agent/sales@tapetide.com",
+			"/agents/email-agent/sales@example.org",
 		);
 		expect(res.status).toBe(403);
 		// Reachability fails first, so the message is about access rather than about

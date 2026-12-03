@@ -26,8 +26,8 @@ import { DEFAULT_TRACKING_DISCLOSURE } from "../shared/privacy";
 import type { Env } from "../workers/types";
 
 const SECRET = "e".repeat(64);
-const BASE = "https://mailer.tapetide.com";
-const HTML = '<body><p>Hi</p><a href="https://tapetide.com/x">x</a></body>';
+const BASE = "https://mailer.example.net";
+const HTML = '<body><p>Hi</p><a href="https://example.net/x">x</a></body>';
 
 function stub(settings: Partial<Awaited<ReturnType<TrackingStub["getTrackingSettings"]>>> = {}): TrackingStub {
 	return {
@@ -58,23 +58,23 @@ describe("recipient opt-out", () => {
 		const calls: unknown[][] = [];
 		const out = await trackOutgoingHtml({
 			stub: stub(),
-			mailboxId: "support@tapetide.com",
+			mailboxId: "support@example.net",
 			emailId: "m1",
 			html: HTML,
 			baseUrl: BASE,
 			to: "Reader <Reader@Example.org>",
-			optOuts: optOuts([{ address: "reader@example.org", scope: "tapetide.com" }], calls),
-			fromAddress: "support@tapetide.com",
+			optOuts: optOuts([{ address: "reader@example.org", scope: "example.net" }], calls),
+			fromAddress: "support@example.net",
 		});
 		expect(out).toBe(HTML);
 		// Normalised address and the From domain reach the lookup.
-		expect(calls).toEqual([[["reader@example.org"], "tapetide.com"]]);
+		expect(calls).toEqual([[["reader@example.org"], "example.net"]]);
 	});
 
 	it("honours a global opt-out", async () => {
 		const out = await trackOutgoingHtml({
 			stub: stub(),
-			mailboxId: "support@tapetide.com",
+			mailboxId: "support@example.net",
 			emailId: "m1",
 			html: HTML,
 			baseUrl: BASE,
@@ -87,7 +87,7 @@ describe("recipient opt-out", () => {
 	it("still tracks when the opt-out is for a different sending domain", async () => {
 		const out = await trackOutgoingHtml({
 			stub: stub(),
-			mailboxId: "support@tapetide.com",
+			mailboxId: "support@example.net",
 			emailId: "m1",
 			html: HTML,
 			baseUrl: BASE,
@@ -100,7 +100,7 @@ describe("recipient opt-out", () => {
 	it("leaves the whole message untracked when any one of several recipients opted out", async () => {
 		const out = await trackOutgoingHtml({
 			stub: stub(),
-			mailboxId: "support@tapetide.com",
+			mailboxId: "support@example.net",
 			emailId: "m1",
 			html: HTML,
 			baseUrl: BASE,
@@ -115,7 +115,7 @@ describe("recipient opt-out", () => {
 	it("fails closed: a lookup error sends untracked rather than tracked", async () => {
 		const out = await trackOutgoingHtml({
 			stub: stub(),
-			mailboxId: "support@tapetide.com",
+			mailboxId: "support@example.net",
 			emailId: "m1",
 			html: HTML,
 			baseUrl: BASE,
@@ -129,7 +129,7 @@ describe("recipient opt-out", () => {
 		const calls: unknown[][] = [];
 		await trackOutgoingHtml({
 			stub: stub(),
-			mailboxId: "support@tapetide.com",
+			mailboxId: "support@example.net",
 			emailId: "m1",
 			html: "just text",
 			baseUrl: BASE,
@@ -151,7 +151,7 @@ describe("per-message switch (track: false)", () => {
 					return SECRET;
 				},
 			},
-			mailboxId: "support@tapetide.com",
+			mailboxId: "support@example.net",
 			emailId: "m1",
 			html: HTML,
 			baseUrl: BASE,
@@ -165,7 +165,7 @@ describe("per-message switch (track: false)", () => {
 	it("track: true cannot turn tracking on for a mailbox that has it off", async () => {
 		const out = await trackOutgoingHtml({
 			stub: stub({ openTracking: false, clickTracking: false }),
-			mailboxId: "support@tapetide.com",
+			mailboxId: "support@example.net",
 			emailId: "m1",
 			html: HTML,
 			baseUrl: BASE,
@@ -187,7 +187,7 @@ describe("disclosure line", () => {
 	it("is appended to tracked mail when enabled, with the default wording", async () => {
 		const out = await trackOutgoingHtml({
 			stub: stub({ disclosureEnabled: true, disclosureText: null }),
-			mailboxId: "support@tapetide.com",
+			mailboxId: "support@example.net",
 			emailId: "m1",
 			html: HTML,
 			baseUrl: BASE,
@@ -200,7 +200,7 @@ describe("disclosure line", () => {
 	it("is absent when disabled (the default) and when the message is not tracked", async () => {
 		const off = await trackOutgoingHtml({
 			stub: stub(),
-			mailboxId: "support@tapetide.com",
+			mailboxId: "support@example.net",
 			emailId: "m1",
 			html: HTML,
 			baseUrl: BASE,
@@ -209,7 +209,7 @@ describe("disclosure line", () => {
 		expect(off).not.toContain("data-tt-disclosure");
 		const untracked = await trackOutgoingHtml({
 			stub: stub({ disclosureEnabled: true }),
-			mailboxId: "support@tapetide.com",
+			mailboxId: "support@example.net",
 			emailId: "m1",
 			html: HTML,
 			baseUrl: BASE,
@@ -245,7 +245,7 @@ function sqlStorage(db: DatabaseSync): DurableObjectState {
 		};
 	};
 	return {
-		id: { name: "support@tapetide.com" },
+		id: { name: "support@example.net" },
 		storage: {
 			sql: { exec },
 			transactionSync: <T>(fn: () => T) => fn(),
@@ -305,11 +305,11 @@ function fakeEnv(optOutList: { address: string; scope: string }[] = []) {
 function queue(id: string, recipient: string, track?: boolean) {
 	db.prepare(
 		`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, read)
-		 VALUES (?, 'scheduled', 'Hi', 'support@tapetide.com', ?, '2026-10-26T09:00:00.000Z', ?, 1)`,
+		 VALUES (?, 'scheduled', 'Hi', 'support@example.net', ?, '2026-10-26T09:00:00.000Z', ?, 1)`,
 	).run(id, recipient, HTML);
 	recordScheduledSend(ctx, id, "2026-10-26T09:00:00.000Z", {
 		trackingBaseUrl: BASE,
-		mailboxId: "support@tapetide.com",
+		mailboxId: "support@example.net",
 		track,
 	});
 }
@@ -333,7 +333,7 @@ describe("scheduled delivery (every composer send)", () => {
 	});
 
 	it("a recipient opt-out applies at delivery time", async () => {
-		const { env, sent } = fakeEnv([{ address: "reader@example.org", scope: "tapetide.com" }]);
+		const { env, sent } = fakeEnv([{ address: "reader@example.org", scope: "example.net" }]);
 		queue("q3", "reader@example.org");
 		await deliver(env);
 		expect(isTracked(sent[0].html as string)).toBe(false);

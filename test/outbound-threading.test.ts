@@ -3,12 +3,12 @@
  *
  * Cloudflare Email Service refuses a caller-set `Message-ID` and assigns its
  * own; `send()` returns it as `messageId`. Checked against production on
- * 2026-10-25: a message sent from tech@tapetide.com arrived in Gmail with
+ * 2026-10-25: a message sent from tech@example.org arrived in Gmail with
  *
- *     Message-ID: <YETKMAanSUygiYOrC7Hr9jPqcj2Qs1lhsKax@tapetide.com>
+ *     Message-ID: <YETKMAanSUygiYOrC7Hr9jPqcj2Qs1lhsKax@example.org>
  *
  * and the mailbox's stored `message_id` for that row was exactly
- * `YETKMAanSUygiYOrC7Hr9jPqcj2Qs1lhsKax@tapetide.com`. (The `VmtA…@tapetide.com`
+ * `YETKMAanSUygiYOrC7Hr9jPqcj2Qs1lhsKax@example.org`. (The `VmtA…@example.org`
  * id seen in the audit is the same shape — Cloudflare's, not one we minted; ours
  * are `<uuid>@domain` and only live on the row until `recordDelivery` replaces
  * them.)
@@ -28,7 +28,7 @@ import { parseMessageIdList, threadCandidates } from "../shared/message-ids";
 import { buildOutgoingHeaders, buildReferencesChain, generateMessageId } from "../workers/lib/email-helpers";
 import type { EmailFull } from "../workers/lib/schemas";
 
-const PROVIDER_ID = "YETKMAanSUygiYOrC7Hr9jPqcj2Qs1lhsKax@tapetide.com";
+const PROVIDER_ID = "YETKMAanSUygiYOrC7Hr9jPqcj2Qs1lhsKax@example.org";
 
 function makeCtx(db: DatabaseSync): DurableObjectState {
 	const cursor = (rows: Record<string, unknown>[], rowsWritten = 0) => ({
@@ -69,7 +69,7 @@ beforeEach(() => {
 function insertSent(id: string, messageId: string, threadId = id) {
 	db.prepare(
 		`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, message_id, thread_id, delivery_status)
-		 VALUES (?, 'sent', 'Tapetide QA test', 'tech@tapetide.com', 'alex@example.net',
+		 VALUES (?, 'sent', 'Northwind QA test', 'tech@example.org', 'alex@example.net',
 		         '2026-10-25T13:01:10.578Z', '<p>Hi</p>', ?, ?, 'queued')`,
 	).run(id, messageId, threadId);
 }
@@ -77,10 +77,10 @@ function insertSent(id: string, messageId: string, threadId = id) {
 /** A reply as Gmail composes it: CRLF, folded References, its own Message-ID. */
 function gmailReply(inReplyTo: string, references: string[]): string {
 	return [
-		"Delivered-To: tech@tapetide.com",
+		"Delivered-To: tech@example.org",
 		"From: Hiromi <alex@example.net>",
-		"To: Tapetide tech team <tech@tapetide.com>",
-		"Subject: Re: Tapetide QA test",
+		"To: Northwind tech team <tech@example.org>",
+		"Subject: Re: Northwind QA test",
 		"Date: Sun, 25 Oct 2026 19:02:11 +0530",
 		"Message-ID: <CAF=x9q+reply01@mail.gmail.com>",
 		`In-Reply-To: <${inReplyTo}>`,
@@ -90,7 +90,7 @@ function gmailReply(inReplyTo: string, references: string[]): string {
 		"",
 		"Got it, thanks.",
 		"",
-		`On Sun, 25 Oct 2026 at 18:31, Tapetide tech team <tech@tapetide.com> wrote:`,
+		`On Sun, 25 Oct 2026 at 18:31, Northwind tech team <tech@example.org> wrote:`,
 		"> Hi",
 		"",
 	].join("\r\n");
@@ -107,7 +107,7 @@ async function threadOfReply(raw: string): Promise<string | null> {
 
 describe("outbound Message-ID round trip", () => {
 	it("a Gmail reply to our sent mail joins its thread once the provider id is recorded", async () => {
-		const { messageId, outgoingMessageId } = generateMessageId("tapetide.com");
+		const { messageId, outgoingMessageId } = generateMessageId("example.org");
 		insertSent(messageId, outgoingMessageId);
 
 		// Before the write-back, Gmail's citation matches nothing we hold.
@@ -124,19 +124,19 @@ describe("outbound Message-ID round trip", () => {
 	});
 
 	it("accepts the provider id with or without angle brackets", async () => {
-		insertSent("row-1", "provisional@tapetide.com");
+		insertSent("row-1", "provisional@example.org");
 		recordDelivery(ctx, "row-1", { providerMessageId: `<${PROVIDER_ID}>` });
 		expect(await threadOfReply(gmailReply(PROVIDER_ID, [PROVIDER_ID]))).toBe("row-1");
 	});
 
 	it("threads a reply-to-a-reply onto the original conversation", async () => {
 		// Our first message, then our reply in the same thread.
-		insertSent("first", "VmtAYZlN7shOZrY09XG4aCgFQEya5C1aawAZ@tapetide.com", "thread-1");
-		insertSent("second", "provisional@tapetide.com", "thread-1");
+		insertSent("first", "VmtAYZlN7shOZrY09XG4aCgFQEya5C1aawAZ@example.org", "thread-1");
+		insertSent("second", "provisional@example.org", "thread-1");
 		recordDelivery(ctx, "second", { providerMessageId: PROVIDER_ID });
 
 		const raw = gmailReply(PROVIDER_ID, [
-			"VmtAYZlN7shOZrY09XG4aCgFQEya5C1aawAZ@tapetide.com",
+			"VmtAYZlN7shOZrY09XG4aCgFQEya5C1aawAZ@example.org",
 			"CAF=earlier@mail.gmail.com",
 			PROVIDER_ID,
 		]);
@@ -144,9 +144,9 @@ describe("outbound Message-ID round trip", () => {
 	});
 
 	it("falls back to an older ancestor when the parent is unknown", async () => {
-		insertSent("first", "VmtAYZlN7shOZrY09XG4aCgFQEya5C1aawAZ@tapetide.com", "thread-1");
+		insertSent("first", "VmtAYZlN7shOZrY09XG4aCgFQEya5C1aawAZ@example.org", "thread-1");
 		const raw = gmailReply("unknown@mail.gmail.com", [
-			"VmtAYZlN7shOZrY09XG4aCgFQEya5C1aawAZ@tapetide.com",
+			"VmtAYZlN7shOZrY09XG4aCgFQEya5C1aawAZ@example.org",
 			"unknown@mail.gmail.com",
 		]);
 		expect(await threadOfReply(raw)).toBe("thread-1");
@@ -160,9 +160,9 @@ describe("our replies cite the right ids", () => {
 			message_id: "CAF=x9q+reply01@mail.gmail.com",
 			email_references: JSON.stringify([PROVIDER_ID]),
 			thread_id: "thread-1",
-			subject: "Re: Tapetide QA test",
+			subject: "Re: Northwind QA test",
 			sender: "alex@example.net",
-			recipient: "tech@tapetide.com",
+			recipient: "tech@example.org",
 			date: "2026-10-25T13:32:11.000Z",
 			read: true,
 			starred: false,
@@ -178,7 +178,7 @@ describe("our replies cite the right ids", () => {
 	});
 
 	it("a follow-up to our own sent message cites the provider id, not our provisional one", () => {
-		const { messageId, outgoingMessageId } = generateMessageId("tapetide.com");
+		const { messageId, outgoingMessageId } = generateMessageId("example.org");
 		insertSent(messageId, outgoingMessageId);
 		recordDelivery(ctx, messageId, { providerMessageId: PROVIDER_ID });
 		const stored = db.prepare(`SELECT * FROM emails WHERE id = ?`).get(messageId) as unknown as EmailFull;

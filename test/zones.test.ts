@@ -14,7 +14,7 @@ const env = (vars: { DOMAINS?: string; ZONES?: string }) => vars as unknown as E
 
 describe("domainOfAddress", () => {
 	it("extracts and normalises the domain", () => {
-		expect(domainOfAddress("Hiromi@Tapetide.COM")).toBe("tapetide.com");
+		expect(domainOfAddress("Hiromi@Example.NET")).toBe("example.net");
 		expect(domainOfAddress(" devops@example.org ")).toBe("example.org");
 	});
 
@@ -39,26 +39,26 @@ describe("normalizeDomain", () => {
 
 describe("getZones", () => {
 	it("reads a comma-separated DOMAINS list", () => {
-		const zones = getZones(env({ DOMAINS: "tapetide.com, example.org" }));
+		const zones = getZones(env({ DOMAINS: "example.net, example.org" }));
 		expect(zones.map((z) => z.domain)).toEqual([
-			"tapetide.com",
+			"example.net",
 			"example.org",
 		]);
 		// Display name falls back to the domain when none is supplied.
-		expect(zones[0].name).toBe("tapetide.com");
+		expect(zones[0].name).toBe("example.net");
 	});
 
 	it("reads ZONES JSON with display names and zone IDs", () => {
 		const zones = getZones(
 			env({
 				ZONES: JSON.stringify([
-					{ domain: "tapetide.com", name: "Tapetide", zoneId: "b8f81bfc" },
+					{ domain: "example.net", name: "Northwind", zoneId: "b8f81bfc" },
 					{ domain: "example.org", name: "Example Org" },
 				]),
 			}),
 		);
 		expect(zones).toEqual([
-			{ id: "tapetide.com", domain: "tapetide.com", name: "Tapetide", zoneId: "b8f81bfc" },
+			{ id: "example.net", domain: "example.net", name: "Northwind", zoneId: "b8f81bfc" },
 			{ id: "example.org", domain: "example.org", name: "Example Org" },
 		]);
 	});
@@ -66,12 +66,12 @@ describe("getZones", () => {
 	it("lets ZONES add a display name to a domain already in DOMAINS", () => {
 		const zones = getZones(
 			env({
-				DOMAINS: "tapetide.com,example.org",
-				ZONES: JSON.stringify([{ domain: "tapetide.com", name: "Tapetide" }]),
+				DOMAINS: "example.net,example.org",
+				ZONES: JSON.stringify([{ domain: "example.net", name: "Northwind" }]),
 			}),
 		);
 		expect(zones).toHaveLength(2);
-		expect(zones.find((z) => z.domain === "tapetide.com")?.name).toBe("Tapetide");
+		expect(zones.find((z) => z.domain === "example.net")?.name).toBe("Northwind");
 		// The DOMAINS-only entry survives.
 		expect(zones.find((z) => z.domain === "example.org")?.name).toBe(
 			"example.org",
@@ -81,19 +81,19 @@ describe("getZones", () => {
 	it("de-duplicates a domain listed in both sources", () => {
 		const zones = getZones(
 			env({
-				DOMAINS: "tapetide.com",
-				ZONES: JSON.stringify([{ domain: "tapetide.com", name: "Tapetide" }]),
+				DOMAINS: "example.net",
+				ZONES: JSON.stringify([{ domain: "example.net", name: "Northwind" }]),
 			}),
 		);
 		expect(zones).toHaveLength(1);
 	});
 
 	it("falls back to DOMAINS when ZONES is malformed, rather than throwing", () => {
-		expect(getDomains(env({ DOMAINS: "tapetide.com", ZONES: "{not json" }))).toEqual(
-			["tapetide.com"],
+		expect(getDomains(env({ DOMAINS: "example.net", ZONES: "{not json" }))).toEqual(
+			["example.net"],
 		);
-		expect(getDomains(env({ DOMAINS: "tapetide.com", ZONES: '"a string"' }))).toEqual(
-			["tapetide.com"],
+		expect(getDomains(env({ DOMAINS: "example.net", ZONES: '"a string"' }))).toEqual(
+			["example.net"],
 		);
 	});
 
@@ -110,10 +110,10 @@ describe("getZones", () => {
 });
 
 describe("isDomainAllowed", () => {
-	const configured = env({ DOMAINS: "tapetide.com,example.org" });
+	const configured = env({ DOMAINS: "example.net,example.org" });
 
 	it("accepts configured domains regardless of casing", () => {
-		expect(isDomainAllowed(configured, "tapetide.com")).toBe(true);
+		expect(isDomainAllowed(configured, "example.net")).toBe(true);
 		expect(isDomainAllowed(configured, "Example.ORG")).toBe(true);
 	});
 
@@ -123,9 +123,9 @@ describe("isDomainAllowed", () => {
 	});
 
 	it("does not treat a subdomain as its parent zone", () => {
-		// Email Routing is configured per hostname, so mail.tapetide.com is a
+		// Email Routing is configured per hostname, so mail.example.net is a
 		// separate zone entry and must be listed explicitly.
-		expect(isDomainAllowed(configured, "mail.tapetide.com")).toBe(false);
+		expect(isDomainAllowed(configured, "mail.example.net")).toBe(false);
 	});
 
 	it("is permissive when nothing is configured, so local dev still works", () => {
@@ -134,10 +134,10 @@ describe("isDomainAllowed", () => {
 });
 
 describe("isAddressAllowed", () => {
-	const configured = env({ DOMAINS: "tapetide.com" });
+	const configured = env({ DOMAINS: "example.net" });
 
 	it("accepts an address on a served domain", () => {
-		expect(isAddressAllowed(configured, "hiromi@tapetide.com")).toBe(true);
+		expect(isAddressAllowed(configured, "hiromi@example.net")).toBe(true);
 	});
 
 	it("rejects an address on an unserved domain", () => {

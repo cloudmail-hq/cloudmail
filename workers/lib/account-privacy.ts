@@ -405,7 +405,7 @@ export async function buildAccountJson(
 	}
 	return {
 		exportedAt: new Date(now).toISOString(),
-		format: "tapetide-account-export/1",
+		format: "cloudmail-account-export/1",
 		profile: {
 			id: user.id,
 			email: user.email,

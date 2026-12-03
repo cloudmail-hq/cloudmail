@@ -54,7 +54,7 @@ function harness(respond: (n: number) => Response = (n) => Response.json({ id: `
 	const app = new Hono<any>();
 	let runs = 0;
 	app.use("*", async (c, next) => {
-		c.set("principal", { identity: { kind: "email", email: "founder@tapetide.com" }, token: null } as never);
+		c.set("principal", { identity: { kind: "email", email: "founder@example.net" }, token: null } as never);
 		c.set("mailboxStub", { setFollowup } as never);
 		return next();
 	});
@@ -73,7 +73,7 @@ function harness(respond: (n: number) => Response = (n) => Response.json({ id: `
 	};
 	const send = async (body: unknown, headers: Record<string, string> = {}) => {
 		const res = await app.request(
-			"/api/v1/mailboxes/founder%40tapetide.com/emails",
+			"/api/v1/mailboxes/founder%40example.net/emails",
 			{ method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) },
 			env,
 			{ waitUntil: (p: Promise<unknown>) => pending.push(p), passThroughOnException: () => {} } as never,

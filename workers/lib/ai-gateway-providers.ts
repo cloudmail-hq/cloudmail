@@ -23,7 +23,7 @@ import { gatewayFetch, redactGatewayText } from "./ai-gateway-fetch";
 import type { ProviderSecrets } from "./ai-provider-secrets";
 
 /** `@ai-sdk/anthropic` throws without a key; for other schemes it gets this, and the header is stripped before sending. */
-const NO_KEY = "tapetide-no-key";
+const NO_KEY = "cloudmail-no-key";
 
 /** The headers a provider sends besides its auth: the admin's, with the denylist re-applied. */
 export function extraHeaders(provider: AiProvider, secrets: ProviderSecrets): Record<string, string> {

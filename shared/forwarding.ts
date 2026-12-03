@@ -21,6 +21,7 @@
  */
 
 import type { AuthenticationResults } from "./auth-results";
+import { LEGACY_FORWARDED_HEADER } from "./legacy-names";
 import { ATTACHMENT_BUDGET_BYTES, base64EncodedSize, formatBytesShort, utf8Size } from "./limits";
 
 /**
@@ -29,7 +30,13 @@ import { ATTACHMENT_BUDGET_BYTES, base64EncodedSize, formatBytesShort, utf8Size 
  * Present on the copy we send, and checked on inbound: if two mailboxes are
  * configured to forward to each other, the second hop sees this and stops.
  */
-export const FORWARDED_HEADER = "X-Tapetide-Forwarded-For";
+export const FORWARDED_HEADER = "X-Cloudmail-Forwarded-For";
+
+/**
+ * Every name the marker has had, lowercase. Mail forwarded by a deployment on
+ * an older build carries the older one, and a loop with it must still stop.
+ */
+const FORWARDED_HEADER_NAMES = new Set([FORWARDED_HEADER.toLowerCase(), LEGACY_FORWARDED_HEADER.toLowerCase()]);
 
 export interface ForwardingSettings {
 	enabled?: boolean;
@@ -93,9 +100,7 @@ export function decideForward(options: {
 	if (!target) return { skip: "no-target" };
 	if (!ADDRESS_SHAPE.test(target)) return { skip: "invalid-target" };
 
-	const alreadyForwarded = inboundHeaderKeys.some(
-		(key) => key.toLowerCase() === FORWARDED_HEADER.toLowerCase(),
-	);
+	const alreadyForwarded = inboundHeaderKeys.some((key) => FORWARDED_HEADER_NAMES.has(key.toLowerCase()));
 	if (alreadyForwarded) return { skip: "loop-already-forwarded" };
 
 	if (target === normalizeAddress(mailboxId)) return { skip: "loop-self" };

@@ -30,7 +30,7 @@ import { authStoreBinding, sqliteAuthStore } from "./helpers/suppression-store";
 vi.mock("agents/mcp", () => ({ McpAgent: class {} }));
 const { MCP_GATED_SEND_TOOLS } = await import("../workers/mcp/index");
 
-const MB = "support@tapetide.com";
+const MB = "support@example.net";
 
 function doContext(db: DatabaseSync): DurableObjectState {
 	const exec = (query: string, ...bindings: unknown[]) => {
@@ -97,7 +97,7 @@ function makeEnv(entries: Record<string, unknown> = {}) {
 
 function principal(credential: CredentialInfo): Principal {
 	return {
-		identity: { kind: "user", id: "owner@tapetide.com", subject: "u1" },
+		identity: { kind: "user", id: "owner@example.net", subject: "u1" },
 		role: "admin",
 		mailboxes: null,
 		access: null,
@@ -179,7 +179,7 @@ describe("list_pending_sends / get_pending_send", () => {
 				type: "batch",
 				batch: { messages: [{ to: [to], from: MB, subject: "Quote", html: "<p>Here is the <b>quote</b></p>", row: { threadId: null, inReplyTo: null, references: [], rawHeaders: null } }] },
 			},
-			actor: { user: "owner@tapetide.com", via: "mcp", method: "token", tokenId: cred.tokenId ?? null, tokenName: cred.tokenName ?? null },
+			actor: { user: "owner@example.net", via: "mcp", method: "token", tokenId: cred.tokenId ?? null, tokenName: cred.tokenName ?? null },
 		});
 		return { record, actor };
 	}
@@ -204,7 +204,7 @@ describe("list_pending_sends / get_pending_send", () => {
 	it("shows a rejection with the reviewer's note, and is no longer revisable", async () => {
 		const { env } = makeEnv();
 		const { record } = await hold(agentToken, "a@example.org");
-		approvals.rejectApproval(ctx, record.id, { decidedBy: "owner@tapetide.com", note: "Wrong price" });
+		approvals.rejectApproval(ctx, record.id, { decidedBy: "owner@example.net", note: "Wrong price" });
 		const view = await toolGetPendingSend(env, MB, record.id, { isYours: () => true });
 		expect(view).toMatchObject({ status: "rejected", rejection_note: "Wrong price", revisable: false, to: ["a@example.org"] });
 		expect((view as { body_text: string }).body_text).toContain("quote");
@@ -241,7 +241,7 @@ describe("check_suppressions", () => {
 		expect(out.results).toEqual([
 			expect.objectContaining({ address: "left@example.org", suppressed: true, blocks: "bulk mail (templates, sequences)" }),
 			expect.objectContaining({ address: "bounced@example.org", suppressed: true, blocks: "all mail" }),
-			// Scoped to another sending domain: does not apply to mail from tapetide.com.
+			// Scoped to another sending domain: does not apply to mail from example.net.
 			{ address: "other@example.org", suppressed: false },
 			{ address: "fine@example.org", suppressed: false },
 			{ address: "junk", error: "not an email address" },

@@ -64,11 +64,11 @@ describe("mergePeople", () => {
 	it("sums counts for a person who wrote to several mailboxes", () => {
 		const merged = mergePeople([
 			{
-				mailbox: "support@tapetide.com",
+				mailbox: "support@example.org",
 				people: [row({ totalCount: 10, unreadCount: 3 })],
 			},
 			{
-				mailbox: "sales@tapetide.com",
+				mailbox: "sales@example.org",
 				people: [row({ totalCount: 5, unreadCount: 1 })],
 			},
 		]);
@@ -78,8 +78,8 @@ describe("mergePeople", () => {
 		expect(merged[0].unreadCount).toBe(4);
 		expect(merged[0].recipientCount).toBe(2);
 		expect(merged[0].recipients).toEqual([
-			"sales@tapetide.com",
-			"support@tapetide.com",
+			"sales@example.org",
+			"support@example.org",
 		]);
 	});
 

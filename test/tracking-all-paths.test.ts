@@ -62,7 +62,7 @@ function sqlStorage(db: DatabaseSync): DurableObjectState {
 		};
 	};
 	return {
-		id: { name: "support@tapetide.com" },
+		id: { name: "support@example.net" },
 		storage: {
 			sql: { exec },
 			transactionSync: <T>(fn: () => T) => fn(),
@@ -103,11 +103,11 @@ function queue(
 ) {
 	db.prepare(
 		`INSERT INTO emails (id, folder_id, subject, sender, recipient, cc, date, body, read)
-		 VALUES (?, 'scheduled', 'Hi', 'support@tapetide.com', ?, ?, '2026-10-26T09:00:00.000Z', ?, 1)`,
+		 VALUES (?, 'scheduled', 'Hi', 'support@example.net', ?, ?, '2026-10-26T09:00:00.000Z', ?, 1)`,
 	).run(id, options.recipient ?? "user@example.org", options.cc ?? null, body);
 	recordScheduledSend(ctx, id, "2026-10-26T09:00:00.000Z", {
-		trackingBaseUrl: options.baseUrl === undefined ? "https://mailer.tapetide.com" : options.baseUrl,
-		mailboxId: "support@tapetide.com",
+		trackingBaseUrl: options.baseUrl === undefined ? "https://mailer.example.net" : options.baseUrl,
+		mailboxId: "support@example.net",
 	});
 }
 
@@ -126,7 +126,7 @@ function tokens(html: string, kind: "o" | "c"): string[] {
 describe("scheduled delivery (UI sends, undo window, schedule_send)", () => {
 	it("instruments the outgoing copy with tokens naming the stored row", async () => {
 		const { env, sent } = fakeEnv();
-		queue("local-1", '<p>See <a href="https://tapetide.com/x">this</a></p>');
+		queue("local-1", '<p>See <a href="https://example.net/x">this</a></p>');
 		await deliver(env);
 
 		expect(sent).toHaveLength(1);
@@ -136,15 +136,15 @@ describe("scheduled delivery (UI sends, undo window, schedule_send)", () => {
 		const [click] = tokens(html, "c");
 		const openPayload = await verifyTrackingToken(open, secret);
 		const clickPayload = await verifyTrackingToken(click, secret);
-		expect(openPayload).toMatchObject({ emailId: "local-1", mailboxId: "support@tapetide.com", kind: "opened" });
+		expect(openPayload).toMatchObject({ emailId: "local-1", mailboxId: "support@example.net", kind: "opened" });
 		expect(openPayload?.recipient).toBe("user@example.org");
-		expect(clickPayload).toMatchObject({ emailId: "local-1", url: "https://tapetide.com/x" });
-		expect(html).toContain("https://mailer.tapetide.com/t/o/");
+		expect(clickPayload).toMatchObject({ emailId: "local-1", url: "https://example.net/x" });
+		expect(html).toContain("https://mailer.example.net/t/o/");
 	});
 
 	it("keeps the stored Sent copy clean of the pixel and rewritten links", async () => {
 		const { env } = fakeEnv();
-		const original = '<p>See <a href="https://tapetide.com/x">this</a></p>';
+		const original = '<p>See <a href="https://example.net/x">this</a></p>';
 		queue("local-2", original);
 		await deliver(env);
 		expect(storedBody("local-2")).toBe(original);
@@ -156,8 +156,8 @@ describe("scheduled delivery (UI sends, undo window, schedule_send)", () => {
 		const { env, sent } = fakeEnv();
 		// A body that already passed through injection (e.g. a draft that was
 		// instrumented once and then scheduled) must still leave with one pixel.
-		const already = await injectTracking('<body><a href="https://tapetide.com/y">y</a></body>', {
-			baseUrl: "https://mailer.tapetide.com",
+		const already = await injectTracking('<body><a href="https://example.net/y">y</a></body>', {
+			baseUrl: "https://mailer.example.net",
 			openTracking: true,
 			clickTracking: true,
 			signOpen: async () => "OLD.TOKEN",
@@ -183,17 +183,17 @@ describe("scheduled delivery (UI sends, undo window, schedule_send)", () => {
 
 	it("skips plain-text mail", async () => {
 		const { env, sent } = fakeEnv();
-		queue("local-5", "Just text, no markup.\nhttps://tapetide.com");
+		queue("local-5", "Just text, no markup.\nhttps://example.net");
 		await deliver(env);
-		expect(sent[0].html).toBe("Just text, no markup.\nhttps://tapetide.com");
+		expect(sent[0].html).toBe("Just text, no markup.\nhttps://example.net");
 	});
 
 	it("respects the mailbox's toggles", async () => {
 		const { env, sent } = fakeEnv();
 		updateTrackingSettings(ctx, { openTracking: false, clickTracking: false });
-		queue("local-6", '<p><a href="https://tapetide.com/z">z</a></p>');
+		queue("local-6", '<p><a href="https://example.net/z">z</a></p>');
 		await deliver(env);
-		expect(sent[0].html).toBe(prepareOutgoingHtml('<p><a href="https://tapetide.com/z">z</a></p>'));
+		expect(sent[0].html).toBe(prepareOutgoingHtml('<p><a href="https://example.net/z">z</a></p>'));
 	});
 
 	it("falls back to APP_URL when no origin was captured", async () => {
@@ -257,7 +257,7 @@ describe("trackOutgoingHtml (API, reply/forward, sequences, templates, agent too
 			mailboxId: "m@x.org",
 			emailId: "e1",
 			html,
-			baseUrl: "https://mailer.tapetide.com",
+			baseUrl: "https://mailer.example.net",
 			to: "u@x.org",
 			// Just under the limit before instrumenting.
 			attachments: [{ content: "A".repeat(5 * 1024 * 1024 - 32 * 1024) }],
@@ -272,7 +272,7 @@ describe("trackOutgoingHtml (API, reply/forward, sequences, templates, agent too
 				mailboxId: "m@x.org",
 				emailId: "e1",
 				html,
-				baseUrl: "https://mailer.tapetide.com",
+				baseUrl: "https://mailer.example.net",
 				to: "u@x.org",
 			});
 			expect(out).toBe(html);
@@ -319,7 +319,7 @@ describe("trackOutgoingHtml (API, reply/forward, sequences, templates, agent too
 describe("own pixels are never shown in the app", () => {
 	it("strips our pixel from a quoted reply even with remote images allowed", () => {
 		const quoted =
-			'<p>Thanks!</p><blockquote><img data-tt-open="1" src="https://mailer.tapetide.com/t/o/abc.def" width="1" height="1"></blockquote>';
+			'<p>Thanks!</p><blockquote><img data-tt-open="1" src="https://mailer.example.net/t/o/abc.def" width="1" height="1"></blockquote>';
 		// The marker alone is enough, whatever the token looks like.
 		const prepared = prepareEmailHtml(quoted, {
 			mailboxId: "m",
@@ -344,7 +344,7 @@ describe("own pixels are never shown in the app", () => {
 function seedSent(id: string, date = "2026-10-26T09:00:00.000Z") {
 	db.prepare(
 		`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, delivery_status)
-		 VALUES (?, 'sent', 'Hi', 'support@tapetide.com', 'u@example.org', ?, '<p>Hi</p>', 'delivered')`,
+		 VALUES (?, 'sent', 'Hi', 'support@example.net', 'u@example.org', ?, '<p>Hi</p>', 'delivered')`,
 	).run(id, date);
 }
 

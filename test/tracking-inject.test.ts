@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { injectTracking } from "../shared/tracking-inject";
 
 const base = {
-	baseUrl: "https://mailer.tapetide.com",
+	baseUrl: "https://mailer.example.org",
 	openTracking: true,
 	clickTracking: true,
 	// Fake signers: the "token" encodes what was signed, so assertions can read it.
@@ -19,11 +19,11 @@ const base = {
 describe("click rewriting", () => {
 	it("wraps an http(s) link in a signed redirect carrying the real URL", async () => {
 		const out = await injectTracking(
-			'<a href="https://tapetide.com/pricing">Pricing</a>',
+			'<a href="https://example.org/pricing">Pricing</a>',
 			{ ...base, openTracking: false },
 		);
 		expect(out).toContain(
-			`href="https://mailer.tapetide.com/t/c/CLICK_${encodeURIComponent("https://tapetide.com/pricing")}"`,
+			`href="https://mailer.example.org/t/c/CLICK_${encodeURIComponent("https://example.org/pricing")}"`,
 		);
 		expect(out).toContain(">Pricing</a>");
 	});
@@ -110,7 +110,7 @@ describe("open pixel", () => {
 			clickTracking: false,
 		});
 		expect(out).toBe(
-			'<body><p>Hi</p><img data-tt-open="1" src="https://mailer.tapetide.com/t/o/OPEN_TOKEN" alt="" width="1" height="1" style="display:none;max-width:1px;max-height:1px;border:0" /></body>',
+			'<body><p>Hi</p><img data-tt-open="1" src="https://mailer.example.org/t/o/OPEN_TOKEN" alt="" width="1" height="1" style="display:none;max-width:1px;max-height:1px;border:0" /></body>',
 		);
 	});
 

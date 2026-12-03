@@ -5,11 +5,11 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useDomains } from "~/queries/domains";
 import { useDashboardUser } from "~/queries/people";
-import { ONBOARDING_DISMISS_KEY, shouldShowOnboardingBanner } from "./logic";
+import { ONBOARDING_DISMISS_KEY, onboardingDismissed, shouldShowOnboardingBanner } from "./logic";
 
 function readDismissed(): boolean {
 	try {
-		return localStorage.getItem(ONBOARDING_DISMISS_KEY) === "1";
+		return onboardingDismissed(localStorage);
 	} catch {
 		return false;
 	}

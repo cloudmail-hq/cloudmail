@@ -230,7 +230,7 @@ describe("analytics in the command palette", () => {
 
 describe("product filter", () => {
 	const products = [
-		{ id: "p1", slug: "tapetide", name: "Tapetide", domains: ["tapetide.com", "mail.tapetide.com"] },
+		{ id: "p1", slug: "northwind", name: "Northwind", domains: ["example.org", "mail.example.org"] },
 		{ id: "p2", slug: "acme", name: "Acme", domains: ["acme.dev"] },
 	];
 
@@ -248,13 +248,13 @@ describe("product filter", () => {
 
 	it("offers a domain sub-filter only for a product with more than one domain", () => {
 		expect(analyticsFilter(products, "acme", null).domainOptions).toEqual([]);
-		expect(analyticsFilter(products, "tapetide", null).domainOptions).toEqual(["mail.tapetide.com", "tapetide.com"]);
+		expect(analyticsFilter(products, "northwind", null).domainOptions).toEqual(["example.org", "mail.example.org"]);
 	});
 
 	it("narrows to one of the product's domains, sent alone", () => {
-		expect(analyticsFilter(products, "tapetide", "mail.tapetide.com").query).toEqual({ domain: "mail.tapetide.com" });
+		expect(analyticsFilter(products, "northwind", "mail.example.org").query).toEqual({ domain: "mail.example.org" });
 		// A domain from another product is ignored, not unioned in.
-		expect(analyticsFilter(products, "tapetide", "acme.dev").query).toEqual({ product: "tapetide" });
+		expect(analyticsFilter(products, "northwind", "acme.dev").query).toEqual({ product: "northwind" });
 	});
 
 	it("replaces the old domain-only filter on the page", () => {

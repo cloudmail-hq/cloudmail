@@ -14,6 +14,8 @@
  * `findImageSources`, so the map keys match exactly what the client rewrites.
  */
 
+import { LEGACY_IMAGE_PROXY_CONTEXT } from "./legacy-names";
+
 /** Path prefix of the proxy route. */
 export const IMAGE_PROXY_PREFIX = "/img/";
 
@@ -86,7 +88,7 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
 }
 
 /** Domain-separated so a signature from another feature never verifies here. */
-const CONTEXT = "tapetide-image-proxy:v2:";
+const CONTEXT = "cloudmail-image-proxy:v2:";
 
 /**
  * How long a signed URL works. Expiry is rounded up to a day boundary, so the
@@ -101,11 +103,13 @@ export function imageProxyExpiry(now = Date.now()): number {
 	return (Math.floor(now / 1000 / day) + 2) * day;
 }
 
-const payload = (url: string, exp: number) => `${CONTEXT}${exp}:${url}`;
-
-export async function signImageUrl(secret: string, url: string, exp: number): Promise<string> {
+async function sign(secret: string, context: string, url: string, exp: number): Promise<string> {
 	const key = await hmacKey(secret);
-	return base64url(await crypto.subtle.sign("HMAC", key, encoder.encode(payload(url, exp))));
+	return base64url(await crypto.subtle.sign("HMAC", key, encoder.encode(`${context}${exp}:${url}`)));
+}
+
+export function signImageUrl(secret: string, url: string, exp: number): Promise<string> {
+	return sign(secret, CONTEXT, url, exp);
 }
 
 /** Constant-time comparison of two signatures. */
@@ -133,7 +137,10 @@ export async function verifyImageUrl(
 	if (!Number.isSafeInteger(exp) || exp * 1000 <= now) return false;
 	// Reject a stamp further out than any this deployment would issue.
 	if (exp > imageProxyExpiry(now)) return false;
-	return equalSignatures(await signImageUrl(secret, url, exp), sig);
+	if (equalSignatures(await signImageUrl(secret, url, exp), sig)) return true;
+	// A page rendered before the update holds URLs signed under the older
+	// context. They expire within two days like any other.
+	return equalSignatures(await sign(secret, LEGACY_IMAGE_PROXY_CONTEXT, url, exp), sig);
 }
 
 /** The same-origin path the client puts in `src`. */

@@ -7,8 +7,8 @@ import { groupDeps } from "../workers/routes/groups";
 import type { MailGroup } from "../workers/lib/domain-store";
 import type { Env } from "../workers/types";
 
-const ADMIN = "boss@tapetide.com";
-const MEMBER = "alice@tapetide.com";
+const ADMIN = "boss@example.org";
+const MEMBER = "alice@example.org";
 
 function fakeBucket(initial: Record<string, unknown>) {
 	const store = new Map<string, string>(Object.entries(initial).map(([k, v]) => [k, JSON.stringify(v)]));
@@ -49,17 +49,17 @@ function build(identity: string) {
 			return g;
 		},
 		deleteGroup: async (a) => groups.delete(a),
-		allAliases: async () => ({ "hello@tapetide.com": "alice@tapetide.com" }),
+		allAliases: async () => ({ "hello@example.org": "alice@example.org" }),
 	});
 	const bucket = fakeBucket({
-		"mailboxes/alice@tapetide.com.json": {},
-		"mailboxes/bob@tapetide.com.json": {},
-		[`access/users/${MEMBER}.json`]: { id: MEMBER, role: "member", mailboxes: ["alice@tapetide.com"] },
+		"mailboxes/alice@example.org.json": {},
+		"mailboxes/bob@example.org.json": {},
+		[`access/users/${MEMBER}.json`]: { id: MEMBER, role: "member", mailboxes: ["alice@example.org"] },
 	});
 	const env = {
 		AUTH_MODE: "access",
 		ADMIN_EMAILS: ADMIN,
-		DOMAINS: "tapetide.com",
+		DOMAINS: "example.org",
 		BUCKET: bucket,
 		MAILBOX: { idFromName: (n: string) => ({ n }), get: () => ({}) },
 	} as unknown as Env;
@@ -71,7 +71,7 @@ function build(identity: string) {
 	outer.route("/", app);
 	const request = (path: string, init: RequestInit = {}) =>
 		outer.fetch(
-			new Request(`https://mailer.tapetide.com${path}`, {
+			new Request(`https://mailer.example.org${path}`, {
 				...init,
 				headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
 			}),
@@ -87,35 +87,35 @@ const path = (a: string) => `/api/v1/groups/${encodeURIComponent(a)}`;
 describe("group addresses API", () => {
 	it("an administrator creates, updates, lists and deletes a group", async () => {
 		const { request, groups } = build(ADMIN);
-		const created = await request(path("Team@Tapetide.com"), put(["alice@tapetide.com", "BOB@tapetide.com"], "Team"));
+		const created = await request(path("Team@Example.org"), put(["alice@example.org", "BOB@example.org"], "Team"));
 		expect(created.status).toBe(201);
-		expect(groups.get("team@tapetide.com")?.members).toEqual(["alice@tapetide.com", "bob@tapetide.com"]);
-		expect((await request(path("team@tapetide.com"), put(["bob@tapetide.com"]))).status).toBe(200);
+		expect(groups.get("team@example.org")?.members).toEqual(["alice@example.org", "bob@example.org"]);
+		expect((await request(path("team@example.org"), put(["bob@example.org"]))).status).toBe(200);
 		const list = (await (await request("/api/v1/groups")).json()) as { groups: MailGroup[] };
-		expect(list.groups.map((g) => g.address)).toEqual(["team@tapetide.com"]);
-		expect((await request(path("team@tapetide.com"), { method: "DELETE" })).status).toBe(204);
-		expect((await request(path("team@tapetide.com"), { method: "DELETE" })).status).toBe(404);
+		expect(list.groups.map((g) => g.address)).toEqual(["team@example.org"]);
+		expect((await request(path("team@example.org"), { method: "DELETE" })).status).toBe(204);
+		expect((await request(path("team@example.org"), { method: "DELETE" })).status).toBe(404);
 	});
 
 	it("refuses a member", async () => {
 		const { request } = build(MEMBER);
 		expect((await request("/api/v1/groups")).status).toBe(403);
-		expect((await request(path("team@tapetide.com"), put(["alice@tapetide.com"]))).status).toBe(403);
+		expect((await request(path("team@example.org"), put(["alice@example.org"]))).status).toBe(403);
 	});
 
 	it("refuses an address that is a mailbox, an alias, or off this deployment's domains", async () => {
 		const { request } = build(ADMIN);
-		expect((await request(path("alice@tapetide.com"), put(["bob@tapetide.com"]))).status).toBe(409);
-		expect((await request(path("hello@tapetide.com"), put(["bob@tapetide.com"]))).status).toBe(409);
-		expect((await request(path("team@elsewhere.com"), put(["bob@tapetide.com"]))).status).toBe(400);
-		expect((await request(path("not-an-address"), put(["bob@tapetide.com"]))).status).toBe(400);
+		expect((await request(path("alice@example.org"), put(["bob@example.org"]))).status).toBe(409);
+		expect((await request(path("hello@example.org"), put(["bob@example.org"]))).status).toBe(409);
+		expect((await request(path("team@elsewhere.com"), put(["bob@example.org"]))).status).toBe(400);
+		expect((await request(path("not-an-address"), put(["bob@example.org"]))).status).toBe(400);
 	});
 
 	it("refuses members that are not mailboxes here, and an empty list", async () => {
 		const { request } = build(ADMIN);
-		const res = await request(path("team@tapetide.com"), put(["alice@tapetide.com", "stranger@gmail.com"]));
+		const res = await request(path("team@example.org"), put(["alice@example.org", "stranger@gmail.com"]));
 		expect(res.status).toBe(400);
 		expect(((await res.json()) as { error: string }).error).toContain("stranger@gmail.com");
-		expect((await request(path("team@tapetide.com"), put([]))).status).toBe(400);
+		expect((await request(path("team@example.org"), put([]))).status).toBe(400);
 	});
 });

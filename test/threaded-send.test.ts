@@ -21,7 +21,7 @@ const ORIGINAL: EmailFull = {
 	message_id: "original@sender.example",
 	subject: "Q3 budget",
 	sender: "alice@sender.example",
-	recipient: "hello@tapetide.com",
+	recipient: "hello@example.org",
 	cc: null,
 	bcc: null,
 	date: "2026-08-10T09:30:00.000Z",

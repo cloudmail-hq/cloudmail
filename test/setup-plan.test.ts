@@ -360,7 +360,7 @@ describe("token permissions", () => {
 describe("Vectorize", () => {
 	it("missing metadata index is auto; present is done; missing index is manual", () => {
 		const v = (index: "present" | "missing", metadataIndex: "present" | "missing" | "unknown") =>
-			item(plan({ vectorize: { indexName: "tapetide-mail-semantic", index, metadataIndex } }), "vectorize_metadata_index", null);
+			item(plan({ vectorize: { indexName: "cloudmail-semantic", index, metadataIndex } }), "vectorize_metadata_index", null);
 		expect(v("present", "missing")!.tier).toBe("auto");
 		expect(v("present", "present")!.tier).toBe("done");
 		expect(v("missing", "unknown")!.tier).toBe("manual");

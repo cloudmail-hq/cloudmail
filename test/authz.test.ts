@@ -49,10 +49,10 @@ import {
 } from "../workers/lib/mailbox";
 import type { Env } from "../workers/types";
 
-const ADMIN = "owner@tapetide.com";
-const MEMBER = "member@tapetide.com";
-const SUPPORT = "support@tapetide.com";
-const SALES = "sales@tapetide.com";
+const ADMIN = "owner@example.org";
+const MEMBER = "member@example.org";
+const SUPPORT = "support@example.org";
+const SALES = "sales@example.org";
 /** Shape Access uses for a service token Client ID. */
 const SERVICE = "e367826f93b8d71185e03fe518aff3b4.access";
 
@@ -95,7 +95,7 @@ describe("parseAdminEmails", () => {
 	});
 
 	it("splits, trims, lowercases and deduplicates", () => {
-		expect(parseAdminEmails(" Owner@Tapetide.com , member@tapetide.com ")).toEqual([
+		expect(parseAdminEmails(" Owner@Example.org , member@example.org ")).toEqual([
 			ADMIN,
 			MEMBER,
 		]);
@@ -106,18 +106,18 @@ describe("parseAdminEmails", () => {
 		// A semicolon instead of a comma yields one nonsense entry that grants
 		// nobody. Kept, it would switch enforcement on and lock the operator out
 		// with nothing to explain why — so it is dropped instead.
-		expect(parseAdminEmails("owner@tapetide.com;other@tapetide.com")).toEqual([]);
-		expect(parseAdminEmails("owner@tapetide.com other@tapetide.com")).toEqual([]);
-		expect(parseAdminEmails("owner@@tapetide.com")).toEqual([]);
-		expect(parseAdminEmails("@tapetide.com")).toEqual([]);
+		expect(parseAdminEmails("owner@example.org;other@example.org")).toEqual([]);
+		expect(parseAdminEmails("owner@example.org other@example.org")).toEqual([]);
+		expect(parseAdminEmails("owner@@example.org")).toEqual([]);
+		expect(parseAdminEmails("@example.org")).toEqual([]);
 		expect(parseAdminEmails("owner@localhost")).toEqual([]);
 		expect(parseAdminEmails("owner@.com")).toEqual([]);
-		expect(parseAdminEmails("owner@tapetide.")).toEqual([]);
+		expect(parseAdminEmails("owner@example.")).toEqual([]);
 		expect(parseAdminEmails("notanemail")).toEqual([]);
 	});
 
 	it("keeps the good entries alongside a bad one", () => {
-		expect(parseAdminEmails("owner@tapetide.com,notanemail")).toEqual([ADMIN]);
+		expect(parseAdminEmails("owner@example.org,notanemail")).toEqual([ADMIN]);
 	});
 });
 
@@ -135,7 +135,7 @@ describe("isAdminEmailsMisconfigured", () => {
 	it("is true when something was set but nothing usable came out", () => {
 		// "Not configured" and "configured wrong" both leave enforcement off and
 		// are otherwise indistinguishable, which is why this exists.
-		expect(isAdminEmailsMisconfigured("owner@tapetide.com;other@tapetide.com")).toBe(
+		expect(isAdminEmailsMisconfigured("owner@example.org;other@example.org")).toBe(
 			true,
 		);
 		expect(isAdminEmailsMisconfigured("nonsense")).toBe(true);
@@ -249,8 +249,8 @@ describe("decidePrincipal — configured deployment", () => {
 	it("ignores casing when matching the configured admin", () => {
 		expect(
 			decidePrincipal({
-				adminEmails: ["Owner@Tapetide.com"],
-				identity: user("OWNER@tapetide.com"),
+				adminEmails: ["Owner@Example.org"],
+				identity: user("OWNER@example.org"),
 			}).role,
 		).toBe("admin");
 	});
@@ -304,7 +304,7 @@ describe("decidePrincipal — configured deployment", () => {
 		const principal = decidePrincipal({
 			...configured,
 			identity: user(),
-			grant: grant({ id: "someone.else@tapetide.com", mailboxes: [SALES] }),
+			grant: grant({ id: "someone.else@example.org", mailboxes: [SALES] }),
 		});
 
 		expect(principal.mailboxes).toEqual([]);
@@ -315,10 +315,10 @@ describe("decidePrincipal — configured deployment", () => {
 		const principal = decidePrincipal({
 			...configured,
 			identity: user(),
-			grant: grant({ mailboxes: ["Support@Tapetide.com"] }),
+			grant: grant({ mailboxes: ["Support@Example.org"] }),
 		});
 
-		expect(canAccessMailbox(principal, "SUPPORT@tapetide.com")).toBe(true);
+		expect(canAccessMailbox(principal, "SUPPORT@example.org")).toBe(true);
 	});
 
 	it("does not let a member's own grant list make them an admin", () => {
@@ -421,7 +421,7 @@ describe("decidePrincipal — local development", () => {
 });
 
 describe("visibleMailboxes", () => {
-	const all = [SUPPORT, SALES, "billing@tapetide.com"];
+	const all = [SUPPORT, SALES, "billing@example.org"];
 	const identity = (address: string) => address;
 
 	it("returns everything for a principal with no restriction", () => {
@@ -454,7 +454,7 @@ describe("visibleMailboxes", () => {
 		const member = decidePrincipal({
 			adminEmails: [ADMIN],
 			identity: user(),
-			grant: grant({ mailboxes: [SUPPORT, "deleted@tapetide.com"] }),
+			grant: grant({ mailboxes: [SUPPORT, "deleted@example.org"] }),
 		});
 
 		expect(visibleMailboxes(member, all, identity)).toEqual([SUPPORT]);
@@ -466,9 +466,9 @@ describe("parseGrant", () => {
 		expect(
 			parseGrant(
 				{
-					id: "Member@Tapetide.com",
+					id: "Member@Example.org",
 					role: "member",
-					mailboxes: ["Support@Tapetide.com"],
+					mailboxes: ["Support@Example.org"],
 					updatedAt: "2026-01-01T00:00:00.000Z",
 				},
 				"user",
@@ -508,7 +508,7 @@ describe("parseGrant", () => {
 
 	it("rejects records with no usable id", () => {
 		expect(parseGrant(null, "user")).toBeNull();
-		expect(parseGrant("member@tapetide.com", "user")).toBeNull();
+		expect(parseGrant("member@example.org", "user")).toBeNull();
 		expect(parseGrant({ role: "admin" }, "user")).toBeNull();
 		expect(parseGrant({ id: "notanemail", role: "admin" }, "user")).toBeNull();
 	});
@@ -548,7 +548,7 @@ describe("parseGrant", () => {
 
 describe("normalizeAddress", () => {
 	it("trims and lowercases", () => {
-		expect(normalizeAddress("  Support@Tapetide.COM ")).toBe(SUPPORT);
+		expect(normalizeAddress("  Support@Example.ORG ")).toBe(SUPPORT);
 	});
 });
 
@@ -799,11 +799,11 @@ describe("revokeMailboxFromGrants", () => {
 		// Otherwise deleting and re-creating an address would silently restore
 		// everyone's access to it.
 		const bucket = fakeBucket({
-			"access/users/member@tapetide.com.json": grant({
+			"access/users/member@example.org.json": grant({
 				mailboxes: [SUPPORT, SALES],
 			}),
-			"access/users/other@tapetide.com.json": grant({
-				id: "other@tapetide.com",
+			"access/users/other@example.org.json": grant({
+				id: "other@example.org",
 				mailboxes: [SALES],
 			}),
 			[`access/services/${SERVICE}.json`]: grant({
@@ -821,7 +821,7 @@ describe("revokeMailboxFromGrants", () => {
 		// Two records named it: one person and one machine.
 		expect(updated).toBe(2);
 		expect(
-			JSON.parse(bucket._store.get("access/users/member@tapetide.com.json")!)
+			JSON.parse(bucket._store.get("access/users/member@example.org.json")!)
 				.mailboxes,
 		).toEqual([SALES]);
 		expect(
@@ -829,14 +829,14 @@ describe("revokeMailboxFromGrants", () => {
 		).toEqual([]);
 		// Untouched.
 		expect(
-			JSON.parse(bucket._store.get("access/users/other@tapetide.com.json")!)
+			JSON.parse(bucket._store.get("access/users/other@example.org.json")!)
 				.mailboxes,
 		).toEqual([SALES]);
 	});
 
 	it("does nothing when no grant names it", async () => {
 		const bucket = fakeBucket({
-			"access/users/member@tapetide.com.json": grant({ mailboxes: [SALES] }),
+			"access/users/member@example.org.json": grant({ mailboxes: [SALES] }),
 		});
 
 		expect(
@@ -893,7 +893,7 @@ function buildApp(env: {
 	app.get("/api/v1/whoami", (c) => c.json(c.var.principal as Principal));
 
 	return (path: string, init?: RequestInit) =>
-		app.fetch(new Request(`https://mailer.tapetide.com${path}`, init), bindings);
+		app.fetch(new Request(`https://mailer.example.org${path}`, init), bindings);
 }
 
 describe("requireMailbox", () => {
@@ -981,7 +981,7 @@ describe("requireMailbox", () => {
 		const request = buildApp({ adminEmails: ADMIN, identity: user(ADMIN) });
 
 		expect(
-			(await request("/api/v1/mailboxes/nope@tapetide.com/emails")).status,
+			(await request("/api/v1/mailboxes/nope@example.org/emails")).status,
 		).toBe(404);
 	});
 

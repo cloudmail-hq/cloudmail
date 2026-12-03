@@ -61,10 +61,10 @@ import {
 import { buildOutgoingHeaders } from "../workers/lib/email-helpers";
 import type { Env } from "../workers/types";
 
-const ADMIN = "owner@tapetide.com";
-const MEMBER = "member@tapetide.com";
-const SUPPORT = "support@tapetide.com";
-const SALES = "sales@tapetide.com";
+const ADMIN = "owner@example.org";
+const MEMBER = "member@example.org";
+const SUPPORT = "support@example.org";
+const SALES = "sales@example.org";
 
 function user(id = MEMBER): AccessIdentity {
 	return { kind: "user", id, subject: "uuid-1" };
@@ -181,7 +181,7 @@ describe("parseMailboxAccess", () => {
 
 	it("reads a bare address as unrestricted access", () => {
 		// The compatibility guarantee. A pre-capabilities grant means everything.
-		expect(parseMailboxAccess("Support@Tapetide.com", normalize)).toEqual({
+		expect(parseMailboxAccess("Support@Example.org", normalize)).toEqual({
 			id: SUPPORT,
 			role: FULL_ACCESS_ROLE,
 		});
@@ -357,7 +357,7 @@ describe("putGrant", () => {
 			id: MEMBER,
 			kind: "user",
 			role: "member",
-			mailboxes: ["Support@Tapetide.com"],
+			mailboxes: ["Support@Example.org"],
 		});
 
 		expect(JSON.parse(store.get(`access/users/${MEMBER}.json`)!).mailboxes).toEqual([
@@ -386,7 +386,7 @@ describe("mailboxCapabilities", () => {
 	});
 
 	it("ignores casing in the mailbox address", () => {
-		expect(canDo(principal(), "Support@Tapetide.com", "read")).toBe(true);
+		expect(canDo(principal(), "Support@Example.org", "read")).toBe(true);
 	});
 });
 
@@ -660,7 +660,7 @@ function buildApp(env: { grants?: StoredGrant[]; identity?: AccessIdentity | nul
 	app.put("/api/v1/mailboxes/:mailboxId", (c) => c.json({ reached: "settings" }));
 
 	return (path: string, init?: RequestInit) =>
-		app.fetch(new Request(`https://mailer.tapetide.com${path}`, init), bindings);
+		app.fetch(new Request(`https://mailer.example.org${path}`, init), bindings);
 }
 
 /**

@@ -25,7 +25,7 @@ func TestFollowupClientRoutes(t *testing.T) {
 		_, _ = w.Write([]byte(`{"email_id":"e1","thread_id":"t1","followup_at":"2026-11-02T09:00:00Z","followup_mode":"manual","status":"pending"}`))
 	}))
 	ctx := context.Background()
-	mb := "founder@tapetide.com"
+	mb := "founder@example.org"
 
 	items, err := c.ListFollowups(ctx, mb, "pending")
 	if err != nil || len(items) != 1 || items[0].EmailID != "e1" {
@@ -39,17 +39,17 @@ func TestFollowupClientRoutes(t *testing.T) {
 		t.Fatalf("CancelFollowup: %v", err)
 	}
 
-	if calls[0].path != "/api/v1/mailboxes/founder@tapetide.com/followups" || calls[0].query != "status=pending" {
+	if calls[0].path != "/api/v1/mailboxes/founder@example.org/followups" || calls[0].query != "status=pending" {
 		t.Errorf("list call = %+v", calls[0])
 	}
-	if calls[1].method != "POST" || calls[1].path != "/api/v1/mailboxes/founder@tapetide.com/emails/e1/followup" ||
+	if calls[1].method != "POST" || calls[1].path != "/api/v1/mailboxes/founder@example.org/emails/e1/followup" ||
 		calls[1].body["delay_seconds"] != float64(259200) {
 		t.Errorf("set call = %+v", calls[1])
 	}
 	if calls[1].idemKey == "" {
 		t.Errorf("set call carried no Idempotency-Key")
 	}
-	if calls[2].path != "/api/v1/mailboxes/founder@tapetide.com/emails/e1/followup/cancel" {
+	if calls[2].path != "/api/v1/mailboxes/founder@example.org/emails/e1/followup/cancel" {
 		t.Errorf("cancel call = %+v", calls[2])
 	}
 }

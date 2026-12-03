@@ -117,7 +117,7 @@ describe("applySendFollowup", () => {
 			throw new Error("boom");
 		});
 		const result = await applySendFollowup({ BUCKET: bucket({}), AI: ai }, stub, {
-			mailboxId: "founder@tapetide.com",
+			mailboxId: "founder@example.org",
 			emailId: "e1",
 			request: { mode: "auto" },
 			body: "Can we talk Tuesday?",
@@ -131,7 +131,7 @@ describe("applySendFollowup", () => {
 		const { stub, setFollowup } = fakeStub();
 		const sentAtMs = Date.parse("2026-10-01T09:00:00Z");
 		await applySendFollowup({ BUCKET: bucket({}), AI: fakeAi("YES").ai }, stub, {
-			mailboxId: "founder@tapetide.com",
+			mailboxId: "founder@example.org",
 			emailId: "e1",
 			request: { mode: "auto" },
 			body: "Can we talk Tuesday?",
@@ -150,7 +150,7 @@ describe("applySendFollowup", () => {
 		await applySendFollowup(
 			{ BUCKET: bucket({ followups: { default: "3d", draftNudge: false } }), AI: fakeAi("NO").ai },
 			stub,
-			{ mailboxId: "founder@tapetide.com", emailId: "e1", request: undefined, body: "FYI", sentAtMs: 0 },
+			{ mailboxId: "founder@example.org", emailId: "e1", request: undefined, body: "FYI", sentAtMs: 0 },
 		);
 		expect(setFollowup).toHaveBeenCalledWith(expect.objectContaining({ mode: "manual", durationSeconds: 3 * DAY_SECONDS }));
 	});
@@ -160,7 +160,7 @@ describe("applySendFollowup", () => {
 		const cancelFollowup = vi.fn(async () => null);
 		(stub as { cancelFollowup?: unknown }).cancelFollowup = cancelFollowup;
 		await applySendFollowup({ BUCKET: bucket({ followups: { default: "3d" } }), AI: fakeAi("YES").ai }, stub, {
-			mailboxId: "founder@tapetide.com",
+			mailboxId: "founder@example.org",
 			emailId: "reply-2",
 			request: { mode: "off" },
 			body: "Thanks!",
@@ -172,7 +172,7 @@ describe("applySendFollowup", () => {
 	it("does nothing with the default off and no request", async () => {
 		const { stub, setFollowup } = fakeStub();
 		await applySendFollowup({ BUCKET: bucket({}), AI: fakeAi("YES").ai }, stub, {
-			mailboxId: "founder@tapetide.com",
+			mailboxId: "founder@example.org",
 			emailId: "e1",
 			request: undefined,
 			body: "Can we talk?",

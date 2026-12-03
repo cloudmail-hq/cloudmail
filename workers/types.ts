@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Cloudflare, Inc. Licensed under the Apache License 2.0 (LICENSES/Apache-2.0.txt).
-// Modified by Tapetide. This file as a whole is licensed under the Fair Core License (LICENSE).
+// This file has been modified. This file as a whole is licensed under the Fair Core License (LICENSE).
 
 /**
  * Zone configuration for multi-domain support.
@@ -89,7 +89,7 @@ export interface Env extends Cloudflare.Env {
 	EMAIL_ANALYTICS_TOKEN?: string;
 	/**
 	 * Zone tag (id) the reconciler queries. Email Service analytics datasets are
-	 * zone-level, so this is the tapetide.com zone id. Optional: when unset the
+	 * zone-level, so this is the sending domain's zone id. Optional: when unset the
 	 * reconciler derives nothing and stays inert.
 	 */
 	EMAIL_ANALYTICS_ZONE_TAG?: string;

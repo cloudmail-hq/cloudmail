@@ -26,11 +26,11 @@ import { app } from "../workers/index";
 import { FULL_ACCESS_ROLE } from "../workers/lib/capabilities";
 import type { Env } from "../workers/types";
 
-const ADMIN = "owner@tapetide.com";
-const RAHUL = "rahul@tapetide.com";
-const ASSISTANT = "assistant@tapetide.com";
-const SUPPORT = "support@tapetide.com";
-const SALES = "sales@tapetide.com";
+const ADMIN = "owner@example.org";
+const RAHUL = "rahul@example.org";
+const ASSISTANT = "assistant@example.org";
+const SUPPORT = "support@example.org";
+const SALES = "sales@example.org";
 const SERVICE = "e367826f93b8d71185e03fe518aff3b4.access";
 
 function fakeBucket(initial: Record<string, unknown> = {}) {
@@ -90,7 +90,7 @@ function buildApp(options: { identity?: string; grants?: Record<string, unknown>
 
 	const bindings = {
 		ADMIN_EMAILS: ADMIN,
-		DOMAINS: "tapetide.com",
+		DOMAINS: "example.org",
 		BUCKET: bucket,
 		MAILBOX: { idFromName: (name: string) => ({ name }), get: () => ({}) },
 	} as unknown as Env;
@@ -112,7 +112,7 @@ function buildApp(options: { identity?: string; grants?: Record<string, unknown>
 
 	const request = async (path: string, init?: RequestInit) => {
 		const res = await outer.fetch(
-			new Request(`https://mailer.tapetide.com${path}`, {
+			new Request(`https://mailer.example.org${path}`, {
 				...init,
 				headers: {
 					"Content-Type": "application/json",

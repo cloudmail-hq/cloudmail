@@ -119,7 +119,7 @@ for it. To keep doing both with code you contribute, opening a pull request
 means you agree that:
 
 - you wrote the contribution, or you have the right to submit it;
-- you give Tapetide, the licensor named in [LICENSE](LICENSE), a perpetual, worldwide, non-exclusive, royalty-free, irrevocable copyright and patent licence to use, change, distribute and sublicense your contribution as part of cloudmail, under the project's current licence and any later one;
+- you give the licensor named in [LICENSE](LICENSE) a perpetual, worldwide, non-exclusive, royalty-free, irrevocable copyright and patent licence to use, change, distribute and sublicense your contribution as part of cloudmail, under the project's current licence and any later one;
 - you keep the copyright in your contribution and can use it anywhere else.
 
 ## Conduct

@@ -116,7 +116,7 @@ describe("event-type classification", () => {
 
 describe("lifecycleFromProviderStatus", () => {
 	it("maps the two statuses the CF datasets actually return", () => {
-		// Confirmed live against the tapetide.com zone: delivered + deliveryFailed.
+		// Confirmed live against the example.org zone: delivered + deliveryFailed.
 		expect(lifecycleFromProviderStatus("delivered")).toBe("delivered");
 		expect(lifecycleFromProviderStatus("deliveryFailed")).toBe("bounced");
 	});

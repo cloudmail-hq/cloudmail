@@ -63,7 +63,7 @@ function makeEnv(extra: Record<string, unknown> = {}) {
 		},
 		MAILBOX: { idFromName: (n: string) => n, get: () => ({ getFolders: async () => [] }) },
 		EMAIL_ADDRESSES: [],
-		DOMAINS: "tapetide.com,producta.com",
+		DOMAINS: "example.org,producta.com",
 		...extra,
 	} as never;
 }
@@ -75,26 +75,26 @@ beforeEach(() => {
 	const { sql, tx } = adapter(db);
 	new AuthStore(sql, tx);
 	store = new DomainStore(sql, tx);
-	objects = new Map([["mailboxes/bob@tapetide.com.json", "{}"]]);
+	objects = new Map([["mailboxes/bob@example.org.json", "{}"]]);
 });
 
 describe("mailbox creation vs aliases", () => {
 	it("refuses to create a mailbox at an address that is an alias", async () => {
-		store.setAliases("bob@tapetide.com", ["sales@tapetide.com"], 1);
+		store.setAliases("bob@example.org", ["sales@example.org"], 1);
 		const res = await app.request(
 			"/api/v1/mailboxes",
-			{ method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ email: "Sales@tapetide.com", name: "Sales" }) },
+			{ method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ email: "Sales@example.org", name: "Sales" }) },
 			makeEnv(),
 		);
 		expect(res.status).toBe(409);
-		expect(((await res.json()) as { error: string }).error).toMatch(/alias of bob@tapetide\.com\. Remove the alias/);
-		expect(objects.has("mailboxes/sales@tapetide.com.json")).toBe(false);
+		expect(((await res.json()) as { error: string }).error).toMatch(/alias of bob@example\.org\. Remove the alias/);
+		expect(objects.has("mailboxes/sales@example.org.json")).toBe(false);
 	});
 
 	it("still creates a mailbox that is nobody's alias", async () => {
 		const res = await app.request(
 			"/api/v1/mailboxes",
-			{ method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ email: "new@tapetide.com", name: "New" }) },
+			{ method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ email: "new@example.org", name: "New" }) },
 			makeEnv(),
 		);
 		expect(res.status).toBe(201);
@@ -102,16 +102,16 @@ describe("mailbox creation vs aliases", () => {
 
 	it("does not let an alias that became a real mailbox be sent from", async () => {
 		// A row that predates the guard: sales@ is bob's alias AND a real mailbox.
-		store.setAliases("bob@tapetide.com", ["sales@tapetide.com", "sales@producta.com"], 1);
-		objects.set("mailboxes/sales@tapetide.com.json", "{}");
-		expect(await senderAddressesFor(makeEnv(), "bob@tapetide.com")).toEqual(["sales@producta.com"]);
+		store.setAliases("bob@example.org", ["sales@example.org", "sales@producta.com"], 1);
+		objects.set("mailboxes/sales@example.org.json", "{}");
+		expect(await senderAddressesFor(makeEnv(), "bob@example.org")).toEqual(["sales@producta.com"]);
 	});
 });
 
 describe("mailbox deletion", () => {
 	it("clears the mailbox's aliases and any catch-all pointing at it", async () => {
-		store.setAliases("bob@tapetide.com", ["sales@producta.com"], 1);
-		store.createDomain({ hostname: "producta.com", catchAllMailbox: "bob@tapetide.com", now: 1 });
+		store.setAliases("bob@example.org", ["sales@producta.com"], 1);
+		store.createDomain({ hostname: "producta.com", catchAllMailbox: "bob@example.org", now: 1 });
 		const base = makeEnv() as unknown as Record<string, any>;
 		const env = {
 			...base,
@@ -120,9 +120,9 @@ describe("mailbox deletion", () => {
 			EMAIL_AGENT: { idFromName: (n: string) => n, get: () => ({ purge: async () => {} }) },
 		} as never;
 		const ctx = { waitUntil: () => {}, passThroughOnException: () => {}, props: {} } as never;
-		const res = await app.request("/api/v1/mailboxes/bob@tapetide.com", { method: "DELETE" }, env, ctx);
+		const res = await app.request("/api/v1/mailboxes/bob@example.org", { method: "DELETE" }, env, ctx);
 		expect(res.status).toBeLessThan(300);
-		expect(store.listAliases("bob@tapetide.com")).toEqual([]);
+		expect(store.listAliases("bob@example.org")).toEqual([]);
 		expect(store.getDomain("producta.com")?.catchAllMailbox).toBeNull();
 	});
 });
@@ -134,7 +134,7 @@ describe("provisioning an env domain", () => {
 		await app.request("/api/v1/domains", {}, env);
 
 		const refused = await app.request(
-			"/api/v1/domains/tapetide.com/provision",
+			"/api/v1/domains/example.org/provision",
 			{ method: "POST", headers: JSON_HEADERS, body: "{}" },
 			env,
 		);
@@ -147,7 +147,7 @@ describe("provisioning an env domain", () => {
 			new Response(JSON.stringify({ success: true, errors: [], result: [] }), { status: 200 })) as typeof fetch;
 		try {
 			const confirmed = await app.request(
-				"/api/v1/domains/tapetide.com/provision",
+				"/api/v1/domains/example.org/provision",
 				{ method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ confirmEnvDomain: true }) },
 				env,
 			);
@@ -211,15 +211,15 @@ describe("scoped API tokens on domain routes", () => {
 
 	it("alias writes need domains:manage; alias reads need mail:read", async () => {
 		const put = (scopes: string[]) =>
-			asToken(scopes, "/api/v1/mailboxes/bob@tapetide.com/aliases", {
+			asToken(scopes, "/api/v1/mailboxes/bob@example.org/aliases", {
 				method: "PUT",
 				headers: JSON_HEADERS,
-				body: JSON.stringify({ aliases: ["b@tapetide.com"] }),
+				body: JSON.stringify({ aliases: ["b@example.org"] }),
 			});
 		expect((await put(["mail:read", "mailboxes:manage"])).status).toBe(403);
 		expect((await put(["domains:manage"])).status).toBe(200);
-		expect((await asToken(["mail:read"], "/api/v1/mailboxes/bob@tapetide.com/aliases")).status).toBe(200);
-		expect((await asToken(["mail:send"], "/api/v1/mailboxes/bob@tapetide.com/aliases")).status).toBe(403);
+		expect((await asToken(["mail:read"], "/api/v1/mailboxes/bob@example.org/aliases")).status).toBe(200);
+		expect((await asToken(["mail:send"], "/api/v1/mailboxes/bob@example.org/aliases")).status).toBe(403);
 	});
 
 	it("a domains:manage token is not an admin anywhere else", async () => {

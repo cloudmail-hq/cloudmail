@@ -16,7 +16,7 @@
 import { describe, expect, it } from "vitest";
 import { checkCsrf } from "../workers/lib/csrf";
 
-const TARGET = "https://mailer.tapetide.com/api/v1/mailboxes/a@b.com";
+const TARGET = "https://mailer.example.org/api/v1/mailboxes/a@b.com";
 
 function req(
 	method: string,
@@ -92,7 +92,7 @@ describe("browser writes, judged by Sec-Fetch-Site", () => {
 			req(
 				"PUT",
 				{ "sec-fetch-site": "cross-site", origin: "https://evil.example" },
-				"https://mailer.tapetide.com/api/v1/mailboxes/a@b.com",
+				"https://mailer.example.org/api/v1/mailboxes/a@b.com",
 			),
 		);
 		expect(verdict.allowed).toBe(false);
@@ -106,7 +106,7 @@ describe("browser writes, judged by Sec-Fetch-Site", () => {
 				req(
 					"POST",
 					{ "sec-fetch-site": "cross-site" },
-					"https://mailer.tapetide.com/mcp",
+					"https://mailer.example.org/mcp",
 				),
 			).allowed,
 		).toBe(false);
@@ -124,7 +124,7 @@ describe("WebSocket handshakes", () => {
 	 * `Origin`, which is what this leans on.
 	 */
 	const upgrade = (headers: Record<string, string> = {}) =>
-		req("GET", { upgrade: "websocket", ...headers }, "https://mailer.tapetide.com/agents/chat");
+		req("GET", { upgrade: "websocket", ...headers }, "https://mailer.example.org/agents/chat");
 
 	it("refuses a cross-origin upgrade", () => {
 		const verdict = checkCsrf(upgrade({ origin: "https://evil.example" }));
@@ -133,7 +133,7 @@ describe("WebSocket handshakes", () => {
 
 	it("allows an upgrade from our own origin", () => {
 		expect(
-			checkCsrf(upgrade({ origin: "https://mailer.tapetide.com" })).allowed,
+			checkCsrf(upgrade({ origin: "https://mailer.example.org" })).allowed,
 		).toBe(true);
 	});
 
@@ -148,7 +148,7 @@ describe("WebSocket handshakes", () => {
 		// Only the handshake is treated as state-changing; ordinary reads are not.
 		expect(
 			checkCsrf(
-				req("GET", { origin: "https://evil.example" }, "https://mailer.tapetide.com/agents/chat"),
+				req("GET", { origin: "https://evil.example" }, "https://mailer.example.org/agents/chat"),
 			).allowed,
 		).toBe(true);
 	});
@@ -167,7 +167,7 @@ describe("clients without Sec-Fetch-Site", () => {
 
 	it("allows an Origin matching the target host", () => {
 		expect(
-			checkCsrf(req("POST", { origin: "https://mailer.tapetide.com" })).allowed,
+			checkCsrf(req("POST", { origin: "https://mailer.example.org" })).allowed,
 		).toBe(true);
 	});
 
@@ -185,7 +185,7 @@ describe("clients without Sec-Fetch-Site", () => {
 			checkCsrf(
 				req(
 					"POST",
-					{ origin: "https://mailer.tapetide.com", host: "mailer.tapetide.com" },
+					{ origin: "https://mailer.example.org", host: "mailer.example.org" },
 					"http://internal-worker.local/api/v1/mailboxes/a@b.com",
 				),
 			).allowed,
@@ -200,14 +200,14 @@ describe("clients without Sec-Fetch-Site", () => {
 
 	it("treats a port difference as a different origin", () => {
 		expect(
-			checkCsrf(req("POST", { origin: "https://mailer.tapetide.com:8443" }))
+			checkCsrf(req("POST", { origin: "https://mailer.example.org:8443" }))
 				.allowed,
 		).toBe(false);
 	});
 
 	it("treats a subdomain as a different origin", () => {
 		expect(
-			checkCsrf(req("POST", { origin: "https://evil.mailer.tapetide.com" }))
+			checkCsrf(req("POST", { origin: "https://evil.mailer.example.org" }))
 				.allowed,
 		).toBe(false);
 	});
@@ -218,7 +218,7 @@ describe("clients without Sec-Fetch-Site", () => {
 			checkCsrf(
 				req("POST", {
 					"sec-fetch-site": "cross-site",
-					origin: "https://mailer.tapetide.com",
+					origin: "https://mailer.example.org",
 				}),
 			).allowed,
 		).toBe(false);

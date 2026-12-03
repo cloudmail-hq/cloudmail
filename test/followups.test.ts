@@ -41,7 +41,7 @@ function sqlStorage(db: DatabaseSync): DurableObjectState {
 		};
 	};
 	return {
-		id: { name: "founder@tapetide.com" },
+		id: { name: "founder@example.net" },
 		storage: {
 			sql: { exec },
 			transactionSync: <T>(fn: () => T) => fn(),
@@ -80,7 +80,7 @@ function store(row: {
 	).run(
 		row.id,
 		row.folder,
-		row.sender ?? (row.folder === "sent" ? "founder@tapetide.com" : "customer@example.org"),
+		row.sender ?? (row.folder === "sent" ? "founder@example.net" : "customer@example.org"),
 		row.date ?? now.toISOString(),
 		row.thread,
 		row.raw_headers ?? null,
@@ -253,7 +253,7 @@ describe("cancel on reply", () => {
 		// Inserted without the hook, e.g. by an import path.
 		db.prepare(
 			`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, thread_id)
-			 VALUES ('late', 'inbox', 'Re: Pricing', 'customer@example.org', 'founder@tapetide.com', ?, 'ok', 't1')`,
+			 VALUES ('late', 'inbox', 'Re: Pricing', 'customer@example.org', 'founder@example.net', ?, 'ok', 't1')`,
 		).run(at(DAY).toISOString());
 		expect(followups.processDueFollowups(ctx, at(2 * DAY))).toEqual([]);
 		expect(followupRow("sent-1")?.status).toBe("replied");

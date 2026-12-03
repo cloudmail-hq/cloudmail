@@ -55,7 +55,7 @@ export interface ApplyTrackingArgs {
 	/** The primary recipient the tokens are attributed to. */
 	recipient: string | null;
 	html: string | undefined;
-	/** Absolute origin for tracking URLs, e.g. `https://mailer.tapetide.com`. */
+	/** Absolute origin for tracking URLs, e.g. `https://mail.example.com`. */
 	baseUrl: string;
 }
 

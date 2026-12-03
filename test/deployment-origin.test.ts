@@ -24,6 +24,11 @@ import { dispatchDueSequenceEmails } from "../workers/lib/sequence-dispatch";
 import { buildUnsubscribeLink } from "../workers/lib/suppressions";
 import { authStoreBinding, fakeBucket } from "./helpers/suppression-store";
 import type { Env } from "../workers/types";
+import { LEGACY_NAME } from "../shared/legacy-names";
+import { TOKEN_ISSUER } from "../shared/licence-token";
+
+/** The vendor host builds once fell back to. Spelled from its parts so this file does not name it. */
+const VENDOR_HOST = `${LEGACY_NAME}.com`;
 
 function adapter(db: DatabaseSync): { sql: AuthSql; tx: <T>(fn: () => T) => T } {
 	return {
@@ -240,7 +245,7 @@ describe("cron sends with no origin", () => {
 		expect(m.html).not.toContain("/u/");
 		expect(m.html).not.toContain("{{unsubscribe_url}}");
 		expect(m.headers?.["List-Unsubscribe"]).toBeUndefined();
-		expect(JSON.stringify(m)).not.toContain("tapetide.com");
+		expect(JSON.stringify(m)).not.toContain(VENDOR_HOST);
 		expect(warn.mock.calls.filter((c) => String(c[0]).includes("No deployment origin"))).toHaveLength(1);
 		vi.restoreAllMocks();
 	});
@@ -266,9 +271,9 @@ describe("cron sends with no origin", () => {
 /**
  * No runtime code path may name the vendor's host. Comments may (the template
  * build rewrites docs), and so may dev-only fixtures. The check strips
- * comments, then fails on any remaining `tapetide.com`.
+ * comments, then fails on any remaining mention of it.
  */
-describe("no runtime path names tapetide.com", () => {
+describe("no runtime path names the vendor host", () => {
 	const root = join(__dirname, "..");
 	/** Files whose code (not just comments) may mention it, with the reason. */
 	const ALLOW = new Map<string, string>([
@@ -281,7 +286,7 @@ describe("no runtime path names tapetide.com", () => {
 	 * checks. The licence server and the storefront are on trycloudmail.com.
 	 * Exact text, so a new mention anywhere else still fails.
 	 */
-	const VENDOR_SERVICE_LINES: [string, string][] = [["shared/licence-token.ts", 'export const TOKEN_ISSUER = "https://tapetide.com";']];
+	const VENDOR_SERVICE_LINES: [string, string][] = [["shared/licence-token.ts", `export const TOKEN_ISSUER = "${TOKEN_ISSUER}";`]];
 
 	function walk(dir: string): string[] {
 		return readdirSync(dir).flatMap((name) => {
@@ -325,7 +330,7 @@ describe("no runtime path names tapetide.com", () => {
 				const code = stripComments(readFileSync(file, "utf8"));
 				code.split("\n").forEach((line, i) => {
 					const t = line.trim();
-					if (!/tapetide\.com/i.test(t)) return;
+					if (!t.toLowerCase().includes(VENDOR_HOST)) return;
 					if (VENDOR_SERVICE_LINES.some(([f, l]) => f === rel && l === t)) return;
 					offenders.push(`${rel}:${i + 1}: ${t.slice(0, 120)}`);
 				});
@@ -335,7 +340,7 @@ describe("no runtime path names tapetide.com", () => {
 	});
 
 	it("the comment stripper keeps strings that look like comments", () => {
-		expect(stripComments('const a = "https://x.test"; // tapetide.com')).toBe('const a = "https://x.test"; ');
-		expect(stripComments("/* tapetide.com */ const b = 1;")).toBe(" const b = 1;");
+		expect(stripComments('const a = "https://x.test"; // vendor.example')).toBe('const a = "https://x.test"; ');
+		expect(stripComments("/* vendor.example */ const b = 1;")).toBe(" const b = 1;");
 	});
 });

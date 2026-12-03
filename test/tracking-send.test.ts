@@ -38,10 +38,10 @@ function stub(
 }
 
 const baseArgs = {
-	mailboxId: "support@tapetide.com",
+	mailboxId: "support@example.net",
 	emailId: "local-1",
 	recipient: "user@example.org",
-	baseUrl: "https://mailer.tapetide.com",
+	baseUrl: "https://mailer.example.net",
 };
 
 describe("applyTrackingToOutgoingHtml", () => {
@@ -49,7 +49,7 @@ describe("applyTrackingToOutgoingHtml", () => {
 		const out = await applyTrackingToOutgoingHtml({
 			...baseArgs,
 			stub: stub({ openTracking: true, clickTracking: true }),
-			html: '<body><a href="https://tapetide.com/x">x</a></body>',
+			html: '<body><a href="https://example.net/x">x</a></body>',
 		});
 
 		expect(out).toBeDefined();
@@ -61,7 +61,7 @@ describe("applyTrackingToOutgoingHtml", () => {
 		// The endpoint would verify these with the same secret; prove they do.
 		const click = await verifyTrackingToken(clickToken!, SECRET);
 		expect(click?.kind).toBe("clicked");
-		expect(click?.url).toBe("https://tapetide.com/x");
+		expect(click?.url).toBe("https://example.net/x");
 		expect(click?.emailId).toBe("local-1");
 
 		const open = await verifyTrackingToken(openToken!, SECRET);
@@ -110,8 +110,8 @@ describe("trackingBaseUrlFromRequest", () => {
 	it("uses the request's own origin so callbacks reach this worker", () => {
 		expect(
 			trackingBaseUrlFromRequest(
-				"https://mailer.tapetide.com/api/v1/mailboxes/x/emails",
+				"https://mailer.example.net/api/v1/mailboxes/x/emails",
 			),
-		).toBe("https://mailer.tapetide.com");
+		).toBe("https://mailer.example.net");
 	});
 });

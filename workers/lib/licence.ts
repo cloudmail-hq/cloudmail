@@ -57,8 +57,8 @@ import { deploymentOrigin } from "./deployment-origin";
 import type { LicenceRecord } from "./licence-store";
 
 /**
- * The licence server. Builds before 2026-11-26 used https://licence.tapetide.com,
- * which still passes every call through to this host.
+ * The licence server. Builds before 2026-11-26 used another host, which
+ * still passes every call through to this one.
  */
 export const DEFAULT_LICENCE_SERVER_URL = "https://licence.trycloudmail.com";
 /** Where a customer sees a purchase again: its plan, key and deployments, by a code sent to their email. */

@@ -1,7 +1,7 @@
 /**
  * The GraphQL client and the fault-attribution classifier. Network is faked so
  * these are pure and deterministic; the query shape here mirrors the one
- * verified live against the tapetide.com zone.
+ * verified live against the example.net zone.
  */
 
 import { describe, expect, it, vi } from "vitest";
@@ -33,12 +33,12 @@ describe("fetchSendEvents", () => {
 								emailSendingAdaptive: [
 									{
 										datetime: "2026-08-21T10:44:28Z",
-										messageId: "<abc@tapetide.com>",
-										from: '"Support" <support@tapetide.com>',
+										messageId: "<abc@example.net>",
+										from: '"Support" <support@example.net>',
 										to: "user@example.org",
 										status: "delivered",
 										eventType: "newEmailSending",
-										sendingDomain: "tapetide.com",
+										sendingDomain: "example.net",
 										errorCause: "",
 										errorDetail: "",
 									},
@@ -59,7 +59,7 @@ describe("fetchSendEvents", () => {
 		);
 
 		expect(events).toHaveLength(1);
-		expect(events[0].messageId).toBe("<abc@tapetide.com>");
+		expect(events[0].messageId).toBe("<abc@example.net>");
 		// The Authorization header carries the token.
 		const call = fetchImpl.mock.calls[0][1] as RequestInit;
 		expect((call.headers as Record<string, string>).Authorization).toBe(

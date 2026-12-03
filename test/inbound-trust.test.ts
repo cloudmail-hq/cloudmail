@@ -47,16 +47,16 @@ describe("assessInboundTrust", () => {
 
 describe("computeSenderWarnings", () => {
 	const sources = {
-		mailboxId: "gordon@tapetide.com",
+		mailboxId: "gordon@example.org",
 		mailboxName: "Gordon",
-		localMailboxes: ["gordon@tapetide.com", "support@tapetide.com"],
-		ownDomains: ["tapetide.com"],
+		localMailboxes: ["gordon@example.org", "support@example.org"],
+		ownDomains: ["example.org"],
 		frequent: [{ address: "billing@stripe.com", name: "Stripe Billing" }],
 	};
 
 	it("builds known names from the mailbox and frequent correspondents", () => {
 		const names = buildKnownNames(sources);
-		expect(names.get("gordon")).toEqual(["gordon@tapetide.com"]);
+		expect(names.get("gordon")).toEqual(["gordon@example.org"]);
 		expect(names.get("stripe billing")).toEqual(["billing@stripe.com"]);
 	});
 

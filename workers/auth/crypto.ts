@@ -12,6 +12,7 @@
  */
 
 import { scrypt, timingSafeEqual } from "node:crypto";
+import { LEGACY_TOTP_INFO } from "../../shared/legacy-names";
 
 export const PASSWORD_MIN_LENGTH = 10;
 /**
@@ -226,25 +227,45 @@ export function timingSafeEqualString(a: string, b: string): boolean {
 	return diff === 0;
 }
 
-const SECRET_INFO = new TextEncoder().encode("tapetide-totp-v1");
-
 /**
- * A different use of the same key material: its own HKDF `info` (so the
- * derived key differs from the TOTP one) and optional AES-GCM associated data
- * binding a ciphertext to a record, so it cannot be moved to another one.
- * Omitted, both functions behave exactly as they always have (TOTP).
+ * One use of the key material: its own HKDF `info` (so each use derives a
+ * different key) and optional AES-GCM associated data binding a ciphertext to
+ * a record, so it cannot be moved to another one.
+ *
+ * `legacyInfo` is the label earlier builds used (shared/legacy-names.ts).
+ * Decryption accepts either label. See `keyLabels` for which one encrypts.
  */
 export interface SecretPurpose {
 	info: string;
 	aad?: string;
+	legacyInfo?: string;
 }
+
+/**
+ * The labels a purpose's secrets may be encrypted under. The first is the one
+ * new secrets get; decryption tries them in this order.
+ *
+ * New secrets still get `legacyInfo`, the only label a build from before the
+ * cloudmail labels can read. Two cases need that: a Durable Object can keep running the previous
+ * build for some minutes after a deploy while the Worker already runs this
+ * one, and a deployment rolled back to the previous build must still read
+ * what this one saved. Once every deployment runs a build that reads both
+ * labels, return `[purpose.info, purpose.legacyInfo]` here to move new
+ * secrets to `info`. Existing rows stay readable either way.
+ */
+function keyLabels(purpose: SecretPurpose): string[] {
+	return purpose.legacyInfo ? [purpose.legacyInfo, purpose.info] : [purpose.info];
+}
+
+/** The purpose both functions use when none is given: a TOTP seed. */
+const TOTP_PURPOSE: SecretPurpose = { info: "cloudmail-totp-v1", legacyInfo: LEGACY_TOTP_INFO };
 
 /**
  * AES-256-GCM key from arbitrary key material via HKDF-SHA256. HKDF (not a raw
  * hash) because `AUTH_SECRET` may be a human-chosen string; the fixed `info`
  * binds the key to this purpose so the same secret can later derive others.
  */
-async function deriveSecretKey(keyMaterial: string, info: Uint8Array<ArrayBuffer> = SECRET_INFO): Promise<CryptoKey> {
+async function deriveSecretKey(keyMaterial: string, info: string): Promise<CryptoKey> {
 	if (!keyMaterial) throw new Error("missing key material");
 	const base = await crypto.subtle.importKey(
 		"raw",
@@ -254,7 +275,7 @@ async function deriveSecretKey(keyMaterial: string, info: Uint8Array<ArrayBuffer
 		["deriveKey"],
 	);
 	return crypto.subtle.deriveKey(
-		{ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info },
+		{ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode(info) },
 		base,
 		{ name: "AES-GCM", length: 256 },
 		false,
@@ -269,12 +290,12 @@ async function deriveSecretKey(keyMaterial: string, info: Uint8Array<ArrayBuffer
 export async function encryptSecret(
 	plaintext: string,
 	keyMaterial: string,
-	purpose?: SecretPurpose,
+	purpose: SecretPurpose = TOTP_PURPOSE,
 ): Promise<string> {
-	const key = await deriveSecretKey(keyMaterial, purpose ? new TextEncoder().encode(purpose.info) : undefined);
+	const key = await deriveSecretKey(keyMaterial, keyLabels(purpose)[0]);
 	const iv = crypto.getRandomValues(new Uint8Array(12));
 	const ct = await crypto.subtle.encrypt(
-		purpose?.aad !== undefined
+		purpose.aad !== undefined
 			? { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(purpose.aad) }
 			: { name: "AES-GCM", iv },
 		key,
@@ -284,21 +305,32 @@ export async function encryptSecret(
 }
 
 /** Inverse of `encryptSecret`. Throws on a wrong key, tampering or a malformed value. */
-export async function decryptSecret(enc: string, keyMaterial: string, purpose?: SecretPurpose): Promise<string> {
+export async function decryptSecret(
+	enc: string,
+	keyMaterial: string,
+	purpose: SecretPurpose = TOTP_PURPOSE,
+): Promise<string> {
 	const parts = typeof enc === "string" ? enc.split(".") : [];
 	if (parts.length !== 3 || parts[0] !== "v1") throw new Error("malformed secret");
 	const iv = fromBase64Url(parts[1]);
 	const ct = fromBase64Url(parts[2]);
 	if (iv.length !== 12) throw new Error("malformed secret");
-	const key = await deriveSecretKey(keyMaterial, purpose ? new TextEncoder().encode(purpose.info) : undefined);
-	const pt = await crypto.subtle.decrypt(
-		purpose?.aad !== undefined
+	const params =
+		purpose.aad !== undefined
 			? { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(purpose.aad) }
-			: { name: "AES-GCM", iv },
-		key,
-		ct,
-	);
-	return new TextDecoder().decode(pt);
+			: { name: "AES-GCM", iv };
+	// Either label. The associated data is the same for both, so a ciphertext
+	// still cannot be moved to another record or another purpose.
+	let failure: unknown;
+	for (const info of keyLabels(purpose)) {
+		try {
+			const pt = await crypto.subtle.decrypt(params, await deriveSecretKey(keyMaterial, info), ct);
+			return new TextDecoder().decode(pt);
+		} catch (err) {
+			failure = err;
+		}
+	}
+	throw failure;
 }
 
 /** Trim + lower-case. Emails are compared and stored in this form everywhere. */

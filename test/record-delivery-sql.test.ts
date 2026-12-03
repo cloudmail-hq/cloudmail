@@ -56,7 +56,7 @@ let ctx: DurableObjectState;
 function seedSent(id: string, messageId: string | null) {
 	db.prepare(
 		`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, message_id)
-		 VALUES (?, 'sent', 'Hello', 'support@tapetide.com', 'user@example.org',
+		 VALUES (?, 'sent', 'Hello', 'support@example.net', 'user@example.org',
 		         '2026-08-21T09:00:00.000Z', '<p>Hi</p>', ?)`,
 	).run(id, messageId);
 }
@@ -102,7 +102,7 @@ describe("recordDelivery: success", () => {
 	it("overwrites the locally-minted id with the provider's", () => {
 		// The row was written before the send, carrying an id we invented that never
 		// existed outside our database. This is the correction.
-		seedSent("msg-1", "locally-minted@tapetide.com");
+		seedSent("msg-1", "locally-minted@example.net");
 
 		recordDelivery(ctx, "msg-1", {
 			providerMessageId: "real-provider-id@cloudflare",
@@ -148,7 +148,7 @@ describe("recordDelivery: failure", () => {
 	it("records the provider's rejection where the user can see it", () => {
 		// The exact message that took outgoing mail down, and which previously
 		// reached nothing but console.error.
-		seedSent("msg-5", "minted@tapetide.com");
+		seedSent("msg-5", "minted@example.net");
 
 		recordDelivery(ctx, "msg-5", {
 			error:
@@ -182,9 +182,9 @@ describe("recordDelivery: failure", () => {
 	it("preserves the stored id on failure", () => {
 		// Nothing was delivered, so there is no provider id to adopt; wiping ours
 		// would lose the only handle the row has.
-		seedSent("msg-8", "minted@tapetide.com");
+		seedSent("msg-8", "minted@example.net");
 		recordDelivery(ctx, "msg-8", { error: "550 rejected" });
-		expect(readEmail("msg-8").message_id).toBe("minted@tapetide.com");
+		expect(readEmail("msg-8").message_id).toBe("minted@example.net");
 	});
 });
 
@@ -217,17 +217,17 @@ describe("recordDelivery: robustness", () => {
 	});
 
 	it("writes nothing when handed neither an id nor an error", () => {
-		seedSent("msg-10", "minted@tapetide.com");
+		seedSent("msg-10", "minted@example.net");
 		recordDelivery(ctx, "msg-10", {});
 		const email = readEmail("msg-10");
-		expect(email.message_id).toBe("minted@tapetide.com");
+		expect(email.message_id).toBe("minted@example.net");
 		expect(email.delivery_status).toBeNull();
 	});
 
 	it("treats a blank provider id as absent rather than storing an empty id", () => {
 		// An empty message_id would silently match nothing forever.
-		seedSent("msg-11", "minted@tapetide.com");
+		seedSent("msg-11", "minted@example.net");
 		recordDelivery(ctx, "msg-11", { providerMessageId: "   " });
-		expect(readEmail("msg-11").message_id).toBe("minted@tapetide.com");
+		expect(readEmail("msg-11").message_id).toBe("minted@example.net");
 	});
 });

@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { LEGACY_NAME } from "../shared/legacy-names";
 import { agentHistory, agentReply, AGENT_DRAFT_ID } from "../app/demo/ai";
 import { READ_ONLY, SENDING_OFF } from "../app/demo/backend";
 import { makeFile } from "../app/demo/files";
@@ -35,7 +36,8 @@ describe("demo data", () => {
 		const domains = new Set([...text.matchAll(/[a-z0-9._%+-]+@([a-z0-9.-]+\.[a-z]{2,})/gi)].map((m) => m[1].toLowerCase()));
 		expect([...domains].filter((d) => !d.endsWith(".example"))).toEqual([]);
 		// Nothing about the machine that recorded it, and none of the wording the public copy avoids.
-		expect(text).not.toMatch(/127\.0\.0\.1|localhost|tapetide|open[ -]source|\bimap\b|\bfork(ed)?\b/i);
+		expect(text).not.toMatch(/127\.0\.0\.1|localhost|open[ -]source|\bimap\b|\bfork(ed)?\b/i);
+		expect(text.toLowerCase()).not.toContain(LEGACY_NAME);
 	});
 
 	it("stores dates as offsets, so the demo always reads as today", () => {
@@ -334,7 +336,8 @@ describe("demo guarantees", () => {
 		}
 		// Reads still work, and nothing a write carried was kept.
 		expect(d.get("/api/auth/tokens").tokens.length).toBeGreaterThan(0);
-		expect(JSON.stringify(d.get("/api/v1/licence"))).not.toMatch(/CM-TEST|tapetide/);
+		expect(JSON.stringify(d.get("/api/v1/licence"))).not.toMatch(/CM-TEST/);
+		expect(JSON.stringify(d.get("/api/v1/licence")).toLowerCase()).not.toContain(LEGACY_NAME);
 		expect(d.get("/api/v1/licence")).toMatchObject({ status: "active", locked: false });
 	});
 

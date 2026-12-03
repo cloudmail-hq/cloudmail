@@ -4,7 +4,7 @@
  * ## How a Gmail reply finds our conversation
  *
  * Cloudflare Email Service will not let us set `Message-ID`; it assigns its own
- * (`<36 random chars>@<our sending domain>`, e.g. `YETKMAan…@tapetide.com`) and
+ * (`<36 random chars>@<our sending domain>`, e.g. `YETKMAan…@example.com`) and
  * returns that exact id from `send()` as `messageId`. `recordDelivery` stores it
  * in `emails.message_id`, so when the recipient replies, Gmail's `In-Reply-To`
  * and `References` cite an id we hold, and `findThreadByMessageIds` joins the

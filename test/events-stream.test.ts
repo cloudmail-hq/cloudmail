@@ -32,6 +32,7 @@ import {
 	type SseClient,
 } from "../workers/lib/events-hub";
 import { EVENTS_GRANT_HEADER, decodeGrant, readableMailboxes } from "../workers/lib/events";
+import { LEGACY_EVENTS_GRANT_HEADER } from "../shared/legacy-names";
 import { STREAM_CURSOR_KEY, flushLedgerToWebhooks } from "../workers/durableObject/webhook-events";
 import { applyTokenRestriction, decidePrincipal } from "../workers/lib/authz";
 import type { EnqueueInput } from "../workers/lib/webhooks-store";
@@ -424,10 +425,18 @@ describe("GET /api/v1/events/*", () => {
 	it("forwards a WebSocket with a grant the client cannot forge", async () => {
 		const res = await call("/api/v1/events/stream?since=7", {
 			identity: "member@example.com",
-			headers: { ...upgrade, [EVENTS_GRANT_HEADER]: encodeURIComponent(JSON.stringify({ key: "x", readable: null, expiresAt: 9e15 })) },
+			headers: {
+				...upgrade,
+				[EVENTS_GRANT_HEADER]: encodeURIComponent(JSON.stringify({ key: "x", readable: null, expiresAt: 9e15 })),
+				// The header's older name, which the object also reads, is no way in either.
+				// (It is replaced, like the new name, by the grant the Worker builds.)
+				[LEGACY_EVENTS_GRANT_HEADER]: encodeURIComponent(JSON.stringify({ key: "y", readable: null, expiresAt: 9e15 })),
+			},
 		});
 		expect(res.status).toBe(200);
 		const req = forwarded[0];
+		// Both names carry the Worker's own grant, never what the client sent.
+		expect(req.headers.get(LEGACY_EVENTS_GRANT_HEADER)).toBe(req.headers.get(EVENTS_GRANT_HEADER));
 		expect(new URL(req.url).pathname).toBe("/ws");
 		expect(new URL(req.url).searchParams.get("since")).toBe("7");
 		expect(req.headers.get("upgrade")).toBe("websocket");

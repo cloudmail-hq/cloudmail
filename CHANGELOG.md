@@ -24,6 +24,27 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.1.1 - 2026-12-03
+
+### Changed
+
+- **Names the app writes now say cloudmail.** A few still carried the name the
+  product had before it was called cloudmail. Nothing you have stored is
+  affected, and there is nothing to do. What changed:
+  - A `.mbox` export names each message's folder in `X-Cloudmail-Folder` and
+    each attachment in `X-Cloudmail-Attachment`.
+  - Mail that a mailbox forwards carries `X-Cloudmail-Forwarded-For`, the
+    marker that stops two mailboxes forwarding to each other in a loop. A
+    loop with a deployment on an earlier version still stops: both markers
+    are recognised.
+  - `account.json` in a data export says `"format": "cloudmail-account-export/1"`.
+  - Fetching a product's knowledge URL sends `User-Agent: cloudmail-knowledge/1.0`.
+- Everything saved by an earlier version keeps working: authenticator apps,
+  the Cloudflare token, Amazon SES and Resend credentials, AI provider keys,
+  a running mail import, and a setup banner you dismissed.
+- If you roll back to the release before this one, nothing has to be entered
+  again: it can read every secret this release saves.
+- Webhook request headers are unchanged in this release.
 ## 1.1.0 - 2026-12-03
 
 ### New

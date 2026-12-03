@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Cloudflare, Inc. Licensed under the Apache License 2.0 (LICENSES/Apache-2.0.txt).
-// Modified by Tapetide. This file as a whole is licensed under the Fair Core License (LICENSE).
+// This file has been modified. This file as a whole is licensed under the Fair Core License (LICENSE).
 
 import { EAS_MIGRATION_SQL } from "./eas";
 import { PUSH_QUEUE_MIGRATION_SQL } from "./push-queue";

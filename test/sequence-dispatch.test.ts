@@ -122,7 +122,7 @@ function putEnrollment(
 			personId: "person-1",
 			personEmail: "contact@example.com",
 			personName: "Ada Lovelace",
-			fromAddress: "sales@tapetide.com",
+			fromAddress: "sales@example.org",
 			status: "active",
 			variables: {},
 			enrolledAt: now(),
@@ -225,7 +225,7 @@ describe("dispatching due steps", () => {
 
 		expect(h.created).toHaveLength(1);
 		expect(h.created[0].folder).toBe("sent");
-		expect(h.created[0].email.sender).toBe("sales@tapetide.com");
+		expect(h.created[0].email.sender).toBe("sales@example.org");
 		expect(h.created[0].email.recipient).toBe("contact@example.com");
 	});
 

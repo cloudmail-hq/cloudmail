@@ -43,7 +43,7 @@ import type { Env } from "../workers/types";
 import { authStoreBinding, sqliteAuthStore } from "./helpers/suppression-store";
 import { prepareOutgoingHtml } from "../shared/outgoing-html";
 
-const MB = "support@tapetide.com";
+const MB = "support@example.net";
 
 // ── Harness ───────────────────────────────────────────────────────
 
@@ -119,7 +119,7 @@ function makeEnv(settings: Record<string, unknown> = {}, extraStub: Record<strin
 
 function principal(credential: CredentialInfo | null = null): Principal {
 	return {
-		identity: { kind: "user", id: "owner@tapetide.com", subject: "u1" },
+		identity: { kind: "user", id: "owner@example.net", subject: "u1" },
 		role: "admin",
 		mailboxes: null,
 		access: null,
@@ -170,8 +170,8 @@ describe("decideAgentSend", () => {
 	});
 
 	it("the allowlist lets a send through only when every recipient is on it", () => {
-		const p = policy({ allowlist: ["@partner.example", "ops@tapetide.com"] });
-		expect(decideAgentSend({ policy: p, recipients: ["a@partner.example", "ops@tapetide.com"], credentialMayAutoSend: false })).toEqual({
+		const p = policy({ allowlist: ["@partner.example", "ops@example.net"] });
+		expect(decideAgentSend({ policy: p, recipients: ["a@partner.example", "ops@example.net"], credentialMayAutoSend: false })).toEqual({
 			action: "send",
 			reason: "allowlist",
 		});
@@ -194,7 +194,7 @@ describe("decideAgentSend", () => {
 
 describe("allowlist normalisation", () => {
 	it("accepts addresses and domains, rejects junk", () => {
-		expect(normalizeAllowlistEntry("Ops@Tapetide.com")).toBe("ops@tapetide.com");
+		expect(normalizeAllowlistEntry("Ops@Example.net")).toBe("ops@example.net");
 		expect(normalizeAllowlistEntry("partner.example")).toBe("@partner.example");
 		expect(normalizeAllowlistEntry("@partner.example")).toBe("@partner.example");
 		expect(normalizeAllowlistEntry("not a domain")).toBeNull();
@@ -261,7 +261,7 @@ const draft = (over: Partial<ComposedDraft> = {}): ComposedDraft => ({
 	subject: "Hello",
 	html: "<p>Hi there, your order shipped.</p>",
 	row: { threadId: null, inReplyTo: null, references: [], rawHeaders: null },
-	trackingBaseUrl: "https://app.tapetide.com",
+	trackingBaseUrl: "https://app.example.net",
 	...over,
 });
 
@@ -323,10 +323,10 @@ describe("agentApprovalRule in preSend", () => {
 		expect(held).toMatchObject({ kind: "rest_send", recipients: ["customer@example.org"], subject: "Hello" });
 		// WYSIWYG: the stored message is the composed one, byte for byte.
 		expect((held!.payload as { batch: { messages: { html: string }[] } }).batch.messages[0]!.html).toBe("<p>Hi there, your order shipped.</p>");
-		expect(held!.actor).toMatchObject({ user: "owner@tapetide.com", via: "api", method: "token", tokenId: "tokHermes0001", tokenName: "hermes" });
+		expect(held!.actor).toMatchObject({ user: "owner@example.net", via: "api", method: "token", tokenId: "tokHermes0001", tokenName: "hermes" });
 
 		const audit = auditEntries(b).find((e) => e.action === "agent.send_held");
-		expect(audit).toMatchObject({ actor: "owner@tapetide.com", mailboxId: MB, target: "customer@example.org" });
+		expect(audit).toMatchObject({ actor: "owner@example.net", mailboxId: MB, target: "customer@example.org" });
 		expect(audit.detail).toMatchObject({ via: "api", token: "tokHermes0001", tokenName: "hermes" });
 	});
 
@@ -500,7 +500,7 @@ describe("approveHeld", () => {
 		// What the preview showed is what went out (tracking is off here).
 		expect(send.mock.calls[0]![0]).toMatchObject({ to: ["customer@example.org"], subject: "Hello", html: prepareOutgoingHtml("<p>Hi there, your order shipped.</p>") });
 		expect([first, second, third].filter((o) => o.ok)).toHaveLength(1);
-		expect(approvals.getApproval(ctx, id)).toMatchObject({ status: "sent", decidedBy: "owner@tapetide.com" });
+		expect(approvals.getApproval(ctx, id)).toMatchObject({ status: "sent", decidedBy: "owner@example.net" });
 
 		const approved = auditEntries(b).filter((e) => e.action === "approval.approve");
 		expect(approved).toHaveLength(1);
@@ -752,13 +752,13 @@ describe("reviseHeld (the agent revises its own held send)", () => {
 	});
 
 	it("isRequester compares the token, the OAuth app, or (for the in-app agent) the user", () => {
-		const actor = { user: "owner@tapetide.com", via: "mcp" as const, method: "token" as const, tokenId: "tokHermes0001" };
+		const actor = { user: "owner@example.net", via: "mcp" as const, method: "token" as const, tokenId: "tokHermes0001" };
 		expect(isRequester(principal(hermesToken), actor, "mcp")).toBe(true);
 		expect(isRequester(principal(trustedToken), actor, "mcp")).toBe(false);
-		const app = { user: "owner@tapetide.com", via: "mcp" as const, method: "oauth" as const, oauthClientId: "c1" };
+		const app = { user: "owner@example.net", via: "mcp" as const, method: "oauth" as const, oauthClientId: "c1" };
 		expect(isRequester(principal({ method: "oauth", oauthClientId: "c1", sendAuto: false }), app, "mcp")).toBe(true);
 		expect(isRequester(principal({ method: "oauth", oauthClientId: "c2", sendAuto: false }), app, "mcp")).toBe(false);
-		const agent = { user: "owner@tapetide.com", via: "agent" as const, method: "session" as const };
+		const agent = { user: "owner@example.net", via: "agent" as const, method: "session" as const };
 		expect(isRequester(session(), agent, "agent")).toBe(true);
 		expect(isRequester(session(), agent, "api")).toBe(false);
 	});

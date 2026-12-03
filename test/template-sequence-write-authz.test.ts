@@ -12,9 +12,9 @@ import { describe, expect, it } from "vitest";
 import { app } from "../workers/index";
 import type { Env } from "../workers/types";
 
-const ADMIN = "owner@tapetide.com";
-const MEMBER = "member@tapetide.com";
-const SUPPORT = "support@tapetide.com";
+const ADMIN = "owner@example.org";
+const MEMBER = "member@example.org";
+const SUPPORT = "support@example.org";
 
 const TEMPLATE = { id: "t1", slug: "welcome", name: "Welcome", subject: "Hi", bodyHtml: "<p>Hi</p>", createdAt: 1, updatedAt: 1 };
 const SEQUENCE = { id: "seq1", name: "Onboarding", steps: [{ order: 1, templateSlug: "welcome", delayHours: 0 }], createdAt: 1, updatedAt: 1 };
@@ -56,7 +56,7 @@ function build(identity: string) {
 	const env = {
 		AUTH_MODE: "access",
 		ADMIN_EMAILS: ADMIN,
-		DOMAINS: "tapetide.com",
+		DOMAINS: "example.org",
 		BUCKET: bucket,
 		MAILBOX: { idFromName: (n: string) => ({ n }), get: () => ({}) },
 	} as unknown as Env;
@@ -68,7 +68,7 @@ function build(identity: string) {
 	outer.route("/", app);
 	const request = (path: string, init: RequestInit = {}) =>
 		outer.fetch(
-			new Request(`https://mailer.tapetide.com${path}`, {
+			new Request(`https://mailer.example.org${path}`, {
 				...init,
 				headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
 			}),

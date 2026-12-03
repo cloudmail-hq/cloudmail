@@ -28,7 +28,7 @@ function buildApp(env: Partial<Env>) {
 	app.all("*", (c) => c.text("SPA_HTML"));
 
 	return (path: string, init?: RequestInit) =>
-		app.fetch(new Request(`https://mailer.tapetide.com${path}`, init), env as Env);
+		app.fetch(new Request(`https://mailer.example.org${path}`, init), env as Env);
 }
 
 describe("migration router mounting", () => {
@@ -52,11 +52,11 @@ describe("migration router mounting", () => {
 	it("still hides its own routes when MIGRATION_TOKEN is unset", async () => {
 		const request = buildApp({});
 
-		const status = await request(`${MOUNT}/mailboxes/a@tapetide.com/status`);
+		const status = await request(`${MOUNT}/mailboxes/a@example.org/status`);
 		expect(status.status).toBe(404);
 		await expect(status.json()).resolves.toEqual({ error: "Not found" });
 
-		const copy = await request(`${MOUNT}/mailboxes/a@tapetide.com`, { method: "POST" });
+		const copy = await request(`${MOUNT}/mailboxes/a@example.org`, { method: "POST" });
 		expect(copy.status).toBe(404);
 	});
 
@@ -64,7 +64,7 @@ describe("migration router mounting", () => {
 		const request = buildApp({ MIGRATION_TOKEN: "s3cret-token" });
 
 		// Same length, wrong value — exercises the constant-time comparison path.
-		const res = await request(`${MOUNT}/mailboxes/a@tapetide.com/status`, {
+		const res = await request(`${MOUNT}/mailboxes/a@example.org/status`, {
 			headers: { "x-migration-token": "s3cret-tokeX" },
 		});
 		expect(res.status).toBe(403);
@@ -75,7 +75,7 @@ describe("migration router mounting", () => {
 
 		// Past the gate: the 409 proves the route matched at its mounted path
 		// rather than being swallowed by the token middleware or the catch-all.
-		const res = await request(`${MOUNT}/mailboxes/a@tapetide.com/status`, {
+		const res = await request(`${MOUNT}/mailboxes/a@example.org/status`, {
 			headers: { "x-migration-token": "s3cret-token" },
 		});
 		expect(res.status).toBe(409);
@@ -87,7 +87,7 @@ describe("migration router mounting", () => {
 	it("does not answer migration paths outside its mount prefix", async () => {
 		const request = buildApp({ MIGRATION_TOKEN: "s3cret-token" });
 
-		const res = await request("/mailboxes/a@tapetide.com/status", {
+		const res = await request("/mailboxes/a@example.org/status", {
 			headers: { "x-migration-token": "s3cret-token" },
 		});
 		expect(res.status).toBe(200);

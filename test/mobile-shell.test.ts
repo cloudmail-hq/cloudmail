@@ -127,7 +127,7 @@ describe("analytics on a phone", () => {
 		const html = renderToStaticMarkup(
 			h(ResponsiveTable<{ name: string; n: number }>, {
 				caption: "Senders",
-				rows: [{ name: "support@tapetide.com", n: 11 }],
+				rows: [{ name: "support@example.org", n: 11 }],
 				rowKey: (r) => r.name,
 				columns: [
 					{ key: "name", header: "From", primary: true, cell: (r) => r.name },

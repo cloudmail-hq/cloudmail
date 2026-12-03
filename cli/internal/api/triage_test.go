@@ -19,18 +19,18 @@ func TestTriageClientRoutes(t *testing.T) {
 		calls = append(calls, call{r.Method, r.URL.Path, r.Header.Get("Idempotency-Key"), body})
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.URL.Path == "/api/v1/mailboxes/founder@tapetide.com/label-prompts":
+		case r.URL.Path == "/api/v1/mailboxes/founder@example.org/label-prompts":
 			_, _ = w.Write([]byte(`{"enabled":true,"screener":"unknown_only","daily_ai_cap":200,"ai_calls_today":4,"labels":[{"id":"l1","name":"Bugs","prompt":"Customer bug reports","auto_archive":false,"show_tab":true}],"presets":[{"key":"billing","name":"Billing","prompt":"x","enabled":true}]}`))
-		case r.URL.Path == "/api/v1/mailboxes/founder@tapetide.com/screener":
+		case r.URL.Path == "/api/v1/mailboxes/founder@example.org/screener":
 			_, _ = w.Write([]byte(`{"senders":[{"sender":"sdr@lead.example","count":2,"unread":2,"latest_date":"2026-10-26T00:00:00Z","latest_id":"e1","verdict":"Looks like cold sales (high)"}]}`))
-		case r.URL.Path == "/api/v1/mailboxes/founder@tapetide.com/triage/backfill":
+		case r.URL.Path == "/api/v1/mailboxes/founder@example.org/triage/backfill":
 			_, _ = w.Write([]byte(`{"processed":10,"classified":7,"remaining":3,"capped":false}`))
 		default:
 			_, _ = w.Write([]byte(`{"id":"l1","name":"Bugs","sender":"sdr@lead.example","decision":"block","folder":"trash","moved":2,"listed":true}`))
 		}
 	}))
 	ctx := context.Background()
-	mb := "founder@tapetide.com"
+	mb := "founder@example.org"
 
 	lp, err := c.ListLabelPrompts(ctx, mb)
 	if err != nil || len(lp.Labels) != 1 || !lp.Labels[0].ShowTab || lp.AICallsToday != 4 {
@@ -61,14 +61,14 @@ func TestTriageClientRoutes(t *testing.T) {
 		t.Fatalf("ScreenSender = %+v, %v", res, err)
 	}
 
-	if calls[1].method != "PUT" || calls[1].path != "/api/v1/mailboxes/founder@tapetide.com/labels/l1/prompt" ||
+	if calls[1].method != "PUT" || calls[1].path != "/api/v1/mailboxes/founder@example.org/labels/l1/prompt" ||
 		calls[1].body["prompt"] != "Customer bug reports" || calls[1].body["show_tab"] != true {
 		t.Errorf("set prompt call = %+v", calls[1])
 	}
 	if v, ok := calls[2].body["prompt"]; !ok || v != nil {
 		t.Errorf("clear should send prompt: null, got %+v", calls[2].body)
 	}
-	if calls[3].path != "/api/v1/mailboxes/founder@tapetide.com/triage/presets/newsletters" ||
+	if calls[3].path != "/api/v1/mailboxes/founder@example.org/triage/presets/newsletters" ||
 		calls[3].body["enabled"] != true || calls[3].body["auto_archive"] != true {
 		t.Errorf("preset call = %+v", calls[3])
 	}
@@ -79,7 +79,7 @@ func TestTriageClientRoutes(t *testing.T) {
 		t.Errorf("backfill call = %+v", calls[4])
 	}
 	last := calls[len(calls)-1]
-	if last.method != "POST" || last.path != "/api/v1/mailboxes/founder@tapetide.com/screener/sdr@lead.example" ||
+	if last.method != "POST" || last.path != "/api/v1/mailboxes/founder@example.org/screener/sdr@lead.example" ||
 		last.body["decision"] != "block" || last.body["target"] != "trash" || last.idemKey == "" {
 		t.Errorf("screen call = %+v", last)
 	}

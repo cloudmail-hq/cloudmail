@@ -22,7 +22,7 @@
  * ledger) lives in `email-reconciler.ts`; keeping the HTTP here means it can be
  * tested against recorded fixtures without a Durable Object.
  *
- * Datasets and fields verified live against the tapetide.com zone: the query
+ * Datasets and fields verified live against a production zone: the query
  * returns `delivered` and `deliveryFailed` statuses today, with `errorCause`
  * populated on failures. Retention is 31 days, so the reconciler must run often
  * enough that no send ages out before it is reconciled.

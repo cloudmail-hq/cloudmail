@@ -10,9 +10,9 @@ import { senderDisplayName, senderInitials } from "../app/lib/sender-display";
 
 describe("parseFromHeader", () => {
 	it("reads the quoted name Cloudflare emitted on a production send", () => {
-		expect(parseFromHeader('"Tapetide tech team" <tech@tapetide.com>')).toEqual({
-			name: "Tapetide tech team",
-			address: "tech@tapetide.com",
+		expect(parseFromHeader('"Northwind tech team" <tech@example.org>')).toEqual({
+			name: "Northwind tech team",
+			address: "tech@example.org",
 		});
 	});
 
@@ -77,8 +77,8 @@ describe("senderNameFromRawHeaders", () => {
 	});
 
 	it("backfills the name a sent row recorded", () => {
-		const raw = JSON.stringify([{ key: "from", value: "Tapetide tech team <tech@tapetide.com>" }]);
-		expect(senderNameFromRawHeaders(raw, "tech@tapetide.com")).toBe("Tapetide tech team");
+		const raw = JSON.stringify([{ key: "from", value: "Northwind tech team <tech@example.org>" }]);
+		expect(senderNameFromRawHeaders(raw, "tech@example.org")).toBe("Northwind tech team");
 	});
 
 	it("refuses a From that names a different address than the row", () => {
@@ -95,9 +95,9 @@ describe("senderNameFromRawHeaders", () => {
 
 describe("senderNameFromOutbound", () => {
 	it("takes the name from an object or a formatted string", () => {
-		expect(senderNameFromOutbound({ email: "t@tapetide.com", name: "Tapetide" })).toBe("Tapetide");
-		expect(senderNameFromOutbound("Tapetide <t@tapetide.com>")).toBe("Tapetide");
-		expect(senderNameFromOutbound("t@tapetide.com")).toBeNull();
+		expect(senderNameFromOutbound({ email: "t@example.org", name: "Northwind" })).toBe("Northwind");
+		expect(senderNameFromOutbound("Northwind <t@example.org>")).toBe("Northwind");
+		expect(senderNameFromOutbound("t@example.org")).toBeNull();
 	});
 });
 

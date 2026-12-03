@@ -36,6 +36,7 @@
  */
 
 import { formatHeaderLines, parseStoredHeaders, type StoredHeader } from "./headers";
+import { LEGACY_MBOX_ATTACHMENT_HEADER, LEGACY_MBOX_FOLDER_HEADER } from "./legacy-names";
 
 /** The `From ` line that opens each message (RFC 4155 §2). */
 export function mboxFromLine(sender: string | null | undefined, date: string | null | undefined): string {
@@ -151,6 +152,11 @@ const MIME_STRUCTURE_HEADERS = new Set([
 	"mime-version",
 ]);
 
+/** The folder a message was in. mbox is flat, so this is the only place to say it. */
+export const FOLDER_HEADER = "X-Cloudmail-Folder";
+/** One per attachment: its name, type and size. The bytes are not in the archive. */
+export const ATTACHMENT_HEADER = "X-Cloudmail-Attachment";
+
 /**
  * Headers synthesized from current mailbox state, which a stored blob must not
  * also supply.
@@ -165,9 +171,13 @@ const MIME_STRUCTURE_HEADERS = new Set([
 const SYNTHESIZED_HEADERS = new Set([
 	"status",
 	"x-status",
-	"x-tapetide-folder",
+	FOLDER_HEADER.toLowerCase(),
 	// Attachment names are rebuilt from the rows too.
-	"x-tapetide-attachment",
+	ATTACHMENT_HEADER.toLowerCase(),
+	// The same two under the names older builds exported them with: a message
+	// imported from such an archive carries them.
+	LEGACY_MBOX_FOLDER_HEADER.toLowerCase(),
+	LEGACY_MBOX_ATTACHMENT_HEADER.toLowerCase(),
 ]);
 
 /**
@@ -183,7 +193,7 @@ const SYNTHESIZED_HEADERS = new Set([
  * that no longer exist, so they are dropped and rebuilt. See
  * {@link MIME_STRUCTURE_HEADERS}.
  *
- * `X-Tapetide-Folder` and the status flags are added last. RFC 4155 has nothing
+ * `X-Cloudmail-Folder` and the status flags are added last. RFC 4155 has nothing
  * to say about folders, and mbox is a flat format, so the only way to preserve
  * where a message lived is an `X-` header. `Status`/`X-Status` are the de-facto
  * flags Thunderbird and mutt read, which is how "unread" survives the round trip.
@@ -235,7 +245,7 @@ export function exportHeaders(message: ExportableMessage): StoredHeader[] {
 	headers.push({ key: "Content-Transfer-Encoding", value: "8bit" });
 
 	if (message.folder_id) {
-		headers.push({ key: "X-Tapetide-Folder", value: message.folder_id });
+		headers.push({ key: FOLDER_HEADER, value: message.folder_id });
 	}
 	// `R` = read, `O` = old (i.e. not new this session). An unread message gets
 	// neither, which is how mutt and Thunderbird represent it.
@@ -304,7 +314,7 @@ function referencesHeader(stored: string | null | undefined): string | null {
  * Attachments are not inlined. A mailbox's attachments can run to gigabytes,
  * base64 expands them by a third, and building a multipart body per message would
  * turn a streamable export into one that has to fetch every blob from R2 first.
- * Each attachment is named in an `X-Tapetide-Attachment` header so nothing is
+ * Each attachment is named in an `X-Cloudmail-Attachment` header so nothing is
  * silently absent from the archive.
  */
 export function messageToMbox(
@@ -315,7 +325,7 @@ export function messageToMbox(
 
 	for (const attachment of attachments) {
 		headers.push({
-			key: "X-Tapetide-Attachment",
+			key: ATTACHMENT_HEADER,
 			value: `${attachment.filename}; type=${attachment.mimetype}; size=${attachment.size}`,
 		});
 	}

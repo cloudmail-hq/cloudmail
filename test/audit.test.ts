@@ -41,10 +41,10 @@ import { decidePrincipal, type Principal } from "../workers/lib/authz";
 import { FULL_ACCESS_ROLE } from "../workers/lib/capabilities";
 import type { Env } from "../workers/types";
 
-const ADMIN = "owner@tapetide.com";
-const MEMBER = "member@tapetide.com";
-const SUPPORT = "support@tapetide.com";
-const SALES = "sales@tapetide.com";
+const ADMIN = "owner@example.org";
+const MEMBER = "member@example.org";
+const SUPPORT = "support@example.org";
+const SALES = "sales@example.org";
 
 /**
  * R2 double whose `list` honours key order and `limit`.
@@ -146,7 +146,7 @@ describe("auditActorRole", () => {
 	});
 
 	it("ignores casing when matching the mailbox", () => {
-		expect(auditActorRole(principal(), "Support@Tapetide.com")).toBe("delegate");
+		expect(auditActorRole(principal(), "Support@Example.org")).toBe("delegate");
 	});
 });
 
@@ -186,16 +186,16 @@ describe("recordAudit", () => {
 		const bucket = fakeBucket();
 		await recordAudit(bucket as unknown as R2Bucket, {
 			action: "mail.send",
-			actor: "Member@Tapetide.com",
+			actor: "Member@Example.org",
 			actorRole: "delegate",
-			mailboxId: "Support@Tapetide.com",
-			target: "Other@Tapetide.com",
+			mailboxId: "Support@Example.org",
+			target: "Other@Example.org",
 		});
 
 		const entry = JSON.parse([...bucket._store.values()][0]) as AuditEntry;
 		expect(entry.actor).toBe(MEMBER);
 		expect(entry.mailboxId).toBe(SUPPORT);
-		expect(entry.target).toBe("other@tapetide.com");
+		expect(entry.target).toBe("other@example.org");
 	});
 
 	it("does not collide when two entries land in the same millisecond", async () => {
@@ -434,7 +434,7 @@ function buildApp(options: { identity?: string; grants?: Record<string, unknown>
 
 	const bindings = {
 		ADMIN_EMAILS: ADMIN,
-		DOMAINS: "tapetide.com",
+		DOMAINS: "example.org",
 		BUCKET: bucket,
 		MAILBOX: {
 			idFromName: (name: string) => ({ name }),
@@ -471,7 +471,7 @@ function buildApp(options: { identity?: string; grants?: Record<string, unknown>
 
 	const request = async (path: string, init?: RequestInit) => {
 		const res = await outer.fetch(
-			new Request(`https://mailer.tapetide.com${path}`, {
+			new Request(`https://mailer.example.org${path}`, {
 				...init,
 				headers: {
 					"Content-Type": "application/json",
@@ -589,11 +589,11 @@ describe("recording through real requests", () => {
 
 		await request("/api/v1/mailboxes", {
 			method: "POST",
-			body: JSON.stringify({ email: "new@tapetide.com", name: "New" }),
+			body: JSON.stringify({ email: "new@example.org", name: "New" }),
 		});
 
 		const entry = storedEntries(bucket).find((e) => e.action === "mailbox.create")!;
-		expect(entry.mailboxId).toBe("new@tapetide.com");
+		expect(entry.mailboxId).toBe("new@example.org");
 		expect(entry.actorRole).toBe("admin");
 	});
 

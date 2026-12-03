@@ -482,7 +482,7 @@ export function ResponsiveTable<R>({
  */
 export function Addr({ children, className }: { children: string; className?: string }) {
 	// Addresses break after "@" only; long hostnames (PTR records) at dots.
-	// Short bare domains ("tapetide.com") never break.
+	// Short bare domains ("example.com") never break.
 	const parts = children.includes("@")
 		? children.split(/(?<=@)/)
 		: children.length > 24

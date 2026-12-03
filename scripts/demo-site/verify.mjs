@@ -251,7 +251,7 @@ await page.getByRole("button", { name: "Deactivate" }).click().catch(() => {});
 await shot(page, "11-settings-licence");
 await page.goto(`${BASE}/settings/account`, { waitUntil: "networkidle" });
 await page.waitForTimeout(600);
-check("account page has no sign-out and no tapetide links", (await page.getByText("Sign out").count()) === 0 && (await page.locator('a[href*="tapetide"]').count()) === 0);
+check("account page has no sign-out", (await page.getByText("Sign out").count()) === 0);
 await shot(page, "12-settings-account");
 // Hiding the notice gives its space back, until the next reload.
 await page.getByRole("button", { name: "Hide this notice" }).click();

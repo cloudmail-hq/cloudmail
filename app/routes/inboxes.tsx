@@ -620,7 +620,7 @@ export default function InboxesRoute() {
 											</button>
 											{/*
 											  Touch: one menu instead of two 44px buttons. With both
-											  in the row a 390px phone cut "support@tapetide.com"
+											  in the row a 390px phone cut "support@example.com"
 											  short, and Delete sat one tap from the address.
 											*/}
 											<DropdownMenu>

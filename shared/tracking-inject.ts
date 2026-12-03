@@ -47,7 +47,7 @@ export type OpenSigner = () => Promise<string>;
 export type ClickSigner = (url: string) => Promise<string>;
 
 export interface TrackingInjectOptions {
-	/** Absolute origin the tracking URLs point at, e.g. `https://mailer.tapetide.com`. No trailing slash. */
+	/** Absolute origin the tracking URLs point at, e.g. `https://mail.example.com`. No trailing slash. */
 	baseUrl: string;
 	openTracking: boolean;
 	clickTracking: boolean;

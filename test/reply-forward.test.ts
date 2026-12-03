@@ -16,7 +16,7 @@ const ORIGINAL: EmailFull = {
 	message_id: "original@sender.example",
 	subject: "Q3 budget",
 	sender: "alice@sender.example",
-	recipient: "hello@tapetide.com",
+	recipient: "hello@example.org",
 	cc: null,
 	bcc: null,
 	date: "2026-08-10T09:30:00.000Z",
@@ -57,7 +57,7 @@ function makeContext(body: Record<string, unknown>, ref: string = ORIGINAL.id) {
 	const c = {
 		req: {
 			param: (name: string) =>
-				({ mailboxId: "hello@tapetide.com", id: ref })[name],
+				({ mailboxId: "hello@example.org", id: ref })[name],
 			json: async () => body,
 		},
 		var: {
@@ -69,7 +69,7 @@ function makeContext(body: Record<string, unknown>, ref: string = ORIGINAL.id) {
 			 * paths behave exactly as they did before capabilities existed.
 			 */
 			principal: {
-				identity: { kind: "user", id: "owner@tapetide.com", subject: "uuid-1" },
+				identity: { kind: "user", id: "owner@example.org", subject: "uuid-1" },
 				role: "admin",
 				mailboxes: null,
 				access: null,
@@ -99,7 +99,7 @@ function makeContext(body: Record<string, unknown>, ref: string = ORIGINAL.id) {
 
 const BASE_BODY = {
 	to: "bob@other.example",
-	from: "hello@tapetide.com",
+	from: "hello@example.org",
 	subject: "Fwd: Q3 budget",
 	html: "<p>FYI</p>",
 };

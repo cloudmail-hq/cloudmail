@@ -160,11 +160,11 @@ describe("account deletion: revocation and grace period", () => {
 
 describe("tracking opt-outs", () => {
 	it("records once per address and scope, and finds global and domain-scoped entries", async () => {
-		expect(await store.addTrackingOptOut({ address: " Reader@Example.org ", scope: "tapetide.com", source: "u", now: T0 })).toBe(true);
-		expect(await store.addTrackingOptOut({ address: "reader@example.org", scope: "tapetide.com", source: "u", now: T0 })).toBe(false);
+		expect(await store.addTrackingOptOut({ address: " Reader@Example.org ", scope: "example.net", source: "u", now: T0 })).toBe(true);
+		expect(await store.addTrackingOptOut({ address: "reader@example.org", scope: "example.net", source: "u", now: T0 })).toBe(false);
 		await store.addTrackingOptOut({ address: "other@example.org", scope: "global", source: "u", now: T0 });
 
-		expect(await store.findTrackingOptOuts(["reader@example.org"], "tapetide.com")).toHaveLength(1);
+		expect(await store.findTrackingOptOuts(["reader@example.org"], "example.net")).toHaveLength(1);
 		expect(await store.findTrackingOptOuts(["reader@example.org"], "elsewhere.com")).toHaveLength(0);
 		expect(await store.findTrackingOptOuts(["other@example.org"], "anything.com")).toHaveLength(1);
 	});
@@ -280,7 +280,7 @@ function fakeMailbox(messages: { id: string; date: string; subject: string; body
 			const page = after.slice(0, 2); // tiny pages force several ticks
 			const last = page[page.length - 1];
 			return {
-				messages: page.map((m) => ({ ...m, sender: "a@example.org", recipient: "box@tapetide.com", folder_id: "inbox" })),
+				messages: page.map((m) => ({ ...m, sender: "a@example.org", recipient: "box@example.net", folder_id: "inbox" })),
 				attachments: {},
 				done: after.length <= 2,
 				cursor: last ? { date: last.date, id: last.id } : undefined,
@@ -296,10 +296,10 @@ describe("account export contents", () => {
 		const bucket = fakeBucket();
 		const big = "x".repeat(3000);
 		const mailboxes: Record<string, ExportMailboxStub> = {
-			"a@tapetide.com": fakeMailbox(
+			"a@example.net": fakeMailbox(
 				Array.from({ length: 5 }, (_, i) => ({ id: `a${i}`, date: `2026-10-0${i + 1}T00:00:00Z`, subject: `A${i}`, body: `${big}${i}` })),
 			),
-			"b@tapetide.com": fakeMailbox([{ id: "b0", date: "2026-10-01T00:00:00Z", subject: "Only", body: "hello" }]),
+			"b@example.net": fakeMailbox([{ id: "b0", date: "2026-10-01T00:00:00Z", subject: "Only", body: "hello" }]),
 		};
 		const job: ExportJobRecord = {
 			id: "job1",
@@ -338,12 +338,12 @@ describe("account export contents", () => {
 		expect(bucket.objects.has("exports/usr_1/job1.pending")).toBe(false);
 
 		const zip = readZip(bucket.objects.get("exports/usr_1/job1.zip")!);
-		expect(Object.keys(zip).sort()).toEqual(["account.json", "mailboxes/a@tapetide.com.mbox", "mailboxes/b@tapetide.com.mbox"]);
+		expect(Object.keys(zip).sort()).toEqual(["account.json", "mailboxes/a@example.net.mbox", "mailboxes/b@example.net.mbox"]);
 		expect(JSON.parse(zip["account.json"])).toEqual(account);
-		const a = zip["mailboxes/a@tapetide.com.mbox"];
+		const a = zip["mailboxes/a@example.net.mbox"];
 		expect(a.match(/^From /gm)).toHaveLength(5);
 		for (let i = 0; i < 5; i++) expect(a).toContain(`Subject: A${i}`);
-		expect(zip["mailboxes/b@tapetide.com.mbox"]).toContain("hello");
+		expect(zip["mailboxes/b@example.net.mbox"]).toContain("hello");
 	});
 
 	it("never puts token secrets in account.json", async () => {
@@ -369,12 +369,12 @@ describe("solelyOwnedMailboxes", () => {
 			"access/users/member@example.com.json": {
 				id: "member@example.com",
 				role: "member",
-				mailboxes: ["solo@tapetide.com", "shared@tapetide.com", { id: "viewonly@tapetide.com", role: "viewer" }],
+				mailboxes: ["solo@example.net", "shared@example.net", { id: "viewonly@example.net", role: "viewer" }],
 			},
-			"access/users/other@example.com.json": { id: "other@example.com", role: "member", mailboxes: ["shared@tapetide.com"] },
+			"access/users/other@example.com.json": { id: "other@example.com", role: "member", mailboxes: ["shared@example.net"] },
 		});
 		const env = { BUCKET: bucket } as unknown as Env;
-		expect(await solelyOwnedMailboxes(env, "member@example.com")).toEqual(["solo@tapetide.com"]);
+		expect(await solelyOwnedMailboxes(env, "member@example.com")).toEqual(["solo@example.net"]);
 	});
 });
 
@@ -383,9 +383,9 @@ describe("the purge tick", () => {
 		await owner();
 		const m = await member();
 		const bucket = fakeBucket({
-			"mailboxes/solo@tapetide.com.json": {},
-			"mailboxes/keep@tapetide.com.json": {},
-			[`access/users/${m.email}.json`]: { id: m.email, role: "member", mailboxes: ["solo@tapetide.com"] },
+			"mailboxes/solo@example.net.json": {},
+			"mailboxes/keep@example.net.json": {},
+			[`access/users/${m.email}.json`]: { id: m.email, role: "member", mailboxes: ["solo@example.net"] },
 		});
 		bucket.objects.set(`exports/${m.id}/old.zip`, new Uint8Array([1]));
 		const purged: string[] = [];
@@ -394,7 +394,7 @@ describe("the purge tick", () => {
 			MAILBOX: { idFromName: (n: string) => n, get: (n: string) => ({ purge: async () => (purged.push(n), []) }) },
 			EMAIL_AGENT: { idFromName: (n: string) => n, get: () => ({ purge: async () => {} }) },
 		} as unknown as Env;
-		await store.scheduleAccountDeletion({ userId: m.id, now: T0, graceMs: ACCOUNT_DELETION_GRACE_MS, mailboxes: ["solo@tapetide.com"] });
+		await store.scheduleAccountDeletion({ userId: m.id, now: T0, graceMs: ACCOUNT_DELETION_GRACE_MS, mailboxes: ["solo@example.net"] });
 
 		expect(await runAccountDeletionTick(env, store, { now: T0 + DAY })).toBe(0);
 		expect(purged).toEqual([]);
@@ -403,8 +403,8 @@ describe("the purge tick", () => {
 		// A departing member owning `sales@` must not take it with them: the
 		// mailbox stays for administrators (only the grant goes).
 		expect(purged).toEqual([]);
-		expect(bucket.objects.has("mailboxes/solo@tapetide.com.json")).toBe(true);
-		expect(bucket.objects.has("mailboxes/keep@tapetide.com.json")).toBe(true);
+		expect(bucket.objects.has("mailboxes/solo@example.net.json")).toBe(true);
+		expect(bucket.objects.has("mailboxes/keep@example.net.json")).toBe(true);
 		expect(bucket.objects.has(`access/users/${m.email}.json`)).toBe(false);
 		expect(bucket.objects.has(`exports/${m.id}/old.zip`)).toBe(false);
 		expect(await store.getUser(m.id)).toBeNull();
@@ -478,15 +478,15 @@ describe("DELETE /api/v1/account", () => {
 			{ id: m.id, email: m.email, isOwner: false },
 			{
 				bucket: {
-					"mailboxes/sales@tapetide.com.json": {},
+					"mailboxes/sales@example.net.json": {},
 					// Invites grant the owner role, so a member "solely owns" sales@.
-					[`access/users/${m.email}.json`]: { id: m.email, role: "member", mailboxes: ["sales@tapetide.com"] },
+					[`access/users/${m.email}.json`]: { id: m.email, role: "member", mailboxes: ["sales@example.net"] },
 				},
 			},
 		);
 		const res = await app.request("/api/v1/account", { method: "DELETE" }, env);
 		expect(res.status).toBe(202);
-		expect(await res.json()).toMatchObject({ mailboxes: [], mailboxesKept: ["sales@tapetide.com"] });
+		expect(await res.json()).toMatchObject({ mailboxes: [], mailboxesKept: ["sales@example.net"] });
 		const due = await store.listDueAccountDeletions(T0 + 8 * DAY, 5);
 		expect(due).toEqual([expect.objectContaining({ userId: m.id, mailboxes: [] })]);
 	});

@@ -177,7 +177,7 @@ export async function refreshKnowledge(
 	try {
 		res = await fetcher(url.toString(), {
 			redirect: "manual",
-			headers: { Accept: "text/html,text/plain;q=0.9", "User-Agent": "TapetideMail-Knowledge/1.0" },
+			headers: { Accept: "text/html,text/plain;q=0.9", "User-Agent": "cloudmail-knowledge/1.0" },
 			signal: AbortSignal.timeout(10_000),
 		});
 	} catch (e) {

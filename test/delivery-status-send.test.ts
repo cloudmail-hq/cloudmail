@@ -19,7 +19,7 @@ const ORIGINAL: EmailFull = {
 	message_id: "CAF=orig@mail.gmail.com",
 	subject: "Question",
 	sender: "alice@example.com",
-	recipient: "hello@tapetide.com",
+	recipient: "hello@example.org",
 	date: "2026-10-25T09:00:00.000Z",
 	read: true,
 	starred: false,
@@ -103,13 +103,13 @@ function context(body: Record<string, unknown>, send: (m: unknown) => Promise<{ 
 	const s = stub();
 	const c = {
 		req: {
-			param: (name: string) => ({ mailboxId: "hello@tapetide.com", id: ORIGINAL.id })[name],
+			param: (name: string) => ({ mailboxId: "hello@example.org", id: ORIGINAL.id })[name],
 			json: async () => body,
 		},
 		var: {
 			mailboxStub: s,
 			principal: {
-				identity: { kind: "user", id: "owner@tapetide.com", subject: "u" },
+				identity: { kind: "user", id: "owner@example.org", subject: "u" },
 				role: "admin",
 				mailboxes: null,
 				access: null,
@@ -127,7 +127,7 @@ function context(body: Record<string, unknown>, send: (m: unknown) => Promise<{ 
 
 const BODY = {
 	to: "alice@example.com",
-	from: { email: "hello@tapetide.com", name: "Tapetide" },
+	from: { email: "hello@example.org", name: "Northwind" },
 	subject: "Re: Question",
 	html: "<p>Answer</p>",
 };
@@ -152,13 +152,13 @@ describe("fresh send delivery_status", () => {
 
 		const id = res.payload.id;
 		expect(rowFor(id).delivery_status).toBe("queued");
-		expect(rowFor(id).message_id).toMatch(/@tapetide\.com$/);
+		expect(rowFor(id).message_id).toMatch(/@example\.org$/);
 
-		release({ messageId: "<YETKMAanSUygiYOrC7Hr9jPqcj2Qs1lhsKax@tapetide.com>" });
+		release({ messageId: "<YETKMAanSUygiYOrC7Hr9jPqcj2Qs1lhsKax@example.org>" });
 		await ctxt.settle();
 		expect(rowFor(id)).toEqual({
 			folder_id: "sent",
-			message_id: "YETKMAanSUygiYOrC7Hr9jPqcj2Qs1lhsKax@tapetide.com",
+			message_id: "YETKMAanSUygiYOrC7Hr9jPqcj2Qs1lhsKax@example.org",
 			delivery_status: "sent",
 			delivery_error: null,
 		});
@@ -166,7 +166,7 @@ describe("fresh send delivery_status", () => {
 			.prepare(`SELECT event_type, provider_message_id FROM delivery_events WHERE email_id = ?`)
 			.all(id);
 		expect(events).toEqual([
-			{ event_type: "sent", provider_message_id: "YETKMAanSUygiYOrC7Hr9jPqcj2Qs1lhsKax@tapetide.com" },
+			{ event_type: "sent", provider_message_id: "YETKMAanSUygiYOrC7Hr9jPqcj2Qs1lhsKax@example.org" },
 		]);
 	});
 

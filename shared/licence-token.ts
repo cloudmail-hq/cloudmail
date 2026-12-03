@@ -1,4 +1,4 @@
-// Vendored unchanged from tapetide-licence-server, src/shared/licence-token.ts
+// Vendored unchanged from the licence server's src/shared/licence-token.ts
 // (SHA-256 of the original: c267a71c93c8aba4a5482da04cec1e60aac8455d8c1c6d5783e70340dc65bea0).
 // Do not edit it here. Change it in the licence server, copy it again and
 // update the hash; test/licence-gate.test.ts checks the body below this header.
