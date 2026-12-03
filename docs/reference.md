@@ -129,7 +129,7 @@ Secrets are set with `wrangler secret put NAME` or in the dashboard (Worker → 
 | `DEV_AUTH_BYPASS` | var | Local dev only. `1` skips sign-in and makes every request an admin. Ignored in production. |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | secret | Optional. Web Push key pair (base64url: the 65-byte public point and the 32-byte private scalar). Unset: a pair is generated once and kept in the auth Durable Object. Changing it drops every device's subscription; each browser resubscribes when the app is next opened. |
 | `VAPID_SUBJECT` | var | Optional. Contact push services can reach (`mailto:` or `https:`). Default: `APP_URL`. |
-| `LICENCE_SERVER_URL` | var | Optional. Base URL of the licence server. Default: the vendor's licence server. |
+| `LICENCE_SERVER_URL` | var | Optional. Base URL of the licence server. Default: the vendor's licence server, which may be unreachable for any length of time without locking an activated deployment. With another server here, the app locks 37 days after its last successful check-in. |
 
 ## Security model
 
@@ -545,7 +545,8 @@ Security:
 - **Privacy.** A notification shows the sender name and subject, end-to-end encrypted to the device (RFC 8291). **Hide message content** reduces it to "New mail in support@…". Quiet hours hold notifications in your time zone (the AI assistant's zone unless you set one), and stay right across DST.
 - **Bursts.** At most one push per thread per minute, and 20 per user per 10 minutes.
 - **Actions.** Archive and Mark read work from the notification. Each button carries a signed token valid for 12 hours, for that one message, action and user, usable once; your access is re-checked when it is used.
-- **iPhone and iPad.** Web Push needs iOS 16.4 or later and the app added to the Home Screen (Share → Add to Home Screen), then turned on from the installed app.
+- **Installing the app.** The account menu (your initials, top right) has **Install app** in Chrome, Edge and Samsung Internet, on Android and on a computer. It opens the browser's install prompt, and the app then has its own icon and window. The browser's own menu does the same (Chrome on Android: ⋮ → Add to Home screen → Install). Installing needs a signed-in browser, since everything in the app is behind sign-in. Firefox and Safari on a Mac have no install prompt, so the item is not shown there.
+- **iPhone and iPad.** Web Push needs iOS 16.4 or later and the app added to the Home Screen (Share → Add to Home Screen, which **Install app** explains), then turned on from the installed app.
 - **Devices.** The page lists your devices with revoke and **Send test notification**. A device the push service reports gone (404/410) is removed automatically.
 
 API: `GET /api/v1/push/vapid-key`, `GET`/`POST`/`DELETE /api/v1/push/subscriptions`, `GET`/`PUT /api/v1/push/preferences`, `POST /api/v1/push/test`. The service worker posts to the public `/push/action` (the token is the credential) and `/push/resubscribe` (the old subscription's auth secret is). Access-mode deployments need a path-scoped **Bypass** application for `/push`, like `/t` and `/img`.

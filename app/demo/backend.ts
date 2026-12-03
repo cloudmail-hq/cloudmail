@@ -197,6 +197,7 @@ export class DemoBackend {
 			lastRefreshAt: now - 3 * 3600,
 			failureCount: 0,
 			graceDaysLeft: null,
+			lockAt: null,
 			serverReason: null,
 			customerEmail: this.store.owner,
 			instances: 1,

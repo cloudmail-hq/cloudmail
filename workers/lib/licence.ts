@@ -12,12 +12,19 @@
  * Licences are one-time purchases: `exp` (30 days) is a refresh horizon, not
  * a billing period.
  *
- * Locked when there is no token; the token is `expired` (past
- * the 7-day grace) or `invalid` (bad signature, unknown key, wrong deployment
- * or host); or the licence server's last answer was terminal (`revoked`,
- * `expired`, `payment_required`, `invalid_token`, `token_expired`). `grace`
- * (0-7 days past `exp`, refresh still accepted) does NOT lock; admins see a
- * banner.
+ * Locked when there is no token; the token is `invalid` (bad signature,
+ * unknown key, wrong deployment or host); or the licence server's last answer
+ * was terminal (`revoked`, `expired`, `payment_required`, `invalid_token`,
+ * `token_expired`).
+ *
+ * A licence server that does not answer never locks an activated deployment.
+ * Past `exp` the state is `grace` (not locked) for as long as the vendor's
+ * server stays unreachable or broken: a customer's mail must not depend on
+ * the vendor's server, or the vendor, still being there. Only an answer from
+ * the server (a refund, a lost dispute, a deactivation) locks. The exception
+ * is a deployment that points `LICENCE_SERVER_URL` somewhere else: there
+ * `grace` lasts 7 days and then the token is `expired` and the app locks, so
+ * aiming the app at a dead address is not a way around a revoked licence.
  *
  * What a lock covers is decided elsewhere: the API gate
  * (`workers/lib/licence-gate.ts`), the send gate (`./pre-send.ts`), the
@@ -73,6 +80,19 @@ export const TERMINAL_SERVER_ERRORS: ReadonlySet<string> = new Set([
 	"token_expired",
 ]);
 
+/**
+ * The server answer that locks, or null: applied to a new answer before it is
+ * remembered, and to the remembered one when it is read. `token_expired` means
+ * only that the token is older than the server accepts for refresh, which is
+ * what a long outage leaves behind. From the vendor's server that is not a
+ * verdict on the licence, so it counts as one more failed check-in.
+ */
+function terminalAnswer(env: LicenceEnv, error: string): string | null {
+	if (!TERMINAL_SERVER_ERRORS.has(error)) return null;
+	if (error === "token_expired" && usesVendorLicenceServer(env)) return null;
+	return error;
+}
+
 type LicenceEnv = Pick<Env, "APP_URL"> & {
 	LICENCE_SERVER_URL?: string;
 	AUTH_STORE?: unknown;
@@ -108,6 +128,15 @@ export function licenceServerUrl(env: LicenceEnv): string {
 		console.warn("LICENCE_SERVER_URL is not an https URL; using the default.");
 	}
 	return DEFAULT_LICENCE_SERVER_URL;
+}
+
+/**
+ * True when this deployment checks in with the vendor's licence server: no
+ * `LICENCE_SERVER_URL`, or one that names it. Only then does an unreachable
+ * server have no deadline (see the header).
+ */
+export function usesVendorLicenceServer(env: LicenceEnv): boolean {
+	return licenceServerUrl(env) === DEFAULT_LICENCE_SERVER_URL;
 }
 
 // ── storage RPC ────────────────────────────────────────────────────
@@ -150,6 +179,12 @@ export interface LicenceState {
 	/** The host the token was checked against. */
 	host: string | null;
 	/**
+	 * Unix seconds: when a token that is never refreshed again locks the app.
+	 * Null when the app is already locked, and null with the vendor's licence
+	 * server, where it never does.
+	 */
+	lockAt: number | null;
+	/**
 	 * Set when the deployment now answers on another host than the token is
 	 * bound to: the token's own host. Not locked; the admin re-enters the key.
 	 */
@@ -190,7 +225,7 @@ function peekClaims(token: string): LicenceClaims | null {
 }
 
 export async function decideLicence(env: LicenceEnv, record: LicenceRecord | null, deps: LicenceDeps = {}): Promise<LicenceState> {
-	const base = { record, claims: null, verify: null, host: null } as const;
+	const base = { record, claims: null, verify: null, host: null, lockAt: null } as const;
 	if (!record?.token) {
 		if (import.meta.env.DEV && !enforcedInDev) return { ...base, status: "off", locked: false };
 		return { ...base, status: "none", locked: true };
@@ -217,10 +252,26 @@ export async function decideLicence(env: LicenceEnv, record: LicenceRecord | nul
 			movedFrom = bound;
 		}
 	}
+	// A token that only aged (signature and binding hold) means check-ins have
+	// been failing. With the vendor's server that never locks; see the header.
+	const noDeadline = usesVendorLicenceServer(env);
+	const lockAt = verify.state !== "invalid" && verify.claims && !noDeadline ? verify.claims.exp + REFRESH_GRACE_SECONDS : null;
 	let status: LicenceStatus =
-		verify.state === "valid" ? "active" : verify.state === "grace" ? "grace" : verify.state === "expired" ? "expired" : "invalid";
-	if (record.serverStatus && TERMINAL_SERVER_ERRORS.has(record.serverStatus)) {
-		status = record.serverStatus === "revoked" ? "revoked" : record.serverStatus === "invalid_token" ? "invalid" : "expired";
+		verify.state === "valid"
+			? "active"
+			: verify.state === "grace"
+				? "grace"
+				: verify.state === "expired"
+					? noDeadline
+						? "grace"
+						: "expired"
+					: "invalid";
+	// The remembered answer goes through the same rule as a new one, so a
+	// `token_expired` the vendor's server gave an earlier build (after a long
+	// outage) stops locking once this build runs.
+	const remembered = record.serverStatus ? terminalAnswer(env, record.serverStatus) : null;
+	if (remembered) {
+		status = remembered === "revoked" ? "revoked" : remembered === "invalid_token" ? "invalid" : "expired";
 	}
 	let locked = isLockedStatus(status);
 	if (import.meta.env.DEV && !enforcedInDev) locked = false;
@@ -231,6 +282,8 @@ export async function decideLicence(env: LicenceEnv, record: LicenceRecord | nul
 		claims: verify.claims ?? null,
 		verify,
 		host,
+		// A deployment that is already locked has no lock ahead of it.
+		lockAt: locked ? null : lockAt,
 		...(movedFrom ? { movedFrom } : {}),
 	};
 }
@@ -309,8 +362,7 @@ export async function backgroundLocked(env: LicenceEnv, deps: LicenceDeps = {}):
 export function licenceView(state: LicenceState, now = nowSeconds()): LicenceView {
 	const claims = state.claims;
 	const exp = claims?.exp ?? null;
-	const graceDaysLeft =
-		state.status === "grace" && exp !== null ? Math.max(0, Math.ceil((exp + REFRESH_GRACE_SECONDS - now) / 86_400)) : null;
+	const graceDaysLeft = state.status === "grace" && state.lockAt !== null ? Math.max(0, Math.ceil((state.lockAt - now) / 86_400)) : null;
 	return {
 		status: state.status,
 		locked: state.locked,
@@ -319,6 +371,7 @@ export function licenceView(state: LicenceState, now = nowSeconds()): LicenceVie
 		lastRefreshAt: state.record?.lastRefreshAt ?? null,
 		failureCount: state.record?.failureCount ?? 0,
 		graceDaysLeft,
+		lockAt: state.lockAt,
 		serverReason: state.record?.serverStatus
 			? [state.record.serverStatus, state.record.serverReason].filter(Boolean).join(": ")
 			: null,
@@ -498,7 +551,7 @@ export type RefreshOutcome = "refreshed" | "failed" | "terminal" | "skipped" | "
 /**
  * Refresh the token. On success the new token replaces the old. On failure
  * the old token is kept and the failure count goes up; a terminal answer
- * (see TERMINAL_SERVER_ERRORS) is remembered and locks the app.
+ * (see `terminalAnswer`) is remembered and locks the app.
  */
 export async function refreshLicence(env: LicenceEnv, deps: LicenceDeps & { force?: boolean } = {}): Promise<RefreshOutcome> {
 	const rpc = deps.rpc === undefined ? defaultLicenceRpc(env) : deps.rpc;
@@ -513,7 +566,7 @@ export async function refreshLicence(env: LicenceEnv, deps: LicenceDeps & { forc
 		invalidateLicenceCache(env);
 		return "refreshed";
 	}
-	const terminal = TERMINAL_SERVER_ERRORS.has(result.error) ? result.error : null;
+	const terminal = terminalAnswer(env, result.error);
 	await rpc.recordLicenceFailure(terminal, terminal ? result.reason : null);
 	invalidateLicenceCache(env);
 	console.warn(`licence refresh failed: ${result.error}${result.reason ? ` (${result.reason})` : ""}`);
@@ -613,7 +666,7 @@ export async function startLicenceUpgrade(
 	const url = typeof json?.checkout_url === "string" ? json.checkout_url : null;
 	if (res.ok && url && /^https:\/\//.test(url)) return { ok: true, checkoutUrl: url };
 	const error = typeof json?.error === "string" ? json.error : `http_${res.status}`;
-	if (TERMINAL_SERVER_ERRORS.has(error)) {
+	if (terminalAnswer(env, error)) {
 		// Same answer refresh would give: remember it so the app shows the real state.
 		await rpc.recordLicenceFailure(error, typeof json?.reason === "string" ? json.reason : null);
 		invalidateLicenceCache(env);

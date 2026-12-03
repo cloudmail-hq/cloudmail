@@ -60,6 +60,21 @@ await page.goto(`${BASE}/`, { waitUntil: "networkidle" });
 await rows(page).first().waitFor();
 check("opens in the owner's inbox without signing in", /\/mail\/maya%40northwind\.example\/inbox$/.test(page.url()), page.url());
 check("no sign-in form on the page", (await page.locator('input[type="password"]').count()) === 0);
+// Installable (Chrome on Android asks for a manifest with a name, a start page and 192 and 512px icons).
+{
+	const cdp = await context.newCDPSession(page);
+	const manifest = await cdp.send("Page.getAppManifest");
+	const parsed = JSON.parse(manifest.data || "{}");
+	const sizes = (parsed.icons ?? []).map((i) => i.sizes);
+	const icons = await Promise.all((parsed.icons ?? []).map(async (i) => (await context.request.get(new URL(i.src, BASE).href)).headers()["content-type"]));
+	// A browser session without a profile always reports "in-incognito"; anything else is a real reason.
+	const reasons = (await cdp.send("Page.getInstallabilityErrors")).installabilityErrors.map((e) => e.errorId).filter((id) => id !== "in-incognito");
+	check(
+		"the demo can be installed: a manifest with a name, a start page and 192 and 512px icons",
+		manifest.errors.length === 0 && parsed.display === "standalone" && parsed.start_url === "/" && sizes.includes("192x192") && sizes.includes("512x512") && icons.every((t) => t === "image/png") && reasons.length === 0,
+		JSON.stringify({ url: manifest.url, errors: manifest.errors.length, sizes, icons, reasons }),
+	);
+}
 const banner = page.getByRole("note", { name: "About this demo" });
 check("demo notice is shown", /This is a demo\.\s*Nothing is saved\./.test((await banner.textContent()) ?? ""));
 check("notice links to the site and pricing", (await banner.locator('a[href="https://trycloudmail.com"]').count()) === 1 && (await banner.locator('a[href="https://trycloudmail.com/pricing"]').count()) === 1);

@@ -32,9 +32,14 @@ export type LicenceStatus =
 	/** No licence activated on this deployment. */
 	| "none"
 	| "active"
-	/** The token is past `exp` but within the 7-day refresh grace. Not locked. */
+	/**
+	 * The token is past `exp` because the daily check-in has been failing. Not
+	 * locked. With the vendor's licence server this has no deadline (`lockAt`
+	 * is null): a server that cannot be reached never locks an activated
+	 * deployment. With another `LICENCE_SERVER_URL` it lasts 7 days.
+	 */
 	| "grace"
-	/** Past the grace window: re-activate with the key. */
+	/** The licence itself expired, or (with another `LICENCE_SERVER_URL`) the token is past the 7-day grace: re-activate with the key. */
 	| "expired"
 	/** Signature, binding or claims failed. */
 	| "invalid"
@@ -58,8 +63,15 @@ export interface LicenceView {
 	lastRefreshAt: number | null;
 	/** Refreshes that failed in a row since the last success. */
 	failureCount: number;
-	/** Whole days left before a `grace` token stops refreshing. */
+	/** Whole days left before a `grace` deployment locks. Null when it has no deadline (see `lockAt`). */
 	graceDaysLeft: number | null;
+	/**
+	 * Unix seconds. When the app locks if every check-in from now on fails.
+	 * Null when it never does: the deployment checks in with the vendor's
+	 * licence server, which may be unreachable for any length of time. Also
+	 * null while the app is locked.
+	 */
+	lockAt: number | null;
 	/** Why the licence server last refused, when it did (e.g. `revoked`). */
 	serverReason: string | null;
 	customerEmail: string | null;

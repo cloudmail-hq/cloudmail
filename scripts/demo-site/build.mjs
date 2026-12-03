@@ -7,8 +7,9 @@
  *   npm run serve:demo     ->  http://127.0.0.1:4173
  *
  * After the app build this removes what a static demo must not ship (the
- * service worker) and writes the hosting files: response headers and
- * robots.txt. Serving index.html for every app path is the host's job
+ * service worker) and writes the hosting files: response headers, robots.txt
+ * and the web app manifest (the app's own is a Worker route). Serving
+ * index.html for every app path is the host's job
  * (wrangler.jsonc sets it; Cloudflare Pages does it by default).
  */
 
@@ -31,11 +32,15 @@ const build = spawnSync(
 if (build.status !== 0) process.exit(build.status ?? 1);
 if (!existsSync(join(client, "index.html"))) throw new Error("the demo build wrote no index.html");
 
-// Nothing in the demo may outlive the page: no offline cache, no install.
-for (const file of ["sw.js", "manifest.webmanifest"]) rmSync(join(client, file), { force: true });
+// Nothing in the demo may outlive the page: no offline cache. It can be
+// installed (the manifest below), which stores an icon and nothing else.
+rmSync(join(client, "sw.js"), { force: true });
 // React Router's server build is only used to write index.html.
 rmSync(join(out, "server"), { recursive: true, force: true });
-for (const file of ["_headers", "robots.txt"]) cpSync(join(here, "static", file), join(client, file));
+for (const file of ["_headers", "robots.txt", "manifest.webmanifest"]) cpSync(join(here, "static", file), join(client, file));
+for (const icon of JSON.parse(readFileSync(join(client, "manifest.webmanifest"), "utf8")).icons) {
+	if (!existsSync(join(client, icon.src))) throw new Error(`the demo manifest names ${icon.src}, which the build did not write`);
+}
 
 // The page may only talk to itself: fail the build if demo code is missing
 // or the app's service worker registration survived.

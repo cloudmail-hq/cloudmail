@@ -3844,7 +3844,7 @@ export interface components {
         };
         Licence: {
             /**
-             * @description off: a development build with no licence (a deployed build never reports it). grace: the token is past its expiry but refresh still works (not locked). none, expired, invalid and revoked lock the app.
+             * @description off: a development build with no licence (a deployed build never reports it). grace: the daily check-in has been failing and the token is past its expiry (not locked). none, expired, invalid and revoked lock the app.
              * @enum {string}
              */
             status: "off" | "none" | "active" | "grace" | "expired" | "invalid" | "revoked";
@@ -3854,7 +3854,10 @@ export interface components {
             expiresAt?: number | null;
             lastRefreshAt?: number | null;
             failureCount?: number;
+            /** @description Days before a grace deployment locks. Null when it has no deadline (see lockAt). */
             graceDaysLeft?: number | null;
+            /** @description Unix seconds. When the app locks if every check-in from now on fails. Null when it never does: a deployment that checks in with the default licence server keeps working however long that server is unreachable. Also null while the app is locked. */
+            lockAt?: number | null;
             serverReason?: string | null;
             customerEmail?: string | null;
             instances?: number | null;

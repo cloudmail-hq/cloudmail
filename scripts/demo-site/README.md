@@ -63,6 +63,10 @@ The recorder reads a local instance only. It stores dates as offsets, so the new
 
 Summaries for conversations, Ask answers and the agent's stored conversation are written by hand in `app/demo/ai.ts`. Keep them in step with the seed.
 
+## Installing it
+
+The demo can be installed (Chrome on Android: ⋮ → Add to Home screen → Install), to see how the app sits on a phone. Its manifest is the file `static/manifest.webmanifest`, copied in by `build.mjs`; the app's own manifest is a Worker route, which a static site does not have. The demo still has no service worker, so the installed demo keeps nothing and needs a connection to open.
+
 ## Checking it
 
 ```bash

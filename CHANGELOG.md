@@ -24,6 +24,27 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.1.0 - 2026-12-03
+
+### New
+
+- **Your deployment no longer depends on our licence server staying up.** An
+  activated deployment keeps working for as long as the licence server can't
+  be reached, with no deadline. Before, it locked 37 days after its last
+  check-in. Admins see a banner while check-ins fail, and the app keeps
+  trying. A licence that the server reports as revoked still
+  locks, and activating a key or moving it to another deployment still needs
+  the server. Details: [README, "How the licence check works"](README.md#how-the-licence-check-works).
+- **Install app** in the account menu. On Android and on a computer, in
+  Chrome, Edge and Samsung Internet, it opens the browser's install prompt.
+  On iPhone and iPad it shows the Add to Home Screen steps.
+- `GET /api/v1/licence` reports `lockAt`: when the app would lock if every
+  check-in from now on failed, or `null` when it never would.
+
+### Before you deploy
+
+Nothing.
+
 ## 1.0.0 - 2026-12-02
 
 The first numbered release. Deployments made earlier run the same code as

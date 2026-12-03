@@ -169,12 +169,17 @@ export default function LicenceSettings() {
 							{(data.maxDeployments ?? data.instances) ? (
 								<Row label="Deployments">{(data.maxDeployments ?? data.instances) === 1 ? "One at a time" : `Up to ${data.maxDeployments ?? data.instances} at a time`}</Row>
 							) : null}
-							{data.expiresAt ? (
+							{data.lockAt ? (
 								<Row label="Works offline until">
-									{formatDay(data.expiresAt)}
+									{formatDay(data.lockAt)}
 									<span className="block text-xs text-text-secondary">The app checks in daily and moves this date forward. Nothing to renew.</span>
 								</Row>
-							) : null}
+							) : data.locked ? null : (
+								<Row label="If the licence server is down">
+									The app keeps working
+									<span className="block text-xs text-text-secondary">It checks in once a day. A check-in that fails never locks this deployment. Nothing to renew.</span>
+								</Row>
+							)}
 							<Row label="Last checked">
 								{formatDay(data.lastRefreshAt) ?? "Never"}
 								{data.failureCount ? <span className="block text-xs text-warning-text">{data.failureCount} failed {data.failureCount === 1 ? "check" : "checks"} since.</span> : null}

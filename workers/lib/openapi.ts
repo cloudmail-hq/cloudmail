@@ -565,14 +565,20 @@ const schemas: Record<string, SchemaObject> = {
 		{
 			status: strEnum(["off", "none", "active", "grace", "expired", "invalid", "revoked"], {
 				description:
-					"off: a development build with no licence (a deployed build never reports it). grace: the token is past its expiry but refresh still works (not locked). none, expired, invalid and revoked lock the app.",
+					"off: a development build with no licence (a deployed build never reports it). grace: the daily check-in has been failing and the token is past its expiry (not locked). none, expired, invalid and revoked lock the app.",
 			}),
 			locked: bool(),
 			plan: nullable(str()),
 			expiresAt: nullable(int({ description: "Unix seconds. When the current token lapses without a refresh. Licences are one-time; this is not a renewal date." })),
 			lastRefreshAt: nullable(int()),
 			failureCount: int(),
-			graceDaysLeft: nullable(int()),
+			graceDaysLeft: nullable(int({ description: "Days before a grace deployment locks. Null when it has no deadline (see lockAt)." })),
+			lockAt: nullable(
+				int({
+					description:
+						"Unix seconds. When the app locks if every check-in from now on fails. Null when it never does: a deployment that checks in with the default licence server keeps working however long that server is unreachable. Also null while the app is locked.",
+				}),
+			),
 			serverReason: nullable(str()),
 			customerEmail: nullable(str()),
 			instances: nullable(int()),

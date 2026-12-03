@@ -132,10 +132,13 @@ export function LicenceKeyForm({ onActivated, submitLabel = "Activate" }: { onAc
 	);
 }
 
-/** Admin banner while refresh is failing but the app still works. */
+/**
+ * Admin banner while refresh is failing but the app still works. With the
+ * vendor's licence server there is no deadline (`graceDaysLeft` is null).
+ */
 export function LicenceGraceBanner({ view, strip = false }: { view: LicenceResponse; strip?: boolean }) {
 	if (view.status !== "grace") return null;
-	const days = view.graceDaysLeft ?? 0;
+	const days = view.graceDaysLeft ?? null;
 	return (
 		<div
 			role="status"
@@ -146,10 +149,19 @@ export function LicenceGraceBanner({ view, strip = false }: { view: LicenceRespo
 		>
 			<AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
 			<p className="min-w-0 flex-1">
-				<span className="font-medium">
-					Licence couldn't be renewed, {days} {days === 1 ? "day" : "days"} left.
-				</span>{" "}
-				If it can't reach the licence server by then, sending, forwarding and auto-replies pause. Mail is still received.{" "}
+				{days === null ? (
+					<>
+						<span className="font-medium">The licence server can't be reached.</span> Everything keeps working, and the app
+						keeps trying.{" "}
+					</>
+				) : (
+					<>
+						<span className="font-medium">
+							Licence couldn't be renewed, {days} {days === 1 ? "day" : "days"} left.
+						</span>{" "}
+						If it can't reach the licence server by then, sending, forwarding and auto-replies pause. Mail is still received.{" "}
+					</>
+				)}
 				<a href="/settings/licence" className="whitespace-nowrap font-semibold underline underline-offset-2">
 					Check licence
 				</a>

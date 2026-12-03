@@ -18,6 +18,8 @@ import { DEMO } from "~/demo/flag";
 import { demoStorageScript } from "~/demo/storage-script";
 import { initThemeSync, themeInitScript } from "~/hooks/useThemeStore";
 import { registerServiceWorker } from "~/lib/service-worker";
+// Imported here for its listener: the browser's install prompt can arrive before any component mounts.
+import "~/lib/install-app";
 import { ApiError } from "~/services/api";
 import { mutationFailureMessage, showToast } from "~/lib/toast";
 import "./index.css";
@@ -129,8 +131,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
 					silently reports the app as non-installable. See the route in
 					`workers/index.ts`.
 				*/}
-				{/* The demo is a static site with no Worker route for the manifest, and is not installable. */}
-				{DEMO ? null : (
+				{/*
+					The demo is a static site with no Worker route, so its manifest is a
+					file (scripts/demo-site/static). It can be installed, to try the app
+					on a phone, and still keeps nothing: it has no service worker.
+				*/}
+				{DEMO ? (
+					<link rel="manifest" href="/manifest.webmanifest" />
+				) : (
 					<link
 						rel="manifest"
 						href="/manifest.webmanifest"

@@ -5,6 +5,7 @@ import {
   BookOpen,
   Check,
   Command,
+  Download,
   Globe,
   Inbox as InboxIcon,
   LogOut,
@@ -30,6 +31,7 @@ import { useDesktopNotify } from "~/hooks/useDesktopNotify";
 import { useCommandPaletteStore } from "~/hooks/useCommandPaletteStore";
 import { useThemeStore } from "~/hooks/useThemeStore";
 import { useZoneStore } from "~/hooks/useZoneStore";
+import { IOS_INSTALL_STEPS, promptInstall, useInstallOption } from "~/lib/install-app";
 import { showToast } from "~/lib/toast";
 import { cn } from "~/lib/utils";
 import { MANAGE_MAILBOXES_PATH } from "~/lib/app-nav";
@@ -145,6 +147,18 @@ export default function TopNav({
   const { selectedZone, setSelectedZone } = useZoneStore();
   const openPalette = useCommandPaletteStore((state) => state.open);
   const notify = useNotifyToggle();
+  const installOption = useInstallOption();
+  const installApp = async () => {
+    if (installOption === "ios") {
+      // Safari has no install prompt to open; the steps are the whole feature.
+      showToast({ kind: "info", message: "Add cloudmail to your Home Screen", description: IOS_INSTALL_STEPS, durationMs: 0 });
+      return;
+    }
+    const outcome = await promptInstall();
+    if (outcome === "unavailable") {
+      showToast({ kind: "info", message: "Install it from your browser's menu.", description: "Look for Install app or Add to Home screen." });
+    }
+  };
   const toggleTheme = useThemeStore((state) => state.toggleTheme);
   const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
   const isAdmin = user?.role === "admin";
@@ -264,6 +278,13 @@ export default function TopNav({
                 <SettingsIcon className="h-4 w-4" />
                 Settings
               </DropdownMenuItem>
+              {/* Only where the browser can install it, or (iPhone, iPad) where the steps help. */}
+              {installOption !== "none" && (
+                <DropdownMenuItem onClick={() => void installApp()} className="cursor-pointer">
+                  <Download className="h-4 w-4" />
+                  Install app
+                </DropdownMenuItem>
+              )}
               {/*
                 What the phone bar has no room for: the same two switches the
                 desktop bar shows as icons, and the palette (no ⌘K on a phone).

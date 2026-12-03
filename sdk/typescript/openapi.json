@@ -19989,7 +19989,7 @@
 							"invalid",
 							"revoked"
 						],
-						"description": "off: a development build with no licence (a deployed build never reports it). grace: the token is past its expiry but refresh still works (not locked). none, expired, invalid and revoked lock the app."
+						"description": "off: a development build with no licence (a deployed build never reports it). grace: the daily check-in has been failing and the token is past its expiry (not locked). none, expired, invalid and revoked lock the app."
 					},
 					"locked": {
 						"type": "boolean"
@@ -20020,7 +20020,15 @@
 						"type": [
 							"integer",
 							"null"
-						]
+						],
+						"description": "Days before a grace deployment locks. Null when it has no deadline (see lockAt)."
+					},
+					"lockAt": {
+						"type": [
+							"integer",
+							"null"
+						],
+						"description": "Unix seconds. When the app locks if every check-in from now on fails. Null when it never does: a deployment that checks in with the default licence server keeps working however long that server is unreachable. Also null while the app is locked."
 					},
 					"serverReason": {
 						"type": [

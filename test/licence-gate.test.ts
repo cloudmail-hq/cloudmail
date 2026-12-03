@@ -133,6 +133,13 @@ beforeEach(() => {
 
 const deps = (extra: Partial<LicenceDeps> = {}): LicenceDeps => ({ rpc, jwks, now: () => clock, ...extra });
 
+/** The same deployment, pointed at a licence server that is not the vendor's. */
+function ownServerEnv(): Env {
+	const e = { ...env, LICENCE_SERVER_URL: "https://licence.selfrun.example" } as unknown as Env;
+	invalidateLicenceCache(e);
+	return e;
+}
+
 async function storeValid(claims: Partial<LicenceClaims> = {}): Promise<string> {
 	const rec = await rpc.getLicence();
 	const token = await mint({ deployment_id: rec.deploymentId, ...claims }, clock);
@@ -209,20 +216,74 @@ describe("gate states", () => {
 		expect(await licenceState(env, deps())).toMatchObject({ status: "active", locked: false });
 	});
 
-	it("grace (past exp, within 7 days): not locked, with days left", async () => {
+	it("past exp with the vendor's licence server: grace with no deadline, however long it lasts", async () => {
 		await storeValid();
-		clock += 30 * DAY + 2 * DAY;
-		invalidateLicenceCache(env);
-		const s = await licenceState(env, deps());
-		expect(s).toMatchObject({ status: "grace", locked: false });
-		expect(licenceView(s, clock).graceDaysLeft).toBe(5);
+		for (const days of [32, 38, 400, 3650]) {
+			const at = clock + days * DAY;
+			const s = await decideLicence(env, await rpc.getLicence(), deps({ now: () => at }));
+			expect(s, `${days} days`).toMatchObject({ status: "grace", locked: false, lockAt: null });
+			expect(licenceView(s, at), `${days} days`).toMatchObject({ graceDaysLeft: null, lockAt: null, locked: false });
+		}
 	});
 
-	it("expired past grace: locked", async () => {
+	it("only the vendor's server address has no deadline; any other address keeps one", async () => {
+		await storeValid();
+		const at = clock + 400 * DAY;
+		const rec = await rpc.getLicence();
+		// Unset, the address itself, and values the app ignores in favour of the default.
+		for (const url of [undefined, "", "https://licence.trycloudmail.com", "https://licence.trycloudmail.com/", "not a url", "http://licence.trycloudmail.com"]) {
+			const e = { ...env, LICENCE_SERVER_URL: url } as unknown as Env;
+			expect(await decideLicence(e, rec, deps({ now: () => at })), String(url)).toMatchObject({ status: "grace", locked: false });
+		}
+		for (const url of ["https://licence.selfrun.example", "https://licence.example.org", "https://licence.trycloudmail.com.evil.example", "https://licence.trycloudmail.com/v2", "http://localhost:8787"]) {
+			const e = { ...env, LICENCE_SERVER_URL: url } as unknown as Env;
+			expect(await decideLicence(e, rec, deps({ now: () => at })), url).toMatchObject({ status: "expired", locked: true });
+		}
+	});
+
+	it("another licence server: grace (past exp, within 7 days) is not locked, with days left", async () => {
+		const own = ownServerEnv();
+		const token = await storeValid();
+		const exp = clock + 30 * DAY;
+		clock += 30 * DAY + 2 * DAY;
+		const s = await licenceState(own, deps());
+		expect(s).toMatchObject({ status: "grace", locked: false, lockAt: exp + 7 * DAY });
+		expect(licenceView(s, clock)).toMatchObject({ graceDaysLeft: 5, lockAt: exp + 7 * DAY });
+		expect((await rpc.getLicence()).token).toBe(token);
+	});
+
+	it("another licence server: expired past grace locks", async () => {
+		const own = ownServerEnv();
 		await storeValid();
 		clock += 30 * DAY + 8 * DAY;
-		invalidateLicenceCache(env);
-		expect(await licenceState(env, deps())).toMatchObject({ status: "expired", locked: true });
+		expect(await licenceState(own, deps())).toMatchObject({ status: "expired", locked: true });
+	});
+
+	it("a locked deployment reports no lock ahead of it, with either server", async () => {
+		await storeValid();
+		await rpc.recordLicenceFailure("revoked", "instance_deactivated");
+		for (const e of [env, ownServerEnv()]) {
+			invalidateLicenceCache(e);
+			const s = await licenceState(e, deps());
+			expect(s).toMatchObject({ status: "revoked", locked: true, lockAt: null });
+			expect(licenceView(s, clock)).toMatchObject({ lockAt: null, graceDaysLeft: null, locked: true });
+		}
+		// Another server, token past its grace: expired and locked, not "locks on a date already past".
+		await storeValid();
+		const at = clock + 40 * DAY;
+		expect(await decideLicence(ownServerEnv(), await rpc.getLicence(), deps({ now: () => at }))).toMatchObject({ status: "expired", locked: true, lockAt: null });
+	});
+
+	it("Settings shows the outage row only on a deployment that is not locked", () => {
+		const src = readFileSync(join(ROOT, "app/components/settings/LicenceSettings.tsx"), "utf8");
+		expect(src).toMatch(/\) : data\.locked \? null : \(\s*<Row label="If the licence server is down">/);
+	});
+
+	it("a valid token reports when it would lock: never with the vendor's server, exp + 7 days with another", async () => {
+		await storeValid();
+		const exp = clock + 30 * DAY;
+		expect(licenceView(await licenceState(env, deps()), clock)).toMatchObject({ status: "active", lockAt: null, graceDaysLeft: null });
+		expect(licenceView(await licenceState(ownServerEnv(), deps()), clock)).toMatchObject({ status: "active", lockAt: exp + 7 * DAY, graceDaysLeft: null });
 	});
 
 	it("invalid: another deployment, another deployment's token on another host, an unknown key, a forged signature", async () => {
@@ -254,9 +315,10 @@ describe("gate states", () => {
 		expect(s).toMatchObject({ status: "active", locked: false, movedFrom: "cloudmail.acme.workers.dev" });
 		expect(licenceView(s, clock)).toMatchObject({ movedFrom: "cloudmail.acme.workers.dev" });
 
-		// Past the grace period it is expired like any other token: moving is no loophole.
+		// Past the grace period it is treated like any other aged token: moving is no loophole.
 		clock += 30 * DAY + 8 * DAY;
-		expect(await decideLicence(env, await rpc.getLicence(), deps())).toMatchObject({ status: "expired", locked: true });
+		expect(await decideLicence(env, await rpc.getLicence(), deps())).toMatchObject({ status: "grace", locked: false, movedFrom: "cloudmail.acme.workers.dev" });
+		expect(await decideLicence(ownServerEnv(), await rpc.getLicence(), deps())).toMatchObject({ status: "expired", locked: true });
 	});
 
 	it("revoked by the server: locked even while the token is unexpired", async () => {
@@ -657,16 +719,94 @@ describe("refresh", () => {
 		expect(await licenceState(env, deps())).toMatchObject({ status: "active", locked: false });
 	});
 
-	it("grace: refresh failing past exp shows grace, then locks past 7 days", async () => {
+	it("another licence server: refresh failing past exp shows grace, then locks past 7 days", async () => {
+		const own = ownServerEnv();
 		await storeValid();
 		const down = fakeServer(() => ({ status: 503, body: { error: "upstream_busy" } }));
 		clock += 31 * DAY;
-		expect(await refreshLicence(env, deps({ fetch: down.fetch }))).toBe("failed");
+		expect(await refreshLicence(own, deps({ fetch: down.fetch }))).toBe("failed");
+		expect(down.calls).toHaveLength(1);
+		expect(await licenceState(own, deps())).toMatchObject({ status: "grace", locked: false });
+		clock += 7 * DAY;
+		invalidateLicenceCache(own);
+		expect(await licenceState(own, deps())).toMatchObject({ status: "expired", locked: true });
+	});
+
+	it("the vendor's licence server gone for good: never locks, keeps the token, keeps trying, and recovers", async () => {
+		const old = await storeValid();
+		const rec = await rpc.getLicence();
+		const gone = (async () => {
+			throw new TypeError("fetch failed");
+		}) as unknown as typeof fetch;
+		const broken = fakeServer(() => ({ status: 522, body: null }));
+		const parked = (async () => new Response("<html>This domain is for sale</html>", { status: 200, headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
+		// Two years of daily check-ins against a dead host, a broken one and a parked domain.
+		for (let day = 1; day <= 730; day += 37) {
+			clock += 37 * DAY;
+			for (const f of [gone, broken.fetch, parked]) {
+				expect(await refreshLicence(env, deps({ fetch: f, force: true })), `day ${day}`).toBe("failed");
+			}
+			invalidateLicenceCache(env);
+			const s = await licenceState(env, deps());
+			expect(s, `day ${day}`).toMatchObject({ status: "grace", locked: false });
+			expect(licenceView(s, clock)).toMatchObject({ graceDaysLeft: null, lockAt: null, serverReason: null });
+		}
+		expect((await rpc.getLicence()).token).toBe(old);
+		expect((await rpc.getLicence()).failureCount).toBeGreaterThan(50);
+
+		// The server comes back and still knows the deployment: one check-in clears it.
+		const back = fakeServer(async () => ({ status: 200, body: { token: await mint({ deployment_id: rec.deploymentId }, clock), refresh_after: clock + DAY } }));
+		expect(await refreshLicence(env, deps({ fetch: back.fetch, force: true }))).toBe("refreshed");
+		expect(await licenceState(env, deps())).toMatchObject({ status: "active", locked: false });
+		expect((await rpc.getLicence()).failureCount).toBe(0);
+	});
+
+	it("token_expired from the vendor's server is a failed check-in, not a lock; from another server it locks", async () => {
+		await storeValid();
+		const tooOld = fakeServer(() => ({ status: 401, body: { error: "token_expired", reason: "past_grace" } }));
+		clock += 60 * DAY;
+		expect(await refreshLicence(env, deps({ fetch: tooOld.fetch, force: true }))).toBe("failed");
+		expect((await rpc.getLicence()).serverStatus).toBeNull();
 		invalidateLicenceCache(env);
 		expect(await licenceState(env, deps())).toMatchObject({ status: "grace", locked: false });
-		clock += 7 * DAY;
+
+		const own = ownServerEnv();
+		expect(await refreshLicence(own, deps({ fetch: tooOld.fetch, force: true }))).toBe("terminal");
+		expect((await rpc.getLicence()).serverStatus).toBe("token_expired");
+		invalidateLicenceCache(own);
+		expect(await licenceState(own, deps())).toMatchObject({ status: "expired", locked: true });
+	});
+
+	it("a token_expired remembered by an earlier build stops locking with the vendor's server, and still locks with another", async () => {
+		await storeValid();
+		clock += 60 * DAY;
+		// What a build before 1.1.0 stored when the server refused a token older than 37 days.
+		await rpc.recordLicenceFailure("token_expired", "past_grace");
 		invalidateLicenceCache(env);
-		expect(await licenceState(env, deps())).toMatchObject({ status: "expired", locked: true });
+		const s = await licenceState(env, deps());
+		expect(s).toMatchObject({ status: "grace", locked: false, lockAt: null });
+		expect(licenceView(s, clock).serverReason).toBe("token_expired: past_grace");
+
+		expect(await licenceState(ownServerEnv(), deps())).toMatchObject({ status: "expired", locked: true });
+
+		// The next successful check-in clears what was remembered.
+		const rec = await rpc.getLicence();
+		const back = fakeServer(async () => ({ status: 200, body: { token: await mint({ deployment_id: rec.deploymentId }, clock), refresh_after: clock + DAY } }));
+		expect(await refreshLicence(env, deps({ fetch: back.fetch, force: true }))).toBe("refreshed");
+		expect((await rpc.getLicence()).serverStatus).toBeNull();
+		expect(await licenceState(env, deps())).toMatchObject({ status: "active", locked: false });
+	});
+
+	it("an answer from the vendor's server still locks after any outage: revoked, expired, invalid_token", async () => {
+		for (const [error, status] of [["revoked", "revoked"], ["expired", "expired"], ["payment_required", "expired"], ["invalid_token", "invalid"]] as const) {
+			await storeValid();
+			clock += 200 * DAY;
+			invalidateLicenceCache(env);
+			expect(await licenceState(env, deps()), error).toMatchObject({ status: "grace", locked: false });
+			const says = fakeServer(() => ({ status: 410, body: { error } }));
+			expect(await refreshLicence(env, deps({ fetch: says.fetch, force: true })), error).toBe("terminal");
+			expect(await licenceState(env, deps()), error).toMatchObject({ status, locked: true });
+		}
 	});
 
 	it("revoked (410): locks at once, keeps the token for the record", async () => {

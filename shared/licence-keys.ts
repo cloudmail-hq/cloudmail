@@ -1,7 +1,8 @@
 /**
  * The licence server's PUBLIC signing keys, bundled so tokens verify offline.
- * Keyed by `kid`, so a key can rotate: ship a release with both keys, then
- * drop the old one 37 days after the server switched (README "Licence").
+ * Keyed by `kid`, so a key can rotate: ship a release with both keys and
+ * keep the old one. A deployment that could not reach the licence server for
+ * months still holds a token the old key signed (README "Licence").
  *
  * Never fetched at runtime: whoever controls the network path could serve
  * their own key.
