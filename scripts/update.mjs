@@ -25,7 +25,9 @@
  *          release's new bindings, Durable Objects and migrations are added;
  *        - every other file you changed since your release carried over by a
  *          normal git three-way merge, so your own edits survive when they
- *          don't overlap the release's.
+ *          don't overlap the release's;
+ *        - package.json merged by value too when that merge can't settle it
+ *          (mergePackageJson): the name the deploy gave your project stays.
  *   3. Commits that tree on a new branch `cloudmail-update/vX.Y.Z` with the
  *      release as a second parent, so the next update has a merge base.
  *      Your current branch is not touched. Merge the branch (or the pull
@@ -48,6 +50,7 @@ import { fileURLToPath } from "node:url";
 export const DEFAULT_UPSTREAM = "https://github.com/cloudmail-hq/cloudmail.git";
 const TAG_RE = /^v(\d+)\.(\d+)\.(\d+)$/;
 const CONFIG = "wrangler.jsonc";
+const PACKAGE = "package.json";
 const FIRST_RELEASE = "1.0.0";
 
 /**
@@ -472,6 +475,51 @@ function overlay(ours, theirs, path = "", conflicts = []) {
 	return ours;
 }
 
+/**
+ * package.json, when git's merge by lines stops on it. The deploy writes the
+ * project's name into the file, on the line beside the version that every
+ * release changes, so a copy whose name was changed in the deploy form
+ * overlaps every release by lines and none by value. Merged like
+ * wrangler.jsonc: by value, written into the release's text.
+ *
+ * @param {{ base: string | null, ours: string | null, theirs: string | null }} texts
+ * @returns {string | null} the merged file, or null when a value was changed
+ *   by both sides (or a side is missing or isn't JSON): that stays a conflict.
+ */
+export function mergePackageJson({ base, ours, theirs }) {
+	if (base === null || ours === null || theirs === null) return null;
+	try {
+		const tTree = parseJsoncTree(theirs);
+		const conflicts = [];
+		const value = merge3(parseJsonc(base), parseJsonc(ours), toValue(tTree), "$", conflicts);
+		if (conflicts.length || !isObj(value)) return null;
+		const list = [];
+		edits(theirs, tTree, value, indentUnit(theirs), list);
+		const text = applyEdits(theirs, list);
+		return eq(parseJsonc(text), value) ? text : null;
+	} catch {
+		return null;
+	}
+}
+
+/** How many values differ between two parsed files. Keyed array elements are matched by identity, as the merge matches them. */
+function valueDistance(a, b) {
+	if (eq(a, b)) return 0;
+	const allKeyed = (v) => Array.isArray(v) && v.every((x) => identity(x) !== null);
+	let x;
+	let y;
+	if (isObj(a) && isObj(b)) {
+		x = new Map(Object.entries(a));
+		y = new Map(Object.entries(b));
+	} else if (allKeyed(a) && allKeyed(b)) {
+		x = keyed(a);
+		y = keyed(b);
+	} else return 1;
+	let n = 0;
+	for (const k of new Set([...x.keys(), ...y.keys()])) n += x.has(k) && y.has(k) ? valueDistance(x.get(k), y.get(k)) : 1;
+	return n;
+}
+
 // ── versions ───────────────────────────────────────────────────────
 
 export function parseVersion(v) {
@@ -521,7 +569,15 @@ export function listReleases(git, upstream) {
 	return releases.sort((a, b) => compareVersions(b.version, a.version));
 }
 
-/** Most files outside wrangler.jsonc and README.md that may differ for a copy to count as made from a public commit. */
+/**
+ * The files the Deploy button writes into a copy. It puts the Worker name,
+ * resource ids and bucket names into wrangler.jsonc, and the project's name
+ * into package.json when the deploy form changed it. Every other file,
+ * README.md included, arrives as the public commit has it.
+ */
+const DEPLOY_WRITES = [CONFIG, PACKAGE];
+
+/** Most files outside DEPLOY_WRITES that may differ for a copy to count as made from a public commit. */
 const MAX_BASE_DRIFT = 5;
 
 /**
@@ -529,8 +585,8 @@ const MAX_BASE_DRIFT = 5;
  * own edits can still be carried over:
  *   - a clone of the public repository shares its history: the merge base;
  *   - a Deploy-button copy starts as one new commit holding a public commit's
- *     files, with the deploy's edits to wrangler.jsonc and README.md: the
- *     public commit whose files differ least from that first commit.
+ *     files, with the deploy's edits to DEPLOY_WRITES: the public commit
+ *     whose files differ least from that first commit.
  */
 function findBase(git, upstream, head, targetRev) {
 	const mb = git(["merge-base", head, targetRev], { allowFail: true });
@@ -544,17 +600,50 @@ function findBase(git, upstream, head, targetRev) {
 	const roots = git(["rev-list", "--max-parents=0", head]).split("\n").filter(Boolean);
 	const root = roots[roots.length - 1];
 	const candidates = git(["rev-list", "--first-parent", "--max-count=500", "refs/cloudmail-releases/main"]).split("\n").filter(Boolean);
-	const closest = (tree) => {
-		// On a tie the oldest wins: a later sync that changed only wrangler.jsonc
-		// or README.md ties with the real starting point, and taking it as the
-		// base would hide that change from the merge.
-		let best = null;
-		for (const c of candidates) {
-			const n = git(["diff", "--name-only", "--no-renames", c, tree, "--", ".", ":(exclude)wrangler.jsonc", ":(exclude)README.md"]).split("\n").filter(Boolean).length;
-			if (!best || n <= best.n) best = { rev: c, n };
-			else if (best.n === 0) break;
+	const read = (rev, path) => {
+		const res = git(["show", `${rev}:${path}`], { allowFail: true });
+		return res.status === 0 ? res.stdout : null;
+	};
+	// How far a public commit's DEPLOY_WRITES are from the copy's, in values.
+	const deployDistance = (rev, tree) => {
+		let n = 0;
+		for (const path of DEPLOY_WRITES) {
+			const theirs = read(rev, path);
+			const ours = read(tree, path);
+			if (theirs === ours) continue;
+			try {
+				n += valueDistance(parseJsonc(theirs ?? "null"), parseJsonc(ours ?? "null"));
+			} catch {
+				n += 1;
+			}
 		}
-		return best && best.n <= MAX_BASE_DRIFT ? best : null;
+		return n;
+	};
+	const closest = (tree) => {
+		const seen = [];
+		let least = Infinity;
+		for (const c of candidates) {
+			const n = git(["diff", "--name-only", "--no-renames", c, tree, "--", ".", ...DEPLOY_WRITES.map((p) => `:(exclude)${p}`)]).split("\n").filter(Boolean).length;
+			if (least === 0 && n > 0) break;
+			least = Math.min(least, n);
+			seen.push({ rev: c, n });
+		}
+		if (least > MAX_BASE_DRIFT) return null;
+		// Public commits that differ only in DEPLOY_WRITES tie here. The copy
+		// was made from the one whose values in those files are closest to its
+		// own: the deploy's edits count the same against each of them, and a
+		// sync's change counts against every commit but the one the copy came
+		// from. So a sync made after the copy is not taken as its base (that
+		// would hide the sync's change from the merge), and a copy made from
+		// that sync doesn't have the sync's change read as the customer's own.
+		// When that ties too, the oldest wins.
+		const tied = seen.filter((s) => s.n === least);
+		let best = null;
+		for (const s of tied) {
+			const d = tied.length > 1 ? deployDistance(s.rev, tree) : 0;
+			if (!best || d <= best.d) best = { ...s, d };
+		}
+		return best;
 	};
 	// Of the two matches, the newer one is the copy's starting point: a copy
 	// upgraded by hand matches a newer commit by what it holds now, while the
@@ -762,18 +851,30 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 	// version is due (and kept again below when this run can't write them).
 	const pending = pendingWorkflows(g, head);
 
+	const show = (rev, path = CONFIG) => {
+		const res = g(["show", `${rev}:${path}`], { allowFail: true });
+		return res.status === 0 ? res.stdout : null;
+	};
+
 	// 1. Every file but wrangler.jsonc: a three-way merge of trees.
 	let tree;
+	let packageText = null;
 	if (baseRev) {
 		const res = g(["merge-tree", "--write-tree", "--name-only", "--no-messages", `--merge-base=${baseRev}`, head, targetRev], { allowFail: true });
 		const lines = res.stdout.trim().split("\n");
 		tree = lines[0];
 		// Kept workflow files are put back from HEAD below, and pending ones are
 		// taken from the release, so their conflicts don't count.
-		const conflicted = lines
+		let conflicted = lines
 			.slice(1)
 			.filter(Boolean)
 			.filter((p) => p !== CONFIG && !pending.has(p) && !(keepWorkflows && p.startsWith(".github/workflows/")));
+		// package.json that overlaps by lines only (the deploy's name beside the
+		// release's version) is settled by value.
+		if (conflicted.includes(PACKAGE)) {
+			packageText = mergePackageJson({ base: show(baseRev, PACKAGE), ours: show(head, PACKAGE), theirs: show(targetRev, PACKAGE) });
+			if (packageText !== null) conflicted = conflicted.filter((p) => p !== PACKAGE);
+		}
 		if (res.status === 1 && conflicted.length) {
 			return { ...result, status: "conflicts", conflicts: [...new Set(conflicted)] };
 		}
@@ -786,10 +887,6 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 	}
 
 	// 2. wrangler.jsonc: merged by value.
-	const show = (rev) => {
-		const res = g(["show", `${rev}:${CONFIG}`], { allowFail: true });
-		return res.status === 0 ? res.stdout : null;
-	};
 	const ours = show(head);
 	const theirs = show(targetRev);
 	if (!theirs) throw new Error(`Release ${target.version} has no ${CONFIG}.`);
@@ -809,6 +906,10 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 		g(["read-tree", tree], idx);
 		const blob = g(["hash-object", "-w", "--stdin"], { input: configText });
 		g(["update-index", "--add", "--cacheinfo", `100644,${blob},${CONFIG}`], idx);
+		if (packageText !== null) {
+			const pkgBlob = g(["hash-object", "-w", "--stdin"], { input: packageText });
+			g(["update-index", "--add", "--cacheinfo", `100644,${pkgBlob},${PACKAGE}`], idx);
+		}
 		for (const path of pending.keys()) {
 			const rel = g(["ls-tree", targetRev, "--", path]);
 			if (rel) {

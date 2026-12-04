@@ -54,6 +54,8 @@ whichever branch you pick there.
 
 What the update keeps:
 
+- **`package.json`**: the name the deploy gave your project, if you changed it
+  in the deploy form.
 - **`wrangler.jsonc`**: your Worker name, resource ids (the KV namespace id
   the deploy wrote), bucket and index names, routes, and any vars you set.
   The release's new bindings, Durable Objects and migrations are added beside
@@ -119,10 +121,16 @@ npm run update -- --to 1.2.0     # a given release rather than the newest
 If it reports a conflict, undo your change to the listed files (or re-apply it
 after updating) and run it again.
 
+If the only file it lists is `package.json` and you never edited it, your copy
+runs 1.0.0 to 1.3.2 and you changed the project's name in the deploy form.
+Those releases' updater stops on that name. Run the current updater once, with
+the commands under [Your first update](#your-first-update).
+
 ### Your first update
 
 Copies made before numbered releases (before 1.0.0, December 2026) don't have
-the workflow or `npm run update` yet. Do this once:
+the workflow or `npm run update` yet. Do this once. It runs the current
+updater from the public repository instead of the one in your copy:
 
 ```bash
 git clone <your copy's URL> cloudmail && cd cloudmail

@@ -24,6 +24,26 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.3.3 - 2026-12-04
+
+### Fixed
+
+- **Updating a copy whose name you changed in the deploy form.** The deploy
+  writes that name into `package.json`, on the line beside the version that
+  every release changes. So every update stopped and listed `package.json` as
+  a file you had changed. The updater now keeps your name and takes the
+  release's version.
+- **The first update of a copy made before 1.0.0.** The updater could take the
+  wrong public commit as the copy's starting point, and then stopped on
+  `README.md`, a file you never edited. It now finds the right one.
+
+A copy on 1.0.0 to 1.3.2 that stops on `package.json` runs the updater it
+already has, so it can't take this release by itself. Run the current updater
+once, as in "Your first update" in [docs/upgrade.md](docs/upgrade.md#your-first-update).
+Later updates then arrive as pull requests again.
+
+Nothing in the app itself changes in this release.
+
 ## 1.3.2 - 2026-12-04
 
 ### Fixed

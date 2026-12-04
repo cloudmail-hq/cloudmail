@@ -60,10 +60,10 @@ describe("scripts/update.mjs", () => {
 	}
 
 	/** A Deploy-button copy: one new commit holding the public files, with the deploy's config edits. */
-	function deployCopy(edit: (cfg: string) => string) {
+	function deployCopy(edit: (cfg: string) => string, files: Record<string, string> = {}) {
 		cpSync(up, copy, { recursive: true, filter: (p) => p !== join(up, ".git") && !p.startsWith(join(up, ".git") + "/") });
 		git(copy, "init", "-q", "-b", "main");
-		write(copy, { "wrangler.jsonc": edit(readFileSync(join(copy, "wrangler.jsonc"), "utf8")) });
+		write(copy, { "wrangler.jsonc": edit(readFileSync(join(copy, "wrangler.jsonc"), "utf8")), ...files });
 		git(copy, "add", "-A");
 		git(copy, "commit", "-q", "-m", "Initial commit");
 	}
@@ -139,6 +139,71 @@ describe("scripts/update.mjs", () => {
 		expect(r.status).toBe("updated");
 		git(copy, "merge", "-q", r.branch);
 		expect(parseJsonc(readFileSync(join(copy, "wrangler.jsonc"), "utf8")).vars.SYNC_ONLY).toBe("yes");
+	});
+
+	it("a copy made from a sync that changed only wrangler.jsonc takes that sync as its base", () => {
+		const withVar = (value: string) => config((t) => t.replace('"EMAIL_ADDRESSES": [],', `"EMAIL_ADDRESSES": [],\n\t\t"SYNC_ONLY": "${value}",`));
+		write(up, { "wrangler.jsonc": withVar("yes") });
+		git(up, "commit", "-q", "-am", "Sync from 3333");
+		deployCopy(named);
+		release("1.1.0", { "wrangler.jsonc": withVar("no") });
+		const r = run();
+		// With 1.0.0 as the base, the sync's value would read as the customer's own and be kept.
+		expect(r).toMatchObject({ status: "updated", configConflicts: [] });
+		git(copy, "merge", "-q", r.branch);
+		expect(parseJsonc(readFileSync(join(copy, "wrangler.jsonc"), "utf8")).vars.SYNC_ONLY).toBe("no");
+	});
+
+	it("a copy made from a sync that changed only README.md takes that sync as its base", () => {
+		// The public repository before 1.0.0, as the first customers copied it.
+		rmSync(up, { recursive: true, force: true });
+		mkdirSync(up);
+		git(up, "init", "-q", "-b", "main");
+		const readme = (intro: string) => `# cloudmail\n\n${intro}\n\nMore.\n`;
+		write(up, { "wrangler.jsonc": config(), "app.ts": APP, "README.md": readme("Intro."), "package.json": `${JSON.stringify({ name: "cloudmail" })}\n` });
+		git(up, "add", "-A");
+		git(up, "commit", "-q", "-m", "Sync from A");
+		write(up, { "README.md": readme("Intro, reworded.") });
+		git(up, "commit", "-q", "-am", "Sync from B");
+		deployCopy(named);
+		release("1.0.0", { "README.md": readme("Intro for 1.0."), "app.ts": APP + "seven\n" });
+
+		// With the first sync as the base, the second one's README would read as
+		// the customer's own edit and overlap the release's.
+		const r = run();
+		expect(r).toMatchObject({ status: "updated", current: "0.0.0", target: "1.0.0", carried: [] });
+		git(copy, "merge", "-q", r.branch);
+		expect(readFileSync(join(copy, "README.md"), "utf8")).toBe(readme("Intro for 1.0."));
+		expect(parseJsonc(readFileSync(join(copy, "wrangler.jsonc"), "utf8")).name).toBe("acme-mail");
+	});
+
+	it("a copy given another name in the deploy form keeps that name in package.json", () => {
+		// The deploy writes the project's name into package.json, on the line beside the version.
+		deployCopy(named, { "package.json": pkg("1.0.0").replace('"cloudmail"', '"acme-mail"') });
+		release("1.1.0", { "app.ts": APP + "1\n" });
+		const first = run();
+		expect(first).toMatchObject({ status: "updated", conflicts: [], carried: [] });
+		git(copy, "merge", "-q", first.branch);
+		expect(JSON.parse(readFileSync(join(copy, "package.json"), "utf8"))).toEqual({ name: "acme-mail", version: "1.1.0" });
+		// And again from the merged update.
+		release("1.2.0", { "app.ts": APP + "1\n2\n" });
+		const second = run();
+		expect(second).toMatchObject({ status: "updated", current: "1.1.0", target: "1.2.0" });
+		git(copy, "merge", "-q", second.branch);
+		expect(JSON.parse(readFileSync(join(copy, "package.json"), "utf8"))).toEqual({ name: "acme-mail", version: "1.2.0" });
+		expect(readFileSync(join(copy, "package.json"), "utf8")).toBe(pkg("1.2.0").replace('"cloudmail"', '"acme-mail"'));
+	});
+
+	it("a package.json value changed by both the customer and the release still stops the update", () => {
+		const withNode = (version: string, node: string) => `${JSON.stringify({ name: "cloudmail", version, engines: { node } }, null, "\t")}\n`;
+		deployCopy(named);
+		write(copy, { "package.json": withNode("1.0.0", ">=20") });
+		git(copy, "commit", "-q", "-am", "mine");
+		write(up, { "package.json": withNode("1.1.0", ">=22") });
+		git(up, "commit", "-q", "-am", "release 1.1.0");
+		git(up, "tag", "-a", "v1.1.0", "-m", "cloudmail 1.1.0");
+		expect(run()).toMatchObject({ status: "conflicts", conflicts: ["package.json"] });
+		expect(git(copy, "branch", "--list", "cloudmail-update/*")).toBe("");
 	});
 
 	it("successive workflow changes don't block updates when workflows are kept", () => {
