@@ -341,14 +341,18 @@ export class AuthDO extends DurableObject<Env> implements AuthStoreApi, Suppress
 		return this.licence.claimRefresh(Math.floor(Date.now() / 1000), minIntervalSeconds);
 	}
 
-	async storeTrialToken(token: string): Promise<LicenceRecord | null> {
+	async storeTrialToken(token: string, attempt?: string): Promise<LicenceRecord | null> {
 		this.licence.get(Math.floor(Date.now() / 1000), () => `dep_${crypto.randomUUID()}`);
-		return this.licence.storeTrialToken(token, Math.floor(Date.now() / 1000));
+		return this.licence.storeTrialToken(token, Math.floor(Date.now() / 1000), attempt);
 	}
 
-	async recordTrialCheck(): Promise<LicenceRecord | null> {
+	async recordTrialCheck(attempt?: string): Promise<LicenceRecord | null> {
 		this.licence.get(Math.floor(Date.now() / 1000), () => `dep_${crypto.randomUUID()}`);
-		return this.licence.recordTrialCheck(Math.floor(Date.now() / 1000));
+		return this.licence.recordTrialCheck(Math.floor(Date.now() / 1000), attempt);
+	}
+
+	async finishTrialCheck(attempt: string): Promise<LicenceRecord | null> {
+		return this.licence.finishTrialCheck(Math.floor(Date.now() / 1000), attempt);
 	}
 
 	// Deployment origin. See workers/lib/deployment-origin.ts.

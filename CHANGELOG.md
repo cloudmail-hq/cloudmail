@@ -24,6 +24,19 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.3.1 - 2026-12-03
+
+### Fixed
+
+- **No more 5-second wait while the licence server is unreachable.** On a
+  deployment whose free trial had not started yet, a failed call to the
+  licence server made the next signed-in requests wait about 5 seconds before
+  showing the lock screen, for 12 seconds after each attempt. They now get
+  their answer at once. A request that comes in while another request's call
+  is still running still waits for its answer, so a fresh deployment's first
+  page still opens unlocked. There is nothing to do: the deployment adds one
+  table to its own storage when it starts.
+
 ## 1.3.0 - 2026-12-03
 
 ### New

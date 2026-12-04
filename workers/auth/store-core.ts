@@ -889,6 +889,23 @@ const MIGRATIONS: AuthMigration[] = [
 			updated_at INTEGER NOT NULL
 		)`,
 	] },
+	/**
+	 * Trial checks in progress (`checkTrial` in `workers/lib/licence.ts`): one
+	 * row per call to the licence server, keyed by a random attempt id, with
+	 * when it started and when it ended (null while running). A request in
+	 * another isolate waits only while a recent check is still running, so a
+	 * failed call no longer holds requests for seconds, and one check's failure
+	 * cannot end another's. A side table rather than ALTER TABLE ADD COLUMN, so
+	 * the migration is idempotent like its neighbours. Rows older than an hour
+	 * are pruned when a check starts. Append-only.
+	 */
+	{ name: "0033_licence_trial_checks", statements: [
+		`CREATE TABLE IF NOT EXISTS licence_trial_checks (
+			attempt TEXT PRIMARY KEY,
+			started_at INTEGER NOT NULL,
+			finished_at INTEGER
+		)`,
+	] },
 ];
 
 /** `meta` key for the deployment's security policy (JSON). See `SecurityPolicy`. */

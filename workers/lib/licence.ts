@@ -167,8 +167,10 @@ export interface LicenceRpc {
 	recordLicenceFailure(serverStatus: string | null, serverReason: string | null): Promise<LicenceRecord | null>;
 	clearLicenceToken(): Promise<LicenceRecord | null>;
 	claimLicenceRefresh(minIntervalSeconds: number): Promise<boolean>;
-	storeTrialToken(token: string): Promise<LicenceRecord | null>;
-	recordTrialCheck(): Promise<LicenceRecord | null>;
+	/** `attempt`: the id `recordTrialCheck` was given, so the check is noted as ended. */
+	storeTrialToken(token: string, attempt?: string): Promise<LicenceRecord | null>;
+	recordTrialCheck(attempt?: string): Promise<LicenceRecord | null>;
+	finishTrialCheck(attempt: string): Promise<LicenceRecord | null>;
 }
 
 export function defaultLicenceRpc(env: LicenceEnv): LicenceRpc | null {
@@ -572,16 +574,42 @@ function sharedTrialCheck(env: LicenceEnv, deps: TrialDeps, mayAskAgain: boolean
 
 const trialInFlight = new WeakMap<object, Promise<TrialOutcome>>();
 
-/** Read the store until another isolate's trial check has stored its answer, for up to TRIAL_WAIT_MS. */
+/**
+ * Whether no trial check is still running: the latest one has a row (migration
+ * 0033; the store writes none while it runs an earlier build), and no check
+ * that started within TRIAL_IN_FLIGHT_SECONDS is still open. One check failing
+ * does not end another that is still waiting for the server, and a check from
+ * a Worker isolate on an earlier build stays open until that time is up.
+ */
+function trialCheckEnded(record: LicenceRecord, now: number): boolean {
+	if (!record.trialCheckTracked) return false;
+	return record.trialCheckOpenSince === null || now - record.trialCheckOpenSince >= TRIAL_IN_FLIGHT_SECONDS;
+}
+
+/**
+ * Read the store until another isolate's trial check has stored its answer,
+ * for up to TRIAL_WAIT_MS. Stops as soon as no check is running any more.
+ */
 async function waitForTrial(rpc: LicenceRpc, deps: TrialDeps): Promise<TrialOutcome> {
 	const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 	for (let waited = 0; waited < TRIAL_WAIT_MS; waited += TRIAL_WAIT_STEP_MS) {
 		await sleep(TRIAL_WAIT_STEP_MS);
 		const record = await rpc.getLicence();
+		const now = deps.now?.() ?? nowSeconds();
 		if (record.token) return "licensed";
-		if (await readTrial(record, deps, deps.now?.() ?? nowSeconds())) return "kept";
+		if (await readTrial(record, deps, now)) return "kept";
+		if (trialCheckEnded(record, now)) return "skipped";
 	}
 	return "skipped";
+}
+
+/** Note that this isolate's trial check ended with no usable answer, so nobody waits for it. Never throws. */
+async function finishTrialCheck(rpc: LicenceRpc, attempt: string): Promise<void> {
+	try {
+		await rpc.finishTrialCheck(attempt);
+	} catch (e) {
+		console.error("trial: could not note the check's end:", (e as Error).message);
+	}
 }
 
 async function checkTrial(env: LicenceEnv, deps: TrialDeps): Promise<TrialOutcome> {
@@ -598,8 +626,12 @@ async function checkTrial(env: LicenceEnv, deps: TrialDeps): Promise<TrialOutcom
 		if (!held && !deps.force && record.trialCheckedAt !== null && now - record.trialCheckedAt < TRIAL_RETRY_SECONDS) {
 			// Asked a moment ago. If that was another isolate a few seconds ago,
 			// its call may still be running: on a fresh deployment's first page,
-			// a request wait for the answer rather than lock the page.
-			if (deps.host && now - record.trialCheckedAt < TRIAL_IN_FLIGHT_SECONDS) return waitForTrial(rpc, deps);
+			// a request waits for the answer rather than lock the page. Once no
+			// check is running (they failed: an answer would have been a
+			// statement) there is nothing to wait for.
+			if (deps.host && now - record.trialCheckedAt < TRIAL_IN_FLIGHT_SECONDS && !trialCheckEnded(record, now)) {
+				return waitForTrial(rpc, deps);
+			}
 			// The common case on a locked deployment: nothing to do.
 			return none;
 		}
@@ -611,25 +643,34 @@ async function checkTrial(env: LicenceEnv, deps: TrialDeps): Promise<TrialOutcom
 		// Noted before the call. A request in another isolate that comes in
 		// while this call runs waits for its answer (waitForTrial). Isolates that
 		// find the check due at the very same moment may each ask once; the
-		// server gives them all the same dates.
-		await rpc.recordTrialCheck();
-		const result = await callServer(
-			env,
-			"/v1/trial/start",
-			{ deployment_id: record.deploymentId, host, cf_account: cfAccount, app_version: APP_VERSION },
-			deps,
-		);
-		if (!result.ok) {
-			console.warn(`trial check failed: ${result.error}${result.reason ? ` (${result.reason})` : ""}`);
-			return held ? "kept" : "failed";
+		// server gives them all the same dates. Each check has its own attempt
+		// id: storing the answer ends it, and every other way out ends it too,
+		// so nobody waits for a check that already failed.
+		const attempt = crypto.randomUUID();
+		await rpc.recordTrialCheck(attempt);
+		let stored = false;
+		try {
+			const result = await callServer(
+				env,
+				"/v1/trial/start",
+				{ deployment_id: record.deploymentId, host, cf_account: cfAccount, app_version: APP_VERSION },
+				deps,
+			);
+			if (!result.ok) {
+				console.warn(`trial check failed: ${result.error}${result.reason ? ` (${result.reason})` : ""}`);
+				return held ? "kept" : "failed";
+			}
+			// Refuse a statement this deployment would itself reject, before storing it.
+			const check = await verifyTrialToken(result.token, deps.jwks ?? LICENCE_JWKS, { deployment_id: record.deploymentId, now });
+			if (check.state === "invalid") {
+				console.error(`trial: the server's statement failed verification (${check.reason ?? "invalid"})`);
+				return held ? "kept" : "failed";
+			}
+			await rpc.storeTrialToken(result.token, attempt);
+			stored = true;
+		} finally {
+			if (!stored) await finishTrialCheck(rpc, attempt);
 		}
-		// Refuse a statement this deployment would itself reject, before storing it.
-		const check = await verifyTrialToken(result.token, deps.jwks ?? LICENCE_JWKS, { deployment_id: record.deploymentId, now });
-		if (check.state === "invalid") {
-			console.error(`trial: the server's statement failed verification (${check.reason ?? "invalid"})`);
-			return held ? "kept" : "failed";
-		}
-		await rpc.storeTrialToken(result.token);
 		invalidateLicenceCache(env);
 		return "started";
 	} catch (e) {

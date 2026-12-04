@@ -116,8 +116,9 @@ beforeEach(() => {
 		recordLicenceFailure: async (status, reason) => store.recordFailure(clock, status, reason),
 		clearLicenceToken: async () => store.clearToken(clock),
 		claimLicenceRefresh: async (min) => store.claimRefresh(clock, min),
-		storeTrialToken: async (token) => store.storeTrialToken(token, clock),
-		recordTrialCheck: async () => store.recordTrialCheck(clock),
+		storeTrialToken: async (token, attempt) => store.storeTrialToken(token, clock, attempt),
+		recordTrialCheck: async (attempt) => store.recordTrialCheck(clock, attempt),
+		finishTrialCheck: async (attempt) => store.finishTrialCheck(clock, attempt),
 	};
 	setLicenceEnforcementForTests(true);
 	env = { APP_URL: `https://${HOST}`, AUTH_STORE: {}, DOMAINS: "" } as unknown as Env;

@@ -151,14 +151,15 @@ function makeRpc(s: LicenceStore): LicenceRpc {
 		recordLicenceFailure: async (status, reason) => s.recordFailure(clock, status, reason),
 		clearLicenceToken: async () => s.clearToken(clock),
 		claimLicenceRefresh: async (min) => s.claimRefresh(clock, min),
-		storeTrialToken: async (token) => {
+		storeTrialToken: async (token, attempt) => {
 			s.get(clock, () => `dep_${crypto.randomUUID()}`);
-			return s.storeTrialToken(token, clock);
+			return s.storeTrialToken(token, clock, attempt);
 		},
-		recordTrialCheck: async () => {
+		recordTrialCheck: async (attempt) => {
 			s.get(clock, () => `dep_${crypto.randomUUID()}`);
-			return s.recordTrialCheck(clock);
+			return s.recordTrialCheck(clock, attempt);
 		},
+		finishTrialCheck: async (attempt) => s.finishTrialCheck(clock, attempt),
 	};
 }
 
@@ -678,6 +679,153 @@ describe("free trial", () => {
 		expect(server.calls).toEqual([]);
 	});
 
+	it("after another isolate's check failed, a request gets its answer at once instead of waiting", async () => {
+		// Isolate A asked a moment ago and the licence server was down.
+		const down = fakeServer(() => ({ status: 503, body: { error: "upstream_busy" } }));
+		expect(await ensureTrial(env, trialDeps({ fetch: down.fetch, host: HOST }))).toBe("failed");
+		expect(down.calls.length).toBe(1);
+		expect(await rpc.getLicence()).toMatchObject({ trialCheckTracked: true, trialCheckOpenSince: null });
+		// Isolate B, a second later: no check is running, so nothing to wait for.
+		clock += 1;
+		let sleeps = 0;
+		const sleep = async () => void (sleeps += 1);
+		const server = trialServer();
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch, host: HOST, sleep }))).toBe("skipped");
+		expect(sleeps).toBe(0);
+		expect(server.calls).toEqual([]);
+		// The gate answers 402 straight away too.
+		const e = { ...env, AUTH_STORE: { idFromName: () => "g", get: () => rpc } } as unknown as Env;
+		invalidateLicenceCache(e);
+		licenceGateDeps.deps = () => trialDeps({ fetch: server.fetch, sleep });
+		const app = new Hono<any>();
+		app.use("*", async (c, next) => {
+			c.set("authMethod", "session");
+			return next();
+		});
+		app.use("*", licenceGate);
+		app.all("*", (c) => c.json({ ok: true }));
+		const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
+		expect((await app.fetch(new Request(`https://${HOST}/api/v1/mailboxes`), e, ctx)).status).toBe(402);
+		expect(sleeps).toBe(0);
+		expect(server.calls).toEqual([]);
+	});
+
+	it("a request that comes in while another isolate's check is still running stops waiting when it fails", async () => {
+		await rpc.recordTrialCheck("a");
+		expect((await rpc.getLicence()).trialCheckOpenSince).toBe(clock);
+		clock += 1;
+		let sleeps = 0;
+		const sleep = async () => {
+			sleeps += 1;
+			// A's call fails while B waits.
+			if (sleeps === 2) await rpc.finishTrialCheck("a");
+		};
+		const server = trialServer();
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch, host: HOST, sleep }))).toBe("skipped");
+		expect(sleeps).toBe(2);
+		expect(server.calls).toEqual([]);
+	});
+
+	it("one isolate's failed check doesn't end another's that is still running", async () => {
+		// A asks at 100, B at 101, A fails at 102 while B still waits for the server.
+		await rpc.recordTrialCheck("a");
+		clock += 1;
+		await rpc.recordTrialCheck("b");
+		clock += 1;
+		await rpc.finishTrialCheck("a");
+		const rec = await rpc.getLicence();
+		const token = await mintTrial({ deployment_id: rec.deploymentId }, clock);
+		let sleeps = 0;
+		const sleep = async () => {
+			sleeps += 1;
+			// B's answer lands while C waits.
+			if (sleeps === 4) await rpc.storeTrialToken(token, "b");
+		};
+		const server = trialServer();
+		expect(await ensureTrial(env, trialDeps({ fetch: server.fetch, host: HOST, sleep }))).toBe("kept");
+		expect(sleeps).toBe(4);
+		expect(server.calls).toEqual([]);
+		expect((await rpc.getLicence()).trialCheckOpenSince).toBeNull();
+	});
+
+	it("every way a check can end notes its end", async () => {
+		// The server answers with a statement this deployment rejects.
+		const bad = fakeServer(async () => ({ status: 201, body: { token: "not.a.token", trial: {} } }));
+		expect(await ensureTrial(env, trialDeps({ fetch: bad.fetch, host: HOST }))).toBe("failed");
+		expect(await rpc.getLicence()).toMatchObject({ trialCheckTracked: true, trialCheckOpenSince: null });
+		// The server can't be reached.
+		clock += TRIAL_RETRY_SECONDS;
+		const unreachable = async () => {
+			throw new Error("network down");
+		};
+		expect(await ensureTrial(env, trialDeps({ fetch: unreachable as unknown as typeof fetch, host: HOST }))).toBe("failed");
+		expect(await rpc.getLicence()).toMatchObject({ trialCheckTracked: true, trialCheckOpenSince: null });
+		// Something throws after the server answered: storing the statement fails.
+		clock += TRIAL_RETRY_SECONDS;
+		const storeDown: LicenceRpc = {
+			...rpc,
+			storeTrialToken: async () => {
+				throw new Error("store down");
+			},
+		};
+		expect(await ensureTrial(env, trialDeps({ rpc: storeDown, fetch: trialServer().fetch, host: HOST }))).toBe("failed");
+		expect(await rpc.getLicence()).toMatchObject({ trialCheckTracked: true, trialCheckOpenSince: null });
+		// A good answer.
+		clock += TRIAL_RETRY_SECONDS;
+		expect(await ensureTrial(env, trialDeps({ fetch: trialServer().fetch, host: HOST }))).toBe("started");
+		expect((await rpc.getLicence()).trialCheckOpenSince).toBeNull();
+		expect((db.prepare(`SELECT COUNT(*) AS n FROM licence_trial_checks WHERE finished_at IS NULL`).get() as { n: number }).n).toBe(0);
+		// Rows older than an hour go when a check starts.
+		clock += 3601;
+		await rpc.recordTrialCheck("later");
+		expect((db.prepare(`SELECT attempt FROM licence_trial_checks`).all() as { attempt: string }[]).map((r) => r.attempt)).toEqual(["later"]);
+	});
+
+	it("a check from a Worker isolate on an earlier build, which never ends it, is still waited for", async () => {
+		// The old isolate asks at 0 (no attempt id); a new isolate's check starts at 1 and fails.
+		await rpc.recordTrialCheck();
+		clock += 1;
+		await rpc.recordTrialCheck("new");
+		await rpc.finishTrialCheck("new");
+		clock += 1;
+		let sleeps = 0;
+		const sleep = async () => void (sleeps += 1);
+		expect(await ensureTrial(env, trialDeps({ fetch: trialServer().fetch, host: HOST, sleep }))).toBe("skipped");
+		expect(sleeps).toBe(20);
+		// Once a call can no longer be running, nobody waits for it.
+		clock += 12;
+		sleeps = 0;
+		expect(await ensureTrial(env, trialDeps({ fetch: trialServer().fetch, host: HOST, sleep }))).toBe("skipped");
+		expect(sleeps).toBe(0);
+	});
+
+	it("a check the store noted while it ran an earlier build (no row) is still waited for", async () => {
+		await rpc.recordTrialCheck("a");
+		await rpc.finishTrialCheck("a");
+		clock += 2;
+		// A store on a build before 0033 moves checked_at and writes no row.
+		db.prepare(`UPDATE licence_trial SET checked_at = ? WHERE id = 'default'`).run(clock);
+		expect((await rpc.getLicence()).trialCheckTracked).toBe(false);
+		clock += 1;
+		let sleeps = 0;
+		const sleep = async () => void (sleeps += 1);
+		expect(await ensureTrial(env, trialDeps({ fetch: trialServer().fetch, host: HOST, sleep }))).toBe("skipped");
+		expect(sleeps).toBe(20);
+	});
+
+	it("a tracked check open for longer than a call can take is not waited for", async () => {
+		// An isolate that died mid-call leaves its row open.
+		await rpc.recordTrialCheck("dead");
+		clock += 14;
+		await rpc.recordTrialCheck("b");
+		await rpc.finishTrialCheck("b");
+		clock += 1;
+		let sleeps = 0;
+		const sleep = async () => void (sleeps += 1);
+		expect(await ensureTrial(env, trialDeps({ fetch: trialServer().fetch, host: HOST, sleep }))).toBe("skipped");
+		expect(sleeps).toBe(0);
+	});
+
 	it("a development build never asks", async () => {
 		setLicenceEnforcementForTests(false);
 		const server = trialServer();
@@ -723,8 +871,8 @@ describe("free trial", () => {
 		expect((await call("/api/v1/mailboxes")).status).toBe(200);
 	});
 
-	it("0032_licence_trial is the newest auth migration, and its row is separate from the licence row", async () => {
-		expect(AUTH_MIGRATION_NAMES.at(-1)).toBe("0032_licence_trial");
+	it("0033_licence_trial_checks is the newest auth migration, and the trial row is separate from the licence row", async () => {
+		expect(AUTH_MIGRATION_NAMES.slice(-2)).toEqual(["0032_licence_trial", "0033_licence_trial_checks"]);
 		await ensureTrial(env, trialDeps({ fetch: trialServer().fetch }));
 		await storeValid();
 		await rpc.clearLicenceToken();

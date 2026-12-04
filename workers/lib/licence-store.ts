@@ -2,7 +2,7 @@
  * Licence state in the global AuthDO (migration `0025_licence`): this
  * deployment's `deployment_id` and the signed token the licence server
  * issued for it. One row. Beside it, the free trial's signed dates
- * (migration `0032_licence_trial`).
+ * (migrations `0032_licence_trial`, `0033_licence_trial_checks`).
  *
  * The licence KEY is never stored: it is sent once to the licence server on
  * activation (and deactivation) and dropped. Only the token it buys is kept.
@@ -38,6 +38,14 @@ export interface LicenceRecord {
 	trialToken: string | null;
 	/** Unix seconds: the last time the app asked the licence server about the trial, whatever the answer. */
 	trialCheckedAt: number | null;
+	/**
+	 * Whether the latest trial check (`trialCheckedAt`) has a row in
+	 * `licence_trial_checks` (migration 0033). False when this Durable Object
+	 * ran an earlier build at the time and wrote none.
+	 */
+	trialCheckTracked: boolean;
+	/** Unix seconds: when the newest tracked trial check that has not ended started. Null when none is running. */
+	trialCheckOpenSince: number | null;
 	updatedAt: number;
 }
 
@@ -55,6 +63,8 @@ function toRecord(row: Record<string, unknown>): LicenceRecord {
 		serverReason: str(row.server_reason),
 		trialToken: str(row.trial_token),
 		trialCheckedAt: num(row.trial_checked_at),
+		trialCheckTracked: Number(row.trial_check_tracked ?? 0) > 0,
+		trialCheckOpenSince: num(row.trial_check_open_since),
 		updatedAt: Number(row.updated_at),
 	};
 }
@@ -68,15 +78,17 @@ export class LicenceStore {
 	private read(): LicenceRecord | null {
 		const row = this.sql
 			.exec(
-				`SELECT l.*, t.token AS trial_token, t.checked_at AS trial_checked_at
+				`SELECT l.*, t.token AS trial_token, t.checked_at AS trial_checked_at,
+				        (SELECT COUNT(*) FROM licence_trial_checks c WHERE c.started_at = t.checked_at) AS trial_check_tracked,
+				        (SELECT MAX(c.started_at) FROM licence_trial_checks c WHERE c.finished_at IS NULL) AS trial_check_open_since
 				   FROM licence l LEFT JOIN licence_trial t ON t.id = l.id WHERE l.id = 'default'`,
 			)
 			.toArray()[0];
 		return row ? toRecord(row) : null;
 	}
 
-	/** The licence server answered: keep its signed statement of the trial's dates. */
-	storeTrialToken(token: string, now: number): LicenceRecord | null {
+	/** The licence server answered: keep its signed statement of the trial's dates, and end check `attempt`. */
+	storeTrialToken(token: string, now: number, attempt?: string | null): LicenceRecord | null {
 		this.sql.exec(
 			`INSERT INTO licence_trial (id, token, checked_at, updated_at) VALUES ('default', ?, ?, ?)
 			 ON CONFLICT (id) DO UPDATE SET token = excluded.token, checked_at = excluded.checked_at, updated_at = excluded.updated_at`,
@@ -84,18 +96,41 @@ export class LicenceStore {
 			now,
 			now,
 		);
+		if (attempt) this.endTrialCheck(attempt, now);
 		return this.read();
 	}
 
-	/** The app asked about the trial and got no usable answer. A statement it already holds is kept. */
-	recordTrialCheck(now: number): LicenceRecord | null {
+	/**
+	 * The app is about to ask about the trial: note the time, and that this
+	 * check is running. A statement it already holds is kept. A Worker isolate
+	 * still on an earlier build passes no `attempt` id and never ends its check:
+	 * it gets a row of its own that nobody ends, so a request waits for it until
+	 * TRIAL_IN_FLIGHT_SECONDS have passed, as before.
+	 */
+	recordTrialCheck(now: number, attempt?: string | null): LicenceRecord | null {
 		this.sql.exec(
 			`INSERT INTO licence_trial (id, token, checked_at, updated_at) VALUES ('default', NULL, ?, ?)
 			 ON CONFLICT (id) DO UPDATE SET checked_at = excluded.checked_at, updated_at = excluded.updated_at`,
 			now,
 			now,
 		);
+		this.sql.exec(`DELETE FROM licence_trial_checks WHERE started_at < ?`, now - 3600);
+		this.sql.exec(
+			`INSERT OR IGNORE INTO licence_trial_checks (attempt, started_at) VALUES (?, ?)`,
+			attempt || `untracked:${crypto.randomUUID()}`,
+			now,
+		);
 		return this.read();
+	}
+
+	/** Check `attempt` ended with no usable answer. Ends that check only. */
+	finishTrialCheck(now: number, attempt: string): LicenceRecord | null {
+		this.endTrialCheck(attempt, now);
+		return this.read();
+	}
+
+	private endTrialCheck(attempt: string, now: number): void {
+		this.sql.exec(`UPDATE licence_trial_checks SET finished_at = ? WHERE attempt = ? AND finished_at IS NULL`, now, attempt);
 	}
 
 	/**
