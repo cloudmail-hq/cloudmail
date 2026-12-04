@@ -786,6 +786,24 @@ func (c *Client) RotateWebhookSecret(ctx context.Context, id string) (*WebhookWi
 	return &out, nil
 }
 
+// AdoptWebhook makes the caller (an administrator) the account an endpoint runs
+// on. A paused endpoint resumes and its held deliveries go out.
+func (c *Client) AdoptWebhook(ctx context.Context, id string) (*Webhook, error) {
+	if err := requireID("webhook", id); err != nil {
+		return nil, err
+	}
+	var out struct {
+		Webhook Webhook `json:"webhook"`
+	}
+	if _, err := c.mutate(ctx, Request{
+		Method: "POST", Path: path("webhooks", id, "adopt"), Body: map[string]any{},
+		Note: "the endpoint runs on your access from now on",
+	}, &out); err != nil {
+		return nil, err
+	}
+	return &out.Webhook, nil
+}
+
 // ListWebhookEvents returns the event types and the retry policy.
 func (c *Client) ListWebhookEvents(ctx context.Context) (json.RawMessage, error) {
 	return c.getRaw(ctx, path("webhooks", "events"), nil)

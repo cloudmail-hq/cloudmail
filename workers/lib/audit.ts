@@ -209,6 +209,24 @@ export const AUDIT_ACTIONS = [
 	"cloudflare.dns_change",
 	/** A logged change was reverted. `detail.change` is the change log id. */
 	"cloudflare.revert",
+	/**
+	 * Webhook endpoints. A webhook sends mail out of the deployment, so every
+	 * change to one is recorded. `detail` names the endpoint and the host it
+	 * posts to, never the full URL (chat and automation URLs carry a token).
+	 */
+	"webhook.create",
+	"webhook.update",
+	"webhook.delete",
+	"webhook.rotate_secret",
+	"webhook.test",
+	/** A delivery was re-sent by hand. */
+	"webhook.replay",
+	/** An administrator took over a paused endpoint. */
+	"webhook.adopt",
+	/** The system switched an endpoint off (410 Gone, or days of failures). */
+	"webhook.disable",
+	/** The system paused an endpoint because its owner lost access. */
+	"webhook.pause",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -404,6 +422,15 @@ export const AUDIT_CATEGORIES = {
 		"licence.upgrade_started",
 		"cloudflare.dns_change",
 		"cloudflare.revert",
+		"webhook.create",
+		"webhook.update",
+		"webhook.delete",
+		"webhook.rotate_secret",
+		"webhook.test",
+		"webhook.replay",
+		"webhook.adopt",
+		"webhook.disable",
+		"webhook.pause",
 	],
 	access: ["access.grant", "access.revoke", "user.invite", "user.invite_revoke", "user.reset_link", "user.reset_2fa", "user.disable", "user.delete"],
 	security: AUDIT_ACTIONS.filter((a) => a.startsWith("auth.")),

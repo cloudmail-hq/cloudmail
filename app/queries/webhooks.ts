@@ -75,6 +75,14 @@ export function useTestWebhook() {
 	});
 }
 
+export function useAdoptWebhook() {
+	const invalidate = useInvalidate();
+	return useMutation({
+		mutationFn: (id: string) => webhooksApi.adopt(id),
+		onSuccess: (_d, id) => invalidate(id),
+	});
+}
+
 export function useRetryWebhookDelivery() {
 	const invalidate = useInvalidate();
 	return useMutation({

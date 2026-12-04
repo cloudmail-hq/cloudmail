@@ -211,6 +211,7 @@ export async function createAgentInbox(
 				mailboxes: [address],
 				enabled: true,
 				createdBy: principal.identity?.id ?? null,
+				createdByKind: principal.identity?.kind ?? null,
 				now,
 			});
 			webhookId = endpoint.id;

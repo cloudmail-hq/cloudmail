@@ -66,6 +66,15 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 	"cloudflare.disconnect": "disconnected Cloudflare",
 	"cloudflare.dns_change": "changed Cloudflare mail settings",
 	"cloudflare.revert": "reverted a Cloudflare change",
+	"webhook.create": "created a webhook",
+	"webhook.update": "changed a webhook",
+	"webhook.delete": "deleted a webhook",
+	"webhook.rotate_secret": "rotated a webhook secret",
+	"webhook.test": "sent a webhook test",
+	"webhook.replay": "re-sent a webhook delivery",
+	"webhook.adopt": "adopted a paused webhook",
+	"webhook.disable": "webhook switched off",
+	"webhook.pause": "webhook paused: its owner lost access",
 };
 
 export const AUDIT_CATEGORY_OPTIONS: { id: NonNullable<AuditFilter["category"]> | ""; label: string }[] = [

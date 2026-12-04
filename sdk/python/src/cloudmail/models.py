@@ -129,6 +129,9 @@ class Webhook(_Model):
     mailboxes: Optional[List[str]] = None
     enabled: bool = True
     disabledReason: Optional[str] = None
+    #: Set while nothing is sent because the owner lost access; an admin adopts it to resume.
+    pausedReason: Optional[str] = None
+    pausedAt: Optional[int] = None
     secretHint: Optional[str] = None
     createdAt: Optional[int] = None
     updatedAt: Optional[int] = None
@@ -201,5 +204,9 @@ class WebhookEvent(_Model):
     type: str
     created_at: str
     mailbox: str
+    #: ``message.received`` only: the address it was sent to (a group, an alias).
+    delivered_to: Optional[str] = None
+    #: ``direct``, ``alias``, ``group`` or ``catch_all``.
+    via: Optional[str] = None
     test: Optional[bool] = None
     data: Dict[str, Any] = {}

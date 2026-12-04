@@ -327,6 +327,7 @@ var operationCommands = map[string]string{
 	"deleteWebhook":         "webhook delete",
 	"testWebhook":           "webhook test",
 	"rotateWebhookSecret":   "webhook rotate-secret",
+	"adoptWebhook":          "webhook adopt",
 	"listWebhookDeliveries": "webhook deliveries",
 	"retryWebhookDelivery":  "webhook retry",
 	"listWebhookEvents":     "webhook events",

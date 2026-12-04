@@ -63,6 +63,13 @@ export interface WebhookEvent<Data = WebhookEventData> {
 	type: WebhookEventType | (string & {});
 	created_at: string;
 	mailbox: string;
+	/**
+	 * `message.received` only: the address the message was sent to. Differs
+	 * from `mailbox` for a group, an alias or a catch-all; every member copy of
+	 * one group message carries the same `id`.
+	 */
+	delivered_to?: string;
+	via?: "direct" | "alias" | "group" | "catch_all";
 	/** Present and true only on deliveries from "Send test". */
 	test?: true;
 	data: Data;

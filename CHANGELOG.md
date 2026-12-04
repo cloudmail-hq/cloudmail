@@ -24,6 +24,36 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.6.0 - 2026-12-04
+
+### New
+
+- **Inbound webhooks are no longer lost.** `message.received` is recorded in
+  the same database write as the message itself and handed to the webhook
+  service from there, with retries if that hand-off fails. Before, a restart
+  at the wrong moment could drop the event for good.
+- **Groups and aliases.** A message sent to a group reaches each endpoint once,
+  not once per member. An endpoint can name the group or alias address itself.
+  Payloads have two new fields: `delivered_to` (the address the mail was sent
+  to) and `via` (`direct`, `alias`, `group` or `catch_all`).
+- **Smarter retries.** A failed delivery is retried 9 times over about three
+  days, each wait moved up to 20% either way. A `410 Gone` answer switches the
+  endpoint off at once. A `webhook-delivery: abort-message` header refuses that
+  one event without retries. `Retry-After` on a 429 or 503 is honoured, up to
+  a day.
+- **You hear when a webhook breaks.** The endpoint's owner and the
+  administrators get an email and a push notification when every delivery
+  has failed for an hour, and again if it is switched off.
+- **Webhooks stop when their owner loses access.** Before each delivery, the
+  account that created the endpoint must still manage settings on every
+  mailbox it covers (or be an administrator, for an all-mailbox endpoint). If
+  not, the endpoint pauses and the administrators are told. An administrator
+  resumes it with **Adopt** in Settings → Webhooks, `POST
+  /api/v1/webhooks/:id/adopt` or `cloudmail webhook adopt`.
+- Creating, editing, testing, replaying, rotating, adopting and deleting a
+  webhook is recorded in the access log. Deleting a mailbox removes it from
+  its webhooks.
+
 ## 1.5.0 - 2026-12-04
 
 ### New

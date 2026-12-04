@@ -107,11 +107,22 @@ export interface WebhookEventDetail {
 	source?: string | null;
 }
 
+/** How inbound mail reached the mailbox. */
+export const INBOUND_VIA = ["direct", "alias", "group", "catch_all"] as const;
+export type InboundVia = (typeof INBOUND_VIA)[number];
+
 export interface WebhookPayload {
 	id: string;
 	type: WebhookEventType;
 	created_at: string;
 	mailbox: string;
+	/**
+	 * `message.received` only: the address the message was sent to. Differs
+	 * from `mailbox` for a group, an alias or a catch-all. Every member copy of
+	 * one group message carries the same event `id`.
+	 */
+	delivered_to?: string;
+	via?: InboundVia;
 	/** Present and true only on deliveries sent from the "Send test" button. */
 	test?: true;
 	data: WebhookEmailSummary & { detail?: WebhookEventDetail };
@@ -178,6 +189,8 @@ export function buildWebhookPayload(input: {
 	data: WebhookEmailSummary;
 	detail?: WebhookEventDetail | null;
 	test?: boolean;
+	deliveredTo?: string | null;
+	via?: InboundVia | null;
 }): WebhookPayload {
 	const detail = input.detail
 		? Object.fromEntries(Object.entries(input.detail).filter(([, v]) => v != null && v !== ""))
@@ -187,12 +200,56 @@ export function buildWebhookPayload(input: {
 		type: input.type,
 		created_at: input.createdAt,
 		mailbox: input.mailbox,
+		...(input.deliveredTo ? { delivered_to: input.deliveredTo } : {}),
+		...(input.via ? { via: input.via } : {}),
 		...(input.test ? { test: true as const } : {}),
 		data: {
 			...input.data,
 			...(detail && Object.keys(detail).length > 0 ? { detail } : {}),
 		},
 	};
+}
+
+// ── Inbound event id ────────────────────────────────────────────────
+
+/** The Message-ID without its angle brackets, as the inbound handler stores it. */
+export function bareMessageId(header: string | null | undefined): string | null {
+	if (!header) return null;
+	const bracketed = header.match(/<([^>]+)>/);
+	const id = bracketed ? bracketed[1] : header.trim().split(/\s+/)[0];
+	return id ? id : null;
+}
+
+async function sha256Hex(data: BufferSource): Promise<string> {
+	return toHex(await crypto.subtle.digest("SHA-256", data));
+}
+
+/**
+ * The `message.received` event id for one message at one address.
+ *
+ * Worked out before a group fans the message out to its members, from what is
+ * the same on every redelivery: the address it was sent to and its
+ * Message-ID, or the SHA-256 of the raw MIME when it has none. Every member
+ * copy and every retry of the handler therefore carry the same id, and the
+ * webhook store sends it once per endpoint. The per-copy email id cannot be
+ * used: each copy gets its own.
+ */
+export async function inboundEventId(
+	deliveredTo: string,
+	messageIdHeader: string | null | undefined,
+	raw: BufferSource,
+): Promise<string> {
+	const to = deliveredTo.trim().toLowerCase();
+	const messageId = bareMessageId(messageIdHeader);
+	const material = messageId ? `mid\n${to}\n${messageId}` : `raw\n${to}\n${await sha256Hex(raw)}`;
+	return `evt_recv_${(await sha256Hex(new TextEncoder().encode(material))).slice(0, 32)}`;
+}
+
+/** What {@link inboundEventId} returns, for checking a value that crossed an RPC. */
+export const INBOUND_EVENT_ID_RE = /^evt_recv_[0-9a-f]{32}$/;
+
+export function isInboundVia(value: unknown): value is InboundVia {
+	return typeof value === "string" && (INBOUND_VIA as readonly string[]).includes(value);
 }
 
 /** A plausible message for the "Send test" button. */
@@ -288,14 +345,33 @@ export function generateWebhookSecret(): string {
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-
-/** Waits after attempts 1..5. A sixth failure is final. */
-export const WEBHOOK_RETRY_DELAYS_MS = [MINUTE, 5 * MINUTE, 30 * MINUTE, 2 * HOUR, 6 * HOUR] as const;
-export const WEBHOOK_MAX_ATTEMPTS = WEBHOOK_RETRY_DELAYS_MS.length + 1;
+const DAY = 24 * HOUR;
 
 /**
- * Milliseconds to wait after `attemptsMade` failed attempts, or null when the
- * delivery has used them all.
+ * Waits after attempts 1..8. A ninth failure is final. About three days in
+ * all, so a receiver that is down over a weekend loses nothing.
+ */
+export const WEBHOOK_RETRY_DELAYS_MS = [
+	MINUTE,
+	5 * MINUTE,
+	30 * MINUTE,
+	2 * HOUR,
+	6 * HOUR,
+	12 * HOUR,
+	DAY,
+	DAY,
+] as const;
+export const WEBHOOK_MAX_ATTEMPTS = WEBHOOK_RETRY_DELAYS_MS.length + 1;
+
+/** Each wait is moved by up to this fraction either way, so retries from one outage spread out. */
+export const WEBHOOK_RETRY_JITTER = 0.2;
+
+/** Longest `Retry-After` a receiver can ask for; longer values are cut to this. */
+export const WEBHOOK_RETRY_AFTER_MAX_MS = DAY;
+
+/**
+ * Milliseconds to wait after `attemptsMade` failed attempts, before jitter,
+ * or null when the delivery has used them all.
  */
 export function webhookRetryDelayMs(attemptsMade: number): number | null {
 	if (!Number.isInteger(attemptsMade) || attemptsMade < 1) return WEBHOOK_RETRY_DELAYS_MS[0];
@@ -303,16 +379,46 @@ export function webhookRetryDelayMs(attemptsMade: number): number | null {
 	return WEBHOOK_RETRY_DELAYS_MS[attemptsMade - 1];
 }
 
+/** `delayMs` moved by up to ±{@link WEBHOOK_RETRY_JITTER}. `random` returns [0, 1). */
+export function jitterDelayMs(delayMs: number, random: () => number = Math.random): number {
+	const r = Math.min(Math.max(random(), 0), 1);
+	return Math.round(delayMs * (1 - WEBHOOK_RETRY_JITTER + 2 * WEBHOOK_RETRY_JITTER * r));
+}
+
+/**
+ * A `Retry-After` header as a wait in milliseconds, or null when it is absent
+ * or unreadable. Takes seconds or an HTTP date, like the header itself. The
+ * result is at least one minute and at most {@link WEBHOOK_RETRY_AFTER_MAX_MS},
+ * so a receiver can neither make us hammer it nor park a delivery for weeks.
+ */
+export function parseRetryAfterMs(value: string | null | undefined, now: number): number | null {
+	if (!value) return null;
+	const trimmed = value.trim();
+	let ms: number;
+	if (/^\d+$/.test(trimmed)) {
+		ms = Number(trimmed) * 1000;
+	} else {
+		const at = Date.parse(trimmed);
+		if (!Number.isFinite(at)) return null;
+		ms = at - now;
+	}
+	if (!Number.isFinite(ms)) return null;
+	return Math.min(Math.max(ms, MINUTE), WEBHOOK_RETRY_AFTER_MAX_MS);
+}
+
 /**
  * Auto-disable after this many consecutive failed attempts, provided the
  * failures span at least {@link WEBHOOK_DISABLE_MIN_STREAK_MS}.
  *
- * Both conditions, so a busy endpoint that is down for ten minutes is not
- * switched off by the burst of failures a deploy produces, and a quiet one that
- * has been dead for a day is.
+ * Both conditions, so a busy endpoint that is down for an afternoon is not
+ * switched off by the burst of failures it produces, and a quiet one is not
+ * judged on two attempts.
  */
 export const WEBHOOK_DISABLE_AFTER_FAILURES = 20;
-export const WEBHOOK_DISABLE_MIN_STREAK_MS = 12 * HOUR;
+export const WEBHOOK_DISABLE_MIN_STREAK_MS = 3 * DAY;
+
+/** The owner and admins are told once an endpoint has been failing this long. */
+export const WEBHOOK_FAILING_NOTICE_AFTER_MS = HOUR;
 
 export function shouldAutoDisable(
 	consecutiveFailures: number,

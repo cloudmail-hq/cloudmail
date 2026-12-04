@@ -18,7 +18,9 @@ Webhooks POST a signed JSON event to your backend when something happens to mail
 
 Each request carries X-Cloudmail-Event, X-Cloudmail-Delivery, X-Cloudmail-Timestamp and
 X-Cloudmail-Signature: v1=<hex HMAC-SHA256 of "${timestamp}.${body}"> keyed with the
-endpoint's secret. Failed deliveries retry after 1m, 5m, 30m, 2h and 6h.
+endpoint's secret. Failed deliveries retry after 1m, 5m, 30m, 2h, 6h, 12h, 24h and 24h
+(each moved up to 20% either way), so about three days in all. A 410 answer switches
+the endpoint off; "webhook-delivery: abort-message" refuses one event without retries.
 
 Administrators may create webhooks for every mailbox. Anyone else may create them
 only for mailboxes whose settings they manage, so pass --mailbox.`,
@@ -212,6 +214,9 @@ func webhookColumns() []output.Column {
 		}, Truncate: 32},
 		{Header: "state", Field: "enabled", Value: func(r map[string]any) string {
 			if truthy(r["enabled"]) {
+				if r["pausedReason"] != nil {
+					return "paused"
+				}
 				return "on"
 			}
 			if r["disabledReason"] != nil {

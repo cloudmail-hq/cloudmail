@@ -285,7 +285,7 @@ export function decideThrottle(
 
 // ── Payload ────────────────────────────────────────────────────────
 
-export type PushKind = "mail" | "approval" | "followup" | "test";
+export type PushKind = "mail" | "approval" | "followup" | "test" | "webhook";
 export type PushActionId = "archive" | "read";
 
 /** What the service worker receives (inside the encrypted body). */
@@ -400,6 +400,31 @@ export function safeNotificationUrl(raw: unknown, origin: string): string {
 	} catch {
 		return "/";
 	}
+}
+
+/** A webhook endpoint is failing, was switched off, or is paused. Names the endpoint only. */
+export function webhookTroublePayload(input: {
+	endpointId: string;
+	name: string;
+	trouble: "failing" | "disabled" | "paused";
+	path: string;
+}): PushPayload {
+	const title =
+		input.trouble === "failing" ? "Webhook failing" : input.trouble === "disabled" ? "Webhook switched off" : "Webhook paused";
+	const body =
+		input.trouble === "failing"
+			? `Deliveries to "${input.name}" have failed for over an hour.`
+			: input.trouble === "disabled"
+				? `"${input.name}" was switched off after it kept failing.`
+				: `"${input.name}" needs an administrator to adopt it.`;
+	return {
+		v: 1,
+		kind: "webhook",
+		title: clip(title, TITLE_MAX),
+		body: clip(body, BODY_MAX),
+		tag: `webhook:${input.endpointId}:${input.trouble}`,
+		url: input.path,
+	};
 }
 
 export function testPayload(): PushPayload {

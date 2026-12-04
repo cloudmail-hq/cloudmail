@@ -334,9 +334,13 @@ const schemas: Record<string, SchemaObject> = {
 		events: WebhookEvents,
 		mailboxes: nullable(arr(email(), { description: "null means every mailbox (administrators only)." })),
 		enabled: bool(),
-		disabledReason: nullable(str({ description: "Set when the system switched the endpoint off after repeated failures." })),
+		disabledReason: nullable(str({ description: "Set when the system switched the endpoint off: 410 Gone, or failures for at least three days." })),
+		pausedReason: nullable(
+			str({ description: "Set while nothing is sent because its owner lost settings access to a mailbox it covers. An administrator adopts it to resume." }),
+		),
+		pausedAt: nullable(int()),
 		secretHint: str({ description: "Last four characters of the signing secret. The secret itself is returned only on create and rotate." }),
-		createdBy: nullable(str()),
+		createdBy: nullable(str({ description: "The account it runs on: its creator, or the administrator who adopted it." })),
 		createdAt: int(),
 		updatedAt: int(),
 		consecutiveFailures: int(),
@@ -5378,7 +5382,11 @@ const routes: RouteDef[] = [
 			200: json(
 				obj({
 					events: arr(obj({ type: strEnum(WEBHOOK_EVENT_TYPES), label: str(), hint: str() })),
-					retry: obj({ maxAttempts: int(), delaysMs: arr(int()) }),
+					retry: obj({
+						maxAttempts: int(),
+						delaysMs: arr(int()),
+						jitter: num({ description: "Each wait is moved by up to this fraction either way." }),
+					}),
 				}),
 			),
 		},
@@ -5449,6 +5457,14 @@ const routes: RouteDef[] = [
 	},
 	{
 		method: "POST",
+		path: "/api/v1/webhooks/:id/adopt",
+		operationId: "adoptWebhook",
+		tag: "Webhooks",
+		summary: "Take over an endpoint (admin): it runs on your access from now on, and a paused one resumes",
+		responses: { 200: json(obj({ webhook: ref("Webhook") })) },
+	},
+	{
+		method: "POST",
 		path: "/api/v1/webhooks/:id/rotate-secret",
 		operationId: "rotateWebhookSecret",
 		tag: "Webhooks",
@@ -5477,7 +5493,7 @@ const routes: RouteDef[] = [
 		path: "/api/v1/webhooks/deliveries/:deliveryId/retry",
 		operationId: "retryWebhookDelivery",
 		tag: "Webhooks",
-		summary: "Re-send one delivery now",
+		summary: "Re-send one delivery now; nothing is sent while the endpoint is paused",
 		responses: { 200: json(obj({ delivery: nullable(ref("WebhookDelivery")) })) },
 	},
 

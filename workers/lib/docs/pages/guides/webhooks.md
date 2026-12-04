@@ -48,6 +48,8 @@ curl -X POST "{{BASE_URL}}/api/v1/webhooks" \
     "mailboxes": ["support@example.com"],
     "enabled": true,
     "disabledReason": null,
+    "pausedReason": null,
+    "pausedAt": null,
     "secretHint": "9c1d",
     "consecutiveFailures": 0
   },
@@ -92,6 +94,8 @@ The body never includes the message itself, only a summary:
   }
 }
 ```
+
+`message.received` has two more top-level fields. `delivered_to` is the address the message was sent to, and `via` says how it reached the mailbox: `direct`, `alias`, `group` or `catch_all`. For a group, every member's copy has the same event `id`, so an endpoint that covers several members gets the message once. An endpoint whose `mailboxes` names a group or alias address receives the mail sent to it.
 
 To get the body or the attachments, fetch the message with `data.id`; see [Reading mail](/docs/guides/reading-mail). `detail` appears on delivery and tracking events and can carry `recipient`, `reason`, `cause`, `url` and `source`.
 
@@ -176,11 +180,23 @@ Both SDKs ship this check: `verifyWebhook` in the [TypeScript SDK](/docs/sdks/ty
 
 Answer with any `2xx` within 10 seconds. Do the real work after you respond.
 
-Anything else counts as a failure and is retried after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours. That is six attempts in all. Because a delivery can be retried, make your handler safe to run twice: keep the `X-Cloudmail-Delivery` ids you have processed and skip one you have seen.
+Anything else counts as a failure and is retried after 1 minute, 5 minutes, 30 minutes, 2, 6 and 12 hours, then a day and a day again. Each wait moves up to 20% either way, so retries after an outage spread out. That is nine attempts over about three days. Because a delivery can be retried, make your handler safe to run twice: keep the `X-Cloudmail-Delivery` ids you have processed and skip one you have seen.
 
-An endpoint that fails 20 times in a row over at least 12 hours is switched off. Its `enabled` becomes `false` and `disabledReason` says why. Switching it back on resets the count.
+Some answers change that:
 
-Events are handed off in the background, so a slow or broken endpoint never delays mail handling.
+| Your answer | What happens |
+| --- | --- |
+| `410 Gone` | The delivery fails and the endpoint is switched off at once. |
+| A `webhook-delivery: abort-message` header | This delivery fails without retries. The endpoint stays on. |
+| `429` or `503` with `Retry-After` | The next attempt waits as long as you ask, from 1 minute to 1 day. |
+
+An endpoint that fails 20 times in a row over at least three days is switched off. Its `enabled` becomes `false` and `disabledReason` says why. Switching it back on resets the count. The endpoint's owner and the administrators get an email and a push notification once every delivery has failed for an hour, and again if it is switched off. The message names the host the endpoint posts to, never the full URL.
+
+`message.received` is recorded together with the message, so an event is not lost if cloudmail restarts at the wrong moment. Events are handed off in the background, so a slow or broken endpoint never delays mail handling.
+
+## When the owner loses access
+
+An endpoint runs on the account that created it. Before each delivery, and before a manual retry, that account must still manage settings on every mailbox the endpoint covers, or be an administrator for an endpoint that covers every mailbox. If it no longer does, the endpoint is paused: `pausedAt` and `pausedReason` are set, nothing is sent, deliveries are held for up to three days, and the administrators are told. An administrator resumes it with [Adopt a webhook](/docs/api/webhooks/adopt-webhook), which makes their account the one it runs on. Changing the endpoint's `mailboxes` also lifts the pause, and the next delivery checks again.
 
 ## Manage endpoints
 
@@ -193,9 +209,10 @@ All of these are under `/api/v1/webhooks`.
 | [Update a webhook](/docs/api/webhooks/update-webhook) | `PATCH` any of `name`, `url`, `events`, `mailboxes`, `enabled`. |
 | [Delete a webhook](/docs/api/webhooks/delete-webhook) | Removes the endpoint and its delivery log. |
 | [Rotate the secret](/docs/api/webhooks/rotate-webhook-secret) | Returns a new `secret` once. The old one stops working at once. |
-| [Send a test event](/docs/api/webhooks/test-webhook) | Sends a sample event now and returns the result. It is not retried. |
+| [Send a test event](/docs/api/webhooks/test-webhook) | Sends a sample event now and returns the result. It is not retried, and it never counts toward switching the endpoint off. |
 | [List deliveries](/docs/api/webhooks/list-webhook-deliveries) | Recent deliveries, newest first, with every attempt. |
-| [Retry a delivery](/docs/api/webhooks/retry-webhook-delivery) | Re-sends one delivery now. |
+| [Retry a delivery](/docs/api/webhooks/retry-webhook-delivery) | Re-sends one delivery now. Nothing is sent while the endpoint is paused. |
+| [Adopt a webhook](/docs/api/webhooks/adopt-webhook) | Administrators only. The endpoint runs on your account from now on, and a paused one resumes. |
 
 Pause an endpoint without deleting it:
 

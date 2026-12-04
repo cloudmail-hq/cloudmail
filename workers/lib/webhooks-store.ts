@@ -13,8 +13,11 @@
  */
 
 import {
+	WEBHOOK_FAILING_NOTICE_AFTER_MS,
 	WEBHOOK_MAX_ATTEMPTS,
+	WEBHOOK_RETRY_AFTER_MAX_MS,
 	isWebhookEventType,
+	jitterDelayMs,
 	shouldAutoDisable,
 	webhookRetryDelayMs,
 	type WebhookEventType,
@@ -38,8 +41,15 @@ export interface WebhookEndpoint {
 	enabled: boolean;
 	/** Why it is off when the system switched it off; null when a person did. */
 	disabledReason: string | null;
+	/**
+	 * Set when its owner no longer holds the authority it needs. Nothing is
+	 * sent and new events are held until an administrator adopts it.
+	 */
+	pausedReason: string | null;
+	pausedAt: number | null;
 	/** Last four characters of the secret, so a person can tell two apart. */
 	secretHint: string;
+	/** The account whose authority it runs on: its creator, or the admin who adopted it. */
 	createdBy: string | null;
 	createdAt: number;
 	updatedAt: number;
@@ -89,6 +99,19 @@ export interface AttemptOutcome {
 	statusCode: number | null;
 	durationMs: number;
 	error: string | null;
+	/** From `Retry-After` on a 429 or 503, already clamped. */
+	retryAfterMs?: number | null;
+	/** The receiver sent `webhook-delivery: abort-message`: fail this one, do not retry. */
+	abort?: boolean;
+}
+
+/** What the owner and admins should be told after an attempt, if anything. */
+export type WebhookNotice = "failing" | "disabled";
+
+/** Who an endpoint's authority comes from. `kind` is null on rows from before it was stored. */
+export interface EndpointOwner {
+	id: string | null;
+	kind: "user" | "service" | null;
 }
 
 /** Deliveries kept per endpoint; older finished ones are pruned. */
@@ -102,6 +125,21 @@ export const DELIVERIES_KEPT_PER_ENDPOINT = 100;
 export const CLAIM_LEASE_MS = 2 * 60_000;
 
 const MAX_ERROR_LENGTH = 500;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How long an event id is remembered per endpoint, so a late re-send (an
+ * outbox retry, a redelivered message) is not posted twice. Kept apart from
+ * the delivery rows, which are pruned by count.
+ */
+export const WEBHOOK_EVENT_DEDUP_MS = 14 * DAY_MS;
+
+/** Deliveries held for a paused endpoint longer than this fail unsent. */
+export const WEBHOOK_HELD_MAX_MS = 3 * DAY_MS;
+
+export const OWNER_LOST_ACCESS_REASON =
+	"Its owner no longer has settings access to every mailbox it covers. An administrator must adopt it.";
 
 const MIGRATIONS: { name: string; statements: string[] }[] = [
 	{
@@ -166,6 +204,30 @@ const MIGRATIONS: { name: string; statements: string[] }[] = [
 				ON webhook_attempts(delivery_id)`,
 		],
 	},
+	{
+		name: "0002_reliable_inbound",
+		statements: [
+			// Event ids already sent per endpoint, kept 14 days. Seeded from
+			// the delivery rows so nothing queued before this is sent again.
+			`CREATE TABLE IF NOT EXISTS webhook_event_dedup (
+				endpoint_id TEXT NOT NULL,
+				event_id TEXT NOT NULL,
+				expires_at INTEGER NOT NULL,
+				PRIMARY KEY (endpoint_id, event_id)
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_webhook_event_dedup_expiry
+				ON webhook_event_dedup(expires_at)`,
+			`INSERT OR IGNORE INTO webhook_event_dedup (endpoint_id, event_id, expires_at)
+				SELECT endpoint_id, event_id, created_at + ${WEBHOOK_EVENT_DEDUP_MS}
+				  FROM webhook_deliveries WHERE is_test = 0`,
+			// 'user' or 'service'; NULL on endpoints created before this.
+			`ALTER TABLE webhook_endpoints ADD COLUMN created_by_kind TEXT`,
+			`ALTER TABLE webhook_endpoints ADD COLUMN paused_at INTEGER`,
+			`ALTER TABLE webhook_endpoints ADD COLUMN paused_reason TEXT`,
+			// When the owner was told it has been failing; cleared by a success.
+			`ALTER TABLE webhook_endpoints ADD COLUMN failing_notice_at INTEGER`,
+		],
+	},
 ];
 
 export const WEBHOOK_MIGRATION_NAMES = MIGRATIONS.map((m) => m.name);
@@ -190,6 +252,8 @@ function rowToEndpoint(row: any): WebhookEndpoint {
 		mailboxes,
 		enabled: Number(row.enabled) === 1,
 		disabledReason: row.disabled_reason ?? null,
+		pausedReason: row.paused_at == null ? null : (row.paused_reason ?? OWNER_LOST_ACCESS_REASON),
+		pausedAt: row.paused_at == null ? null : Number(row.paused_at),
 		secretHint: String(row.secret).slice(-4),
 		createdBy: row.created_by ?? null,
 		createdAt: Number(row.created_at),
@@ -231,6 +295,7 @@ export interface CreateEndpointInput {
 	mailboxes: string[] | null;
 	enabled: boolean;
 	createdBy: string | null;
+	createdByKind?: "user" | "service" | null;
 	now: number;
 }
 
@@ -247,16 +312,36 @@ export interface EnqueueInput {
 	eventId: string;
 	type: WebhookEventType;
 	mailbox: string;
+	/**
+	 * `message.received` only: the address the message was sent to (a group,
+	 * an alias). An endpoint naming this address matches too.
+	 */
+	deliveredTo?: string;
 	/** The complete JSON body, identical for every endpoint and every retry. */
 	payload: string;
 	now: number;
 }
 
+/** Whether an endpoint's mailbox filter covers this event. */
+function endpointCovers(endpoint: WebhookEndpoint, mailbox: string, deliveredTo: string | null): boolean {
+	if (endpoint.mailboxes === null) return true;
+	return endpoint.mailboxes.includes(mailbox) || (deliveredTo !== null && endpoint.mailboxes.includes(deliveredTo));
+}
+
+export interface WebhookStoreOptions {
+	/** Source of retry jitter, [0, 1). Tests pin it. */
+	random?: () => number;
+}
+
 export class WebhookStore {
+	private readonly random: () => number;
+
 	constructor(
 		private readonly sql: WebhookSql,
 		private readonly transaction: WebhookTransaction,
+		options: WebhookStoreOptions = {},
 	) {
+		this.random = options.random ?? Math.random;
 		this.migrate();
 	}
 
@@ -298,8 +383,8 @@ export class WebhookStore {
 		const id = newId("wh");
 		this.sql.exec(
 			`INSERT INTO webhook_endpoints
-				(id, name, url, secret, events, mailboxes, enabled, created_by, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				(id, name, url, secret, events, mailboxes, enabled, created_by, created_by_kind, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id,
 			input.name,
 			input.url,
@@ -308,6 +393,7 @@ export class WebhookStore {
 			input.mailboxes === null ? null : JSON.stringify(input.mailboxes),
 			input.enabled ? 1 : 0,
 			input.createdBy,
+			input.createdBy === null ? null : (input.createdByKind ?? "user"),
 			input.now,
 			input.now,
 		);
@@ -322,12 +408,21 @@ export class WebhookStore {
 			// Turning an endpoint back on is a person saying "it works now", so the
 			// failure streak that switched it off starts over.
 			const reEnabled = enabled && !current.enabled;
+			// A different mailbox list may be one the owner does hold. The pause
+			// lifts; the check before the next attempt pauses it again if not.
+			// Any other edit leaves it paused.
+			const sorted = (list: string[] | null) => (list === null ? null : [...list].sort());
+			const unpause =
+				patch.mailboxes !== undefined && JSON.stringify(sorted(patch.mailboxes)) !== JSON.stringify(sorted(current.mailboxes));
 			this.sql.exec(
 				`UPDATE webhook_endpoints
 				    SET name = ?, url = ?, events = ?, mailboxes = ?, enabled = ?,
 				        disabled_reason = CASE WHEN ? = 1 THEN NULL ELSE disabled_reason END,
 				        consecutive_failures = CASE WHEN ? = 1 THEN 0 ELSE consecutive_failures END,
 				        failing_since = CASE WHEN ? = 1 THEN NULL ELSE failing_since END,
+				        failing_notice_at = CASE WHEN ? = 1 THEN NULL ELSE failing_notice_at END,
+				        paused_at = CASE WHEN ? = 1 THEN NULL ELSE paused_at END,
+				        paused_reason = CASE WHEN ? = 1 THEN NULL ELSE paused_reason END,
 				        updated_at = ?
 				  WHERE id = ?`,
 				patch.name ?? current.name,
@@ -344,6 +439,9 @@ export class WebhookStore {
 				enabled ? 1 : 0,
 				reEnabled ? 1 : 0,
 				reEnabled ? 1 : 0,
+				reEnabled ? 1 : 0,
+				unpause ? 1 : 0,
+				unpause ? 1 : 0,
 				patch.now,
 				id,
 			);
@@ -351,6 +449,55 @@ export class WebhookStore {
 			if (!enabled && current.enabled) this.abandonQueued(id, "Endpoint disabled", patch.now);
 			return this.getEndpoint(id);
 		});
+	}
+
+	/** Whose authority the endpoint runs on. */
+	getEndpointOwner(id: string): EndpointOwner | null {
+		const row = this.one(`SELECT created_by, created_by_kind FROM webhook_endpoints WHERE id = ?`, id);
+		if (!row) return null;
+		const kind = row.created_by_kind === "user" || row.created_by_kind === "service" ? row.created_by_kind : null;
+		return { id: row.created_by ?? null, kind };
+	}
+
+	/**
+	 * Hold everything for an endpoint whose owner lost the authority it needs.
+	 * Returns true when this call paused it (it was running before).
+	 */
+	pauseEndpoint(id: string, reason: string, now: number): boolean {
+		const rows = this.sql
+			.exec(
+				`UPDATE webhook_endpoints SET paused_at = ?, paused_reason = ?, updated_at = ?
+				  WHERE id = ? AND paused_at IS NULL RETURNING id`,
+				now,
+				reason,
+				now,
+				id,
+			)
+			.toArray();
+		if (rows.length === 0) return false;
+		// In-flight claims are given back; nothing is sent while paused.
+		this.sql.exec(
+			`UPDATE webhook_deliveries SET lease_until = NULL
+			  WHERE endpoint_id = ? AND status IN ('pending', 'retrying')`,
+			id,
+		);
+		return true;
+	}
+
+	/** An administrator takes the endpoint over: it runs on their authority from now on. */
+	adoptEndpoint(id: string, owner: { id: string | null; kind: "user" | "service" | null }, now: number): WebhookEndpoint | null {
+		const updated = this.sql
+			.exec(
+				`UPDATE webhook_endpoints
+				    SET created_by = ?, created_by_kind = ?, paused_at = NULL, paused_reason = NULL, updated_at = ?
+				  WHERE id = ? RETURNING id`,
+				owner.id,
+				owner.kind,
+				now,
+				id,
+			)
+			.toArray();
+		return updated.length === 0 ? null : this.getEndpoint(id);
 	}
 
 	rotateSecret(id: string, secret: string, now: number): WebhookEndpoint | null {
@@ -361,43 +508,105 @@ export class WebhookStore {
 	deleteEndpoint(id: string): boolean {
 		return this.transaction(() => {
 			if (!this.getEndpoint(id)) return false;
-			this.sql.exec(
-				`DELETE FROM webhook_attempts WHERE delivery_id IN
-					(SELECT id FROM webhook_deliveries WHERE endpoint_id = ?)`,
-				id,
-			);
-			this.sql.exec(`DELETE FROM webhook_deliveries WHERE endpoint_id = ?`, id);
-			this.sql.exec(`DELETE FROM webhook_endpoints WHERE id = ?`, id);
+			this.deleteEndpointRows(id);
 			return true;
 		});
 	}
 
-	/** Event types any enabled endpoint wants for this mailbox. */
-	wantedTypes(mailbox: string): WebhookEventType[] {
+	/** Every row of one endpoint. Call inside a transaction. */
+	private deleteEndpointRows(id: string): void {
+		this.sql.exec(
+			`DELETE FROM webhook_attempts WHERE delivery_id IN
+				(SELECT id FROM webhook_deliveries WHERE endpoint_id = ?)`,
+			id,
+		);
+		this.sql.exec(`DELETE FROM webhook_deliveries WHERE endpoint_id = ?`, id);
+		this.sql.exec(`DELETE FROM webhook_event_dedup WHERE endpoint_id = ?`, id);
+		this.sql.exec(`DELETE FROM webhook_endpoints WHERE id = ?`, id);
+	}
+
+	/** Event types any enabled endpoint wants for this mailbox (or the address mail was sent to). */
+	wantedTypes(mailbox: string, deliveredTo?: string): WebhookEventType[] {
 		const address = mailbox.toLowerCase();
+		const to = deliveredTo ? deliveredTo.toLowerCase() : null;
 		const out = new Set<WebhookEventType>();
 		for (const endpoint of this.listEndpoints()) {
 			if (!endpoint.enabled) continue;
-			if (endpoint.mailboxes !== null && !endpoint.mailboxes.includes(address)) continue;
+			if (!endpointCovers(endpoint, address, to)) continue;
 			for (const type of endpoint.events) out.add(type);
 		}
 		return [...out];
+	}
+
+	/**
+	 * Remove a deleted mailbox: endpoints that covered only it are deleted, it
+	 * is dropped from the others, and its queued and logged deliveries go.
+	 * Otherwise an endpoint would start receiving a re-created address's mail.
+	 */
+	forgetMailbox(mailbox: string, now: number): { deleted: string[]; updated: string[] } {
+		const address = mailbox.toLowerCase();
+		return this.transaction(() => {
+			const deleted: string[] = [];
+			const updated: string[] = [];
+			for (const endpoint of this.listEndpoints()) {
+				if (endpoint.mailboxes === null || !endpoint.mailboxes.includes(address)) continue;
+				const rest = endpoint.mailboxes.filter((m) => m !== address);
+				if (rest.length === 0) {
+					this.deleteEndpointRows(endpoint.id);
+					deleted.push(endpoint.id);
+				} else {
+					this.sql.exec(
+						`UPDATE webhook_endpoints SET mailboxes = ?, updated_at = ? WHERE id = ?`,
+						JSON.stringify(rest),
+						now,
+						endpoint.id,
+					);
+					updated.push(endpoint.id);
+				}
+			}
+			this.sql.exec(
+				`DELETE FROM webhook_attempts WHERE delivery_id IN
+					(SELECT id FROM webhook_deliveries WHERE mailbox = ?)`,
+				address,
+			);
+			this.sql.exec(`DELETE FROM webhook_deliveries WHERE mailbox = ?`, address);
+			return { deleted, updated };
+		});
 	}
 
 	// ── Deliveries ─────────────────────────────────────────────────
 
 	/**
 	 * Queue one event for every enabled endpoint subscribed to it. Returns how
-	 * many deliveries were created; an event already queued for an endpoint is
-	 * skipped, so replaying an event is safe.
+	 * many deliveries were created. An event id an endpoint already had in the
+	 * last 14 days is skipped, so replaying an event is safe, and every member
+	 * copy of a group message reaches each endpoint once. A paused endpoint
+	 * still queues: its deliveries are held until it is adopted.
 	 */
 	enqueue(input: EnqueueInput): number {
 		const address = input.mailbox.toLowerCase();
+		const deliveredTo = input.deliveredTo ? input.deliveredTo.toLowerCase() : null;
 		return this.transaction(() => {
+			this.sql.exec(
+				`DELETE FROM webhook_event_dedup WHERE rowid IN
+					(SELECT rowid FROM webhook_event_dedup WHERE expires_at < ? LIMIT 200)`,
+				input.now,
+			);
 			let created = 0;
 			for (const endpoint of this.listEndpoints()) {
 				if (!endpoint.enabled || !endpoint.events.includes(input.type)) continue;
-				if (endpoint.mailboxes !== null && !endpoint.mailboxes.includes(address)) continue;
+				if (!endpointCovers(endpoint, address, deliveredTo)) continue;
+				const fresh = this.sql
+					.exec(
+						`INSERT INTO webhook_event_dedup (endpoint_id, event_id, expires_at) VALUES (?, ?, ?)
+						 ON CONFLICT(endpoint_id, event_id) DO NOTHING RETURNING endpoint_id`,
+						endpoint.id,
+						input.eventId,
+						input.now + WEBHOOK_EVENT_DEDUP_MS,
+					)
+					.toArray();
+				if (fresh.length === 0) continue;
+				// The delivery row's own unique index is the second guard.
 				const exists = this.one(
 					`SELECT 1 AS x FROM webhook_deliveries WHERE endpoint_id = ? AND event_id = ?`,
 					endpoint.id,
@@ -460,7 +669,7 @@ export class WebhookStore {
 					  WHERE d.status IN ('pending', 'retrying')
 					    AND d.next_attempt_at IS NOT NULL AND d.next_attempt_at <= ?
 					    AND (d.lease_until IS NULL OR d.lease_until <= ?)
-					    AND e.enabled = 1
+					    AND e.enabled = 1 AND e.paused_at IS NULL
 					  ORDER BY d.next_attempt_at ASC
 					  LIMIT ?`,
 					now,
@@ -510,23 +719,73 @@ export class WebhookStore {
 		});
 	}
 
+	/** Give claimed deliveries back without counting an attempt, due again at `until`. */
+	deferDeliveries(ids: string[], until: number): void {
+		if (ids.length === 0) return;
+		this.sql.exec(
+			`UPDATE webhook_deliveries SET lease_until = NULL, next_attempt_at = ?
+			  WHERE id IN (SELECT value FROM json_each(?)) AND status IN ('pending', 'retrying')`,
+			until,
+			JSON.stringify(ids),
+		);
+	}
+
 	/**
-	 * File the outcome of one attempt and decide what happens next: delivered,
-	 * retried on the backoff schedule, or failed for good. Also keeps the
-	 * endpoint's failure streak and switches it off when the streak says it is
-	 * dead. Returns the updated delivery and whether the endpoint was disabled.
+	 * Fail deliveries a paused endpoint has held for too long. Returns how many.
+	 * Counted from the pause or from when the delivery was queued, whichever is
+	 * later, so one already queued when the pause came is held as long as a new one.
+	 */
+	failHeldDeliveries(now: number): number {
+		return this.transaction(() => {
+			const failed = this.sql
+				.exec(
+					`UPDATE webhook_deliveries
+					    SET status = 'failed', next_attempt_at = NULL, lease_until = NULL, updated_at = ?,
+					        last_error = COALESCE(last_error, 'Held too long while the webhook was paused')
+					  WHERE status IN ('pending', 'retrying')
+					    AND endpoint_id IN (SELECT id FROM webhook_endpoints WHERE paused_at IS NOT NULL)
+					    AND MAX(created_at, (SELECT e.paused_at FROM webhook_endpoints e
+					                          WHERE e.id = webhook_deliveries.endpoint_id)) < ?
+					 RETURNING id, endpoint_id`,
+					now,
+					now - WEBHOOK_HELD_MAX_MS,
+				)
+				.toArray();
+			// A paused endpoint never reaches recordAttempt, which is where the
+			// log is normally trimmed, so trim it here.
+			for (const endpointId of new Set(failed.map((r) => String(r.endpoint_id)))) this.prune(endpointId);
+			return failed.length;
+		});
+	}
+
+	/**
+	 * File the outcome of one attempt and decide what happens next.
+	 *
+	 * - 2xx: delivered.
+	 * - 410 Gone: failed, and the endpoint is switched off at once (not for a test).
+	 * - `webhook-delivery: abort-message`: failed, not retried; the receiver is alive.
+	 * - 429 and 503 with `Retry-After`: retried when the receiver asked.
+	 * - anything else, timeouts included: retried on the schedule with ±20% jitter.
+	 *
+	 * Also keeps the endpoint's failure streak, switches it off when the streak
+	 * says it is dead, and says when the owner should be told.
 	 */
 	recordAttempt(
 		deliveryId: string,
 		outcome: AttemptOutcome,
 		now: number,
-	): { delivery: WebhookDelivery; endpointDisabled: boolean } | null {
+	): { delivery: WebhookDelivery; endpointDisabled: boolean; notice: WebhookNotice | null } | null {
 		return this.transaction(() => {
 			const row = this.one(`SELECT * FROM webhook_deliveries WHERE id = ?`, deliveryId);
 			if (!row) return null;
 			const attempts = Number(row.attempts) + 1;
-			const ok = outcome.error === null && outcome.statusCode !== null && outcome.statusCode >= 200 && outcome.statusCode < 300;
-			const error = ok ? null : (outcome.error ?? `HTTP ${outcome.statusCode}`).slice(0, MAX_ERROR_LENGTH);
+			const code = outcome.statusCode;
+			const ok = outcome.error === null && code !== null && code >= 200 && code < 300;
+			const gone = !ok && code === 410;
+			const aborted = !ok && !gone && outcome.abort === true;
+			let error = ok ? null : (outcome.error ?? `HTTP ${code}`);
+			if (aborted) error = `${error} (the receiver asked not to retry)`;
+			if (error !== null) error = error.slice(0, MAX_ERROR_LENGTH);
 			const isTest = Number(row.is_test) === 1;
 			const endpointEnabled =
 				Number(this.one(`SELECT enabled FROM webhook_endpoints WHERE id = ?`, row.endpoint_id)?.enabled) === 1;
@@ -535,7 +794,7 @@ export class WebhookStore {
 			let nextAttemptAt: number | null = null;
 			if (ok) {
 				status = "delivered";
-			} else if (isTest || !endpointEnabled) {
+			} else if (isTest || !endpointEnabled || gone || aborted) {
 				// A test is a question asked now; retrying it later answers nobody.
 				// A manual retry on a disabled endpoint gets one try: the scheduler
 				// skips disabled endpoints, so "retrying" would never resolve.
@@ -546,7 +805,11 @@ export class WebhookStore {
 					status = "failed";
 				} else {
 					status = "retrying";
-					nextAttemptAt = now + delay;
+					const asked =
+						(code === 429 || code === 503) && outcome.retryAfterMs != null && outcome.retryAfterMs > 0
+							? Math.min(outcome.retryAfterMs, WEBHOOK_RETRY_AFTER_MAX_MS)
+							: null;
+					nextAttemptAt = now + (asked ?? jitterDelayMs(delay, this.random));
 				}
 			}
 
@@ -575,25 +838,40 @@ export class WebhookStore {
 				now,
 			);
 
-			const endpointDisabled = this.trackEndpointHealth(String(row.endpoint_id), ok, now);
+			// A test sends sample data and skips the owner check, so it says
+			// nothing about real deliveries: it leaves the streak alone and never
+			// sends a notice or switches the endpoint off.
+			const health = ok ? "ok" : aborted ? "answered" : gone ? "gone" : "failed";
+			const notice = isTest ? null : this.trackEndpointHealth(String(row.endpoint_id), health, now);
 			this.prune(String(row.endpoint_id));
 			return {
 				delivery: rowToDelivery(this.one(`SELECT * FROM webhook_deliveries WHERE id = ?`, deliveryId)),
-				endpointDisabled,
+				endpointDisabled: notice === "disabled",
+				notice,
 			};
 		});
 	}
 
-	private trackEndpointHealth(endpointId: string, ok: boolean, now: number): boolean {
-		if (ok) {
+	/**
+	 * `answered`: the receiver refused this one event on purpose, so it is up,
+	 * and the streak ends without counting a success. `gone`: switch it off now.
+	 */
+	private trackEndpointHealth(
+		endpointId: string,
+		health: "ok" | "answered" | "gone" | "failed",
+		now: number,
+	): WebhookNotice | null {
+		if (health === "ok" || health === "answered") {
 			this.sql.exec(
 				`UPDATE webhook_endpoints
-				    SET consecutive_failures = 0, failing_since = NULL, last_success_at = ?
+				    SET consecutive_failures = 0, failing_since = NULL, failing_notice_at = NULL,
+				        last_success_at = CASE WHEN ? = 1 THEN ? ELSE last_success_at END
 				  WHERE id = ?`,
+				health === "ok" ? 1 : 0,
 				now,
 				endpointId,
 			);
-			return false;
+			return null;
 		}
 		this.sql.exec(
 			`UPDATE webhook_endpoints
@@ -606,21 +884,33 @@ export class WebhookStore {
 			endpointId,
 		);
 		const row = this.one(
-			`SELECT enabled, consecutive_failures, failing_since FROM webhook_endpoints WHERE id = ?`,
+			`SELECT enabled, consecutive_failures, failing_since, failing_notice_at FROM webhook_endpoints WHERE id = ?`,
 			endpointId,
 		);
-		if (!row || Number(row.enabled) !== 1) return false;
+		if (!row || Number(row.enabled) !== 1) return null;
 		const failingSince = row.failing_since == null ? null : Number(row.failing_since);
-		if (!shouldAutoDisable(Number(row.consecutive_failures), failingSince, now)) return false;
-		const reason = `Disabled automatically after ${row.consecutive_failures} consecutive failed deliveries.`;
-		this.sql.exec(
-			`UPDATE webhook_endpoints SET enabled = 0, disabled_reason = ?, updated_at = ? WHERE id = ?`,
-			reason,
-			now,
-			endpointId,
-		);
-		this.abandonQueued(endpointId, reason, now);
-		return true;
+		const reason =
+			health === "gone"
+				? "Disabled because the endpoint answered 410 Gone."
+				: shouldAutoDisable(Number(row.consecutive_failures), failingSince, now)
+					? `Disabled automatically after ${row.consecutive_failures} consecutive failed deliveries over at least three days.`
+					: null;
+		if (reason) {
+			this.sql.exec(
+				`UPDATE webhook_endpoints SET enabled = 0, disabled_reason = ?, updated_at = ? WHERE id = ?`,
+				reason,
+				now,
+				endpointId,
+			);
+			this.abandonQueued(endpointId, reason, now);
+			return "disabled";
+		}
+		// Told once per streak, once it has lasted an hour.
+		if (failingSince !== null && row.failing_notice_at == null && now - failingSince >= WEBHOOK_FAILING_NOTICE_AFTER_MS) {
+			this.sql.exec(`UPDATE webhook_endpoints SET failing_notice_at = ? WHERE id = ?`, now, endpointId);
+			return "failing";
+		}
+		return null;
 	}
 
 	/** Fail everything still queued for an endpoint that has been switched off. */
@@ -711,7 +1001,7 @@ export class WebhookStore {
 			   FROM webhook_deliveries d
 			   JOIN webhook_endpoints e ON e.id = d.endpoint_id
 			  WHERE d.status IN ('pending', 'retrying') AND d.next_attempt_at IS NOT NULL
-			    AND e.enabled = 1`,
+			    AND e.enabled = 1 AND e.paused_at IS NULL`,
 		);
 		return row?.at == null ? null : Number(row.at);
 	}

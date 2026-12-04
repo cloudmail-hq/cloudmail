@@ -20,6 +20,7 @@ import { revokeMailboxFromGrants } from "./authz";
 import { forgetMailboxExists } from "./mailbox-exists";
 import { forgetMailboxRouting } from "../routes/domains";
 import { listAllKeys } from "./r2";
+import { webhookStub } from "./webhooks";
 
 /** R2 accepts at most 1000 keys per bulk delete call. */
 export const R2_DELETE_BATCH_SIZE = 1000;
@@ -70,6 +71,21 @@ export async function purgeMailbox(env: Env, mailboxId: string): Promise<void> {
 		if (cleaned > 0) console.log(`Removed ${mailboxId} from ${cleaned} access grant(s)`);
 	} catch (e) {
 		console.error(`Failed to clean access grants for ${mailboxId}:`, (e as Error).message);
+	}
+
+	/**
+	 * Webhooks: an endpoint that covered only this mailbox is deleted, others
+	 * drop it, and its deliveries go. Otherwise re-creating the address would
+	 * start sending its mail to an endpoint nobody set up for it. The
+	 * mailbox's outbox went with its storage above.
+	 */
+	try {
+		const hooks = await webhookStub(env)?.forgetMailbox(mailboxId);
+		if (hooks && hooks.deleted.length + hooks.updated.length > 0) {
+			console.log(`Webhooks for ${mailboxId}: deleted ${hooks.deleted.length}, updated ${hooks.updated.length}`);
+		}
+	} catch (e) {
+		console.error(`Failed to clean up webhooks for ${mailboxId}:`, (e as Error).message);
 	}
 
 	await env.BUCKET.delete(`mailboxes/${mailboxId}.json`);

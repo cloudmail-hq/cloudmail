@@ -770,10 +770,15 @@ class WebhooksResource(_Resource):
         return self._client._json("GET", "/api/v1/webhooks/events")
 
     def retry_delivery(self, delivery_id: str) -> Optional[WebhookDelivery]:
-        """retryWebhookDelivery: deliver a past delivery's event again."""
+        """retryWebhookDelivery: deliver a past delivery's event again. Nothing is sent while the endpoint is paused."""
         body = self._client._json("POST", f"/api/v1/webhooks/deliveries/{_seg(delivery_id)}/retry")
         delivery = (body or {}).get("delivery")
         return WebhookDelivery.model_validate(delivery) if delivery else None
+
+    def adopt(self, webhook_id: str) -> Webhook:
+        """adoptWebhook (administrators): the endpoint runs on your account from now on; a paused one resumes."""
+        body = self._client._json("POST", f"/api/v1/webhooks/{_seg(webhook_id)}/adopt", json={})
+        return Webhook.model_validate(body["webhook"])
 
 
 class ApprovalsResource(_Resource):

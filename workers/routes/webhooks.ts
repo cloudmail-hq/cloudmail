@@ -23,11 +23,15 @@ import {
 	webhookStub,
 } from "../lib/webhooks";
 import type { WebhookEndpoint } from "../lib/webhooks-store";
+import { webhookHost } from "../lib/webhooks-notice";
+import { auditActorRole, credentialDetail, recordAuditDeferred, type AuditAction } from "../lib/audit";
+import { isAdminFor } from "../lib/authz";
 import {
 	WEBHOOK_EVENT_LABELS,
 	WEBHOOK_EVENT_TYPES,
 	WEBHOOK_MAX_ATTEMPTS,
 	WEBHOOK_RETRY_DELAYS_MS,
+	WEBHOOK_RETRY_JITTER,
 	buildWebhookPayload,
 	generateWebhookSecret,
 	sampleEmailSummary,
@@ -62,6 +66,41 @@ webhooks.use("*", async (c, next) => {
 	return next();
 });
 
+/** Mailbox-scoped copies of an entry, so a mailbox's own log shows its webhooks. */
+const AUDIT_MAILBOX_COPIES = 10;
+
+/**
+ * Record a change to an endpoint: once in the deployment log, and once in the
+ * log of each mailbox it covers. Names the host, never the full URL.
+ */
+async function auditWebhook(
+	c: AppContext,
+	action: AuditAction,
+	endpoint: Pick<WebhookEndpoint, "id" | "name" | "url" | "mailboxes">,
+	extra: Record<string, string | number | boolean | null> = {},
+): Promise<void> {
+	const principal = c.var.principal;
+	const detail = {
+		webhook: endpoint.id,
+		name: endpoint.name,
+		host: webhookHost(endpoint.url),
+		mailboxes: endpoint.mailboxes === null ? "all" : endpoint.mailboxes.join(","),
+		...extra,
+		...credentialDetail(principal),
+	};
+	const scopes: (string | null)[] = [null, ...(endpoint.mailboxes ?? []).slice(0, AUDIT_MAILBOX_COPIES)];
+	for (const mailboxId of scopes) {
+		await recordAuditDeferred(c, {
+			action,
+			actor: principal.identity?.id ?? null,
+			actorRole: auditActorRole(principal, mailboxId),
+			mailboxId,
+			target: endpoint.id,
+			detail,
+		});
+	}
+}
+
 /** Load an endpoint the caller may manage, or answer for them. */
 async function loadEndpoint(c: AppContext, id: string): Promise<WebhookEndpoint | Response> {
 	const endpoint = await webhookStub(c.env)!.getEndpoint(id);
@@ -76,7 +115,7 @@ async function loadEndpoint(c: AppContext, id: string): Promise<WebhookEndpoint 
 webhooks.get("/events", (c) =>
 	c.json({
 		events: WEBHOOK_EVENT_TYPES.map((type) => ({ type, ...WEBHOOK_EVENT_LABELS[type] })),
-		retry: { maxAttempts: WEBHOOK_MAX_ATTEMPTS, delaysMs: WEBHOOK_RETRY_DELAYS_MS },
+		retry: { maxAttempts: WEBHOOK_MAX_ATTEMPTS, delaysMs: WEBHOOK_RETRY_DELAYS_MS, jitter: WEBHOOK_RETRY_JITTER },
 	}),
 );
 
@@ -110,8 +149,10 @@ webhooks.post("/", async (c) => {
 		mailboxes: input.mailboxes,
 		enabled: input.enabled,
 		createdBy: c.var.principal.identity?.id ?? null,
+		createdByKind: c.var.principal.identity?.kind ?? null,
 		now,
 	});
+	await auditWebhook(c, "webhook.create", endpoint, { events: endpoint.events.join(","), enabled: endpoint.enabled });
 	return c.json({ webhook: endpoint, secret }, 201);
 });
 
@@ -123,6 +164,7 @@ webhooks.post("/deliveries/:deliveryId/retry", async (c) => {
 	const endpoint = await loadEndpoint(c, delivery.endpointId);
 	if (endpoint instanceof Response) return c.json({ error: "Delivery not found" }, 404);
 	const result = await stub.retryDelivery(delivery.id);
+	await auditWebhook(c, "webhook.replay", endpoint, { delivery: delivery.id, event: delivery.eventType });
 	return c.json({ delivery: result });
 });
 
@@ -146,6 +188,13 @@ async function updateHandler(c: AppContext) {
 		...(patch.url ? { url: normalizeWebhookUrl(patch.url) } : {}),
 		now: Date.now(),
 	});
+	if (updated) {
+		await auditWebhook(c, "webhook.update", updated, {
+			changed: Object.keys(patch).sort().join(","),
+			...(patch.url ? { previousHost: webhookHost(endpoint.url) } : {}),
+			...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+		});
+	}
 	return c.json({ webhook: updated });
 }
 
@@ -157,7 +206,34 @@ webhooks.delete("/:id", async (c) => {
 	const endpoint = await loadEndpoint(c, c.req.param("id"));
 	if (endpoint instanceof Response) return endpoint;
 	await webhookStub(c.env)!.deleteEndpoint(endpoint.id);
+	await auditWebhook(c, "webhook.delete", endpoint);
 	return c.json({ status: "deleted", id: endpoint.id });
+});
+
+/**
+ * An administrator takes over an endpoint, usually one paused because its
+ * owner lost access. From now on it runs on their authority, and held
+ * deliveries go out. Admins only: a member cannot take over someone else's.
+ */
+webhooks.post("/:id/adopt", async (c) => {
+	const endpoint = await loadEndpoint(c, c.req.param("id"));
+	if (endpoint instanceof Response) return endpoint;
+	const principal = c.var.principal;
+	if (!isAdminFor(principal, "webhooks:manage")) {
+		return c.json({ error: "Only an administrator can adopt a webhook" }, 403);
+	}
+	const identity = principal.identity;
+	const adopted = await webhookStub(c.env)!.adoptEndpoint(
+		endpoint.id,
+		{ id: identity?.id ?? null, kind: identity?.kind ?? null },
+		Date.now(),
+	);
+	if (!adopted) return c.json({ error: "Webhook not found" }, 404);
+	await auditWebhook(c, "webhook.adopt", adopted, {
+		previousOwner: endpoint.createdBy,
+		wasPaused: endpoint.pausedAt !== null,
+	});
+	return c.json({ webhook: adopted });
 });
 
 webhooks.post("/:id/rotate-secret", async (c) => {
@@ -165,6 +241,7 @@ webhooks.post("/:id/rotate-secret", async (c) => {
 	if (endpoint instanceof Response) return endpoint;
 	const secret = generateWebhookSecret();
 	const updated = await webhookStub(c.env)!.rotateSecret(endpoint.id, secret, Date.now());
+	await auditWebhook(c, "webhook.rotate_secret", endpoint);
 	return c.json({ webhook: updated, secret });
 });
 
@@ -189,6 +266,7 @@ webhooks.post("/:id/test", async (c) => {
 		payload: JSON.stringify(payload),
 		now: Date.now(),
 	});
+	await auditWebhook(c, "webhook.test", endpoint, { status: delivery?.lastStatusCode ?? null });
 	return c.json({ delivery });
 });
 

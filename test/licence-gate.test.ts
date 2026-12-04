@@ -1171,7 +1171,7 @@ describe("inbound mail while locked", () => {
 		expect(created[0].row.subject).toBe("Hello");
 		expect(sent).toEqual([]);
 		expect(calls).not.toContain("enqueueTriage");
-		expect(calls).not.toContain("emitReceivedWebhook");
+		expect(calls).not.toContain("forwardInboundEvent");
 		expect(calls).not.toContain("claimAutoReply");
 		expect(calls).not.toContain("preparePush");
 		expect(agentFetch).not.toHaveBeenCalled();

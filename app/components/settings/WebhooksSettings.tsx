@@ -44,6 +44,7 @@ import {
 	useDeleteWebhook,
 	useRetryWebhookDelivery,
 	useRotateWebhookSecret,
+	useAdoptWebhook,
 	useTestWebhook,
 	useUpdateWebhook,
 	useWebhookDeliveries,
@@ -98,7 +99,7 @@ export default function WebhooksSettings({ isAdmin }: { isAdmin: boolean }) {
 			<div className="space-y-4 rounded-[8px] bg-card p-4 ring-1 ring-border sm:p-5">
 				<p className="text-sm text-text-secondary">
 					Send a signed HTTPS POST to your backend when mail arrives, is sent, fails, bounces, or is opened or
-					clicked. Failed deliveries retry after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours.
+					clicked. Failed deliveries retry for about three days, and you get an email if one keeps failing.
 					{isAdmin ? null : " You can add webhooks for the mailboxes whose settings you manage."}
 				</p>
 
@@ -146,6 +147,7 @@ export default function WebhooksSettings({ isAdmin }: { isAdmin: boolean }) {
 							<WebhookRow
 								key={hook.id}
 								hook={hook}
+								isAdmin={isAdmin}
 								onEdit={() => setEditing(hook)}
 								onSecret={(secret) => setShownSecret({ name: hook.name, secret })}
 							/>
@@ -172,18 +174,21 @@ export default function WebhooksSettings({ isAdmin }: { isAdmin: boolean }) {
 
 function WebhookRow({
 	hook,
+	isAdmin,
 	onEdit,
 	onSecret,
 }: {
 	hook: WebhookEndpoint;
+	isAdmin: boolean;
 	onEdit: () => void;
 	onSecret: (secret: string) => void;
 }) {
 	const [open, setOpen] = useState(false);
-	const [confirm, setConfirm] = useState<"delete" | "rotate" | null>(null);
+	const [confirm, setConfirm] = useState<"delete" | "rotate" | "adopt" | null>(null);
 	const update = useUpdateWebhook();
 	const remove = useDeleteWebhook();
 	const rotate = useRotateWebhookSecret();
+	const adopt = useAdoptWebhook();
 	const test = useTestWebhook();
 	const logId = useId();
 
@@ -215,12 +220,16 @@ function WebhookRow({
 				<div className="min-w-0 flex-1">
 					<div className="flex flex-wrap items-center gap-2">
 						<span className="truncate text-sm font-medium text-text-primary">{hook.name}</span>
-						{hook.enabled ? null : hook.disabledReason ? (
+						{hook.enabled ? (
+							hook.pausedReason ? (
+								<Pill tone="warning">Needs an admin</Pill>
+							) : null
+						) : hook.disabledReason ? (
 							<Pill tone="warning">Auto-disabled</Pill>
 						) : (
 							<Pill>Paused</Pill>
 						)}
-						{hook.enabled && hook.consecutiveFailures > 0 ? (
+						{hook.enabled && !hook.pausedReason && hook.consecutiveFailures > 0 ? (
 							<Pill tone="warning">{hook.consecutiveFailures} failing</Pill>
 						) : null}
 					</div>
@@ -240,6 +249,15 @@ function WebhookRow({
 						<p className="mt-2 flex items-start gap-1.5 text-xs text-warning-text">
 							<AlertTriangle size={13} className="mt-px shrink-0" aria-hidden />
 							{hook.disabledReason} Fix the endpoint, then switch it back on.
+						</p>
+					) : null}
+					{hook.enabled && hook.pausedReason ? (
+						<p className="mt-2 flex items-start gap-1.5 text-xs text-warning-text">
+							<AlertTriangle size={13} className="mt-px shrink-0" aria-hidden />
+							<span>
+								Nothing is being sent. {hook.pausedReason}
+								{isAdmin ? null : " Ask an administrator."}
+							</span>
 						</p>
 					) : null}
 				</div>
@@ -277,6 +295,11 @@ function WebhookRow({
 						<DropdownMenuContent align="end">
 							<DropdownMenuItem onSelect={onEdit}>Edit</DropdownMenuItem>
 							<DropdownMenuItem onSelect={() => setConfirm("rotate")}>Rotate secret</DropdownMenuItem>
+							{isAdmin ? (
+								<DropdownMenuItem onSelect={() => setConfirm("adopt")}>
+									{hook.pausedReason ? "Adopt and resume" : "Adopt"}
+								</DropdownMenuItem>
+							) : null}
 							<DropdownMenuSeparator />
 							<DropdownMenuItem className="text-destructive" onSelect={() => setConfirm("delete")}>
 								Delete
@@ -336,6 +359,24 @@ function WebhookRow({
 						onSecret(secret);
 					} catch (e) {
 						toast.error(errorMessage(e, "Couldn't rotate the secret."));
+					}
+				}}
+			/>
+			<ConfirmDialog
+				open={confirm === "adopt"}
+				onOpenChange={(o) => !o && setConfirm(null)}
+				title={`Adopt ${hook.name}?`}
+				description={`From now on it runs on your access${hook.createdBy ? ` instead of ${hook.createdBy}'s` : ""}. If it is paused, it resumes and held deliveries go out.`}
+				confirmLabel="Adopt webhook"
+				destructive={false}
+				pending={adopt.isPending}
+				onConfirm={async () => {
+					try {
+						await adopt.mutateAsync(hook.id);
+						setConfirm(null);
+						toast.success("Webhook adopted");
+					} catch (e) {
+						toast.error(errorMessage(e, "Couldn't adopt it."));
 					}
 				}}
 			/>

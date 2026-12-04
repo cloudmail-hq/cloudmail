@@ -65,7 +65,23 @@ import { aiAvailable, aiFor, roleEnabled } from "../lib/ai-router";
 import { AiWorkBudget } from "../lib/ai-budget";
 import { parseStoredMailboxSettings } from "../../shared/mailbox-settings";
 import type { TriagePresetKey } from "../../shared/ai-triage";
-import { STREAM_CURSOR_KEY, emailSummaryFor, flushLedgerToWebhooks } from "./webhook-events";
+import {
+	OUTBOX_BACKSTOP_MS,
+	OUTBOX_GRACE_MS,
+	OUTBOX_LOCKED_RECHECK_MS,
+	OUTBOX_RETRY_KEY,
+	STREAM_CURSOR_KEY,
+	clearOutbox,
+	expireOutbox,
+	flushLedgerToWebhooks,
+	flushOutbox,
+	outboxNextAt,
+	outboxRetryDelayMs,
+	outboxSize,
+	validInboundContext,
+	writeOutboxRow,
+} from "./webhook-events";
+import { backgroundLocked } from "../lib/licence";
 import { eventsStub } from "../lib/events";
 import * as approvals from "./approvals";
 import * as pushQueue from "./push-queue";
@@ -73,7 +89,7 @@ import { notifyApproval, notifyFollowups, notifyNewMail } from "../lib/push";
 import { emailApprovalNotice } from "../lib/approval-notice";
 import type { ApprovalStatus } from "../../shared/agent-send-policy";
 import { webhookStub } from "../lib/webhooks";
-import { WEBHOOK_EVENT_TYPES, buildWebhookPayload, type WebhookEventType } from "../../shared/webhooks";
+import { WEBHOOK_EVENT_TYPES, type WebhookEventType } from "../../shared/webhooks";
 import {
 	ALLOWED_SORT_COLUMNS,
 	type ListFilterOptions,
@@ -307,13 +323,16 @@ export class MailboxDO extends DurableObject<Env> {
 	//
 	// See ./webhook-events.ts. Every RPC that can write the delivery ledger
 	// calls `queueWebhookFlush()` on its way out, which forwards new ledger rows
-	// to the webhook object in the background. Nothing here can fail or slow
-	// the caller: the flush runs under `waitUntil` and swallows its errors.
+	// and inbound outbox rows to the webhook object in the background. Nothing
+	// here can fail or slow the caller: the flush runs under `waitUntil` and
+	// swallows its errors. A failed hand-off arms the alarm to retry it.
 
 	/** Event types wanted per address, cached briefly to spare an RPC per write. */
 	private webhookWanted = new Map<string, { types: WebhookEventType[]; at: number }>();
 	private webhookFlushRunning: Promise<void> | null = null;
 	private webhookFlushAgain = false;
+	/** Inbound messages whose events the next flush sends without waiting out the grace period. */
+	private outboxForced = new Set<string>();
 
 	/** This mailbox's address, from `ctx.id.name` where the runtime provides it. */
 	private mailboxAddress(): string | null {
@@ -332,24 +351,40 @@ export class MailboxDO extends DurableObject<Env> {
 		return types;
 	}
 
-	private queueWebhookFlush(): void {
+	/**
+	 * Forward outbox rows and new ledger rows in the background. `emailIds` are
+	 * inbound messages whose events go now, without the grace period.
+	 */
+	private queueWebhookFlush(emailIds: string[] = []): void {
 		const stub = webhookStub(this.env);
 		// The realtime stream (EventsDO) is fed from the same ledger, from its own
 		// cursor, with every event type: subscribers filter, not this object.
 		const stream = eventsStub(this.env);
-		if (!stub && !stream) return;
+		if (!stub && !stream) {
+			// Nothing could ever consume them, and the alarm must not wait on them.
+			if (outboxSize(this.ctx) > 0) clearOutbox(this.ctx);
+			return;
+		}
+		for (const id of emailIds) this.outboxForced.add(id);
 		if (this.webhookFlushRunning) {
 			this.webhookFlushAgain = true;
 			return;
 		}
 		const run = async () => {
+			let failed = false;
 			try {
-				do {
+				for (;;) {
 					this.webhookFlushAgain = false;
+					const forced = [...this.outboxForced];
+					this.outboxForced.clear();
+					if (!(await this.#flushInboundOutbox(stub, stream, forced))) failed = true;
 					if (stub) {
 						await flushLedgerToWebhooks(this.ctx, this.mailboxAddress(), stub, (address) =>
 							this.wantedWebhookTypes(address),
-						);
+						).catch((e) => {
+							failed = true;
+							console.error("webhook flush failed:", (e as Error).message);
+						});
 					}
 					if (stream) {
 						await flushLedgerToWebhooks(
@@ -358,9 +393,18 @@ export class MailboxDO extends DurableObject<Env> {
 							{ wantedTypes: async () => [...WEBHOOK_EVENT_TYPES], enqueue: async (events) => ({ queued: (await stream.publish(events)).published }) },
 							async () => [...WEBHOOK_EVENT_TYPES],
 							STREAM_CURSOR_KEY,
-						).catch((e) => console.error("event stream flush failed:", (e as Error).message));
+						).catch((e) => {
+							failed = true;
+							console.error("event stream flush failed:", (e as Error).message);
+						});
 					}
-				} while (this.webhookFlushAgain);
+					if (this.webhookFlushAgain) continue;
+					await this.#recordFlushResult(failed);
+					// Asked for while the result was being stored: run again here,
+					// before this run is given up as finished.
+					if (!this.webhookFlushAgain) break;
+					failed = false;
+				}
 			} catch (e) {
 				console.error("webhook flush failed:", (e as Error).message);
 			} finally {
@@ -372,35 +416,57 @@ export class MailboxDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Fire `message.received` for a stored inbound message. Called by the
-	 * inbound handler under `waitUntil`; never throws.
+	 * Forward waiting `message.received` events. Returns false when a hand-off
+	 * failed, so the caller arms a retry. While the licence is locked the rows
+	 * wait and are looked at again hourly; rows still inside the grace period
+	 * arm the alarm for when they are ready.
 	 */
-	async emitReceivedWebhook(emailId: string, mailbox: string): Promise<void> {
-		try {
-			const stub = webhookStub(this.env);
-			const stream = eventsStub(this.env);
-			if (!stub && !stream) return;
-			const address = mailbox.toLowerCase();
-			const wanted = stub ? await stub.wantedTypes(address) : [];
-			if (!wanted.includes("message.received") && !stream) return;
-			const summary = emailSummaryFor(this.ctx, emailId);
-			if (!summary) return;
-			const eventId = `evt_${address}_recv_${emailId}`;
-			const payload = buildWebhookPayload({
-				id: eventId,
-				type: "message.received",
-				createdAt: new Date().toISOString(),
-				mailbox: address,
-				data: summary,
-			});
-			const event = { eventId, type: "message.received" as const, mailbox: address, payload: JSON.stringify(payload), now: Date.now() };
-			if (stream) {
-				await stream.publish([event]).catch((e) => console.error("event stream publish failed:", (e as Error).message));
-			}
-			if (stub && wanted.includes("message.received")) await stub.enqueue([event]);
-		} catch (e) {
-			console.error("message.received webhook failed:", (e as Error).message);
+	async #flushInboundOutbox(
+		stub: ReturnType<typeof webhookStub>,
+		stream: ReturnType<typeof eventsStub>,
+		forced: string[],
+	): Promise<boolean> {
+		if (outboxSize(this.ctx) === 0) return true;
+		if (await backgroundLocked(this.env)) {
+			await summaries.armAlarmAt(this.ctx, Date.now() + OUTBOX_LOCKED_RECHECK_MS);
+			return true;
 		}
+		try {
+			await flushOutbox(
+				this.ctx,
+				{ hooks: stub, stream },
+				{ readyBefore: Date.now() - OUTBOX_GRACE_MS, emailIds: forced },
+			);
+		} catch (e) {
+			console.error("message.received hand-off failed:", (e as Error).message);
+			return false;
+		}
+		const next = outboxNextAt(this.ctx);
+		if (next !== null) await summaries.armAlarmAt(this.ctx, next);
+		return true;
+	}
+
+	/** Count failed flushes in a row and arm the alarm to retry, or reset the count. */
+	async #recordFlushResult(failed: boolean): Promise<void> {
+		const previous = (await this.ctx.storage.get<number>(OUTBOX_RETRY_KEY)) ?? 0;
+		if (!failed) {
+			if (previous !== 0) await this.ctx.storage.delete(OUTBOX_RETRY_KEY);
+			return;
+		}
+		const failures = previous + 1;
+		await this.ctx.storage.put(OUTBOX_RETRY_KEY, failures);
+		await summaries.armAlarmAt(this.ctx, Date.now() + outboxRetryDelayMs(failures));
+	}
+
+	/**
+	 * Send `message.received` for a message the inbound handler just stored,
+	 * now that its rule labels are applied. The event was recorded with the
+	 * message (see `createEmail`), so this only skips the wait: if the call
+	 * never arrives, the alarm sends it a minute later. Returns at once.
+	 */
+	async forwardInboundEvent(emailId: string): Promise<void> {
+		if (typeof emailId !== "string" || emailId.length === 0 || emailId.length > 200) return;
+		this.queueWebhookFlush([emailId]);
 	}
 
 	// ── Email CRUD (Drizzle) ───────────────────────────────────────
@@ -2874,8 +2940,19 @@ export class MailboxDO extends DurableObject<Env> {
 			console.error("alarm: approval sweep failed:", (e as Error).message);
 		}
 
-		// Scheduled and undo-window sends recorded their outcome above.
+		// Scheduled and undo-window sends recorded their outcome above. Also
+		// forwards inbound events the handler did not, and retries a failed
+		// hand-off; the flush arms the alarm again if rows are left.
+		try {
+			const expired = expireOutbox(this.ctx, Date.now());
+			if (expired > 0) console.error(`alarm: dropped ${expired} message.received events older than 3 days`);
+		} catch (e) {
+			console.error("alarm: outbox expiry failed:", (e as Error).message);
+		}
+		// Awaited here, unlike elsewhere: the alarm is the retry path, so the
+		// next retry must be armed before it returns. The flush never throws.
 		this.queueWebhookFlush();
+		if (this.webhookFlushRunning) await this.webhookFlushRunning;
 
 		/**
 		 * Mail import: one bounded step (about 20 s or 250 messages), last so
@@ -3309,10 +3386,17 @@ export class MailboxDO extends DurableObject<Env> {
 
 	// ── Email creation (Drizzle) ───────────────────────────────────
 
+	/**
+	 * Store one message. `inbound`, from the inbound handler only, records its
+	 * `message.received` event in the same transaction as the row, so a stored
+	 * message always has its event, even if this object or the handler dies
+	 * straight after (a redelivery would skip the message as a duplicate).
+	 */
 	async createEmail(
 		folder: string,
 		email: EmailData,
 		attachments: AttachmentData[],
+		inbound?: unknown,
 	) {
 		// Resolve folder name or ID to the actual folder ID.
 		const folderRow = this.db
@@ -3333,44 +3417,62 @@ export class MailboxDO extends DurableObject<Env> {
 		const isSent = folderId === Folders.SENT;
 		const derivedColumns = derived.deriveColumns(email);
 
-		// Sent emails are always read — the sender obviously knows what they wrote.
-		// This prevents sent replies from inflating thread_unread_count.
-		this.db
-			.insert(schema.emails)
-			.values({
-				id: email.id,
-				folder_id: folderId,
-				subject: email.subject,
-				sender: email.sender,
-				recipient: email.recipient,
-				cc: email.cc ?? null,
-				bcc: email.bcc ?? null,
-				date: email.date,
-				read: isSent ? 1 : (email.read ? 1 : 0),
-				starred: email.starred ? 1 : 0,
-				body: email.body,
-				in_reply_to: email.in_reply_to ?? null,
-				email_references: email.email_references ?? null,
-				thread_id: email.thread_id ?? null,
-				message_id: email.message_id ?? null,
-				provider_message_id: email.provider_message_id ?? null,
-				raw_headers: email.raw_headers ?? null,
-				priority: email.priority ?? null,
-				spam_score: email.spam_score ?? null,
-				spam_signals: email.spam_signals ?? null,
-				security_warnings: email.security_warnings ?? null,
-				// Never for mail this app sent: its headers carry no verdict.
-				sender_auth: isSent ? 0 : derived.senderAuthFlag(email.raw_headers, email.sender),
-				snippet: derivedColumns.snippet,
-				sender_name: derivedColumns.sender_name,
-				derived_v: derived.DERIVED_VERSION,
-				delivery_status: email.delivery_status ?? null,
-			})
-			.run();
+		const wantsEvent = inbound !== undefined && !isSent && folderId !== Folders.DRAFT;
+		const parsedInbound = wantsEvent ? validInboundContext(inbound) : null;
+		if (wantsEvent && parsedInbound === null) console.error("createEmail: ignoring malformed inbound event context");
+		// Nothing to record when neither webhooks nor the event stream is bound.
+		const inboundEvent = parsedInbound && (webhookStub(this.env) || eventsStub(this.env)) ? parsedInbound : null;
+		const storedAt = Date.now();
 
-		if (attachments.length > 0) {
-			this.db.insert(schema.attachments).values(attachments).run();
-		}
+		this.ctx.storage.transactionSync(() => {
+			// Sent emails are always read — the sender obviously knows what they wrote.
+			// This prevents sent replies from inflating thread_unread_count.
+			this.db
+				.insert(schema.emails)
+				.values({
+					id: email.id,
+					folder_id: folderId,
+					subject: email.subject,
+					sender: email.sender,
+					recipient: email.recipient,
+					cc: email.cc ?? null,
+					bcc: email.bcc ?? null,
+					date: email.date,
+					read: isSent ? 1 : (email.read ? 1 : 0),
+					starred: email.starred ? 1 : 0,
+					body: email.body,
+					in_reply_to: email.in_reply_to ?? null,
+					email_references: email.email_references ?? null,
+					thread_id: email.thread_id ?? null,
+					message_id: email.message_id ?? null,
+					provider_message_id: email.provider_message_id ?? null,
+					raw_headers: email.raw_headers ?? null,
+					priority: email.priority ?? null,
+					spam_score: email.spam_score ?? null,
+					spam_signals: email.spam_signals ?? null,
+					security_warnings: email.security_warnings ?? null,
+					// Never for mail this app sent: its headers carry no verdict.
+					sender_auth: isSent ? 0 : derived.senderAuthFlag(email.raw_headers, email.sender),
+					snippet: derivedColumns.snippet,
+					sender_name: derivedColumns.sender_name,
+					derived_v: derived.DERIVED_VERSION,
+					delivery_status: email.delivery_status ?? null,
+				})
+				.run();
+
+			if (attachments.length > 0) {
+				this.db.insert(schema.attachments).values(attachments).run();
+			}
+
+			if (inboundEvent) {
+				// This object's own address is authoritative over what the caller said.
+				const mailbox = this.mailboxAddress() ?? inboundEvent.mailbox;
+				writeOutboxRow(this.ctx, email.id, { ...inboundEvent, mailbox }, storedAt);
+			}
+		});
+
+		// The backstop: forwards the event if the handler never asks for it.
+		if (inboundEvent) await summaries.armAlarmAt(this.ctx, storedAt + OUTBOX_BACKSTOP_MS);
 
 		// An inbound reply cancels a follow-up reminder in its thread; replying
 		// again yourself restarts it. Never throws. See ./followups.ts.

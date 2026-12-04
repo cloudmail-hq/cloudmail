@@ -16541,6 +16541,10 @@
 													"items": {
 														"type": "integer"
 													}
+												},
+												"jitter": {
+													"type": "number",
+													"description": "Each wait is moved by up to this fraction either way."
 												}
 											}
 										}
@@ -17021,6 +17025,53 @@
 				"x-token-scope": "webhooks:manage"
 			}
 		},
+		"/api/v1/webhooks/{id}/adopt": {
+			"post": {
+				"operationId": "adoptWebhook",
+				"tags": [
+					"Webhooks"
+				],
+				"summary": "Take over an endpoint (admin): it runs on your access from now on, and a paused one resumes",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"webhook": {
+											"$ref": "#/components/schemas/Webhook"
+										}
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			}
+		},
 		"/api/v1/webhooks/{id}/rotate-secret": {
 			"post": {
 				"operationId": "rotateWebhookSecret",
@@ -17192,7 +17243,7 @@
 				"tags": [
 					"Webhooks"
 				],
-				"summary": "Re-send one delivery now",
+				"summary": "Re-send one delivery now; nothing is sent while the endpoint is paused",
 				"parameters": [
 					{
 						"name": "deliveryId",
@@ -18940,7 +18991,20 @@
 							"string",
 							"null"
 						],
-						"description": "Set when the system switched the endpoint off after repeated failures."
+						"description": "Set when the system switched the endpoint off: 410 Gone, or failures for at least three days."
+					},
+					"pausedReason": {
+						"type": [
+							"string",
+							"null"
+						],
+						"description": "Set while nothing is sent because its owner lost settings access to a mailbox it covers. An administrator adopts it to resume."
+					},
+					"pausedAt": {
+						"type": [
+							"integer",
+							"null"
+						]
 					},
 					"secretHint": {
 						"type": "string",
@@ -18950,7 +19014,8 @@
 						"type": [
 							"string",
 							"null"
-						]
+						],
+						"description": "The account it runs on: its creator, or the administrator who adopted it."
 					},
 					"createdAt": {
 						"type": "integer"

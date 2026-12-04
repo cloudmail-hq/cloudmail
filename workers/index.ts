@@ -55,6 +55,7 @@ import { autoDraftSkipReason, isAutoDraftEnabled } from "../shared/auto-draft";
 import { decideForward } from "../shared/forwarding";
 import { forwardInboundMessage } from "./lib/forwarding";
 import { backgroundLocked } from "./lib/licence";
+import { inboundEventId } from "../shared/webhooks";
 import { licenceRoutes } from "./routes/licence";
 import {
 	MailboxSettingsPatchSchema,
@@ -4010,6 +4011,9 @@ async function receiveEmail(event: InboundEmailEvent, env: Env, ctx: ExecutionCo
 	if (route.via !== "direct") {
 		console.log(`Delivering mail for ${route.deliveredTo} to ${targets.join(", ")} (${route.via}).`);
 	}
+	// One `message.received` id for every member copy and every redelivery of
+	// this message, so a webhook on the group address fires once.
+	const eventId = await inboundEventId(route.deliveredTo, parsedEmail.messageId, rawEmail);
 
 	/**
 	 * A group delivers its own copy into each member mailbox, as if the
@@ -4027,6 +4031,7 @@ async function receiveEmail(event: InboundEmailEvent, env: Env, ctx: ExecutionCo
 				event, env, ctx, receivedAt, rawEmail, parsedEmail, allRecipients, ccRecipients, bccRecipients,
 				deliveredTo: route.deliveredTo,
 				via: route.via,
+				eventId,
 			});
 		} catch (e) {
 			if (targets.length === 1) throw e;
@@ -4051,6 +4056,8 @@ interface InboundDelivery {
 	deliveredTo: string;
 	/** How it routed here; group copies skip the vacation auto-reply. */
 	via: "direct" | "alias" | "catch_all" | "group";
+	/** The `message.received` event id, shared by every copy (see `inboundEventId`). */
+	eventId: string;
 }
 
 /** Store one inbound message in one mailbox, and run that mailbox's automation. */
@@ -4429,7 +4436,11 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 		spam_score: spamVerdict?.score ?? null,
 		spam_signals: spamVerdict ? serializeSpamSignals(spamVerdict.signals) : null,
 		security_warnings: securityWarnings,
-	}, attachmentData);
+	}, attachmentData,
+	// The `message.received` event, stored with the row. Not for blocked
+	// senders: the user asked never to see them. Other spam is sent, flagged
+	// `spam: true`, so receivers can filter.
+	senderBlocked ? undefined : { eventId: input.eventId, mailbox: mailboxId, deliveredTo: route.deliveredTo, via: input.via });
 
 	/**
 	 * Licence locked: the message is stored (above) with its rule folder and
@@ -4479,12 +4490,13 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 		);
 	}
 
-	// `message.received` webhook, after rule labels so the payload carries them.
-	// Not for blocked senders: the user asked never to see them. Other spam is
-	// sent, flagged `spam: true`, so receivers can filter. Background and never
-	// throws, so it cannot re-run this handler.
+	// Send the `message.received` event now that rule labels are applied, so
+	// the payload carries them. It was recorded with the message; if this call
+	// is lost, the mailbox alarm sends it a minute later. Background and never
+	// throws, so it cannot re-run this handler. While the licence is locked the
+	// event waits in the mailbox until it is lifted.
 	if (!licenceLocked && !senderBlocked) {
-		ctx.waitUntil(stub.emitReceivedWebhook(messageId, mailboxId).catch(() => {}));
+		ctx.waitUntil(stub.forwardInboundEvent(messageId).catch(() => {}));
 	}
 
 	/**

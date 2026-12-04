@@ -10,6 +10,7 @@ import {
 	WEBHOOK_DISABLE_AFTER_FAILURES,
 	WEBHOOK_DISABLE_MIN_STREAK_MS,
 	WEBHOOK_MAX_ATTEMPTS,
+	WEBHOOK_RETRY_DELAYS_MS,
 	buildEmailSummary,
 	buildWebhookPayload,
 	generateWebhookSecret,
@@ -232,11 +233,23 @@ describe("validateWebhookUrl (SSRF guard)", () => {
 // ── Backoff ─────────────────────────────────────────────────────────
 
 describe("backoff schedule", () => {
-	it("waits 1m, 5m, 30m, 2h, 6h, then gives up after 6 attempts", () => {
-		expect(WEBHOOK_MAX_ATTEMPTS).toBe(6);
-		expect([1, 2, 3, 4, 5].map(webhookRetryDelayMs)).toEqual([MIN, 5 * MIN, 30 * MIN, 2 * HOUR, 6 * HOUR]);
-		expect(webhookRetryDelayMs(6)).toBeNull();
-		expect(webhookRetryDelayMs(7)).toBeNull();
+	it("waits 1m, 5m, 30m, 2h, 6h, 12h, 24h, 24h, then gives up after 9 attempts (about three days)", () => {
+		expect(WEBHOOK_MAX_ATTEMPTS).toBe(9);
+		expect([1, 2, 3, 4, 5, 6, 7, 8].map(webhookRetryDelayMs)).toEqual([
+			MIN,
+			5 * MIN,
+			30 * MIN,
+			2 * HOUR,
+			6 * HOUR,
+			12 * HOUR,
+			24 * HOUR,
+			24 * HOUR,
+		]);
+		expect(webhookRetryDelayMs(9)).toBeNull();
+		expect(webhookRetryDelayMs(10)).toBeNull();
+		const total = WEBHOOK_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0);
+		expect(total).toBeGreaterThan(2.5 * 24 * HOUR);
+		expect(total).toBeLessThan(3.5 * 24 * HOUR);
 	});
 
 	it("auto-disables only after many failures spread over time", () => {
@@ -277,7 +290,8 @@ describe("WebhookStore", () => {
 
 	beforeEach(() => {
 		const { sql, tx } = sqliteAdapter(new DatabaseSync(":memory:"));
-		store = new WebhookStore(sql, tx);
+		// Jitter pinned to its midpoint, so waits are exactly the schedule.
+		store = new WebhookStore(sql, tx, { random: () => 0.5 });
 	});
 
 	function endpoint(overrides: Partial<Parameters<WebhookStore["createEndpoint"]>[0]> = {}) {
@@ -337,7 +351,7 @@ describe("WebhookStore", () => {
 		endpoint();
 		store.enqueue(event("e1"));
 		let now = T0;
-		const delays = [MIN, 5 * MIN, 30 * MIN, 2 * HOUR, 6 * HOUR];
+		const delays = WEBHOOK_RETRY_DELAYS_MS;
 		for (let attempt = 1; attempt <= WEBHOOK_MAX_ATTEMPTS; attempt++) {
 			const [due] = store.claimDue(now, 10);
 			expect(due?.attempt).toBe(attempt);
@@ -355,7 +369,7 @@ describe("WebhookStore", () => {
 			}
 		}
 		const [logged] = store.listDeliveries(store.listEndpoints()[0].id);
-		expect(logged.attemptLog?.map((a) => a.attempt)).toEqual([1, 2, 3, 4, 5, 6]);
+		expect(logged.attemptLog?.map((a) => a.attempt)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
 		expect(store.nextWakeAt()).toBeNull();
 	});
 

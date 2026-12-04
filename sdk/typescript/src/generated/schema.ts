@@ -3197,6 +3197,23 @@ export interface paths {
         patch: operations["updateWebhook"];
         trace?: never;
     };
+    "/api/v1/webhooks/{id}/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take over an endpoint (admin): it runs on your access from now on, and a paused one resumes */
+        post: operations["adoptWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/webhooks/{id}/rotate-secret": {
         parameters: {
             query?: never;
@@ -3257,7 +3274,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Re-send one delivery now */
+        /** Re-send one delivery now; nothing is sent while the endpoint is paused */
         post: operations["retryWebhookDelivery"];
         delete?: never;
         options?: never;
@@ -3532,10 +3549,14 @@ export interface components {
             /** @description null means every mailbox (administrators only). */
             mailboxes?: string[] | null;
             enabled?: boolean;
-            /** @description Set when the system switched the endpoint off after repeated failures. */
+            /** @description Set when the system switched the endpoint off: 410 Gone, or failures for at least three days. */
             disabledReason?: string | null;
+            /** @description Set while nothing is sent because its owner lost settings access to a mailbox it covers. An administrator adopts it to resume. */
+            pausedReason?: string | null;
+            pausedAt?: number | null;
             /** @description Last four characters of the signing secret. The secret itself is returned only on create and rotate. */
             secretHint?: string;
+            /** @description The account it runs on: its creator, or the administrator who adopted it. */
             createdBy?: string | null;
             createdAt?: number;
             updatedAt?: number;
@@ -13328,6 +13349,8 @@ export interface operations {
                         retry?: {
                             maxAttempts?: number;
                             delaysMs?: number[];
+                            /** @description Each wait is moved by up to this fraction either way. */
+                            jitter?: number;
                         };
                     };
                 };
@@ -13542,6 +13565,34 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adoptWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        webhook?: components["schemas"]["Webhook"];
+                    };
+                };
+            };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

@@ -11,6 +11,9 @@ export interface WebhookEndpoint {
 	mailboxes: string[] | null;
 	enabled: boolean;
 	disabledReason: string | null;
+	/** Set while nothing is sent because its owner lost access. An admin adopts it to resume. */
+	pausedReason: string | null;
+	pausedAt: number | null;
 	secretHint: string;
 	createdBy: string | null;
 	createdAt: number;
@@ -76,6 +79,8 @@ export const webhooksApi = {
 		request<{ delivery: WebhookDelivery | null }>(`${BASE}/${id(webhookId)}/test`, json("POST")).then((r) => r.delivery),
 	deliveries: (webhookId: string) =>
 		request<{ deliveries: WebhookDelivery[] }>(`${BASE}/${id(webhookId)}/deliveries?limit=50`).then((r) => r.deliveries),
+	adopt: (webhookId: string) =>
+		request<{ webhook: WebhookEndpoint }>(`${BASE}/${id(webhookId)}/adopt`, json("POST")).then((r) => r.webhook),
 	retry: (deliveryId: string) =>
 		request<{ delivery: WebhookDelivery | null }>(`${BASE}/deliveries/${id(deliveryId)}/retry`, json("POST")).then(
 			(r) => r.delivery,

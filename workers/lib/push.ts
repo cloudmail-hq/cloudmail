@@ -505,6 +505,42 @@ export async function sendTestPush(
 	return { devices: subscriptions.length, ...tally, limited: false };
 }
 
+/**
+ * Send one payload to every device of these users, for an operational alert
+ * (a failing webhook). Not tied to a mailbox, so there is no access check:
+ * the caller chose the recipients. The per-user rate limit applies; quiet
+ * hours do not, as for the test notification. Never throws.
+ */
+export async function pushToUsers(
+	env: Env,
+	userKeys: string[],
+	payload: PushPayload,
+	deps: DispatchDeps = {},
+): Promise<{ sent: number; removed: number; failed: number }> {
+	const total = { sent: 0, removed: 0, failed: 0 };
+	try {
+		const rpc = deps.rpc === undefined ? pushRpc(env) : deps.rpc;
+		if (!rpc || userKeys.length === 0) return total;
+		const keys = deps.keys === undefined ? await getVapidKeys(env, rpc) : deps.keys;
+		if (!keys) return total;
+		const subject = await vapidSubject(env);
+		const now = deps.now ?? Date.now();
+		for (const userKey of [...new Set(userKeys.map((k) => k.toLowerCase()))]) {
+			const subscriptions = await rpc.pushListSubscriptions(userKey);
+			if (subscriptions.length === 0) continue;
+			const slot = await rpc.pushClaimSlot(userKey, null, now);
+			if (!slot.allow) continue;
+			const tally = await deliverToUser(rpc, { subscriptions }, payload, keys, subject, { fetcher: deps.fetcher, now });
+			total.sent += tally.sent;
+			total.removed += tally.removed;
+			total.failed += tally.failed;
+		}
+	} catch (e) {
+		console.error("push to users failed:", (e as Error).message);
+	}
+	return total;
+}
+
 // ── Action tokens ──────────────────────────────────────────────────
 
 /**

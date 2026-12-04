@@ -1484,4 +1484,34 @@ export const mailboxMigrations: Migration[] = [
 		name: "50_activesync",
 		sql: txn(EAS_MIGRATION_SQL),
 	},
+	{
+		/**
+		 * The inbound webhook outbox: one row per stored inbound message that
+		 * should fire `message.received`, written in the same transaction as the
+		 * email row (`createEmail`). The handler skips a message whose
+		 * Message-ID is already stored, so an event recorded anywhere else could
+		 * be lost for good on a redelivery.
+		 *
+		 * `event_id` is the shared id of the message at the address it was sent
+		 * to (`inboundEventId`), the same in every group member's copy. A row is
+		 * deleted once the webhook object and the realtime stream have both
+		 * accepted it; both ignore an event id they already hold, so a retry
+		 * after a partial failure sends nothing twice. See
+		 * `./webhook-events.ts` `flushOutbox`.
+		 *
+		 * Append-only.
+		 */
+		name: "51_webhook_outbox",
+		sql: txn(`
+            CREATE TABLE IF NOT EXISTS webhook_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL UNIQUE,
+                email_id TEXT NOT NULL,
+                mailbox TEXT NOT NULL,
+                delivered_to TEXT NOT NULL,
+                via TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+        `),
+	},
 ];

@@ -414,9 +414,17 @@ class WebhooksResource extends Resource {
 		return this.call("listWebhookEvents");
 	}
 
-	/** Deliver a past delivery's event again. */
+	/** Deliver a past delivery's event again. Nothing is sent while the endpoint is paused. */
 	retryDelivery(deliveryId: string) {
 		return this.call("retryWebhookDelivery", { params: { deliveryId } });
+	}
+
+	/**
+	 * Administrators: make your account the one the endpoint runs on. A paused
+	 * endpoint (its owner lost access) resumes and held deliveries go out.
+	 */
+	adopt(id: string) {
+		return this.call("adoptWebhook", { params: { id } });
 	}
 }
 

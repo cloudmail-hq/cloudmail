@@ -242,6 +242,7 @@ export const OPERATIONS = {
 	replaceWebhookFields: { method: "PUT", path: "/api/v1/webhooks/{id}" },
 	updateWebhook: { method: "PATCH", path: "/api/v1/webhooks/{id}" },
 	deleteWebhook: { method: "DELETE", path: "/api/v1/webhooks/{id}" },
+	adoptWebhook: { method: "POST", path: "/api/v1/webhooks/{id}/adopt" },
 	rotateWebhookSecret: { method: "POST", path: "/api/v1/webhooks/{id}/rotate-secret" },
 	testWebhook: { method: "POST", path: "/api/v1/webhooks/{id}/test" },
 	listWebhookDeliveries: { method: "GET", path: "/api/v1/webhooks/{id}/deliveries" },

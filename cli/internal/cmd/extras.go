@@ -30,7 +30,7 @@ func attachExtras(root *cobra.Command, a *App) {
 	add("ai provider", aiProviderUpdate(a), aiProviderDelete(a))
 	add("thread", threadSummary(a))
 	add("domain", domainUpdate(a))
-	add("webhook", webhookGet(a), webhookUpdate(a), webhookRotate(a), webhookEvents(a))
+	add("webhook", webhookGet(a), webhookUpdate(a), webhookRotate(a), webhookEvents(a), webhookAdopt(a))
 	add("suppression", suppressionCheck(a))
 	add("template", templateSend(a))
 	add("product", productCreate(a), productDelete(a), productLogo(a), productRefresh(a), productResolve(a))
@@ -517,6 +517,25 @@ Asks for confirmation unless --yes is given.`),
 				return err
 			}
 			return a.emitMutation(output.Result{Data: res, Summary: "store the new secret now; it is not shown again"})
+		},
+	}
+}
+
+func webhookAdopt(a *App) *cobra.Command {
+	return &cobra.Command{
+		Use:   "adopt <webhook-id>",
+		Short: "Take over an endpoint (admins)",
+		Long: strings.TrimSpace(`
+Make your account the one an endpoint runs on. Use it on an endpoint paused
+because its owner lost access to a mailbox it covers: it resumes, and deliveries
+held while it was paused go out. Administrators only.`),
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			res, err := a.Client.AdoptWebhook(a.Ctx(c), args[0])
+			if err != nil {
+				return err
+			}
+			return a.emitMutation(output.Result{Data: res, Columns: webhookColumns()})
 		},
 	}
 }

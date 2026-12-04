@@ -4,7 +4,7 @@
  */
 
 import { LEGACY_WEBHOOK_HEADER_PREFIX } from "../../shared/legacy-names";
-import { signWebhook, validateWebhookUrl } from "../../shared/webhooks";
+import { parseRetryAfterMs, signWebhook, validateWebhookUrl } from "../../shared/webhooks";
 import type { AttemptOutcome, DueDelivery } from "./webhooks-store";
 
 export const WEBHOOK_TIMEOUT_MS = 10_000;
@@ -102,10 +102,16 @@ export async function attemptDelivery(
 			return { statusCode: res.status, durationMs, error: null };
 		}
 		const snippet = res.status >= 300 && res.status < 400 ? "redirects are not followed" : await responseSnippet(res);
+		// Svix's convention: the receiver refuses this event for good.
+		const abort = res.headers.get("webhook-delivery")?.trim().toLowerCase() === "abort-message";
+		const retryAfterMs =
+			res.status === 429 || res.status === 503 ? parseRetryAfterMs(res.headers.get("retry-after"), now()) : null;
 		return {
 			statusCode: res.status,
 			durationMs,
 			error: snippet ? `HTTP ${res.status}: ${snippet}` : `HTTP ${res.status}`,
+			...(abort ? { abort: true } : {}),
+			...(retryAfterMs !== null ? { retryAfterMs } : {}),
 		};
 	} catch (e) {
 		const err = e as Error;

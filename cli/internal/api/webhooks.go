@@ -31,6 +31,8 @@ type Webhook struct {
 	Mailboxes           []string `json:"mailboxes"`
 	Enabled             bool     `json:"enabled"`
 	DisabledReason      *string  `json:"disabledReason"`
+	PausedReason        *string  `json:"pausedReason"`
+	PausedAt            *int64   `json:"pausedAt"`
 	SecretHint          string   `json:"secretHint"`
 	CreatedBy           *string  `json:"createdBy"`
 	CreatedAt           int64    `json:"createdAt"`

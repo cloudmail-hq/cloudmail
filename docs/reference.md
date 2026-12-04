@@ -725,7 +725,7 @@ Webhooks let a SaaS backend or an agent react to mail without polling. Add an en
 
 | Event | Fires when |
 | --- | --- |
-| `message.received` | Inbound mail was stored in a mailbox. Mail filed to Spam is included with `data.spam: true`; mail from blocked senders is not sent. |
+| `message.received` | Inbound mail was stored in a mailbox. Mail filed to Spam is included with `data.spam: true`; mail from blocked senders is not sent. The event is recorded in the same write as the message, so a stored message always gets its event, even if the Worker stops straight after. |
 | `message.sent` | Email Service accepted an outgoing message. |
 | `message.delivery_failed` | The send threw, the recipient was suppressed, or the provider reported a failure. |
 | `message.bounced` | A permanent bounce arrived, from a DSN or the delivery reconciler. |
@@ -735,6 +735,8 @@ Webhooks let a SaaS backend or an agent react to mail without polling. Add an en
 | `usage.budget_exceeded` | The projected monthly Workers AI or Email Service cost passed the budget set in **Analytics → Usage**. Checked hourly, sent once per month per kind. `data` is `{kind, month, projected_usd, threshold_usd, used, unit}`. |
 
 Each endpoint has a name, an `https://` URL, the events it wants, and either every mailbox or a list. Private, loopback, link-local and internal hosts are refused, and redirects are not followed.
+
+**Groups and aliases.** An endpoint's mailbox list may name a group or alias address, such as `support@`. For `message.received` it then matches mail sent to that address, whichever member mailboxes store a copy. Every member copy of one group message carries the same event `id`, and each endpoint gets it once. The payload says where the mail was addressed: `delivered_to` (the group, alias or catch-all address) and `via` (`direct`, `alias`, `group` or `catch_all`). An endpoint that names member mailboxes still matches each member copy it covers, but is sent the event once.
 
 **Payload.** The body never includes the message itself, only a summary:
 
@@ -755,7 +757,9 @@ Each endpoint has a name, an `https://` URL, the events it wants, and either eve
 }
 ```
 
-The "Send test" button and `POST /:id/test` send the same shape with `"test": true`.
+A `message.received` event also carries `delivered_to` and `via` (see above), and its `id` looks like `evt_recv_<32 hex>`. It is derived from the address and the Message-ID (or a hash of the raw message when it has none), so a redelivered message keeps its id.
+
+The "Send test" button and `POST /:id/test` send the same shape with `"test": true`. A test is sent once, even to a paused endpoint, since it carries only sample data. Its result never counts toward the endpoint's failure streak, sends a notice or switches it off.
 
 **Headers.** `X-Cloudmail-Event`, `X-Cloudmail-Delivery` (stable across retries; use it to drop repeats), `X-Cloudmail-Timestamp` (Unix seconds), `X-Cloudmail-Attempt`, and `X-Cloudmail-Signature: v1=<hex>`. These names are sent from 1.3.0; each delivery also carries the same values under the names earlier versions used, so older receivers keep working. The signature is HMAC-SHA256 of `${timestamp}.${raw body}` keyed with the endpoint secret (`whsec_…`, shown once on create and on rotate). Verify it against the raw body and reject timestamps more than five minutes old:
 
@@ -767,7 +771,25 @@ const ok = crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
 
 Settings → Webhooks shows the same check in Node and Go.
 
-**Delivery and retries.** Answer with any 2xx within 10 seconds. Anything else is retried after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours, so six attempts in all, scheduled by the webhook Durable Object's alarm with the five-minute cron as a backstop. Each endpoint keeps its last 100 deliveries with status code, duration, error and every attempt; failed ones can be retried from the UI, the CLI or the API. An endpoint that fails 20 times in a row over at least 12 hours is switched off automatically and marked in the UI; switching it back on resets the count. Events are handed off in the background, so a slow or broken endpoint never delays or fails mail handling.
+**Delivery and retries.** Answer with any 2xx within 10 seconds. Delivery is at least once: a receiver that handled a request but answered late gets it again, so drop repeats by `X-Cloudmail-Delivery` or the event `id`.
+
+| Answer | What happens |
+| --- | --- |
+| 2xx | Delivered. |
+| 410 Gone | The delivery fails and the endpoint is switched off at once. |
+| Header `webhook-delivery: abort-message` | That one delivery fails and is not retried. The endpoint stays on. |
+| 429 or 503 with `Retry-After` | Retried when asked (seconds or an HTTP date), at least 1 minute and at most 24 hours later. |
+| Anything else, timeouts and 3xx included | Retried after 1 minute, 5 minutes, 30 minutes, 2 hours, 6 hours, 12 hours, 24 hours and 24 hours, each moved by up to 20% either way. Nine attempts over about three days. |
+
+Retries are scheduled by the webhook Durable Object's alarm, with the five-minute cron as a backstop. Each endpoint keeps its last 100 deliveries with status code, duration, error and every attempt; failed ones can be retried from the UI, the CLI or the API. An event id an endpoint already received in the last 14 days is never queued for it again. An endpoint that fails 20 times in a row over at least three days is switched off automatically and marked in the UI; switching it back on resets the count. Events are handed off in the background, so a slow or broken endpoint never delays or fails mail handling. If the hand-off itself fails, the mailbox retries it after 1, 5 and then every 15 minutes, for up to three days.
+
+**Notices.** After an hour of failed deliveries, and again when an endpoint is switched off, the person who created it and the administrators get an email from the deployment's auth sender and a Web Push notification. The notice names the endpoint, the host it posts to and the last error, never the full URL or anything from the mail.
+
+**When the owner loses access.** An endpoint runs on the account that created it. Before each delivery, and before a manual retry, that account must still hold what creating the endpoint needed today: **Manage mailbox settings** on every mailbox it covers, or the administrator role for an all-mailbox endpoint. Having been an administrator when it was created does not count. If the account lost that, the endpoint is **paused**: nothing is sent, queued and new events are each held for three days, and the administrators are told. An administrator resumes it with **Adopt** (`POST /:id/adopt`, `cloudmail webhook adopt`), which makes their account the one it runs on. Changing its mailboxes also lifts the pause, and the next delivery checks again.
+
+**Audit.** Creating, changing, deleting, testing, rotating the secret of, re-sending a delivery of and adopting an endpoint are recorded in the audit log (Settings → Access log, under Settings), as are the system switching one off or pausing it. Entries name the host, never the full URL.
+
+**Deleting a mailbox** deletes endpoints that covered only that mailbox, removes it from the others, and drops its deliveries and waiting events.
 
 **API** (all under `/api/v1/webhooks`):
 
@@ -778,12 +800,13 @@ Settings → Webhooks shows the same check in Node and Go.
 | `POST /:id/rotate-secret` | New secret, returned once; the old one stops working at once |
 | `POST /:id/test` | Send a test event now and return the result |
 | `GET /:id/deliveries?limit=50` | Recent deliveries with their attempts |
-| `POST /deliveries/:deliveryId/retry` | Re-send one delivery now |
+| `POST /deliveries/:deliveryId/retry` | Re-send one delivery now (not while the endpoint is paused) |
+| `POST /:id/adopt` | Administrators: run the endpoint on your account; a paused one resumes |
 | `GET /events` | The event list and retry policy |
 
 Administrators can manage every webhook. A member can manage webhooks limited to mailboxes where they hold the **Manage mailbox settings** capability (the Owner role), and cannot create an all-mailbox webhook or see webhooks that cover mailboxes they do not manage. A scoped API token needs the `webhooks:manage` scope (or `admin`); a token limited to particular mailboxes can only manage webhooks within those mailboxes, never an all-mailbox one.
 
-**CLI and MCP.** `cloudmail webhook list | create | delete | test | deliveries | retry`. MCP clients get `list_webhooks` (with recent deliveries) and `test_webhook`; creating endpoints stays out of MCP so secrets do not land in a model transcript.
+**CLI and MCP.** `cloudmail webhook list | create | get | update | delete | test | deliveries | retry | rotate-secret | adopt | events`. MCP clients get `list_webhooks` (with recent deliveries) and `test_webhook`; creating endpoints stays out of MCP so secrets do not land in a model transcript.
 
 Webhooks need the `WEBHOOKS` Durable Object binding (`WebhookDO`, migration `v5` in `wrangler.jsonc`), which `wrangler deploy` creates. No secret or variable is required.
 

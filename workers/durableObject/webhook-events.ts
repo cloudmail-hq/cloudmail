@@ -15,10 +15,13 @@
  */
 
 import {
+	INBOUND_EVENT_ID_RE,
 	buildEmailSummary,
 	buildWebhookPayload,
+	isInboundVia,
 	webhookTypeForLedgerEvent,
 	type EmailSummaryRow,
+	type InboundVia,
 	type WebhookEmailSummary,
 	type WebhookEventType,
 } from "../../shared/webhooks";
@@ -33,6 +36,11 @@ const FLUSH_BATCH = 100;
 export interface WebhookSink {
 	wantedTypes(mailbox: string): Promise<WebhookEventType[]>;
 	enqueue(events: EnqueueInput[]): Promise<{ queued: number }>;
+}
+
+/** The slice of the realtime stream (EventsDO) stub the outbox needs. */
+export interface StreamSink {
+	publish(events: EnqueueInput[]): Promise<{ published: number }>;
 }
 
 /** Summary of one stored message, or null when it no longer exists. */
@@ -106,6 +114,220 @@ async function readCursor(ctx: DurableObjectState, key: string): Promise<number>
 	const start = Number(row?.id ?? 0);
 	await ctx.storage.put(key, start);
 	return start;
+}
+
+// ── Inbound outbox ──────────────────────────────────────────────────
+//
+// `message.received` is recorded in `webhook_outbox` (migration 51) inside the
+// same transaction as the email row, so a stored message always has its event.
+// The rows are forwarded from here and deleted once every sink accepted them.
+
+/** Rows forwarded per pass. */
+const OUTBOX_BATCH = 50;
+
+/**
+ * The flush retries after these waits when a hand-off fails, then every 15
+ * minutes until it succeeds. A failed flush used to wait for the next write to
+ * the mailbox, which can be days for a quiet one.
+ */
+export const OUTBOX_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000] as const;
+
+/** Failed flushes in a row, so the next retry knows how long to wait. */
+export const OUTBOX_RETRY_KEY = "webhooks:flush-failures";
+
+/**
+ * After a message is stored, the alarm forwards its event this long later if
+ * the inbound handler did not (it died before asking). The handler normally
+ * asks within milliseconds, once rule labels are applied.
+ */
+export const OUTBOX_BACKSTOP_MS = 60_000;
+
+/**
+ * A flush the handler did not ask for leaves rows younger than this alone, so
+ * an unrelated alarm cannot send an event before its rule labels are applied.
+ */
+export const OUTBOX_GRACE_MS = 30_000;
+
+/** While the licence is locked, rows wait and are looked at again this often. */
+export const OUTBOX_LOCKED_RECHECK_MS = 60 * 60_000;
+
+/** What the inbound handler knows about how a message reached this mailbox. */
+export interface InboundContext {
+	eventId: string;
+	mailbox: string;
+	deliveredTo: string;
+	via: InboundVia;
+}
+
+const ADDRESS_RE = /^[^\s@]+@[^\s@]+$/;
+
+/** The context, normalised, or null when any part is malformed. */
+export function validInboundContext(value: unknown): InboundContext | null {
+	if (!value || typeof value !== "object") return null;
+	const v = value as Record<string, unknown>;
+	if (typeof v.eventId !== "string" || !INBOUND_EVENT_ID_RE.test(v.eventId)) return null;
+	if (!isInboundVia(v.via)) return null;
+	const mailbox = typeof v.mailbox === "string" ? v.mailbox.trim().toLowerCase() : "";
+	const deliveredTo = typeof v.deliveredTo === "string" ? v.deliveredTo.trim().toLowerCase() : "";
+	if (mailbox.length > 320 || deliveredTo.length > 320) return null;
+	if (!ADDRESS_RE.test(mailbox) || !ADDRESS_RE.test(deliveredTo)) return null;
+	return { eventId: v.eventId, mailbox, deliveredTo, via: v.via };
+}
+
+/**
+ * Record `message.received` for a stored message. Call inside the email
+ * insert's transaction. An event id already present (a redelivery that got
+ * past the Message-ID check) is ignored.
+ */
+export function writeOutboxRow(ctx: DurableObjectState, emailId: string, inbound: InboundContext, now: number): void {
+	ctx.storage.sql.exec(
+		`INSERT OR IGNORE INTO webhook_outbox (event_id, email_id, mailbox, delivered_to, via, created_at)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+		inbound.eventId,
+		emailId,
+		inbound.mailbox,
+		inbound.deliveredTo,
+		inbound.via,
+		now,
+	);
+}
+
+interface OutboxRow {
+	id: number;
+	event_id: string;
+	email_id: string;
+	mailbox: string;
+	delivered_to: string;
+	via: string;
+	created_at: number;
+}
+
+/** Rows still waiting to be forwarded. */
+export function outboxSize(ctx: DurableObjectState): number {
+	const row = ctx.storage.sql.exec(`SELECT COUNT(*) AS n FROM webhook_outbox`).toArray()[0] as { n: number } | undefined;
+	return Number(row?.n ?? 0);
+}
+
+/**
+ * The realtime stream keeps one event per id, but subscribers filter by
+ * mailbox, so each member copy of a group message is its own stream event.
+ * The payload, and so the `id` a subscriber sees, is unchanged.
+ */
+export function streamEventId(eventId: string, mailbox: string): string {
+	return `${eventId}:${mailbox}`;
+}
+
+/**
+ * Forward outbox rows to the webhook object and the realtime stream, then
+ * delete them. Returns how many events were handed over.
+ *
+ * Rows are deleted once the webhook object accepted them; if it did not, this
+ * throws and the rows wait for the next flush. The stream is best effort, as
+ * it always was for inbound mail: a failed publish is logged, and a broken
+ * stream never holds webhooks back. Both ignore an event id they already
+ * hold, so a retry sends nothing twice. A row whose message was deleted
+ * before it could be forwarded is dropped.
+ */
+export async function flushOutbox(
+	ctx: DurableObjectState,
+	sinks: { hooks: WebhookSink | null; stream: StreamSink | null },
+	options: { readyBefore: number; emailIds?: string[] },
+): Promise<number> {
+	let handed = 0;
+	const forced = JSON.stringify(options.emailIds ?? []);
+	for (;;) {
+		// Rows past the grace period, and the ones the handler asked for now.
+		const rows = ctx.storage.sql
+			.exec(
+				`SELECT id, event_id, email_id, mailbox, delivered_to, via, created_at
+				   FROM webhook_outbox
+				  WHERE created_at <= ?1 OR email_id IN (SELECT value FROM json_each(?2))
+				  ORDER BY id ASC LIMIT ?3`,
+				options.readyBefore,
+				forced,
+				OUTBOX_BATCH,
+			)
+			.toArray() as unknown as OutboxRow[];
+		if (rows.length === 0) return handed;
+
+		const events: EnqueueInput[] = [];
+		for (const row of rows) {
+			const summary = emailSummaryFor(ctx, row.email_id);
+			if (!summary) continue;
+			const mailbox = String(row.mailbox).toLowerCase();
+			const deliveredTo = String(row.delivered_to).toLowerCase();
+			const via = isInboundVia(row.via) ? row.via : "direct";
+			const createdAt = Number(row.created_at);
+			const payload = buildWebhookPayload({
+				id: row.event_id,
+				type: "message.received",
+				createdAt: new Date(Number.isFinite(createdAt) ? createdAt : Date.now()).toISOString(),
+				mailbox,
+				deliveredTo,
+				via,
+				data: summary,
+			});
+			events.push({
+				eventId: row.event_id,
+				type: "message.received",
+				mailbox,
+				deliveredTo,
+				payload: JSON.stringify(payload),
+				now: Date.now(),
+			});
+		}
+
+		if (events.length > 0) {
+			if (sinks.stream) {
+				try {
+					await sinks.stream.publish(events.map((e) => ({ ...e, eventId: streamEventId(e.eventId, e.mailbox) })));
+				} catch (e) {
+					console.error("event stream publish failed:", (e as Error).message);
+				}
+			}
+			if (sinks.hooks) await sinks.hooks.enqueue(events);
+			handed += events.length;
+		}
+		ctx.storage.sql.exec(
+			`DELETE FROM webhook_outbox WHERE id IN (SELECT value FROM json_each(?1))`,
+			JSON.stringify(rows.map((row) => Number(row.id))),
+		);
+		if (rows.length < OUTBOX_BATCH) return handed;
+	}
+}
+
+/** When the oldest waiting row becomes ready, or null when there is none. */
+export function outboxNextAt(ctx: DurableObjectState): number | null {
+	const row = ctx.storage.sql.exec(`SELECT MIN(created_at) AS at FROM webhook_outbox`).toArray()[0] as
+		| { at: number | null }
+		| undefined;
+	return row?.at == null ? null : Number(row.at) + OUTBOX_GRACE_MS;
+}
+
+/** Drop every outbox row: used when nothing could ever consume them. */
+export function clearOutbox(ctx: DurableObjectState): void {
+	ctx.storage.sql.exec(`DELETE FROM webhook_outbox`);
+}
+
+/**
+ * Rows older than this are dropped unsent. It matches the delivery retry
+ * window: an event that could not even be queued for three days (the webhook
+ * object down, or the licence locked that long) is not worth sending late.
+ */
+export const OUTBOX_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** Delete rows past {@link OUTBOX_MAX_AGE_MS}. Returns how many went. */
+export function expireOutbox(ctx: DurableObjectState, now: number): number {
+	const rows = ctx.storage.sql
+		.exec(`DELETE FROM webhook_outbox WHERE created_at < ?1 RETURNING id`, now - OUTBOX_MAX_AGE_MS)
+		.toArray();
+	return rows.length;
+}
+
+/** How long to wait before retrying after `failures` failed flushes in a row (1-based). */
+export function outboxRetryDelayMs(failures: number): number {
+	const i = Math.min(Math.max(Math.floor(failures), 1), OUTBOX_RETRY_MS.length) - 1;
+	return OUTBOX_RETRY_MS[i];
 }
 
 /**
