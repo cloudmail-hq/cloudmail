@@ -17,10 +17,12 @@ import { Link, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, Bot, Check, ChevronLeft, Code, KeyRound, Pencil, Plug, RotateCcw, Send, ShieldCheck, X } from "lucide-react";
 import type { Editor as TiptapEditor } from "@tiptap/core";
 import EmailIframe from "~/components/EmailIframe";
+import ApprovalConversation from "~/components/mail/ApprovalConversation";
 import LazyEditor from "~/components/mail/LazyEditor";
 import { Button } from "~/components/ui/button";
 import { EmptyState } from "~/components/ui/page";
 import { draftFromMessage, draftProblem, editsFromDraft, needsHtmlMode, tabForStatus, type ApprovalDraft } from "~/lib/approval-edit";
+import { conversationMode, MODE_LABELS, type ConversationMode } from "~/lib/approval-thread";
 import { cn } from "~/lib/utils";
 import { errorMessage, showToast } from "~/lib/toast";
 import { confirmAction } from "~/lib/confirm";
@@ -57,6 +59,12 @@ export function requesterLabel(a: SendApproval["requested_by"]): { name: string;
 	if (a.method === "oauth") return { name: a.oauthClientName || a.oauthClientId || "Connected app", via: "connected app", Icon: Plug };
 	if (a.method === "token") return { name: a.tokenName || a.tokenId || "API token", via: a.via === "api" ? "API token, REST" : "API token", Icon: KeyRound };
 	return { name: "MCP client", via: a.method ?? "MCP", Icon: Plug };
+}
+
+/** The conversation a held message joins, when the mailbox holds one. */
+function conversationOf(a: SendApproval): { threadId: string; inReplyTo: string | null; mode: ConversationMode } | null {
+	if (!a.thread_id || a.enrollment) return null;
+	return { threadId: a.thread_id, inReplyTo: a.in_reply_to ?? null, mode: conversationMode(a.kind) };
 }
 
 function when(iso: string | null): string {
@@ -189,6 +197,7 @@ function Detail({ mailboxId, approval, onDone }: { mailboxId: string; approval: 
 	useEffect(close, [approval.id, close]);
 
 	const who = requesterLabel(approval.requested_by);
+	const conversation = conversationOf(approval);
 	const pending = approval.status === "pending";
 	const busy = approve.isPending || reject.isPending || retry.isPending || edit.isPending;
 	const unsaved = editing && base && draft ? editsFromDraft(base.message, draft, baselines.current) : null;
@@ -356,6 +365,22 @@ function Detail({ mailboxId, approval, onDone }: { mailboxId: string; approval: 
 					</p>
 				) : null}
 			</header>
+
+			{conversation ? (
+				<>
+					<ApprovalConversation
+						mailboxId={mailboxId}
+						threadId={conversation.threadId}
+						inReplyTo={conversation.inReplyTo}
+						mode={conversation.mode}
+					/>
+					<h3 className="flex items-center gap-1.5 border-t border-border pt-4 text-xs font-medium text-text-secondary">
+						<who.Icon size={13} aria-hidden />
+						{MODE_LABELS[conversation.mode].held}
+						{pending ? " waiting for you" : ""}
+					</h3>
+				</>
+			) : null}
 
 			{editing && first && draft ? (
 				<div className="space-y-3">

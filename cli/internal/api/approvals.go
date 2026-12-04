@@ -80,6 +80,10 @@ type Approval struct {
 	RevisedBy *string `json:"revised_by"`
 	// SentMessages is empty until it is sent.
 	SentMessages []SentMessage `json:"sent_messages,omitempty"`
+	// ThreadID and InReplyTo name the conversation a single held reply or
+	// forward joins and the email it answers (deployments from December 2026).
+	ThreadID  *string `json:"thread_id,omitempty"`
+	InReplyTo *string `json:"in_reply_to,omitempty"`
 }
 
 // ApprovalsAcross is GET /api/v1/approvals: held sends in every readable mailbox.

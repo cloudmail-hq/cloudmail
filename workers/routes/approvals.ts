@@ -117,6 +117,42 @@ async function presentContext(c: AppContext): Promise<PresentContext> {
 	return { mailbox: mailboxOf(c).toLowerCase(), base: await linkBase(c) };
 }
 
+/** The mailbox call that turns stored threading into a readable conversation. */
+interface ConversationStub {
+	resolveHeldConversations(held: { threadId: string | null; inReplyTo: string | null }[]): Promise<(string | null)[]>;
+}
+
+/**
+ * Point each approval's `thread_id` at a conversation the mailbox can read.
+ *
+ * What a hold stored is not always a thread id: the plain send and schedule
+ * routes store `thread_id || in_reply_to`, which can be a Message-ID. The
+ * mailbox finds the answered message's thread and, failing that, checks the
+ * stored value. `thread_id` becomes null when the mailbox holds no such
+ * conversation, and also when the lookup fails: an unchecked stored value may
+ * not be a thread id, and the API promises one the thread route can read.
+ * One call per mailbox.
+ */
+export async function withConversations<T extends { thread_id: string | null; in_reply_to: string | null }>(stub: unknown, list: T[]): Promise<T[]> {
+	const wanted = list.filter((a) => a.thread_id || a.in_reply_to);
+	if (wanted.length === 0) return list;
+	try {
+		const resolved = await (stub as ConversationStub).resolveHeldConversations(
+			wanted.map((a) => ({ threadId: a.thread_id, inReplyTo: a.in_reply_to })),
+		);
+		const byItem = new Map(wanted.map((a, i) => [a, resolved[i] ?? null]));
+		return list.map((a) => (byItem.has(a) ? { ...a, thread_id: byItem.get(a) ?? null } : a));
+	} catch (e) {
+		console.error("approval conversation lookup failed:", (e as Error).message);
+		return list.map((a) => (a.thread_id ? { ...a, thread_id: null } : a));
+	}
+}
+
+/** One approval as the API returns it, for the mailbox in the request path. */
+async function presentFor(c: AppContext, row: ApprovalRecord) {
+	return (await withConversations(c.var.mailboxStub, [present(row, await presentContext(c))]))[0]!;
+}
+
 /**
  * One approval with what became of the mail it sent: each message's Sent-row
  * id, the provider's id and its delivery status (`sent`, `queued`, `failed`,
@@ -127,7 +163,7 @@ async function presentWithDelivery(
 	row: ApprovalRecord,
 	where: { mailbox: string; stub: { getDeliverySummaries(ids: string[]): Promise<unknown> } } = { mailbox: mailboxOf(c), stub: c.var.mailboxStub },
 ) {
-	const out = present(row, { mailbox: where.mailbox.toLowerCase(), base: await linkBase(c) });
+	const out = (await withConversations(where.stub, [present(row, { mailbox: where.mailbox.toLowerCase(), base: await linkBase(c) })]))[0]!;
 	const ids = out.sent_messages.map((m) => m.email_id).filter((id): id is string => !!id);
 	if (ids.length === 0) return out;
 	try {
@@ -158,6 +194,10 @@ export interface PresentContext {
 export function present(a: ApprovalRecord, at: PresentContext) {
 	const payload = a.payload as { type?: string; batch?: HeldBatch; enrollment?: HeldEnrollment };
 	const messages = payload.batch?.messages ?? [];
+	// The conversation a reply or forward belongs to, so a reviewer can read
+	// what the draft answers. Only for a single message: a batch fans out to
+	// separate recipients and has no one conversation.
+	const row = messages.length === 1 ? messages[0]!.row : null;
 	return {
 		id: a.id,
 		/** The mailbox it was sent from, so a list across mailboxes names each row. */
@@ -185,6 +225,14 @@ export function present(a: ApprovalRecord, at: PresentContext) {
 			track: m.track ?? null,
 		})) ?? [],
 		note: payload.batch?.note ?? null,
+		/**
+		 * The conversation this message joins, as stored at hold time. Responses
+		 * pass it through `withConversations`, which makes it an id
+		 * `GET …/threads/:thread_id` can read, or null.
+		 */
+		thread_id: row?.threadId || null,
+		/** Message-ID (or row id) of the email it answers or forwards; null when it answers none. */
+		in_reply_to: row?.inReplyTo || null,
 		enrollment: payload.enrollment
 			? {
 					sequence_id: payload.enrollment.sequenceId,
@@ -228,7 +276,7 @@ approvalRoutes.get(BASE, requireCapability("read"), async (c) => {
 	const limit = Number(c.req.query("limit")) || 50;
 	const rows = (await c.var.mailboxStub.listSendApprovals({ status, limit })) as ApprovalRecord[];
 	const at = await presentContext(c);
-	return c.json({ approvals: rows.map((r) => present(r, at)) });
+	return c.json({ approvals: await withConversations(c.var.mailboxStub, rows.map((r) => present(r, at))) });
 });
 
 approvalRoutes.get(`${BASE}/count`, requireCapability("read"), async (c) => {
@@ -351,7 +399,7 @@ approvalRoutes.patch(`${BASE}/:id`, requireAnyCapability([...SEND]), async (c) =
 		verify: editVerifier(c.env),
 	});
 	if (!outcome.ok) return c.json({ error: outcome.error }, outcome.status);
-	return c.json({ approval: present(outcome.approval, await presentContext(c)) });
+	return c.json({ approval: await presentFor(c, outcome.approval) });
 });
 
 /**
@@ -380,7 +428,7 @@ approvalRoutes.post(`${BASE}/:id/revise`, requireAnyCapability([...SEND]), async
 		waitUntil: waitUntilOf(c),
 	});
 	if (!outcome.ok) return c.json({ error: outcome.error }, outcome.status);
-	return c.json({ approval: present(outcome.approval, await presentContext(c)) });
+	return c.json({ approval: await presentFor(c, outcome.approval) });
 });
 
 approvalRoutes.post(`${BASE}/:id/approve`, requireAnyCapability([...SEND]), async (c) => {
@@ -400,7 +448,7 @@ approvalRoutes.post(`${BASE}/:id/approve`, requireAnyCapability([...SEND]), asyn
 		expectedRevision: body.revision ?? null,
 	});
 	if (!outcome.ok) {
-		return c.json({ error: outcome.error, ...(outcome.approval ? { approval: present(outcome.approval, await presentContext(c)) } : {}) }, outcome.status);
+		return c.json({ error: outcome.error, ...(outcome.approval ? { approval: await presentFor(c, outcome.approval) } : {}) }, outcome.status);
 	}
 	return c.json({ approval: await presentWithDelivery(c, outcome.approval), result: outcome.result });
 });
@@ -420,7 +468,7 @@ approvalRoutes.post(`${BASE}/:id/reject`, requireAnyCapability([...SEND]), async
 		waitUntil: waitUntilOf(c),
 	});
 	if (!outcome.ok) return c.json({ error: outcome.error }, outcome.status);
-	return c.json({ approval: present(outcome.approval, await presentContext(c)) });
+	return c.json({ approval: await presentFor(c, outcome.approval) });
 });
 
 /**
@@ -447,7 +495,7 @@ approvalRoutes.post(`${BASE}/:id/retry`, requireAnyCapability([...SEND]), async 
 	}
 	const reopened = (await c.var.mailboxStub.reopenSendApproval(row.id)) as ApprovalRecord | null;
 	if (!reopened || reopened.status !== "pending") return c.json({ error: "It could not be reopened." }, 409);
-	return c.json({ approval: present(reopened, await presentContext(c)) });
+	return c.json({ approval: await presentFor(c, reopened) });
 });
 
 // ── Across mailboxes ──────────────────────────────────────────────
@@ -470,8 +518,9 @@ approvalRoutes.get("/api/v1/approvals", async (c) => {
 	await Promise.all(
 		mailboxes.map(async (mailbox) => {
 			try {
-				const rows = (await getMailboxStub(c.env, mailbox).listSendApprovals({ status, limit })) as ApprovalRecord[];
-				for (const r of rows) found.push(present(r, { mailbox, base }));
+				const stub = getMailboxStub(c.env, mailbox);
+				const rows = (await stub.listSendApprovals({ status, limit })) as ApprovalRecord[];
+				found.push(...(await withConversations(stub, rows.map((r) => present(r, { mailbox, base })))));
 			} catch (e) {
 				console.error(`approvals: ${mailbox} unreadable:`, (e as Error).message);
 			}

@@ -132,6 +132,8 @@ Other read calls, all with the `mail:read` scope:
 
 To wait for a decision, poll the single approval every few seconds until `status` is no longer `pending`.
 
+A held reply or forward also carries `thread_id` and `in_reply_to`: the conversation it joins and the email it answers. The approval page shows that conversation above the held message, so the person deciding can read what the reply is about. `thread_id` is always an id [Get a thread](/docs/api/threads/get-thread) can read. Both are `null` for a new conversation and for a template send to several recipients, and `thread_id` is also `null` when the mailbox does not hold the conversation.
+
 ## Revise your own held send
 
 The token that asked for a send can change it while it is still pending, with [Revise a held send](/docs/api/approvals/revise-send-approval). This is not a decision, so it needs no extra scope.

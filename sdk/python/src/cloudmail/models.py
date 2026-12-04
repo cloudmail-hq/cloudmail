@@ -106,6 +106,9 @@ class SendApproval(_Model):
     mailbox: Optional[str] = None
     approval_url: Optional[str] = None
     tracking_added_at_send: Optional[bool] = None
+    #: The conversation a single held reply or forward joins, and the email it answers.
+    thread_id: Optional[str] = None
+    in_reply_to: Optional[str] = None
     #: What approving produced: email_id, provider_message_id, delivery_status.
     sent_messages: Optional[List[Dict[str, Any]]] = None
 

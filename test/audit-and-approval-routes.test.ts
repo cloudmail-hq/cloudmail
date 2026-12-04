@@ -18,6 +18,7 @@ import { hotp, base32Decode, totpStep } from "../workers/auth/totp";
 import { csrfGuard } from "../workers/lib/csrf";
 import type { MailboxContext } from "../workers/lib/mailbox";
 import * as approvalsDo from "../workers/durableObject/approvals";
+import * as referencesDo from "../workers/durableObject/references";
 import { applyMigrations, mailboxMigrations } from "../workers/durableObject/migrations";
 import { auditEntryMatches } from "../workers/lib/audit";
 import { decisionRefusal, tokensRelated } from "../workers/routes/approvals";
@@ -95,6 +96,7 @@ function build(opts: { tracking?: boolean } = {}) {
 		createEmail: async () => null,
 		appendDeliveryEvent: async () => null,
 		getTrackingSettings: async () => ({ openTracking: !!opts.tracking, clickTracking: !!opts.tracking, attachmentTracking: false }),
+		resolveHeldConversations: async (held: referencesDo.HeldThreading[]) => held.map((x) => referencesDo.resolveHeldConversation(ctx, x)),
 		getDeliverySummaries: async (ids: string[]) => ids.map((id) => ({ id, deliveryStatus: "sent", deliveryError: null, providerMessageId: "prov-1" })),
 		getOrCreateTrackingSecret: async () => "s".repeat(64),
 		idempotencyBegin: async () => ({ kind: "proceed" }),
@@ -310,6 +312,47 @@ describe("approvals routes", () => {
 		expect(await bySession.json()).toMatchObject({ status: "sent" });
 		await h.settle();
 		expect(h.sent).toHaveLength(1);
+	});
+
+	it("a held reply names a conversation the thread route can read, even when the caller gave only a Message-ID", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		const hermes = await token(h, cookie, "hermes", ["mail:read", "mail:send"]);
+		h.ctx.storage.sql.exec(
+			`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, message_id, thread_id)
+			 VALUES ('row-1', 'inbox', 'Quote', 'customer@example.org', ?, '2026-10-25T09:00:00.000Z', '<p>How much?</p>', 'parent@example.org', 'thread-1')`,
+			SUPPORT,
+		);
+		const hold = async (extra: Record<string, unknown>) => {
+			const res = await h.request(EMAILS, post({ ...message, subject: "Re: Quote", ...extra }, { bearer: hermes.secret }));
+			expect(res.status).toBe(202);
+			return ((await res.json()) as { approval_id: string }).approval_id;
+		};
+		const read = async (id: string) =>
+			((await (await h.request(`${BASE}/${id}`, { cookie })).json()) as { approval: { thread_id: string | null; in_reply_to: string | null } }).approval;
+
+		// Only the parent's Message-ID: stored as the thread, which no message carries.
+		const byMessageId = await hold({ in_reply_to: "parent@example.org" });
+		expect(await read(byMessageId)).toMatchObject({ thread_id: "thread-1", in_reply_to: "parent@example.org" });
+
+		// A Sent copy of an earlier such reply carries the Message-ID as its thread. Still the parent's thread.
+		h.ctx.storage.sql.exec(
+			`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, message_id, thread_id)
+			 VALUES ('sent-1', 'sent', 'Re: Quote', ?, 'customer@example.org', '2026-10-25T10:00:00.000Z', '<p>EUR 1,200</p>', 'reply@example.com', 'parent@example.org')`,
+			SUPPORT,
+		);
+		expect(await read(byMessageId)).toMatchObject({ thread_id: "thread-1" });
+
+		// A parent this mailbox does not hold: no conversation to show.
+		const unknown = await hold({ in_reply_to: "elsewhere@example.net" });
+		expect(await read(unknown)).toMatchObject({ thread_id: null, in_reply_to: "elsewhere@example.net" });
+
+		// A new message joins nothing.
+		expect(await read(await holdViaRest(h, hermes.secret))).toMatchObject({ thread_id: null, in_reply_to: null });
+
+		// The list resolves the same way.
+		const list = (await (await h.request(BASE, { cookie })).json()) as { approvals: { id: string; thread_id: string | null }[] };
+		expect(Object.fromEntries(list.approvals.map((a) => [a.id, a.thread_id]))).toMatchObject({ [byMessageId]: "thread-1", [unknown]: null });
 	});
 
 	it("lists, counts, previews the stored message, approves exactly once and rejects", async () => {

@@ -24,6 +24,25 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.5.0 - 2026-12-04
+
+### New
+
+- **The approval page shows the conversation a held reply answers.** When an
+  API token, a connected app or the assistant asks to send a reply or a
+  forward, **Pending approval** now shows the whole conversation above the
+  held message, oldest first, with the message it answers opened. You can
+  read what the reply is about and check the draft against it without
+  leaving the page. Long conversations fold their older messages behind one
+  button, and **Open in mail** jumps to the answered message. A new email
+  and a template send look as they did.
+- **API.** A held send carries `thread_id` and `in_reply_to`: the
+  conversation a single held reply or forward joins, and the email it
+  answers. Read the conversation with
+  `GET /api/v1/mailboxes/:mailbox/threads/:thread_id`. `thread_id` is null
+  for a new conversation, a template send to several recipients, and a
+  conversation the mailbox does not hold.
+
 ## 1.4.0 - 2026-12-04 [manual]
 
 ### New

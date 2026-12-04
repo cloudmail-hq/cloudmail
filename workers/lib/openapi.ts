@@ -1446,6 +1446,13 @@ const schemas: Record<string, SchemaObject> = {
 				{ description: "Exactly what approve sends, as stored at hold time (templates rendered, the draft verified)." },
 			),
 			note: nullable(str()),
+			thread_id: nullable(
+				str({
+					description:
+						"The conversation a single held message joins (read it with GET /threads/:thread_id), so a reviewer can see what a reply answers. Always an id that route can read: null for a new conversation, a batch, or a conversation this mailbox does not hold.",
+				}),
+			),
+			in_reply_to: nullable(str({ description: "Message-ID (or email id) of the email a held reply or forward answers. Null when it answers none." })),
 			enrollment: nullable(
 				loose({
 					sequence_id: str(),

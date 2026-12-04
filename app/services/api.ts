@@ -622,6 +622,10 @@ export interface SendApproval {
 	subject: string;
 	messages: HeldMessage[];
 	note: string | null;
+	/** The conversation a single held message joins; null for a new one (or an older Worker). */
+	thread_id?: string | null;
+	/** Message-ID or email id of the email it answers or forwards. */
+	in_reply_to?: string | null;
 	enrollment: {
 		sequence_id: string;
 		sequence_name: string;

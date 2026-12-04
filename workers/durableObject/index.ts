@@ -1748,6 +1748,14 @@ export class MailboxDO extends DurableObject<Env> {
 		return approvals.listApprovals(this.ctx, options);
 	}
 
+	/**
+	 * The readable conversation each held send joins, in the order given; null
+	 * where the mailbox holds none. See `references.resolveHeldConversation`.
+	 */
+	async resolveHeldConversations(held: references.HeldThreading[]): Promise<(string | null)[]> {
+		return held.slice(0, 200).map((h) => references.resolveHeldConversation(this.ctx, h));
+	}
+
 	/** Delivery state of the Sent rows an approval produced. */
 	async getDeliverySummaries(ids: string[]) {
 		return features.deliverySummaries(this.ctx, ids);
