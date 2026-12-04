@@ -143,7 +143,9 @@ jobs:
         run: |
           set -euo pipefail
           npm --version
-          npm publish package/*.tgz --access public
+          # The ./ matters: without it npm reads "package/<file>.tgz" as a
+          # GitHub repository (owner/name) and tries to clone it.
+          npm publish ./package/*.tgz --access public
 
   build-pypi:
     needs: plan
