@@ -244,7 +244,7 @@ describe("buildQuotedReplyBlock", () => {
 		expect(block.match(/<blockquote/g)).toHaveLength(1);
 	});
 
-	it("keeps line breaks instead of flattening the body into one run", async () => {
+	it("keeps the original's HTML instead of flattening it to text", async () => {
 		const { buildQuotedReplyBlock } = await import(
 			"../workers/lib/email-helpers"
 		);
@@ -255,7 +255,41 @@ describe("buildQuotedReplyBlock", () => {
 			body: "<p>Hi Alex,</p><p>Thanks for reaching out.</p>",
 		});
 
-		expect(block).toContain("Hi Alex,<br>");
-		expect(block).toContain("Thanks for reaching out.");
+		// The original's own paragraphs, not a flattened copy.
+		expect(block).toContain("<p>Hi Alex,</p><p>Thanks for reaching out.</p>");
+	});
+});
+
+describe("our own quote blocks", () => {
+	const forward =
+		'<div class="cm_quote" data-cm-quote="forward"><div dir="auto">---------- Forwarded message ---------<br>From: <strong dir="auto">Microsoft</strong> &lt;no-reply@microsoft.com&gt;<br>Date: Wed, Dec 2, 2026<br></div><br><table><tr><td>Original design</td></tr></table></div>';
+
+	it("shows the forwarded original instead of folding it under the note", () => {
+		const { visible, hasQuote } = splitQuotedHtml(`<p>FYI</p><br>${forward}`);
+		expect(hasQuote).toBe(false);
+		expect(visible).toContain("Original design");
+	});
+
+	it("shows a forward sent with no note whole", () => {
+		const { visible, hasQuote } = splitQuotedHtml(forward);
+		expect(hasQuote).toBe(false);
+		expect(visible).toContain("Original design");
+	});
+
+	it("folds a reply quote, as before", () => {
+		const reply =
+			'<p>Sounds good.</p><br><div class="cm_quote" data-cm-quote="reply"><div dir="auto">On Fri, Aug 14, 2026, alex@workorai.com wrote:<br></div><blockquote>Earlier text</blockquote></div>';
+		const { visible, quoted, hasQuote } = splitQuotedHtml(reply);
+		expect(hasQuote).toBe(true);
+		expect(visible).toContain("Sounds good.");
+		expect(visible).not.toContain("Earlier text");
+		expect(quoted).toContain("Earlier text");
+	});
+
+	it("folds a reply written above a forwarded message", () => {
+		const html = `<p>Thanks.</p><div>On Fri, Aug 14, 2026 at 9:14 AM, alex@workorai.com wrote:</div><blockquote><p>See this</p>${forward}</blockquote>`;
+		const { visible, hasQuote } = splitQuotedHtml(html);
+		expect(hasQuote).toBe(true);
+		expect(visible).not.toContain("Original design");
 	});
 });

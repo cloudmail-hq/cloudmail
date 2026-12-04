@@ -150,3 +150,21 @@ describe("open pixel", () => {
 		expect(out.match(/\/t\/o\//g)).toHaveLength(1);
 	});
 });
+
+describe("the quoted original under a forward or reply", () => {
+	it("wraps the sender's own links and leaves the original's alone", async () => {
+		const html =
+			'<p><a href="https://example.com/mine">mine</a></p><br>' +
+			'<div class="cm_quote" data-cm-quote="forward"><a href="https://partner.microsoft.com/confirm">Confirm</a></div>';
+		const out = await injectTracking(html, { ...base, openTracking: false });
+		expect(out).toContain(`/t/c/CLICK_${encodeURIComponent("https://example.com/mine")}`);
+		expect(out).toContain('href="https://partner.microsoft.com/confirm"');
+	});
+
+	it("still adds the open pixel", async () => {
+		const html = '<p>FYI</p><div class="cm_quote" data-cm-quote="reply"><a href="https://x.example/a">a</a></div>';
+		const out = await injectTracking(html, base);
+		expect(out).toContain("/t/o/OPEN_TOKEN");
+		expect(out).toContain('href="https://x.example/a"');
+	});
+});

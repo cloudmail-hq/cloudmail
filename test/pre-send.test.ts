@@ -317,6 +317,36 @@ describe("every path refuses a suppressed recipient", () => {
 		expect(send).not.toHaveBeenCalled();
 	});
 
+	it("automatic forwarding sends the original's body content, marked as a forwarded original", async () => {
+		const s = stores();
+		const send = vi.fn(async (_message: Record<string, unknown>) => ({ messageId: "x" }));
+		const env = { AUTH_STORE: s.AUTH_STORE } as unknown as Env;
+		await forwardInboundMessage({
+			binding: { send } as unknown as SendEmail,
+			env,
+			gateDeps: { quota: quota() },
+			mailboxId: MB,
+			target: "me@gmail.example",
+			parsed: {
+				from: { address: "c@x.com", name: "C" },
+				subject: "S",
+				html:
+					"<!DOCTYPE html><html><head><style>p{color:red}</style></head><body><table><tr><td>Figures</td></tr></table>" +
+					'<img src="https://t.example.com/trackingpixel/?p=1" width="1" height="1"></body></html>',
+				headers: [],
+				attachments: [],
+			} as never,
+			to: [MB],
+			cc: [],
+		});
+		expect(send).toHaveBeenCalledTimes(1);
+		const html = String(send.mock.calls[0]![0].html);
+		expect(html).toContain('data-cm-quote="forward"');
+		expect(html).toContain("<table><tr><td>Figures</td></tr></table>");
+		expect(html).not.toContain("trackingpixel");
+		expect(html).not.toContain("color:red");
+	});
+
 	it("password resets go through the gate as system mail and are never filtered", async () => {
 		const send = vi.fn(async () => ({ messageId: "x" }));
 		await sendResetEmail({ send } as unknown as SendEmail, { email: "noreply@product.dev", name: "P" }, "owner@x.com", { subject: "Reset", text: "t", html: "<p>t</p>" }, "App");

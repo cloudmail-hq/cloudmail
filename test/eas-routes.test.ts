@@ -558,6 +558,32 @@ describe("ActiveSync sending", () => {
 		expect(h.stub.created[0]).toMatchObject({ thread_id: "t9", in_reply_to: "q1@example.com" });
 	});
 
+	it("SmartForward sends the original's body content, not its document or pixels", async () => {
+		const h = await build();
+		h.box.insert({
+			id: "orig",
+			subject: "Report",
+			sender: "alice@example.com",
+			body:
+				'<!DOCTYPE html><html><head><style>p{color:red}</style></head><body><table><tr><td>Figures</td></tr></table>' +
+				'<img src="https://t.example.com/trackingpixel/?p=1" width="1" height="1"></body></html>',
+		});
+		const fwd = mime(["To: carol@example.net", "Subject: Fwd: Report", "", "See below."]);
+		const body = el("ComposeMail:SmartForward", [
+			el("ComposeMail:ClientId", "f0"),
+			el("ComposeMail:Source", [el("ComposeMail:ItemId", "orig")]),
+			el("ComposeMail:Mime", fwd),
+		]);
+		expect((await h.request(q("SmartForward"), { body })).status).toBe(200);
+		await h.settle();
+		const html = String(sent.messages[0]!.html);
+		expect(html).toContain("---------- Forwarded message ---------");
+		expect(html).toContain("<table><tr><td>Figures</td></tr></table>");
+		expect(html).not.toContain("trackingpixel");
+		expect(html).not.toContain("color:red");
+		expect(html.match(/<body/gi)?.length ?? 0).toBeLessThanOrEqual(1);
+	});
+
 	it("SmartForward with ReplaceMime sends only what the device wrote", async () => {
 		const h = await build();
 		h.box.insert({ id: "orig", subject: "Report", body: "<p>secret original</p>" });

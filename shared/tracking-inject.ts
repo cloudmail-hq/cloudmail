@@ -85,6 +85,9 @@ function isOwnTrackedLink(href: string, baseUrl: string): boolean {
 	return href.trim().startsWith(`${baseUrl}/t/c/`);
 }
 
+/** Start of the quoted original; kept in step with `QUOTE_ATTR` in compose-quote. */
+const QUOTE_BLOCK_RE = /<div\b[^>]*\sdata-cm-quote\s*=/i;
+
 const HREF_RE = /(<a\b[^>]*?\shref\s*=\s*)(["'])(.*?)\2/gi;
 
 /**
@@ -121,7 +124,15 @@ export async function injectTracking(
 	let output = html;
 
 	if (options.clickTracking) {
-		output = await rewriteLinks(output, options);
+		// Only the sender's own text. The original under a forward or reply
+		// (`shared/compose-quote`) is someone else's message: wrapping its links
+		// would send the recipient through our redirect for links we did not
+		// write, and count those clicks as engagement with this message.
+		const quoteStart = output.search(QUOTE_BLOCK_RE);
+		output =
+			quoteStart < 0
+				? await rewriteLinks(output, options)
+				: (await rewriteLinks(output.slice(0, quoteStart), options)) + output.slice(quoteStart);
 	}
 
 	// Idempotent: every pixel this module inserted earlier is removed before the

@@ -1,6 +1,6 @@
 {
 	"name": "@cloudmail/sdk",
-	"version": "1.0.1",
+	"version": "1.1.0",
 	"description": "TypeScript SDK for cloudmail, self-hosted email on your own Cloudflare account: send and read mail, AI agent inboxes with approval, webhooks and realtime events.",
 	"license": "SEE LICENSE IN LICENSE",
 	"homepage": "https://trycloudmail.com",

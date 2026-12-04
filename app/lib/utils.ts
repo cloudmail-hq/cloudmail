@@ -3,6 +3,7 @@ import { twMerge } from "tailwind-merge";
 import type { Attachment, MailboxSettings } from "~/types";
 import { MAX_ATTACHMENT_TOTAL_RAW_BYTES } from "../../shared/limits";
 import { splitQuotedBody } from "../../shared/quoted-text";
+import { buildReplyQuote } from "../../shared/compose-quote";
 import { htmlToTextLines } from "../../shared/html-text";
 import { formatListDate as formatSharedListDate } from "../../shared/dates";
 import { DEMO } from "~/demo/flag";
@@ -222,19 +223,16 @@ export function getSignatureBlock(settings?: MailboxSettings): string {
  * that too makes the chain grow by a full copy of the thread on every
  * round trip. The earlier messages remain readable in the thread view.
  *
- * The quote is reduced to escaped plain text on purpose — it gets injected
- * into the compose editor, where raw HTML from a remote sender would run.
+ * The result is the sender's HTML, cleaned by `forwardableHtml` but not
+ * escaped. It is not for the compose editor, which would rebuild it and lose
+ * its layout: the composer keeps it beside the editor and shows it in the
+ * sandboxed frame (`ComposeQuotePreview`).
  */
 export function buildQuotedReplyBlock(date: string, sender: string, body: string): string {
-  const safeDate = formatComposeDate(date);
-  const safeSender = escapeHtml(sender);
+  // The original's own HTML, the way Gmail quotes it. It used to be flattened to
+  // escaped plain text, which stripped every link, table and image from it.
   const { visible } = splitQuotedBody(body);
-  const quotedBody = escapeHtml(htmlToPlainText(visible)).replace(/\n/g, "<br>");
-  
-  return `<blockquote style="margin: 1em 0; padding-left: 1em; border-left: 2px solid #ddd; color: #666;">
-    <p style="margin: 0 0 0.5em 0;">On ${safeDate}, ${safeSender} wrote:</p>
-    <div>${quotedBody}</div>
-  </blockquote>`;
+  return buildReplyQuote({ date: formatComposeDate(date), sender, body: visible });
 }
 
 /**

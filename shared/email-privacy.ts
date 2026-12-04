@@ -73,6 +73,7 @@ const TRACKER_PATHS: readonly RegExp[] = [
 	/\/o\/[A-Za-z0-9_-]{16,}(?:\.gif|\.png)?$/i, // Mailgun / generic opaque id
 	/\/open\.(?:gif|png|php|aspx?)\b/i,
 	/\/pixel(?:\.gif|\.png)?(?:\?|$)/i,
+	/\/tracking-?pixel\b/i, // Microsoft (`nam.safelink.emails.azure.net/trackingpixel/`)
 	/\/beacon(?:\.gif|\.png)?(?:\?|$)/i,
 ];
 

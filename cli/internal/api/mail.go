@@ -166,7 +166,20 @@ type SendRequest struct {
 	// Track, when set to false, sends this message without open/click
 	// tracking. Nil follows the mailbox setting, so it is omitted from the body.
 	Track *bool `json:"track,omitempty"`
+
+	// IncludeOriginal, on a forward, set to false sends only this body without
+	// the original under it. Nil lets the server include it, which is the
+	// default, so it is omitted from the body.
+	IncludeOriginal *bool `json:"include_original,omitempty"`
+
+	// allowEmptyBody lets a forward go without a note: the server sends the
+	// original as the message.
+	allowEmptyBody bool
 }
+
+// AllowEmptyBody marks the request as a forward that may carry no note of its
+// own, because the server adds the original.
+func (r *SendRequest) AllowEmptyBody() { r.allowEmptyBody = true }
 
 // Validate catches locally what the server would reject, so a mistake costs no
 // round trip and the error names the flag rather than the JSON field.
@@ -175,7 +188,7 @@ func (r *SendRequest) Validate() error {
 		return fail.Usagef("no recipient given").
 			WithRemediation("add --to someone@example.com (repeatable)")
 	}
-	if r.HTML == "" && r.Text == "" && r.Markdown == "" {
+	if r.HTML == "" && r.Text == "" && r.Markdown == "" && !r.allowEmptyBody {
 		return fail.Usagef("the message has no body").
 			WithRemediation("add --text, --markdown, --html, a --body-file, --markdown-file or --html-file, or pipe the body on stdin")
 	}

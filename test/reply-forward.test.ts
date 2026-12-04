@@ -182,6 +182,97 @@ describe("forward", () => {
 	});
 });
 
+describe("forward carries the original", () => {
+	it("sends the note, then the original's own HTML under a forwarded-message header", async () => {
+		const ctx = makeContext(BASE_BODY);
+		await handleForwardEmail(ctx.c);
+		// The Sent copy holds the body as composed; the provider copy is the same
+		// body inside the send layer's document wrapper.
+		const html = String(ctx.captured.email?.body);
+		expect(html.indexOf("<p>FYI</p>")).toBe(0);
+		expect(html).toContain("---------- Forwarded message ---------");
+		expect(html).toContain("alice@sender.example");
+		expect(html).toContain("<p>Numbers attached.</p>");
+		expect(String(ctx.captured.sent?.html)).toContain("<p>Numbers attached.</p>");
+		// A text part for clients that read it.
+		expect(String(ctx.captured.sent?.text)).toContain("Numbers attached.");
+	});
+
+	it("accepts a forward with no note of its own", async () => {
+		const { html: _drop, ...noNote } = BASE_BODY;
+		const ctx = makeContext(noNote);
+		await handleForwardEmail(ctx.c);
+		expect(ctx.captured.status).toBe(202);
+		expect(String(ctx.captured.email?.body)).toContain("<p>Numbers attached.</p>");
+	});
+
+	it("sends only the posted body with include_original: false", async () => {
+		const ctx = makeContext({ ...BASE_BODY, include_original: false });
+		await handleForwardEmail(ctx.c);
+		expect(ctx.captured.email?.body).toBe("<p>FYI</p>");
+	});
+
+	it("treats an empty markdown field as no note", async () => {
+		const { html: _drop, ...noNote } = BASE_BODY;
+		const ctx = makeContext({ ...noNote, markdown: "  " });
+		await handleForwardEmail(ctx.c);
+		expect(ctx.captured.status).toBe(202);
+		expect(String(ctx.captured.email?.body)).toContain("<p>Numbers attached.</p>");
+	});
+
+	it("refuses an include_original that is not a boolean", async () => {
+		const ctx = makeContext({ ...BASE_BODY, include_original: "false" });
+		await handleForwardEmail(ctx.c);
+		expect(ctx.captured.status).toBe(400);
+		expect(ctx.captured.sent).toBeUndefined();
+	});
+
+	it("refuses a body that is not an object as a bad request, not a crash", async () => {
+		const ctx = makeContext(null as unknown as Record<string, unknown>);
+		await expect(handleForwardEmail(ctx.c)).rejects.toMatchObject({ name: "ZodError" });
+		expect(ctx.captured.sent).toBeUndefined();
+	});
+
+	describe("a token without mail:read", () => {
+		/** A send-only API token: it may send from the mailbox but not read it. */
+		const sendOnly = (body: Record<string, unknown>) => {
+			const ctx = makeContext(body);
+			ctx.c.var.principal = {
+				...ctx.c.var.principal,
+				token: { scopes: ["mail:send", "mail:send:auto"], mailboxes: null },
+			};
+			return ctx;
+		};
+
+		it("cannot mail out a stored message it could not read", async () => {
+			const { html: _drop, ...noNote } = BASE_BODY;
+			const ctx = sendOnly(noNote);
+			await handleForwardEmail(ctx.c);
+			expect(ctx.captured.status).toBe(403);
+			expect(ctx.captured.sent).toBeUndefined();
+		});
+
+		it("is refused when it asks for the original explicitly", async () => {
+			const ctx = sendOnly({ ...BASE_BODY, include_original: true });
+			await handleForwardEmail(ctx.c);
+			expect(ctx.captured.status).toBe(403);
+		});
+
+		it("still forwards its own body, without the original", async () => {
+			const ctx = sendOnly(BASE_BODY);
+			await handleForwardEmail(ctx.c);
+			expect(ctx.captured.status).toBe(202);
+			expect(ctx.captured.email?.body).toBe("<p>FYI</p>");
+		});
+	});
+
+	it("a reply is not given the original", async () => {
+		const ctx = makeContext({ ...BASE_BODY, subject: "Re: Q3 budget" });
+		await handleReplyEmail(ctx.c);
+		expect(ctx.captured.email?.body).toBe("<p>FYI</p>");
+	});
+});
+
 describe("reply", () => {
 	it("threads onto the original and marks the conversation read", async () => {
 		const ctx = makeContext({ ...BASE_BODY, subject: "Re: Q3 budget" });

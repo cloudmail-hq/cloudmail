@@ -34,6 +34,7 @@ import ComposeWindow, {
 	type ComposeWindowState,
 } from "~/components/mail/ComposeWindow";
 import Editor from "~/components/mail/Editor";
+import ComposeQuotePreview from "~/components/mail/ComposeQuotePreview";
 import { insertSnippet } from "~/components/mail/snippet-extension";
 import { insertAsOneStep } from "~/components/mail/editor-history";
 import type { Editor as TiptapEditor } from "@tiptap/core";
@@ -124,6 +125,8 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 		body,
 		setBody,
 		adoptEditorBody,
+		quote,
+		setQuote,
 		attachments,
 		setAttachments,
 		error,
@@ -488,11 +491,28 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 						autoFocus={initialFocus === "to" ? false : initialFocus}
 						onNormalize={adoptEditorBody}
 						documentKey={composeOptions}
-						className="h-full"
+						// With a quote below, the editor sizes to the note so the
+						// original sits right under it instead of past a full screen.
+						className={quote ? undefined : "h-full"}
 						snippets={templates}
 						snippetVariables={snippetVariables}
 						onEditor={onEditor}
 					/>
+
+					{quote && (
+						<ComposeQuotePreview
+							// A new preview per message and kind: a forward opens shown and a
+							// reply folded, also when the open composer is pointed elsewhere.
+							key={`${quote.kind}:${composeOptions.originalEmail?.id ?? composeOptions.draftEmail?.id ?? ""}`}
+							quote={quote}
+							mailboxId={mailboxId}
+							// A reopened draft often has no original loaded; one back
+							// from Undo Send holds the quote's inline images itself.
+							source={composeOptions.originalEmail ?? composeOptions.draftEmail}
+							onRemove={() => setQuote(null)}
+							disabled={isSending}
+						/>
+					)}
 
 					{isOver && (
 						<div

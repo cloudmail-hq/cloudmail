@@ -3198,9 +3198,18 @@ const routes: RouteDef[] = [
 		operationId: "forwardEmail",
 		tag: "Emails",
 		summary: "Forward a message",
-		description: "Held for approval: an API token or OAuth app on a mailbox whose `agentSend.mode` is `approve` (the default), or one without `mail:send:auto` on an `auto` mailbox, gets 202 `{status:\"pending_approval\", approval_id, approval_url}` and nothing is sent until a person approves it. `draft_only` refuses with 403. Browser sessions are never held.",
+		description: "The original is sent under your note as it was received: its HTML, its inline images and its attachments (while they fit; the rest are named in the header), under a `---------- Forwarded message ---------` block. The note (`html`, `text` or `markdown`) is optional. Pass `include_original: false` to send only the posted body. Including the original needs read access (token scope `mail:read`); a token without it gets 403 unless it sends its own body with `include_original` unset or false, which then goes out without the original. Held for approval: an API token or OAuth app on a mailbox whose `agentSend.mode` is `approve` (the default), or one without `mail:send:auto` on an `auto` mailbox, gets 202 `{status:\"pending_approval\", approval_id, approval_url}` and nothing is sent until a person approves it. `draft_only` refuses with 403. Browser sessions are never held.",
 		capability: SEND,
-		body: ref("SendEmailRequest"),
+		body: {
+			allOf: [
+				ref("SendEmailRequest"),
+				obj({
+					include_original: bool({ description: "false sends only the posted body. Default true." }),
+				}),
+			],
+			description:
+				"The note (`html`, `text` or `markdown`) is optional: without one the original is the whole message. With `include_original: false` one of them is required. `html` and `markdown` can't both be set (400).",
+		},
 		responses: { 202: json({ oneOf: [ref("SendAccepted"), ref("PendingApproval")] }, "Accepted for delivery, or held for approval") },
 		errors: [413, 429],
 	},

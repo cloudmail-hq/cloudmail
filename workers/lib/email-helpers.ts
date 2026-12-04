@@ -19,6 +19,21 @@ import {
 } from "../../shared/limits";
 import { listAllKeys } from "./r2";
 import { splitQuotedBody } from "../../shared/quoted-text";
+import {
+	buildForwardQuote,
+	buildReplyQuote,
+	forwardableHtml,
+	normalizeContentId,
+	stripContentIdBrackets,
+	referencedContentIds,
+} from "../../shared/compose-quote";
+import {
+	buildForwardHeaderBlock,
+	forwardBodyBytes,
+	selectForwardAttachments,
+} from "../../shared/forwarding";
+import { isBlockedAttachment } from "../../shared/attachment-types";
+import { attachmentKey } from "./attachments";
 import { assertSendableHeaders, UnsendableHeaderError } from "../../shared/email-headers";
 import { decodeHtmlEntities, htmlToTextLines } from "../../shared/html-text";
 import {
@@ -571,20 +586,18 @@ export function stripHtmlToText(html: string): string {
 export const formatEmailDate = formatQuotedDate;
 
 /**
- * Convert HTML to plain text while keeping paragraph and line breaks, so a
- * quoted block reads like the original instead of one flattened run.
- */
-function htmlToQuotableText(html: string): string {
-	return htmlToTextLines(html);
-}
-
-/**
  * Build a quoted reply block HTML string from original email data.
  *
  * Only the text the original sender wrote is quoted. Their body already
  * ends with the message they replied to, so quoting all of it would add a
  * full copy of the thread on every round trip — the reason threads render
  * as walls of repeated text.
+ *
+ * The quote keeps the original's HTML (tables, links, images, colours), the
+ * way Gmail and Outlook quote. It used to be flattened to escaped plain text,
+ * which turned every designed message into a column of bare lines. Scripts,
+ * event handlers, forms, `<style>` and tracking pixels are removed by
+ * `forwardableHtml`; see `shared/compose-quote`.
  */
 export function buildQuotedReplyBlock(original: {
 	date?: string;
@@ -592,21 +605,115 @@ export function buildQuotedReplyBlock(original: {
 	body?: string;
 }): string {
 	if (!original.body) return "";
-	
-	// HTML-escape sender and date to prevent injection
-	const originalSender = escapeHtml(original.sender || "unknown");
-	const originalDate = escapeHtml(formatEmailDate(original.date || ""));
-
-	// Sanitize the body to plain text to prevent stored XSS.
-	// The original HTML renders safely in the sandboxed iframe, but quoted
-	// reply blocks are injected into the compose editor and outgoing emails
-	// where raw HTML would execute. Convert to escaped plain text instead.
 	const { visible } = splitQuotedBody(original.body);
-	const plainBody = htmlToQuotableText(visible);
-	if (!plainBody) return "";
-	const bodyToQuote = escapeHtml(plainBody).replace(/\n/g, "<br>");
+	const block = buildReplyQuote({
+		date: formatEmailDate(original.date || ""),
+		sender: original.sender || "unknown",
+		body: visible,
+	});
+	return block ? `<br>${block}` : "";
+}
 
-	return `<br><blockquote style="border-left: 2px solid #ccc; margin: 0; padding-left: 1em; color: #666;">On ${originalDate}, ${originalSender} wrote:<br><br>${bodyToQuote}</blockquote>`;
+// ── Forwarding a stored message ────────────────────────────────────
+
+type ForwardAttachment = {
+	content: string;
+	filename: string;
+	type: string;
+	disposition: "attachment" | "inline";
+	contentId?: string;
+};
+
+function bytesToBase64(bytes: Uint8Array): string {
+	let bin = "";
+	const CHUNK = 0x8000;
+	for (let i = 0; i < bytes.length; i += CHUNK) {
+		bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+	}
+	return btoa(bin);
+}
+
+/**
+ * The caller's note with the stored original forwarded under it.
+ *
+ * Used by `POST …/emails/:id/forward`, so the CLI and API forward the way the
+ * app's Forward button does: a Gmail-style header, the original's own HTML,
+ * and the original's attachments. Inline images go as inline parts with their
+ * Content-IDs so they render in place.
+ *
+ * Files the caller already attached are kept. The original's files are added
+ * while they fit the message budget; the rest are named in the header.
+ * Executable and blocked parts are never re-sent.
+ */
+/** Allowance for the forward header block in both alternatives. */
+const FORWARD_HEADER_SLACK_BYTES = 4 * 1024;
+
+export async function withForwardedOriginal(
+	env: Env,
+	original: EmailFull & { sender_name?: string | null },
+	note: { html?: string; text?: string; attachments?: ForwardAttachment[] },
+): Promise<{ html: string; text?: string; attachments?: ForwardAttachment[] }> {
+	const noteHtml = note.html ?? (note.text ? textToHtml(note.text) : "");
+	const own = note.attachments ?? [];
+	const originalBody = original.body ?? "";
+
+	const candidates = (original.attachments ?? []).filter(
+		(a) => !(a as { blocked?: unknown }).blocked && !isBlockedAttachment(a.filename),
+	);
+	// The text part: the caller's, or one derived from an HTML-only note, so a
+	// plain-text reader still sees the note.
+	const noteText = note.text?.trim() || (noteHtml ? htmlToTextLines(noteHtml).trim() : "");
+	const forwardedHtml = forwardableHtml(originalBody);
+	const forwardedText = htmlToTextLines(forwardedHtml);
+	// Caller attachments are already base64, the unit the budget counts in.
+	const ownBytes = own.reduce((sum, a) => sum + a.content.length, 0);
+	// Both alternatives go out, so both count, plus room for the header lines.
+	const selection = selectForwardAttachments(
+		candidates,
+		forwardBodyBytes(noteHtml + forwardedHtml, noteText + forwardedText) + FORWARD_HEADER_SLACK_BYTES + ownBytes,
+	);
+
+	const quote = buildForwardQuote({
+		from: original.sender,
+		fromName: original.sender_name ?? null,
+		date: formatEmailDate(original.date),
+		subject: original.subject,
+		to: original.recipient,
+		cc: original.cc ?? null,
+		body: originalBody,
+		omittedAttachments: selection.omitted,
+	});
+	const html = noteHtml.trim() ? `${noteHtml}<br>${quote}` : quote;
+
+	const referenced = referencedContentIds(html);
+	const added: ForwardAttachment[] = [];
+	for (const a of selection.included) {
+		const obj = await env.BUCKET.get(attachmentKey(original.id, a.id, a.filename));
+		if (!obj) continue;
+		// Matched case-insensitively, sent as stored: the HTML keeps the original case.
+		const cid = stripContentIdBrackets(a.content_id);
+		const inline = !!cid && referenced.has(normalizeContentId(cid));
+		added.push({
+			content: bytesToBase64(new Uint8Array(await obj.arrayBuffer())),
+			filename: a.filename,
+			type: a.mimetype,
+			disposition: inline ? "inline" : "attachment",
+			...(inline ? { contentId: cid } : {}),
+		});
+	}
+
+	const header = buildForwardHeaderBlock({
+		from: original.sender_name ? `${original.sender_name} <${original.sender}>` : original.sender,
+		date: formatEmailDate(original.date),
+		subject: original.subject,
+		to: original.recipient,
+		cc: original.cc ?? null,
+		omittedAttachments: selection.omitted,
+	});
+	const text = `${noteText ? `${noteText}\n\n` : ""}---------- Forwarded message ---------\n${header.text}${forwardedText}`;
+
+	const attachments = [...own, ...added];
+	return { html, text, ...(attachments.length ? { attachments } : {}) };
 }
 
 // ── Tool Logic (getFullEmail / getFullThread) ──────────────────────

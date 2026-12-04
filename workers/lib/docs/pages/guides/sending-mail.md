@@ -130,7 +130,7 @@ curl -X POST "{{BASE_URL}}/api/v1/mailboxes/support@example.com/emails/8c0e6a52-
 
 The server works out the threading from the original message: `In-Reply-To`, the `References` chain and the conversation the copy is filed under. You do not send those fields. The id in the path can be the message's `id` or its `message_id`.
 
-The body is sent as you post it. The API does not add the quoted original, and a forward does not copy the original's body or attachments. Put whatever the recipient should see in `html`, `text` and `attachments`. `to` is still required, so set it to the person you are answering or forwarding to.
+A reply is sent as you post it: the API does not add the quoted original. A forward sends the original under your note as it was received, with its formatting, inline images and attachments, below a `---------- Forwarded message ---------` header. The note is optional on a forward. Attachments that do not fit the message size limit are named in the header instead. Pass `"include_original": false` to send only the body you posted. Including the original needs the `mail:read` scope: a token without it can forward only a body of its own. `to` is still required, so set it to the person you are answering or forwarding to.
 
 A reply also marks the conversation read. A forward does not. Responses and refusals are the same as for a send.
 

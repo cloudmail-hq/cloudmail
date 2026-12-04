@@ -125,7 +125,7 @@ export const SEND_POST_PATHS: ReadonlySet<string> = new Set([
 /** 503 codes the server answers before running the handler; safe to retry anywhere. */
 const REFUSED_BEFORE_RUNNING = new Set(["idempotency_unavailable", "licence_unavailable"]);
 
-export const SDK_VERSION = "1.0.1";
+export const SDK_VERSION = "1.1.0";
 
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const MAX_RETRY_AFTER_MS = 30_000;

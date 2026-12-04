@@ -13,13 +13,14 @@ import {
 	buildOutgoingHeaders,
 	recordDelivery,
 	resolveOriginalEmail,
+	withForwardedOriginal,
 } from "../lib/email-helpers";
 import { httpRefusal, preSend, requestActor, type QuotaStub } from "../lib/pre-send";
 import { SendEmailRequestSchema, sendBodyParts } from "../lib/schemas";
 import type { HoldPayload } from "../lib/agent-send-gate";
 import { listOf } from "../lib/held-send";
 import { Folders } from "../../shared/folders";
-import { sendAttributionFor } from "../lib/authz";
+import { canDo, sendAttributionFor } from "../lib/authz";
 import type { MailboxContext } from "../lib/mailbox";
 import { senderAddressesFor } from "./domains";
 import { trackOutgoingHtml, trackingBaseUrlFromRequest } from "../lib/tracking-send";
@@ -48,10 +49,62 @@ function joinAddresses(value: string | string[] | undefined): string | null {
 async function handleThreadedSend(c: AppContext, mode: SendMode) {
 	const mailboxId = c.req.param("mailboxId") ?? "";
 	const id = c.req.param("id") ?? "";
-	const body = SendEmailRequestSchema.parse(await c.req.json());
+	const posted: unknown = await c.req.json();
+	// Fields are read before the schema runs, so anything that is not an object
+	// (`null`, a list) is read as empty here and refused by the schema below.
+	const raw = (posted && typeof posted === "object" && !Array.isArray(posted) ? posted : {}) as Record<string, unknown>;
+	/**
+	 * Copying the original out needs read access to it.
+	 *
+	 * A POST is gated on send rights only, so a token with `mail:send` and no
+	 * `mail:read` must not be able to mail a stored message it cannot GET. Such a
+	 * caller still forwards its own body as before; asking for the original
+	 * (explicitly, or by posting no note) is refused.
+	 */
+	// Read before the schema runs, so its type is checked here: a string
+	// "false" must not count as asking for the original.
+	if (mode === "forward" && raw.include_original !== undefined && typeof raw.include_original !== "boolean") {
+		return c.json({ error: "include_original must be true or false" }, 400);
+	}
+	const mayReadOriginal = canDo(c.var.principal, mailboxId, "read");
+	const hasOwnBody =
+		!!raw.html || !!raw.text || (typeof raw.markdown === "string" && !!raw.markdown.trim());
+	if (mode === "forward" && !mayReadOriginal && (raw.include_original === true || !hasOwnBody)) {
+		return c.json(
+			{
+				error:
+					"Forwarding the original needs read access to this mailbox (token scope mail:read). Pass include_original: false and a body to send only your own message.",
+			},
+			403,
+		);
+	}
+	// A forward needs no note of its own when it carries the original, so a
+	// body-less forward is accepted and the original becomes the whole message.
+	const noteless =
+		mode === "forward" &&
+		raw.include_original !== false &&
+		!raw.html &&
+		!raw.text &&
+		!(typeof raw.markdown === "string" && raw.markdown.trim());
+	const body = SendEmailRequestSchema.parse(
+		// The placeholder stands in for the missing note. An empty `markdown`
+		// counted as no note above, so it is dropped: the schema refuses `html`
+		// and `markdown` together.
+		noteless ? { ...raw, html: "<p></p>", markdown: undefined } : posted,
+	);
 	let { to, cc, bcc } = body;
-	const { from, subject, attachments } = body;
-	const { html, text } = sendBodyParts(body);
+	const { from, subject } = body;
+	let { attachments } = body;
+	let { html, text } = noteless ? { html: undefined, text: undefined } : sendBodyParts(body);
+	/**
+	 * A forward carries the original unless the caller opts out.
+	 *
+	 * The route used to send only the posted body, so `cloudmail mail forward`
+	 * and every API forward arrived as a one-line note with the original
+	 * missing. `include_original: false` keeps the old behaviour for callers that
+	 * build the whole forward themselves.
+	 */
+	const includeOriginal = mode === "forward" && raw.include_original !== false && mayReadOriginal;
 
 	/**
 	 * Whose name this leaves under. See the send route in `workers/index.ts`.
@@ -80,6 +133,11 @@ async function handleThreadedSend(c: AppContext, mode: SendMode) {
 	}
 
 	const originalEmail = await resolveOriginalEmail(stub, rawOriginal);
+
+	if (includeOriginal) {
+		const forwarded = await withForwardedOriginal(c.env, originalEmail, { html, text, attachments });
+		({ html, text, attachments } = forwarded);
+	}
 	const {
 		originalMsgId,
 		references,

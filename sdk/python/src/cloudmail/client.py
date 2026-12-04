@@ -349,8 +349,9 @@ class MailResource(_Resource):
         from_: Optional[Union[str, Mapping[str, str]]],
         attachments: Optional[Sequence[Mapping[str, Any]]],
         extra: Mapping[str, Any],
+        body_required: bool = True,
     ) -> Dict[str, Any]:
-        if html is None and text is None and markdown is None:
+        if body_required and html is None and text is None and markdown is None:
             raise ValueError("html, text or markdown is required")
         if html is not None and markdown is not None:
             raise ValueError("pass html or markdown, not both; the server renders markdown to the HTML part")
@@ -444,14 +445,22 @@ class MailResource(_Resource):
         bcc: Optional[Recipients] = None,
         from_: Optional[Union[str, Mapping[str, str]]] = None,
         attachments: Optional[Sequence[Mapping[str, Any]]] = None,
+        include_original: Optional[bool] = None,
         idempotency_key: Optional[str] = None,
         **extra: Any,
     ) -> SendResult:
-        """Forward a message; the body (`html`, `text` or `markdown`, as for `send`) is your note."""
+        """Forward a message.
+
+        The server sends the original under your note, so the note (`html`,
+        `text` or `markdown`, as for `send`) is optional. `include_original=False`
+        sends only what you pass, which then needs a body.
+        """
         body = self._message(
             mailbox, to=to, subject=subject, html=html, text=text, markdown=markdown, cc=cc, bcc=bcc,
-            from_=from_, attachments=attachments, extra=extra,
+            from_=from_, attachments=attachments, extra=extra, body_required=include_original is False,
         )
+        if include_original is not None:
+            body["include_original"] = include_original
         path = f"{_mb(mailbox)}/emails/{_seg(email_id)}/forward"
         return _send_result(self._client._json("POST", path, json=body, idempotent=True, idempotency_key=idempotency_key))
 

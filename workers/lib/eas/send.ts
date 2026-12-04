@@ -27,11 +27,12 @@ import { blockedAttachmentMessage, isBlockedAttachment } from "../../../shared/a
 import { child, childText, has, type EasNode } from "../../../shared/eas/wbxml";
 import { Folders } from "../../../shared/folders";
 import { buildForwardHeaderBlock, forwardBodyBytes, selectForwardAttachments } from "../../../shared/forwarding";
+import { buildForwardQuote, forwardableHtml } from "../../../shared/compose-quote";
 import { base64EncodedSize } from "../../../shared/limits";
 import { parseStoredMailboxSettings } from "../../../shared/mailbox-settings";
 import { parseMessageId, parseMessageIdList } from "../../../shared/message-ids";
 import { splitQuotedBody } from "../../../shared/quoted-text";
-import { bodyAsHtml, htmlToEmailText, isPlainTextBody } from "../../../shared/plain-text-html";
+import { htmlToEmailText, isPlainTextBody } from "../../../shared/plain-text-html";
 import { toBase64 } from "../../durableObject/features";
 import { sendEmail } from "../../email-sender";
 import { sanitizeAttachmentFilename, storeAttachments } from "../attachments";
@@ -329,14 +330,29 @@ export async function handleSend(ctx: EasContext, command: SendCommand, body: Ea
 			if (text) text += quoteText(original);
 		} else {
 			const ownBytes = own.reduce((n, a) => n + base64EncodedSize(Math.floor((a.content.length * 3) / 4)), 0);
-			const originalHtml = bodyAsHtml(original.body ?? "");
+			// The body as it is sent, so the attachment budget matches the message.
+			const originalHtml = forwardableHtml(original.body);
 			const originalText = isPlainTextBody(original.body) ? (original.body ?? "") : htmlToEmailText(original.body ?? "");
 			const envelope = { from: senderLabel(original), date: original.date ? formatEmailDate(original.date) : null, subject: original.subject ?? null, to: original.recipient ?? null, cc: original.cc ?? null };
 			const used = forwardBodyBytes((html ?? "") + buildForwardHeaderBlock(envelope).html + originalHtml, (text ?? "") + originalText) + ownBytes;
 			const forwarded = await forwardedAttachments(ctx, original, used);
 			const header = buildForwardHeaderBlock({ ...envelope, omittedAttachments: forwarded.omitted });
-			html = `${html ?? (text ? textToHtml(text) : "")}<br><div>---------- Forwarded message ----------</div>${header.html}${originalHtml}`;
-			text = `${text ?? ""}\n\n---------- Forwarded message ----------\n${header.text}\n${originalText}`;
+			// The same block every other forward path sends (shared/compose-quote):
+			// the original's body content, not its whole document, without its
+			// tracking pixels.
+			const quoteBlock = buildForwardQuote({
+				from: original.sender ?? "",
+				fromName: (original as { sender_name?: string | null }).sender_name ?? null,
+				date: envelope.date,
+				subject: envelope.subject,
+				to: envelope.to,
+				cc: envelope.cc,
+				body: original.body,
+				omittedAttachments: forwarded.omitted,
+			});
+			const noteHtml = html ?? (text ? textToHtml(text) : "");
+			html = noteHtml.trim() ? `${noteHtml}<br>${quoteBlock}` : quoteBlock;
+			text = `${text ?? ""}\n\n---------- Forwarded message ---------\n${header.text}\n${originalText}`;
 			attachments = [...own, ...forwarded.attachments];
 		}
 	}

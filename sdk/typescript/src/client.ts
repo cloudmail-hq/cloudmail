@@ -74,6 +74,13 @@ export type { CallOptions };
 /** A send body; `from` defaults to the mailbox address. */
 export type SendInput = Omit<SendEmailRequest, "from"> & { from?: SendEmailRequest["from"] };
 
+/**
+ * A forward body. The server sends the original under your note, so the note
+ * (`html`, `text` or `markdown`) is optional. `include_original: false` sends
+ * only what you posted.
+ */
+export type ForwardInput = SendInput & { include_original?: boolean };
+
 export interface ListEmailsOptions {
 	folder?: string;
 	page?: number;
@@ -125,7 +132,8 @@ class MailResource extends Resource {
 		return this.post(`${MB}/emails/{id}/reply`, mailbox, emailId, input, opts);
 	}
 
-	forward(mailbox: string, emailId: string, input: SendInput, opts: CallOptions = {}): Promise<SendResult> {
+	/** Forward a message; the original travels under your note unless `include_original` is false. */
+	forward(mailbox: string, emailId: string, input: ForwardInput, opts: CallOptions = {}): Promise<SendResult> {
 		return this.post(`${MB}/emails/{id}/forward`, mailbox, emailId, input, opts);
 	}
 

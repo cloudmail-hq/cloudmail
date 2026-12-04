@@ -19,6 +19,13 @@ import {
 	forwardBodyBytes,
 	selectForwardAttachments,
 } from "../../shared/forwarding";
+import {
+	QUOTE_ATTR,
+	forwardableHtml,
+	normalizeContentId,
+	referencedContentIds,
+	stripContentIdBrackets,
+} from "../../shared/compose-quote";
 import { extractAuthenticationResults } from "../../shared/auth-results";
 import { formatEmailDate, textToHtml } from "./email-helpers";
 import { toBase64 } from "../durableObject/features";
@@ -109,7 +116,12 @@ export async function forwardInboundMessage(options: {
 	// The body is built twice: once to measure it against the attachment budget,
 	// then again with the omission notice the measurement produced. Cheap, and it
 	// keeps "what was left out" accurate in the copy the recipient reads.
-	const originalHtml = parsed.html || (parsed.text ? textToHtml(parsed.text) : "");
+	// The original as it can sit inside another message: its body content, not
+	// its whole document, without scripts or tracking pixels, and marked as a
+	// forwarded original so the reading pane shows it and click tracking leaves
+	// its links alone (shared/compose-quote).
+	const forwardable = forwardableHtml(parsed.html || (parsed.text ? textToHtml(parsed.text) : ""));
+	const originalHtml = forwardable ? `<div class="cm_quote" ${QUOTE_ATTR}="forward">${forwardable}</div>` : "";
 	const originalText = parsed.text || "";
 
 	// `extractAuthenticationResults` reads the serialised header array, the same
@@ -152,14 +164,23 @@ export async function forwardInboundMessage(options: {
 
 	const forwardHtml = `${header.html}${originalHtml}`;
 	const forwardText = originalText ? `${header.text}${originalText}` : undefined;
-	const forwardAttachments = included.map((attachment) => ({
-		content: toBase64(attachment.bytes),
-		filename: attachment.filename,
-		type: attachment.mimeType,
-		// Inline images arrive as ordinary attachments: their `cid:` references
-		// point into the original MIME tree, which this copy does not reproduce.
-		disposition: "attachment" as const,
-	}));
+	// An image the original's HTML shows as `cid:<id>` goes out as an inline part
+	// with that Content-ID, so it renders in place in the copy. It used to be
+	// sent as an ordinary attachment, which left a broken image in the body and a
+	// stray file in the attachment list.
+	const referenced = referencedContentIds(forwardHtml);
+	const forwardAttachments = included.map((attachment) => {
+		// Matched case-insensitively, sent as stored: the HTML keeps the original case.
+		const cid = stripContentIdBrackets(attachment.contentId);
+		const inline = !!cid && referenced.has(normalizeContentId(cid));
+		return {
+			content: toBase64(attachment.bytes),
+			filename: attachment.filename,
+			type: attachment.mimeType,
+			disposition: inline ? ("inline" as const) : ("attachment" as const),
+			...(inline ? { contentId: cid } : {}),
+		};
+	});
 	const forwardHeaders = { [FORWARDED_HEADER]: mailboxId };
 
 	// Automated mail through the shared gate: a suppressed target (bounced,

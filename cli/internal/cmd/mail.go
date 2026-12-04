@@ -812,14 +812,18 @@ func replySubject(s string) string {
 
 func mailForward(a *App) *cobra.Command {
 	cf := &composeFlags{}
+	var noOriginal bool
 	c := &cobra.Command{
 		Use:   "forward <message-id>",
 		Short: "Forward a message",
 		Long: strings.TrimSpace(`
-Forward a message to someone else. The server carries the original's content and
-threading; --text, --markdown or --html adds your own note above it.` + heldSendHelp),
+Forward a message to someone else. The server sends the original as it was, with
+its formatting, images and attachments, under a "Forwarded message" header, and
+keeps the threading; --text, --markdown or --html adds your own note above it.
+--no-original sends only your note.` + heldSendHelp),
 		Example: exampleBlock(
 			"cloudmail mail forward 019...c4 --to carol@example.com --text 'FYI'",
+			"cloudmail mail forward 019...c4 --to carol@example.com",
 		),
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -840,10 +844,13 @@ threading; --text, --markdown or --html adds your own note above it.` + heldSend
 			if req.Subject == "" {
 				req.Subject = forwardSubject(original.Subject)
 			}
-			// A forward needs no note of its own -- the point is the original --
-			// so an empty body is filled rather than refused.
-			if req.Text == "" && req.HTML == "" && req.Markdown == "" {
-				req.Text = fmt.Sprintf("Forwarded message from %s.", original.Sender)
+			// A forward needs no note of its own -- the point is the original,
+			// which the server adds under the note.
+			if noOriginal {
+				off := false
+				req.IncludeOriginal = &off
+			} else {
+				req.AllowEmptyBody()
 			}
 			if err := req.Validate(); err != nil {
 				return err
@@ -861,6 +868,8 @@ threading; --text, --markdown or --html adds your own note above it.` + heldSend
 		},
 	}
 	cf.register(c, true)
+	c.Flags().BoolVar(&noOriginal, "no-original", false,
+		"send only your note, without the original message under it")
 	return c
 }
 

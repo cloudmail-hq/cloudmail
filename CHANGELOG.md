@@ -24,6 +24,59 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.4.0 - 2026-12-04 [manual]
+
+### New
+
+- **A forward keeps the original as it was.** A forwarded message used to
+  arrive as plain lines of text: its layout, buttons, colours, images and
+  links were gone. It now arrives the way Gmail and Outlook forward it, with
+  the original's own HTML under a `---------- Forwarded message ---------`
+  header that names the sender, date, subject and recipients. This applies to
+  Forward in the app, the API, the CLI, the assistant, mail apps over
+  ActiveSync, and a mailbox's automatic forwarding.
+- **A reply quotes the original as it was.** The quoted message under a reply
+  keeps its formatting and links instead of being turned into plain text.
+- **The original sits below what you write.** In the composer, the forwarded
+  or quoted message is shown under the editor. You can fold it away or remove
+  it, and it is sent as shown.
+- **Inline images travel with a forward.** A logo or picture embedded in the
+  original is sent as an inline image, so it shows in place for the recipient
+  instead of as a broken image or a loose attachment.
+- **Tracking images are left out of a forward.** The original's tracking
+  pixels are removed, so a recipient opening your forward is not reported to
+  the original sender. With click tracking on, only the links you wrote are
+  tracked, not the links in the original.
+- **SDKs.** `mail.forward` in the TypeScript SDK (`@cloudmail/sdk` 1.1.0) and
+  the Python SDK (`cloudmail` 1.1.0) takes no note when you have none, and
+  takes `include_original`.
+
+### Changed
+
+- **`POST /api/v1/mailboxes/{mailbox}/emails/{id}/forward` now sends the
+  original under your body.** Before, it sent only the body you posted. The
+  body (`html`, `text` or `markdown`) is now optional. If your code builds the
+  whole forward itself, pass `"include_original": false` to keep sending only
+  what you post. `cloudmail mail forward` has `--no-original` for the same.
+- Sending the original needs read access. An API token with `mail:send` and
+  without `mail:read` still forwards a body of its own, and gets 403 when it
+  asks for the original or posts no body.
+
+### Fixed
+
+- The CLI's `mail get` and `mail forward` failed on a message that has an
+  attachment, with "the server returned JSON this version cannot read". They
+  now read it. Update the CLI to get the fix.
+
+### Before you deploy
+
+Check whether a script or integration of yours calls
+`POST /api/v1/mailboxes/{mailbox}/emails/{id}/forward` and builds the whole
+forwarded message itself. If one does, add `"include_original": false` to
+that call before you deploy. Without it the recipient gets the original a
+second time under your body, with its attachments. If nothing of yours calls
+that endpoint, there is nothing to do.
+
 ## 1.3.3 - 2026-12-04
 
 ### Fixed

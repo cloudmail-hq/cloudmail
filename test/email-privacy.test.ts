@@ -31,6 +31,7 @@ describe("tracker detection", () => {
 		expect(isTrackerUrl("https://email.shop.example/o/eyJhbGciOiJIUzI1NiJ9abc")).toBe(true);
 		expect(isTrackerUrl("https://news.shop.example/wf/open?upn=x")).toBe(true);
 		expect(isTrackerUrl("https://shop.example/track/open?id=1")).toBe(true);
+		expect(isTrackerUrl("https://nam.safelink.emails.azure.net/trackingpixel/?p=bT1h")).toBe(true);
 	});
 
 	it("does not mistake content images for trackers", () => {

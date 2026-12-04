@@ -46,6 +46,14 @@ describe("request shapes", () => {
 		expect((m.calls[0]!.body as { from: unknown }).from).toEqual({ email: "s@example.com", name: "Support" });
 	});
 
+	it("forwards without a note and can opt out of the original", async () => {
+		const m = mockFetch(() => json(202, SENT));
+		const t = client(m.fetch);
+		await t.mail.forward("s@example.com", "msg_2", { to: "c@d.com", subject: "Fwd: x" });
+		await t.mail.forward("s@example.com", "msg_2", { to: "c@d.com", subject: "Fwd: x", html: "<p>all mine</p>", include_original: false });
+		expect((m.calls[1]!.body as { include_original?: boolean }).include_original).toBe(false);
+	});
+
 	it("replies and forwards on the message's path", async () => {
 		const m = mockFetch(() => json(202, SENT));
 		const t = client(m.fetch);

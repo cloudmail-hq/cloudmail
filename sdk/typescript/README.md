@@ -40,7 +40,7 @@ else console.log("sent:", result.id);
 
 ### Formatted mail: pass `markdown`
 
-`mail.send`, `mail.reply`, `mail.forward` and `scheduledSends.schedule` take the body as `html`, `text` or `markdown`; `mail.saveDraft` takes `body` or `markdown`; `approvals.edit` and `approvals.revise` take `html` or `markdown`. The server renders Markdown into email HTML (headings, lists, bold and italic, links, tables, code, quotes) and a matching plain-text part, and keeps a single line break as a line break. `html` and `markdown` can't be combined.
+`mail.send`, `mail.reply`, `mail.forward` and `scheduledSends.schedule` take the body as `html`, `text` or `markdown`. On `mail.forward` the body is your note and is optional: the server sends the original under it, and `include_original: false` sends only what you pass (cloudmail 1.4.0 or later; earlier deployments send only your body); `mail.saveDraft` takes `body` or `markdown`; `approvals.edit` and `approvals.revise` take `html` or `markdown`. The server renders Markdown into email HTML (headings, lists, bold and italic, links, tables, code, quotes) and a matching plain-text part, and keeps a single line break as a line break. `html` and `markdown` can't be combined.
 
 ```ts
 await mail.mail.send("support@example.com", {

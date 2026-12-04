@@ -42,9 +42,14 @@ const QUOTE_CONTAINER_PATTERNS: RegExp[] = [
 	/<div[^>]*id\s*=\s*["']divRplyFwdMsg/i,
 	/<div[^>]*id\s*=\s*["']appendonsend/i,
 	/<div[^>]*class\s*=\s*["'][^"']*\bx?_?OutlookMessageHeader\b/i,
+	// Our own reply quote (`shared/compose-quote`)
+	/<div[^>]*\sdata-cm-quote\s*=\s*["']?reply\b/i,
 	// Zoho / Superhuman / generic
 	/<div[^>]*class\s*=\s*["'][^"']*\b(?:zmail_extra|quoted-?text|reply-?quote)\b/i,
 ];
+
+/** The forwarded original as `shared/compose-quote` marks it. */
+const OWN_FORWARD_PATTERN = /<div\b[^>]*\sdata-cm-quote\s*=\s*["']?forward\b/i;
 
 /** "-----Original Message-----" style separators. */
 const DASH_SEPARATOR_PATTERN =
@@ -189,6 +194,13 @@ function findHtmlQuoteStart(html: string): number {
 	if (blockquote && /<\/blockquote>\s*$/i.test(html)) {
 		boundary = earliest(boundary, rewindToBoundary(html, blockquote.index));
 	}
+
+	// The original under one of our forwards is the message, not a quote of an
+	// earlier one: folding it away left a forward showing only its note. Its
+	// header reads like a quote separator, so it is recognised here by its
+	// marker. A quote that starts before it (a reply above a forward) still folds.
+	const ownForward = OWN_FORWARD_PATTERN.exec(html);
+	if (ownForward && boundary >= rewindToBoundary(html, ownForward.index)) return -1;
 
 	return boundary;
 }

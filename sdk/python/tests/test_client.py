@@ -89,6 +89,18 @@ def test_send_reply_forward_carry_markdown(tt):
 
 
 @respx.mock
+def test_forward_needs_no_note_and_can_leave_the_original_out(tt):
+    fwd = respx.post(f"{BASE}{MB_PATH}/emails/e1/forward").mock(return_value=httpx.Response(202, json={"id": "m", "status": "sent"}))
+    tt.mail.forward(MB, "e1", to="a@b.com", subject="Fwd: Plan")
+    body = body_of(fwd.calls.last.request)
+    assert "html" not in body and "text" not in body and "include_original" not in body
+    tt.mail.forward(MB, "e1", to="a@b.com", subject="Fwd: Plan", html="<p>all mine</p>", include_original=False)
+    assert body_of(fwd.calls.last.request)["include_original"] is False
+    with pytest.raises(ValueError):
+        tt.mail.forward(MB, "e1", to="a@b.com", subject="Fwd: Plan", include_original=False)
+
+
+@respx.mock
 def test_html_and_markdown_together_are_refused(tt):
     route = respx.post(f"{BASE}{MB_PATH}/emails").mock(return_value=httpx.Response(202, json={"id": "m"}))
     with pytest.raises(ValueError, match="html or markdown"):

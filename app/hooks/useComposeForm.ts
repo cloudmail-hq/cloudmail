@@ -14,7 +14,6 @@ import { showToast } from "~/lib/toast";
 import { shouldFlushDraftOnClose } from "~/lib/compose-flush";
 import {
 	buildQuotedReplyBlock,
-	escapeHtml,
 	formatComposeDate,
 	getSignatureBlock,
 	htmlToPlainText,
@@ -22,10 +21,17 @@ import {
 	splitEmailList,
 	toEmailListValue,
 } from "~/lib/utils";
+import {
+	buildForwardQuote,
+	joinComposeQuote,
+	splitComposeQuote,
+	type QuoteKind,
+} from "shared/compose-quote";
 // Sending goes through the scheduled-send path (see handleSend) so every send
 // gets an undo window, which is why the direct send/reply/forward mutations are
 // no longer used here.
 import { useDeleteEmail, useSaveDraft } from "~/queries/emails";
+import api from "~/services/api";
 import { useScheduleEmail } from "~/queries/scheduled-sends";
 import { useSendWithUndo } from "~/hooks/useSendWithUndo";
 import { useDefaultSignature } from "~/queries/signatures";
@@ -37,6 +43,8 @@ import { fromNameFor, signatureForFrom, signatureKey, swapProductSignature } fro
 import { useUIStore } from "~/hooks/useUIStore";
 import {
 	attachmentsSignature,
+	loadQuoteInlineParts,
+	withoutInlineDuplicates,
 	prepareAttachmentsForApi,
 	stageStoredAttachments,
 } from "~/lib/attachment-transfer";
@@ -81,7 +89,21 @@ interface ComposeFormFields {
 	showCc: boolean;
 	showBcc: boolean;
 	subject: string;
+	/** What the writer edits: their note, signature included. */
 	body: string;
+	/**
+	 * The original under a forward or reply, as HTML, or null. Kept out of the
+	 * editor: TipTap rebuilds whatever it loads from its own schema, which has
+	 * no styled tables, buttons or layout, so loading the original there was
+	 * what flattened it.
+	 */
+	quote: ComposeQuote | null;
+}
+
+/** The original message carried under a forward or reply. */
+export interface ComposeQuote {
+	kind: QuoteKind;
+	html: string;
 }
 
 const EMPTY_FIELDS: ComposeFormFields = {
@@ -92,6 +114,7 @@ const EMPTY_FIELDS: ComposeFormFields = {
 	showBcc: false,
 	subject: "",
 	body: "",
+	quote: null,
 };
 
 /** Recipient strings to use in place of the current state, if any. */
@@ -126,17 +149,47 @@ function getPrefixedSubject(subject: string, prefix: "Re" | "Fwd") {
 		: `${expectedPrefix}${subject}`;
 }
 
-function buildForwardBody(
+/**
+ * The forwarded original: a Gmail-style header and the original's own HTML.
+ *
+ * This used to flatten the original to escaped plain text, so a designed
+ * message (Microsoft's partner notice is the reported one) arrived at the
+ * recipient as a column of bare lines with its button, layout and images gone.
+ * The whole original travels, quote chain included, as every major client does.
+ */
+function buildForwardQuoteFor(
 	original: NonNullable<ReturnType<typeof useUIStore.getState>["composeOptions"]["originalEmail"]>,
-	sigBlock: string,
-) {
-	const safeSender = escapeHtml(original.sender);
-	const safeSubject = escapeHtml(original.subject);
-	// A forward keeps the whole original, quote chain included, but as plain
-	// text with its line breaks intact instead of one flattened run.
-	const safeBody = escapeHtml(htmlToPlainText(original.body || "")).replace(/\n/g, "<br>");
+): ComposeQuote {
+	return {
+		kind: "forward",
+		html: buildForwardQuote({
+			from: original.sender,
+			fromName: original.sender_name,
+			date: formatComposeDate(original.date),
+			subject: original.subject,
+			to: original.recipient,
+			cc: original.cc ?? null,
+			body: original.body,
+		}),
+	};
+}
 
-	return `<p><br></p>${sigBlock ? `${sigBlock}<p><br></p>` : ""}<div style="border: 1px solid #ddd; padding: 1em; background-color: #f9f9f9; margin: 1em 0;"><strong>Forwarded message:</strong><br><strong>From:</strong> ${safeSender}<br><strong>Date:</strong> ${formatComposeDate(original.date)}<br><strong>Subject:</strong> ${safeSubject}<br><br>${safeBody}</div>`;
+/** The reply quote, or null when the original has nothing to quote. */
+function buildReplyQuoteFor(
+	original: NonNullable<ReturnType<typeof useUIStore.getState>["composeOptions"]["originalEmail"]>,
+): ComposeQuote | null {
+	const html = buildQuotedReplyBlock(original.date, original.sender, original.body || "");
+	return html ? { kind: "reply", html } : null;
+}
+
+/** The note above a quote: a line to type on, then the signature. */
+function noteWithSignature(sigBlock: string): string {
+	return `<p><br></p>${sigBlock}`;
+}
+
+/** The body as saved and sent: the note, then the quote. */
+export function composeFullBody(body: string, quote: ComposeQuote | null): string {
+	return joinComposeQuote(trimTrailingEmptyParagraphs(body), quote?.html);
 }
 
 function buildReplyAllFields(
@@ -196,6 +249,10 @@ function buildInitialComposeFields(
 	const { draftEmail: draft, originalEmail: original, mode } = composeOptions;
 
 	if (draft) {
+		// A draft of a forward or reply keeps its quote block out of the editor,
+		// as it was when written. Drafts saved before the block existed have no
+		// marker and open whole, as they always did.
+		const { note, quote } = splitComposeQuote(bodyAsHtml(draft.body));
 		return {
 			to: draft.recipient || "",
 			cc: draft.cc || "",
@@ -204,7 +261,8 @@ function buildInitialComposeFields(
 			showBcc: Boolean(draft.bcc),
 			subject: draft.subject || "",
 			// Older drafts may be plain text; TipTap would flatten it into one paragraph.
-			body: bodyAsHtml(draft.body),
+			body: quote && !note.trim() ? "<p><br></p>" : note,
+			quote,
 		};
 	}
 
@@ -231,7 +289,8 @@ function buildInitialComposeFields(
 			// instead of the address it asked to be answered on.
 			to: replyRecipients(original).join(", ") || original.sender,
 			subject: getPrefixedSubject(original.subject, "Re"),
-			body: `<p><br></p>${sigBlock ? `${sigBlock}<p><br></p>` : ""}${buildQuotedReplyBlock(original.date, original.sender, original.body || "")}`,
+			body: noteWithSignature(sigBlock),
+			quote: buildReplyQuoteFor(original),
 		};
 	}
 
@@ -241,7 +300,8 @@ function buildInitialComposeFields(
 			...EMPTY_FIELDS,
 			...recipients,
 			subject: getPrefixedSubject(original.subject, "Re"),
-			body: `<p><br></p>${sigBlock ? `${sigBlock}<p><br></p>` : ""}${buildQuotedReplyBlock(original.date, original.sender, original.body || "")}`,
+			body: noteWithSignature(sigBlock),
+			quote: buildReplyQuoteFor(original),
 		};
 	}
 
@@ -249,7 +309,8 @@ function buildInitialComposeFields(
 		return {
 			...EMPTY_FIELDS,
 			subject: getPrefixedSubject(original.subject, "Fwd"),
-			body: buildForwardBody(original, sigBlock),
+			body: noteWithSignature(sigBlock),
+			quote: buildForwardQuoteFor(original),
 		};
 	}
 
@@ -303,6 +364,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	const [showBcc, setShowBcc] = useState(false);
 	const [subject, setSubject] = useState("");
 	const [body, setBody] = useState("");
+	/** The original under a forward or reply; see `ComposeFormFields.quote`. */
+	const [quote, setQuote] = useState<ComposeQuote | null>(null);
 	const [attachments, setAttachments] = useState<AttachmentFile[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [fieldErrors, setFieldErrors] = useState<RecipientFieldErrors>({});
@@ -407,6 +470,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		setShowBcc(initialFields.showBcc);
 		setSubject(initialFields.subject);
 		setBody(initialFields.body);
+		setQuote(initialFields.quote);
 		appliedSignatureRef.current = { from: fromEmail, key: signatureKey(signatureFor(fromEmail)) };
 
 		// Start empty, then pull in whatever the source message already had. A
@@ -427,6 +491,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			initialFields.bcc,
 			initialFields.subject,
 			initialFields.body,
+			initialFields.quote?.html ?? "",
 		]);
 		setLastSavedAt(null);
 
@@ -520,7 +585,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 				cc: cc || undefined,
 				bcc: bcc || undefined,
 				subject,
-				body,
+				body: composeFullBody(body, quote),
 				in_reply_to:
 					composeOptions.originalEmail?.id ||
 					composeOptions.draftEmail?.in_reply_to ||
@@ -540,7 +605,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		});
 
 		if (result?.id) draftIdRef.current = result.id;
-		savedSnapshotRef.current = JSON.stringify([to, cc, bcc, subject, body]);
+		savedSnapshotRef.current = JSON.stringify([to, cc, bcc, subject, body, quote?.html ?? ""]);
 		if (attachmentsChanged) savedAttachmentsRef.current = signature;
 		setLastSavedAt(new Date());
 	}, [
@@ -552,6 +617,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		bcc,
 		subject,
 		body,
+		quote,
 		composeOptions.originalEmail?.id,
 		composeOptions.originalEmail?.thread_id,
 		composeOptions.draftEmail?.in_reply_to,
@@ -604,7 +670,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		// the set is momentarily empty, and saving now would delete them.
 		if (isLoadingAttachments) return;
 
-		const snapshot = JSON.stringify([to, cc, bcc, subject, body]);
+		const snapshot = JSON.stringify([to, cc, bcc, subject, body, quote?.html ?? ""]);
 		const attachmentsChanged =
 			attachmentsSignature(attachments) !== savedAttachmentsRef.current;
 		if (snapshot === savedSnapshotRef.current && !attachmentsChanged) return;
@@ -634,6 +700,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		bcc,
 		subject,
 		body,
+		quote,
 		attachments,
 		isLoadingAttachments,
 		isSending,
@@ -656,7 +723,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		const flush = shouldFlushDraftOnClose({
 			dispatched: dispatchedRef.current,
 			loadingAttachments: isLoadingAttachments,
-			snapshot: JSON.stringify([to, cc, bcc, subject, body]),
+			snapshot: JSON.stringify([to, cc, bcc, subject, body, quote?.html ?? ""]),
 			savedSnapshot: savedSnapshotRef.current,
 			attachmentsChanged: attachmentsSignature(attachments) !== savedAttachmentsRef.current,
 			hasContent:
@@ -720,9 +787,11 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		// came back as "Invalid request body" — a platform error surfaced verbatim
 		// to someone who had simply not written anything yet. Images and tables
 		// count as content even though they carry no text.
+		// A forward with no note is still a message: the original is the content.
+		const fullBody = composeFullBody(body, quote);
 		const bodyIsEmpty =
-			htmlToPlainText(body).trim() === "" &&
-			!/<(img|table|hr|blockquote)\b/i.test(body);
+			htmlToPlainText(fullBody).trim() === "" &&
+			!/<(img|table|hr|blockquote)\b/i.test(fullBody);
 		if (bodyIsEmpty) {
 			setError("Write a message before sending.");
 			return null;
@@ -745,8 +814,14 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 				? withFromEmail(baseFrom, fromEmail)
 				: baseFrom;
 
+		const staged = attachments.length > 0 ? await prepareAttachmentsForApi(attachments) : [];
+		// Images the quoted original shows inline (`cid:` parts) travel as inline
+		// parts with their Content-IDs, so they render in place for the recipient
+		// instead of breaking. The composer never lists them as files.
+		const inlineParts = await inlinePartsFor(fullBody);
+		const files = withoutInlineDuplicates(staged, inlineParts);
 		const apiAttachments =
-			attachments.length > 0 ? await prepareAttachmentsForApi(attachments) : undefined;
+			files.length + inlineParts.length > 0 ? [...files, ...inlineParts] : undefined;
 
 		return {
 			to: toEmailListValue(toRecipients),
@@ -757,14 +832,31 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			// so the same empty-subject message doesn't arrive titled two ways
 			// depending on which button sent it.
 			subject: subject.trim() || "(no subject)",
-			html: trimTrailingEmptyParagraphs(body),
-			text: htmlToPlainText(body),
+			html: fullBody,
+			text: htmlToPlainText(fullBody),
 			attachments: apiAttachments,
 			// Sent on every path (now, undo window, scheduled). The server sets the
 			// reminder once the message is accepted; see workers/routes/followups.ts.
 			followup: followupRequestFor(followup),
 			...trackFieldFor(dontTrack),
 		};
+	};
+
+	/**
+	 * Inline images the quoted original refers to with `cid:`: from the original
+	 * when the composer was opened on it, otherwise from the reopened draft and
+	 * then the message it names in `in_reply_to`.
+	 */
+	const inlinePartsFor = async (html: string) => {
+		if (!mailboxId || !quote || !/cid:/i.test(html)) return [];
+		const { originalEmail, draftEmail } = composeOptions;
+		const parentRef = draftEmail?.in_reply_to;
+		return loadQuoteInlineParts(mailboxId, html, [
+			async () => originalEmail,
+			// A draft back from Undo Send carries its own copies.
+			async () => draftEmail,
+			async () => (parentRef ? api.getEmail(mailboxId, parentRef) : null),
+		]);
 	};
 
 	/** Release the object URLs held by attachment previews. */
@@ -821,7 +913,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 				composeOptions.draftEmail?.in_reply_to ||
 				undefined;
 			const mode = composeOptions.mode;
-			const isForward = mode === "forward" && !!originalId;
+			// A reopened draft has lost its mode; its quote block still says which.
+			const isForward = (mode === "forward" || quote?.kind === "forward") && !!originalId;
 			const isReply =
 				(mode === "reply" || mode === "reply-all" || !!composeOptions.draftEmail) &&
 				!!originalId &&
@@ -901,8 +994,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			// row-id-only lookup, which 404'd as "Original email not found".
 			const originalId = composeOptions.originalEmail?.id || composeOptions.draftEmail?.in_reply_to;
 
-			const isReply = (mode === "reply" || mode === "reply-all") && !!originalId;
-			const isForward = mode === "forward" && !!originalId;
+			// A reopened draft has lost its mode; its quote block still says which.
+			const isForward = (mode === "forward" || quote?.kind === "forward") && !!originalId;
+			const isReply = (mode === "reply" || mode === "reply-all") && !!originalId && !isForward;
 
 			// The autosaved row is removed by the server as part of accepting the
 			// send, not by a follow-up request from here: that follow-up needed
@@ -1016,6 +1110,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		subject, setSubject, 
 		body, setBody, 
 		adoptEditorBody,
+		/** The original under a forward or reply, shown below the editor. */
+		quote, setQuote,
 		attachments, setAttachments,
 		error, setError, 
 		/** Per-row recipient validation messages. */

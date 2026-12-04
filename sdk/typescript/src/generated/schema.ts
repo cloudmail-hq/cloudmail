@@ -974,7 +974,7 @@ export interface paths {
         put?: never;
         /**
          * Forward a message
-         * @description Held for approval: an API token or OAuth app on a mailbox whose `agentSend.mode` is `approve` (the default), or one without `mail:send:auto` on an `auto` mailbox, gets 202 `{status:"pending_approval", approval_id, approval_url}` and nothing is sent until a person approves it. `draft_only` refuses with 403. Browser sessions are never held.
+         * @description The original is sent under your note as it was received: its HTML, its inline images and its attachments (while they fit; the rest are named in the header), under a `---------- Forwarded message ---------` block. The note (`html`, `text` or `markdown`) is optional. Pass `include_original: false` to send only the posted body. Including the original needs read access (token scope `mail:read`); a token without it gets 403 unless it sends its own body with `include_original` unset or false, which then goes out without the original. Held for approval: an API token or OAuth app on a mailbox whose `agentSend.mode` is `approve` (the default), or one without `mail:send:auto` on an `auto` mailbox, gets 202 `{status:"pending_approval", approval_id, approval_url}` and nothing is sent until a person approves it. `draft_only` refuses with 403. Browser sessions are never held.
          */
         post: operations["forwardEmail"];
         delete?: never;
@@ -7993,7 +7993,10 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SendEmailRequest"];
+                "application/json": components["schemas"]["SendEmailRequest"] & {
+                    /** @description false sends only the posted body. Default true. */
+                    include_original?: boolean;
+                };
             };
         };
         responses: {

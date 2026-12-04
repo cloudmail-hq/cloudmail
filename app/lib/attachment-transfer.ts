@@ -18,6 +18,7 @@
  * round trip is cheap and this keeps one way to attach a file.
  */
 
+import { normalizeContentId, referencedContentIds, stripContentIdBrackets } from "shared/compose-quote";
 import type { AttachmentFile } from "~/components/mail/AttachmentPicker";
 import { fileToBase64, getAttachmentUrl, isImageMimeType } from "~/lib/utils";
 import type { Attachment } from "~/types";
@@ -28,6 +29,8 @@ export interface ApiAttachment {
 	filename: string;
 	type: string;
 	disposition: "attachment" | "inline";
+	/** For an inline part, the Content-ID the HTML refers to as `cid:`. */
+	contentId?: string;
 }
 
 /**
@@ -183,4 +186,101 @@ export async function loadAttachmentsForSend(
 		attachments: results.filter((r): r is ApiAttachment => r !== null),
 		failed,
 	};
+}
+
+/**
+ * The inline images a quoted original shows, ready to send as inline parts.
+ *
+ * A forwarded or quoted message keeps the original's HTML, and that HTML points
+ * at its embedded images as `cid:<id>`. Those parts are stored under the
+ * original message, so without this the recipient saw broken images where the
+ * original had a logo or a screenshot. Only parts the outgoing HTML actually
+ * refers to are loaded, each with its Content-ID, so they render in place and
+ * are not listed as attachments.
+ *
+ * Best effort: a part that cannot be fetched is left out, and its image shows
+ * as missing rather than holding up the send.
+ */
+export async function loadInlinePartsForSend(
+	mailboxId: string,
+	emailId: string,
+	attachments: Attachment[] | undefined,
+	html: string,
+): Promise<ApiAttachment[]> {
+	const wanted = referencedContentIds(html);
+	if (wanted.size === 0) return [];
+	const source = (attachments ?? []).filter(
+		(att) => !att.blocked && att.content_id && wanted.has(normalizeContentId(att.content_id)),
+	);
+	const parts = await Promise.all(
+		source.map(async (att): Promise<ApiAttachment | null> => {
+			try {
+				const response = await fetch(getAttachmentUrl(mailboxId, emailId, att.id));
+				if (!response.ok) return null;
+				const file = new File([await response.blob()], att.filename, {
+					type: att.mimetype || "application/octet-stream",
+				});
+				return {
+					content: await fileToBase64(file),
+					filename: att.filename,
+					type: file.type,
+					disposition: "inline",
+					contentId: stripContentIdBrackets(att.content_id),
+				};
+			} catch {
+				return null;
+			}
+		}),
+	);
+	return parts.filter((p): p is ApiAttachment => p !== null);
+}
+
+/**
+ * The files to send next to the inline parts, without copies of them.
+ *
+ * Mail often stores an embedded image (a related part with a Content-ID but no
+ * Content-Disposition) as an ordinary attachment, so a forward stages it as a
+ * file and also sends it inline for the quoted HTML. The inline part wins: the
+ * recipient sees the image in place, once, and the bytes travel once.
+ */
+export function withoutInlineDuplicates<T extends { filename: string; content: string }>(
+	files: readonly T[],
+	inlineParts: readonly { filename: string; content: string }[],
+): T[] {
+	if (inlineParts.length === 0) return [...files];
+	const inline = new Set(inlineParts.map((p) => `${p.filename}\u0000${p.content}`));
+	return files.filter((f) => !inline.has(`${f.filename}\u0000${f.content}`));
+}
+
+/**
+ * Inline images for the quote in a message being sent.
+ *
+ * They are looked for in each source in turn, and a later source is only
+ * loaded when an image is still missing. A draft that came back from Undo Send
+ * holds its own copies, so it is asked before the message it quotes: that
+ * message may be known only by its Message-ID, which the read API does not
+ * look up.
+ */
+export async function loadQuoteInlineParts(
+	mailboxId: string,
+	html: string,
+	sources: readonly (() => Promise<{ id: string; attachments?: Attachment[] } | null | undefined>)[],
+): Promise<ApiAttachment[]> {
+	const wanted = referencedContentIds(html);
+	if (wanted.size === 0) return [];
+	const parts: ApiAttachment[] = [];
+	const found = new Set<string>();
+	for (const load of sources) {
+		if (found.size >= wanted.size) break;
+		const source = await load().catch(() => null);
+		if (!source?.attachments?.length) continue;
+		const missing = source.attachments.filter((att) => !found.has(normalizeContentId(att.content_id)));
+		for (const part of await loadInlinePartsForSend(mailboxId, source.id, missing, html)) {
+			const id = normalizeContentId(part.contentId);
+			if (found.has(id)) continue;
+			found.add(id);
+			parts.push(part);
+		}
+	}
+	return parts;
 }

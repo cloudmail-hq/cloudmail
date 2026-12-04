@@ -2,6 +2,7 @@ export { Cloudmail } from "./client.js";
 export type {
 	CallOptions,
 	SendInput,
+	ForwardInput,
 	ListEmailsOptions,
 	SearchOptions,
 	ApprovalStatus,

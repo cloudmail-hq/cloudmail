@@ -134,8 +134,8 @@ function declaresBackground(attrs: string): boolean {
  * column that is already indented.
  *
  * So this is `bringsOwnLayout` plus a background, but only a background on the
- * *outermost* element. Any background anywhere is far too eager: a forward built
- * by `buildForwardBody` leads with a paragraph and a signature and then insets
+ * *outermost* element. Any background anywhere is far too eager: a forward written
+ * before 1.4.0 leads with a paragraph and a signature and then insets
  * the original in a `background-color: #f9f9f9` block, and an ordinary reply may
  * hold a single highlighted callout or a shaded code block. Those are messages
  * with a coloured patch inside them, not messages with a surface of their own,

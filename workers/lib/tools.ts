@@ -28,6 +28,7 @@ import {
 	assertMessageWithinSizeLimit,
 	MessageTooLargeError,
 	escapeHtml,
+	formatEmailDate,
 	resolveThreadedSend,
 	stripHtmlToText,
 } from "./email-helpers";
@@ -85,10 +86,10 @@ import { attachmentKey, storeAttachments } from "./attachments";
 import { isBlockedAttachment } from "../../shared/attachment-types";
 import { htmlToTextLines } from "../../shared/html-text";
 import {
-	buildForwardHeaderBlock,
 	forwardBodyBytes,
 	selectForwardAttachments,
 } from "../../shared/forwarding";
+import { buildForwardQuote, forwardableHtml } from "../../shared/compose-quote";
 import {
 	filterPeople,
 	mergePeople,
@@ -1858,21 +1859,26 @@ export async function toolForwardEmail(
 	const originalBody = original.body ?? "";
 	const selection = selectForwardAttachments(
 		candidates,
-		forwardBodyBytes(noteHtml + originalBody, ""),
+		// The body as it is sent: `forwardableHtml` drops a document's head and
+		// styles, and turns plain text into paragraphs with links.
+		forwardBodyBytes(noteHtml + forwardableHtml(originalBody), ""),
 	);
 
-	const header = buildForwardHeaderBlock({
+	// The original's own HTML under a Gmail-style header (shared/compose-quote),
+	// the same block the app's Forward button builds. The stored body is often a
+	// whole document with a <head> and <style>; pasting that in as is put a second
+	// document inside this one and its tracking pixels with it.
+	const quote = buildForwardQuote({
 		from: original.sender,
-		date: original.date,
+		fromName: (original as { sender_name?: string | null }).sender_name ?? null,
+		date: formatEmailDate(original.date),
 		subject: original.subject,
 		to: original.recipient,
 		cc: original.cc ?? null,
+		body: originalBody,
 		omittedAttachments: selection.omitted,
 	});
-	const html =
-		`${noteHtml}<br><div>---------- Forwarded message ----------</div>` +
-		header.html +
-		originalBody;
+	const html = noteHtml ? `${noteHtml}<br>${quote}` : quote;
 
 	const attachments: {
 		content: string;

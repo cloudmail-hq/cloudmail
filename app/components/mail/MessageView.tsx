@@ -22,7 +22,12 @@ import { useSendWithUndo } from "~/hooks/useSendWithUndo";
 import { MENU_REQUEST_EVENT, type MenuRequest } from "~/hooks/useKeyboardShortcuts";
 import { announce, errorMessage, showToast } from "~/lib/toast";
 import { CONFIRM_DELETE_FOREVER, confirmAction } from "~/lib/confirm";
-import { loadAttachmentsForSend } from "~/lib/attachment-transfer";
+import {
+	loadAttachmentsForSend,
+	loadQuoteInlineParts,
+	withoutInlineDuplicates,
+} from "~/lib/attachment-transfer";
+import { splitComposeQuote } from "shared/compose-quote";
 import { findThreadParent, replyTargetForDraft } from "~/lib/thread-parent";
 import { wasTrashed } from "~/lib/delete-outcome";
 import {
@@ -916,8 +921,21 @@ export default function MessageView({
 				});
 				return;
 			}
-			const { attachments: draftAttachments, failed } =
+			const { attachments: savedFiles, failed } =
 				await loadAttachmentsForSend(mailboxId, target.id, target.attachments);
+			// A forward or reply draft quotes its original as HTML; images that
+			// HTML shows as `cid:` parts live under the original message.
+			const draftQuote = splitComposeQuote(target.body).quote;
+			// A draft back from Undo Send holds its own copies; one saved from the
+			// composer leaves them under the message it quotes.
+			const inlineParts =
+				draftQuote && /cid:/i.test(target.body || "")
+					? await loadQuoteInlineParts(mailboxId, target.body || "", [
+							async () => target,
+							async () => (replyTargetId ? api.getEmail(mailboxId, replyTargetId) : null),
+						])
+					: [];
+			const draftAttachments = [...withoutInlineDuplicates(savedFiles, inlineParts), ...inlineParts];
 			if (failed.length > 0) {
 				showToast({
 					kind: "error",
@@ -957,7 +975,14 @@ export default function MessageView({
 				 * a thread they just answered. The composer, which does know its mode,
 				 * passes it explicitly.
 				 */
-				...(replyTargetId ? { replyToEmailId: replyTargetId } : {}),
+				...(replyTargetId
+					? {
+							replyToEmailId: replyTargetId,
+							// A draft written in this composer marks its quote block's kind,
+							// so a forward draft can be sent as a forward after all.
+							...(draftQuote?.kind === "forward" ? { threadedMode: "forward" as const } : {}),
+						}
+					: {}),
 				supersedesDraftId: target.id,
 			});
 

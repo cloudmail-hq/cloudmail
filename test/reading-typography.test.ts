@@ -141,8 +141,8 @@ describe("body type scale", () => {
  */
 describe("paintsOwnSurface", () => {
 	it("keeps the gutter on a forward, whose shaded block is nested", () => {
-		// The shape `buildForwardBody` emits: leading paragraph and signature, then
-		// the original inset in a shaded block.
+		// The shape forwards had before 1.4.0, still in stored mail: leading
+		// paragraph and signature, then the original inset in a shaded block.
 		const forward =
 			'<p><br></p><div class="sig">Regards,<br>Hiromi</div><br>' +
 			'<div style="border: 1px solid #ddd; padding: 1em; background-color: #f9f9f9; margin: 1em 0;">' +

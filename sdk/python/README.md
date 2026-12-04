@@ -54,7 +54,7 @@ for msg in cm.mail.iter_unified(unread=True):  # follows nextCursor across mailb
 
 ### Formatted mail: pass `markdown`
 
-`mail.send`, `mail.reply`, `mail.forward` and `scheduled_sends.schedule` take the body as `html`, `text` or `markdown`. `mail.save_draft` takes `body` or `markdown`, and `approvals.edit` and `approvals.revise` take `html` or `markdown`. With `markdown`, the server renders headings, lists, bold and italic, links, tables, code and quotes as email HTML, keeps a single line break as a line break, and sends a matching plain text part without the Markdown marks unless you also pass `text`. `html` and `markdown` can't be combined.
+`mail.send`, `mail.reply`, `mail.forward` and `scheduled_sends.schedule` take the body as `html`, `text` or `markdown`. On `mail.forward` the body is your note and is optional: the server sends the original under it, and `include_original=False` sends only what you pass (cloudmail 1.4.0 or later; earlier deployments send only your body). `mail.save_draft` takes `body` or `markdown`, and `approvals.edit` and `approvals.revise` take `html` or `markdown`. With `markdown`, the server renders headings, lists, bold and italic, links, tables, code and quotes as email HTML, keeps a single line break as a line break, and sends a matching plain text part without the Markdown marks unless you also pass `text`. `html` and `markdown` can't be combined.
 
 ```python
 cm.mail.send(

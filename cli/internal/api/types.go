@@ -1,6 +1,11 @@
 package api
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+)
 
 // Wire types mirroring workers/lib/schemas.ts and the Drizzle schema in
 // workers/db/schema.ts.
@@ -64,7 +69,30 @@ type Attachment struct {
 	ContentID   string `json:"content_id,omitempty"`
 	Disposition string `json:"disposition,omitempty"`
 	// Blocked marks a type the server will refuse to serve back.
-	Blocked bool `json:"blocked,omitempty"`
+	Blocked FlexBool `json:"blocked,omitempty"`
+}
+
+// FlexBool is a boolean the server may send as true/false, as 0/1 or as null.
+// A stored attachment's `blocked` comes straight from a SQLite column, so it
+// arrives as a number; a plain bool refused it and failed every read of a
+// message with an attachment.
+type FlexBool bool
+
+// UnmarshalJSON accepts true, false, a number (non-zero is true) and null.
+func (b *FlexBool) UnmarshalJSON(data []byte) error {
+	switch s := strings.TrimSpace(string(data)); s {
+	case "true":
+		*b = true
+	case "false", "null", "":
+		*b = false
+	default:
+		n, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return fmt.Errorf("blocked: want a boolean or a number, got %s", s)
+		}
+		*b = n != 0
+	}
+	return nil
 }
 
 // AttachmentPayload is one outbound attachment. Content is base64 with no
