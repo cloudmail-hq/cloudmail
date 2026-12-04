@@ -24,6 +24,24 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.6.1 - 2026-12-04
+
+### Fixed
+
+- **A forward you take back with Undo keeps its images.** Undo Send puts the
+  forward in Drafts with the original's inline images stored on the draft.
+  Adding or removing a file there used to delete those images, so the
+  forward went out with broken pictures. They now stay for as long as the
+  forwarded message is in the draft.
+- **A reopened forward or reply draft shows the original's images.** The
+  preview under the editor now loads the message the draft answers, also
+  when it is outside the open conversation, so its inline images show. The
+  "show images" choice you made for the original's sender applies, not one
+  for your own address.
+- **API.** `GET /emails/:id` also takes a message's RFC Message-ID, such as
+  a draft's `in_reply_to`. A draft save with `replace_attachments` keeps the
+  inline images its `body` still shows by `cid:`.
+
 ## 1.6.0 - 2026-12-04
 
 ### New

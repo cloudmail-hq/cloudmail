@@ -46,6 +46,7 @@ import {
 } from "./lib/tracking-send";
 import { trackingOptOutStore } from "./lib/tracking-opt-outs";
 import { canMoveInto, Folders } from "../shared/folders";
+import { inlinePartsKept, referencedContentIds } from "../shared/compose-quote";
 import { isBlockedAttachment } from "../shared/attachment-types";
 import { messageToMbox, type ExportableMessage } from "../shared/mbox";
 import { resolveMessageDate } from "../shared/dates";
@@ -2601,12 +2602,27 @@ app.post("/api/v1/mailboxes/:mailboxId/drafts", async (c: AppContext) => {
 	const body = parsed.markdown !== undefined ? markdownToEmailHtml(parsed.markdown) : bodyAsHtml(parsed.body);
 	const stub = c.var.mailboxStub;
 
+	// Inline images the draft's own quote still shows. A forward back from Undo
+	// Send stores them as the draft's rows, and the composer never lists them, so
+	// a replace must not delete them with the files. See `inlinePartsKept`.
+	const keptInline: { id: string; size: number }[] = [];
+	if (replace_attachments && draft_id && referencedContentIds(body).size > 0) {
+		const existing = (await stub.getEmail(draft_id)) as EmailFull | null;
+		if (existing?.folder_id === Folders.DRAFT) {
+			keptInline.push(...inlinePartsKept(existing.attachments ?? [], body, attachments));
+		}
+	}
+
 	// A draft counts against the same per-message ceiling as a send: accepting
 	// something here that could never be sent just defers the failure to the
 	// moment the user presses Send.
 	if (replace_attachments) {
 		try {
-			assertMessageWithinSizeLimit({ html: body, attachments });
+			assertMessageWithinSizeLimit({
+				html: body,
+				attachments,
+				rawAttachmentSizes: keptInline.map((att) => att.size),
+			});
 		} catch (e) {
 			if (e instanceof MessageTooLargeError) return c.json({ error: e.message }, 413);
 			throw e;
@@ -2648,7 +2664,10 @@ app.post("/api/v1/mailboxes/:mailboxId/drafts", async (c: AppContext) => {
 
 	if (replace_attachments) {
 		const stored = await storeAttachments(c.env.BUCKET, draftId, attachments);
-		const staleKeys = await (stub as any).replaceAttachments(draftId, stored);
+		// Kept rows belong to `draft_id`; a save that fell through to a new row
+		// has nothing to keep.
+		const keepIds = updated ? keptInline.map((att) => att.id) : [];
+		const staleKeys = await (stub as any).replaceAttachments(draftId, stored, keepIds);
 		// Best-effort blob cleanup. The rows are already gone, so a failure here
 		// leaks bytes rather than showing the user a stale attachment.
 		if (staleKeys.length > 0) {
@@ -2676,8 +2695,17 @@ app.post("/api/v1/mailboxes/:mailboxId/drafts", async (c: AppContext) => {
 	);
 });
 
+/**
+ * One message, by row id or RFC Message-ID.
+ *
+ * A draft names the message it answers in `in_reply_to`, and some write paths
+ * (Undo Send, `cloudmail draft create --in-reply-to`) store the parent's
+ * Message-ID there. The composer reads the parent to show a reopened draft's
+ * quote with its inline images, so it has to be found by either. Row id wins,
+ * as in `getEmailByRef`.
+ */
 app.get("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {
-	const email = await c.var.mailboxStub.getEmail(c.req.param("id")!);
+	const email = await c.var.mailboxStub.getEmailByRef(c.req.param("id")!);
 	if (!email) return c.json({ error: "Email not found" }, 404);
 	const [secured] = await withMessageSecurity(c.env, [email]);
 	return new Response(JSON.stringify(secured), {

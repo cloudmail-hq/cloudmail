@@ -1096,7 +1096,8 @@ const api = {
 			email,
 		),
 	getEmail: (mailboxId: string, id: string, opts?: { signal?: AbortSignal }) =>
-		get<Email>(`/api/v1/mailboxes/${mailboxId}/emails/${id}`, { signal: opts?.signal }),
+		// Encoded: `id` may be an RFC Message-ID (a draft's `in_reply_to`).
+		get<Email>(`/api/v1/mailboxes/${mailboxId}/emails/${encodeURIComponent(id)}`, { signal: opts?.signal }),
 	getDeliveryEvents: (
 		mailboxId: string,
 		id: string,

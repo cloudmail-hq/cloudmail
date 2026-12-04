@@ -81,9 +81,11 @@ function buildCidMap(
 		const cid = att.content_id.replace(/^<|>$/g, "").trim().toLowerCase();
 		// Inline disposition: these land in an <img> inside the reading pane, and
 		// an attachment disposition makes the browser download them instead of
-		// rendering them.
+		// rendering them. A part may name its own message: the composer's quote
+		// preview gathers parts from the draft and the original.
 		if (cid) {
-			map.set(cid, getAttachmentUrl(mailboxId, emailId, att.id, { inline: true }));
+			const owner = (att as { email_id?: string }).email_id || emailId;
+			map.set(cid, getAttachmentUrl(mailboxId, owner, att.id, { inline: true }));
 		}
 	}
 	return map;

@@ -11,6 +11,7 @@
  */
 
 import { APP_VERSION } from "../../shared/app-version";
+import { inlinePartsKept } from "../../shared/compose-quote";
 import { agentHistory, ask, buildBrief, extractSummary, keywords, relatedHits } from "./ai";
 import type { DemoFiles } from "./files";
 import { DemoError, type DemoStore, demoId, type Row } from "./store";
@@ -305,7 +306,7 @@ export class DemoBackend {
 				if (method !== "POST") return notFound();
 				const replace = body.replace_attachments === true && Array.isArray(body.attachments);
 				const attachments = replace
-					? (body.attachments as Row[]).map((att) => {
+					? (body.attachments as Row[]).map((att): Row => {
 							const bytes = base64ToBytes(String(att.content ?? ""));
 							const attId = demoId("att");
 							const mimetype = String(att.type || "application/octet-stream");
@@ -320,6 +321,19 @@ export class DemoBackend {
 							};
 						})
 					: undefined;
+				// As the real route: inline images the quote still shows stay.
+				if (attachments && body.draft_id) {
+					const existing = s.findEmail(id, String(body.draft_id));
+					if (existing?.folder_id === "draft") {
+						attachments.unshift(
+							...inlinePartsKept(
+								(existing.attachments ?? []) as Row[],
+								String(body.body ?? ""),
+								body.attachments as Row[],
+							),
+						);
+					}
+				}
 				const { row, created } = s.saveDraft(id, body, attachments);
 				return ok({ id: row.id, status: "draft", subject: row.subject, recipient: row.recipient, date: row.date }, created ? 201 : 200);
 			}
@@ -460,7 +474,8 @@ export class DemoBackend {
 		const s = this.store;
 		const read = method === "GET" || method === "HEAD";
 		if (!sub) {
-			if (read) return ok(s.getEmail(mailboxId, id));
+			// By row id or Message-ID, as the real read route.
+			if (read) return ok(s.findEmail(mailboxId, id) ?? s.getEmail(mailboxId, id));
 			if (method === "PUT") return ok(s.updateEmail(mailboxId, id, body));
 			if (method === "DELETE") return ok({ status: s.deleteEmail(mailboxId, id, q.get("permanent") === "1") });
 			return notFound();

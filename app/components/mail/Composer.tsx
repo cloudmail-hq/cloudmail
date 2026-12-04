@@ -68,6 +68,8 @@ import {
 import { useSignatures } from "~/queries/signatures";
 import { useTemplates } from "~/queries/templates";
 import { useMailbox } from "~/queries/mailboxes";
+import { useEmail } from "~/queries/emails";
+import { quotePreviewSource } from "~/lib/quote-source";
 import { usePeople } from "~/queries/people";
 import { useProductFor, useProducts } from "~/queries/products";
 import { fromNameFor } from "shared/products";
@@ -149,6 +151,26 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 	} = useComposeForm(mailboxId, folderId);
 
 	const { data: mailbox } = useMailbox(mailboxId);
+	// A reopened draft's quote shows the message it answers. That message is
+	// often not loaded (outside the thread window, or named by Message-ID), so
+	// it is read here for its inline images and its sender.
+	const quoteParentRef =
+		quote && !composeOptions.originalEmail
+			? composeOptions.draftEmail?.in_reply_to || undefined
+			: undefined;
+	const { data: quoteParent } = useEmail(
+		quoteParentRef ? mailboxId : undefined,
+		quoteParentRef,
+	);
+	const quoteSource = useMemo(
+		() =>
+			quotePreviewSource({
+				original: composeOptions.originalEmail,
+				draft: composeOptions.draftEmail,
+				parent: quoteParentRef ? quoteParent : null,
+			}),
+		[composeOptions.originalEmail, composeOptions.draftEmail, quoteParentRef, quoteParent],
+	);
 	const { data: signatures = [] } = useSignatures(mailboxId);
 	const { data: allTemplates = [] } = useTemplates();
 	/** The product the From address sends as, for its badge and default templates. */
@@ -506,9 +528,9 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 							key={`${quote.kind}:${composeOptions.originalEmail?.id ?? composeOptions.draftEmail?.id ?? ""}`}
 							quote={quote}
 							mailboxId={mailboxId}
-							// A reopened draft often has no original loaded; one back
-							// from Undo Send holds the quote's inline images itself.
-							source={composeOptions.originalEmail ?? composeOptions.draftEmail}
+							// Inline images from the original, the draft and its parent;
+							// the sender from the quoted message only.
+							source={quoteSource}
 							onRemove={() => setQuote(null)}
 							disabled={isSending}
 						/>

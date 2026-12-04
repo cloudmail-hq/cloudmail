@@ -268,6 +268,16 @@ export class DemoStore {
 		return this.email(this.box(mailboxId), id);
 	}
 
+	/** The message with this row id or RFC Message-ID, as `getEmailByRef`. */
+	findEmail(mailboxId: string, ref: string): Row | undefined {
+		const box = this.box(mailboxId);
+		const byId = box.emails.get(ref);
+		if (byId) return byId;
+		return [...box.emails.values()]
+			.filter((e) => !!e.message_id && e.message_id === ref)
+			.sort((a, b) => String(b.date ?? "").localeCompare(String(a.date ?? "")) || String(b.id).localeCompare(String(a.id)))[0];
+	}
+
 	getThread(mailboxId: string, threadId: string, folder?: string): Row[] {
 		const box = this.box(mailboxId);
 		const viewed = folder ? this.folderId(box, folder) : "inbox";

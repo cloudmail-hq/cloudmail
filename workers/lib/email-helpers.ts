@@ -188,6 +188,8 @@ export function assertMessageWithinSizeLimit(message: {
 	html?: string | null;
 	text?: string | null;
 	attachments?: { content: string }[];
+	/** Raw sizes of parts already stored, which the message also carries. */
+	rawAttachmentSizes?: number[];
 }): void {
 	const estimatedBytes = estimateMessageBytes({
 		html: message.html,
@@ -195,6 +197,7 @@ export function assertMessageWithinSizeLimit(message: {
 		encodedAttachmentSizes: message.attachments?.map(
 			(att) => att.content.length,
 		),
+		rawAttachmentSizes: message.rawAttachmentSizes,
 	});
 
 	if (estimatedBytes > MAX_MESSAGE_BYTES) {

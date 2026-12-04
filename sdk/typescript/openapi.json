@@ -4616,6 +4616,7 @@
 					"Emails"
 				],
 				"summary": "One message with body and attachments",
+				"description": "`id` is the message's row id or its RFC Message-ID (URL-encoded), so a draft's `in_reply_to` can be read directly. A row id wins when both match.",
 				"parameters": [
 					{
 						"name": "mailboxId",
@@ -5640,7 +5641,7 @@
 									},
 									"replace_attachments": {
 										"type": "boolean",
-										"description": "Whether `attachments` replaces the stored set."
+										"description": "Whether `attachments` replaces the stored set. Inline parts the new `body` still shows by `cid:` are kept unless `attachments` brings its own."
 									}
 								},
 								"oneOf": [

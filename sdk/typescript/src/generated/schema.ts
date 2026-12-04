@@ -894,7 +894,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One message with body and attachments */
+        /**
+         * One message with body and attachments
+         * @description `id` is the message's row id or its RFC Message-ID (URL-encoded), so a draft's `in_reply_to` can be read directly. A row id wins when both match.
+         */
         get: operations["getEmail"];
         /** Set read / starred */
         put: operations["updateEmail"];
@@ -8264,7 +8267,7 @@ export interface operations {
                     thread_id?: string;
                     draft_id?: string;
                     attachments?: components["schemas"]["AttachmentPayload"][];
-                    /** @description Whether `attachments` replaces the stored set. */
+                    /** @description Whether `attachments` replaces the stored set. Inline parts the new `body` still shows by `cid:` are kept unless `attachments` brings its own. */
                     replace_attachments?: boolean;
                 } & ({
                     body: string;

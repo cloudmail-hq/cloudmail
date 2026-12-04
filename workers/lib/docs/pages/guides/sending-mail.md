@@ -161,7 +161,7 @@ curl -X POST "{{BASE_URL}}/api/v1/mailboxes/support@example.com/drafts" \
 
 Only `body` is required. `to`, `cc` and `bcc` are strings here, not arrays; separate several addresses with commas. A plain-text `body` is stored as HTML paragraphs.
 
-To update, send the same call with `"draft_id": "<id>"`. A create answers `201` and an update `200`. To change the files on a draft, send `attachments` together with `"replace_attachments": true`; the stored set is replaced by what you send.
+To update, send the same call with `"draft_id": "<id>"`. A create answers `201` and an update `200`. To change the files on a draft, send `attachments` together with `"replace_attachments": true`; the stored set is replaced by what you send. Inline images that the new `body` still shows by `cid:` stay, so a forward's quoted images survive a change to its files.
 
 Drafts live in the `draft` folder, so you can list them with [List messages](/docs/api/emails/list-emails) and `folder=draft`. To send one, post its content to a scheduled send with `supersedes_draft_id` (next section); the draft is removed once the message is queued.
 

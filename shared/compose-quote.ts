@@ -515,3 +515,32 @@ export function stripContentIdBrackets(id: string | null | undefined): string {
 export function normalizeContentId(id: string | null | undefined): string {
 	return stripContentIdBrackets(id).toLowerCase();
 }
+
+/**
+ * The stored parts a draft keeps when its attachments are replaced.
+ *
+ * The composer lists only files. Inline parts (inline disposition with a
+ * Content-ID) are images the quoted original shows by `cid:`, and a draft back
+ * from Undo Send stores them as its own rows. Replacing the set with the
+ * composer's file list deleted them, so the sent forward showed broken images.
+ * A part is kept while `html` still refers to it and the new set does not bring
+ * its own copy. One the body no longer shows (the quote was removed) goes.
+ */
+export function inlinePartsKept<
+	T extends { content_id?: string | null; disposition?: string | null },
+>(
+	stored: readonly T[],
+	html: string | null | undefined,
+	replacements: readonly { contentId?: string | null; disposition?: string | null }[] = [],
+): T[] {
+	const wanted = referencedContentIds(html);
+	if (wanted.size === 0) return [];
+	const supplied = new Set(
+		replacements.map((r) => normalizeContentId(r.contentId)).filter((id) => id !== ""),
+	);
+	return stored.filter((att) => {
+		if (att.disposition !== "inline") return false;
+		const id = normalizeContentId(att.content_id);
+		return id !== "" && wanted.has(id) && !supplied.has(id);
+	});
+}

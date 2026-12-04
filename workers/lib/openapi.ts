@@ -3148,6 +3148,8 @@ const routes: RouteDef[] = [
 		operationId: "getEmail",
 		tag: "Emails",
 		summary: "One message with body and attachments",
+		description:
+			"`id` is the message's row id or its RFC Message-ID (URL-encoded), so a draft's `in_reply_to` can be read directly. A row id wins when both match.",
 		capability: ["read"],
 		responses: { 200: json(ref("Email")) },
 	},
@@ -3304,7 +3306,7 @@ const routes: RouteDef[] = [
 				thread_id: str(),
 				draft_id: str(),
 				attachments: arr(ref("AttachmentPayload")),
-				replace_attachments: bool({ description: "Whether `attachments` replaces the stored set." }),
+				replace_attachments: bool({ description: "Whether `attachments` replaces the stored set. Inline parts the new `body` still shows by `cid:` are kept unless `attachments` brings its own." }),
 			},
 			undefined,
 			// Exactly one: both match both branches, neither matches none.

@@ -1282,11 +1282,16 @@ export class MailboxDO extends DurableObject<Env> {
 	 * blobs — the DO has no bucket binding, and leaving them behind would leak
 	 * storage that cannot be swept later, since the bucket is shared across
 	 * mailboxes and cannot be listed by mailbox prefix.
+	 *
+	 * `keepIds` names stored rows that stay as they are, with their blobs: the
+	 * inline parts a draft's quote still shows (see `inlinePartsKept`).
 	 */
 	async replaceAttachments(
 		emailId: string,
 		attachments: AttachmentData[],
+		keepIds: string[] = [],
 	): Promise<string[]> {
+		const keep = new Set(keepIds);
 		const previous = this.db
 			.select({
 				id: schema.attachments.id,
@@ -1294,12 +1299,15 @@ export class MailboxDO extends DurableObject<Env> {
 			})
 			.from(schema.attachments)
 			.where(eq(schema.attachments.email_id, emailId))
-			.all();
+			.all()
+			.filter((row) => !keep.has(row.id));
 
-		this.db
-			.delete(schema.attachments)
-			.where(eq(schema.attachments.email_id, emailId))
-			.run();
+		for (const row of previous) {
+			this.db
+				.delete(schema.attachments)
+				.where(and(eq(schema.attachments.email_id, emailId), eq(schema.attachments.id, row.id)))
+				.run();
+		}
 
 		if (attachments.length > 0) {
 			this.db.insert(schema.attachments).values(attachments).run();
