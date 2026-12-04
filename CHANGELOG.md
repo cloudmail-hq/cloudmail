@@ -24,6 +24,19 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.3.2 - 2026-12-04
+
+### Fixed
+
+- **The message list works with a keyboard and a screen reader.** Each row
+  was one control with a checkbox and buttons inside it, so a screen reader
+  could not reach them, and "Mark read" could not be pressed with Enter. Each
+  row now has a checkbox, a button that opens the message, and its actions
+  side by side. Arrow keys, Home, End, `j` and `k` move between rows, Tab
+  reaches the current row's controls, and focus stays in the list after you
+  archive or delete a message. Mouse and touch work as before. There is
+  nothing to do.
+
 ## 1.3.1 - 2026-12-03
 
 ### Fixed

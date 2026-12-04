@@ -96,30 +96,68 @@ function render(cursorId: string | null, checked: string[] = []) {
 	);
 }
 
-it("renders the list as an ARIA listbox naming the cursor row", () => {
+/** The markup of each row, in order. */
+const rowsOf = (html: string) => html.split("data-mail-row=").slice(1);
+
+it("renders a list whose rows hold sibling controls, never nested ones", () => {
 	const html = render("b", ["a"]);
 
-	expect(html).toContain('role="listbox"');
-	expect(html).toContain('aria-multiselectable="true"');
+	expect(html).toContain('role="list"');
 	expect(html).toContain('aria-label="Inbox — 3 conversations"');
-	// The cursor row is named, and by the collection-scoped id.
-	expect(html).toContain('aria-activedescendant="mailrow-folder:inbox-b"');
 	expect(html).toContain('id="mailrow-folder:inbox-b"');
 
-	// Every row is an option, and only the ticked one reports selected.
-	expect(html.match(/role="option"/g)).toHaveLength(3);
-	expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
-	expect(html.match(/aria-selected="false"/g)).toHaveLength(2);
-
-	// One tab stop for the whole list, never one per row.
-	expect(html.match(/tabindex="0"/g)).toHaveLength(1);
-	// The old per-row `role="button"` is gone.
+	// A row is not a control: a checkbox or a button inside `role="option"` (or
+	// inside a `role="button"` row) is what axe reports as nested-interactive.
+	expect(html).not.toContain('role="listbox"');
+	expect(html).not.toContain('role="option"');
 	expect(html).not.toContain('role="button"');
+	expect(html).not.toContain("aria-activedescendant");
+	expect(html).not.toContain("aria-selected");
+
+	const rows = rowsOf(html);
+	expect(rows).toHaveLength(3);
+	for (const row of rows) {
+		// One button opens the row, and no button sits inside another.
+		expect(row.match(/data-row-open/g)).toHaveLength(1);
+		const openButton = row.slice(row.indexOf("data-row-open"), row.indexOf("</button>"));
+		expect(openButton).not.toContain("<button");
+		expect(openButton).not.toContain("<input");
+		expect(openButton).not.toContain("<a ");
+	}
+	// The ticked row says so through its checkbox.
+	expect(rows[0]).toContain('checked=""');
+	expect(rows[1]).not.toContain('checked=""');
+});
+
+it("makes only the cursor row's controls tab stops", () => {
+	const rows = rowsOf(render("b"));
+	// Checkbox, open button, mark read, delete.
+	expect(rows[1].match(/tabindex="0"/g)).toHaveLength(4);
+	expect(rows[0]).not.toContain('tabindex="0"');
+	expect(rows[2]).not.toContain('tabindex="0"');
+	expect(rows[0].match(/tabindex="-1"/g)).toHaveLength(4);
+
+	// With no cursor the first row takes Tab, so the list can be entered.
+	const cold = rowsOf(render(null));
+	expect(cold[0].match(/tabindex="0"/g)).toHaveLength(4);
+	expect(cold[1]).not.toContain('tabindex="0"');
+});
+
+it("names the row's button with the row's text", () => {
+	const rows = rowsOf(render("b"));
+	const button = rows[1].slice(rows[1].indexOf("data-row-open"), rows[1].indexOf("</button>"));
+	expect(button).toContain("Unread. ");
+	expect(button).toContain("Subject b");
+	expect(button).toContain("Snippet body for b");
+	// The date is under the hover actions on the cursor row. It is faded, not
+	// `invisible`, so it is still part of the name that is read out.
+	expect(button).toContain("opacity-0");
+	expect(button).not.toContain("invisible");
 });
 
 it("gives the cursor row a marker distinct from open and checked", () => {
 	const cursorAndChecked = render("b", ["b"]);
-	const rows = cursorAndChecked.split('role="option"').slice(1);
+	const rows = rowsOf(cursorAndChecked);
 
 	// Ring plus solid rail: two cues, so the cursor survives high-contrast modes
 	// and rows already tinted by the open state.
@@ -130,12 +168,11 @@ it("gives the cursor row a marker distinct from open and checked", () => {
 	// The cursor has no fill of its own any more — ring and rail mark it — so a
 	// row that is both cursor and checked keeps the selection tint underneath.
 	expect(rows[1]).toContain("bg-accent-subtle/60");
-	expect(rows[1]).toContain('aria-selected="true"');
 	expect(rows[1]).toContain('checked=""');
 
 	// Checked without the cursor gets the selection tint.
 	const checkedOnly = render(null, ["b"]);
-	expect(checkedOnly.split('role="option"')[2]).toContain("bg-accent-subtle/60");
+	expect(rowsOf(checkedOnly)[1]).toContain("bg-accent-subtle/60");
 
 	// The open row's violet treatment is untouched by all of this.
 	expect(rows[1]).not.toContain("border-l-violet");
@@ -143,7 +180,7 @@ it("gives the cursor row a marker distinct from open and checked", () => {
 
 it("shows hover actions on the cursor row so a keyboard reaches them", () => {
 	const html = render("b");
-	const rows = html.split('role="option"').slice(1);
+	const rows = rowsOf(html);
 	expect(rows).toHaveLength(3);
 	// Cursor row's action cluster is flex; the others stay hidden.
 	expect(rows[1]).toContain("group-hover:flex flex");
@@ -159,8 +196,8 @@ it("keeps main's density, preview and delivery behaviour", () => {
 	expect(html).toContain("Snippet body for a");
 	// #44's bounce cue, still labelled (React escapes the apostrophe).
 	expect(html).toContain("aria-label=\"Couldn&#x27;t be sent\"");
-	// No cursor => nothing named, and no row claims to be current.
-	expect(html).not.toContain("aria-activedescendant");
+	// Nothing open => no row claims to be the current one.
+	expect(html).not.toContain("aria-current");
 });
 
 it("meets the SC 2.5.8 24px floor on every row action", () => {

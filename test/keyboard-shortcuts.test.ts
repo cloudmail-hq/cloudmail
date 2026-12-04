@@ -22,6 +22,7 @@ import {
 	GOTO_TARGETS,
 	SHORTCUT_HELP,
 	idsForScope,
+	isTypingElement,
 	resolveShortcut,
 	stepCursor,
 	type ShortcutContext,
@@ -57,6 +58,26 @@ function press(
 ): ShortcutKeyEvent {
 	return { key, ...overrides };
 }
+
+describe("isTypingElement", () => {
+	it("treats text fields, selects and the editor as typing", () => {
+		expect(isTypingElement({ tagName: "INPUT", inputType: "text" })).toBe(true);
+		expect(isTypingElement({ tagName: "INPUT", inputType: "search", inMailRow: true })).toBe(true);
+		expect(isTypingElement({ tagName: "TEXTAREA" })).toBe(true);
+		expect(isTypingElement({ tagName: "SELECT" })).toBe(true);
+		expect(isTypingElement({ tagName: "DIV", contentEditable: true })).toBe(true);
+		expect(isTypingElement({ tagName: "BUTTON" })).toBe(false);
+	});
+
+	it("lets shortcuts through from a mail row's checkbox only", () => {
+		expect(isTypingElement({ tagName: "INPUT", inputType: "checkbox", inMailRow: true })).toBe(false);
+		// The Advanced search form's checkboxes, the list header's select-all:
+		// Enter there submits or does nothing, and `#` must not delete mail.
+		expect(isTypingElement({ tagName: "INPUT", inputType: "checkbox" })).toBe(true);
+		expect(isTypingElement({ tagName: "INPUT", inputType: "checkbox", inMailRow: false })).toBe(true);
+		expect(isTypingElement({ tagName: "INPUT", inputType: "radio" })).toBe(true);
+	});
+});
 
 describe("typing guard", () => {
 	it("yields no action for any printable key while typing", () => {
@@ -285,6 +306,22 @@ describe("Enter", () => {
 			resolveShortcut(press("Enter"), context({ openId: "a", cursorId: "a" }))
 				.action,
 		).toEqual({ type: "none" });
+	});
+
+	it("leaves Enter to a focused button, and does not cancel its press", () => {
+		const resolution = resolveShortcut(
+			press("Enter", { onControl: true }),
+			context({ cursorId: "c" }),
+		);
+		expect(resolution.action).toEqual({ type: "none" });
+		expect(resolution.preventDefault).toBe(false);
+	});
+
+	it("still runs letter shortcuts with focus on a button", () => {
+		expect(
+			resolveShortcut(press("j", { onControl: true }), context({ cursorId: "a" }))
+				.action,
+		).toEqual({ type: "move-cursor", id: "b", open: false });
 	});
 });
 

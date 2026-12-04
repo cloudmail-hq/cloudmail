@@ -140,9 +140,9 @@ export const useUIStore = create<UIState>((set, get) => ({
 	 *
 	 * Only when the message is actually one of the listed rows, though. A thread
 	 * opened from a person view, a direct link, or a search result the current list
-	 * does not contain would otherwise point `aria-activedescendant` at a row id
-	 * that was never rendered — a reference screen readers follow and find nothing
-	 * at. In that case the cursor stays where it was, which is still a real row.
+	 * does not contain would otherwise put the cursor on a row that was never
+	 * rendered: no row would show the cursor ring or take Tab. In that case the
+	 * cursor stays where it was, which is still a real row.
 	 */
 	selectEmail: (id) =>
 		set((state) => ({
@@ -206,9 +206,9 @@ export const useUIStore = create<UIState>((set, get) => ({
 				);
 			if (same) return state;
 			// Drop a cursor whose row has gone — archived, filtered out, or left
-			// behind by paging. Keeping it would point `aria-activedescendant` at an
-			// element that no longer exists and leave the next keystroke acting on a
-			// message that is no longer on screen.
+			// behind by paging. Keeping it would leave no row marked as the cursor
+			// and the next keystroke acting on a message that is no longer on
+			// screen.
 			const cursorSurvives =
 				state.cursorEmailId !== null &&
 				rows.some((row) => row.id === state.cursorEmailId);

@@ -46,7 +46,7 @@ const shot = async (page, name) => {
 	await page.waitForTimeout(600);
 	await page.screenshot({ path: `${OUT}/${name}.png` });
 };
-const rows = (page) => page.locator('[role="option"]');
+const rows = (page) => page.locator("[data-mail-row]");
 const PDF = "Northwind-SOC2-Type-II.pdf";
 const conversationCount = async (page) => (await page.getByText(/^\d+ conversations?$/).first().textContent())?.trim();
 const folderCount = async (page, name) => {
@@ -168,7 +168,7 @@ await rows(page).first().waitFor();
 const reloadedCount = await conversationCount(page);
 check("reload restores the inbox", reloadedCount === initialCount, `${afterArchive} -> ${reloadedCount}`);
 check("reload restores the archived conversation", (await rows(page).filter({ hasText: "SOC 2 Type II report" }).count()) === 1);
-check("reload clears the star", (await page.locator('[role="option"]').filter({ hasText: "Brightcup" }).locator('[aria-label="Unstar"], [aria-label="Starred"]').count()) === 0);
+check("reload clears the star", (await rows(page).filter({ hasText: "Brightcup" }).locator('[aria-label="Unstar"], [aria-label="Starred"]').count()) === 0);
 check("reload removes the visitor's draft", (await folderCount(page, "Drafts")) === initialDrafts, `Drafts ${initialDrafts}`);
 check("demo notice is back after a reload", (await page.getByRole("note", { name: "About this demo" }).count()) === 1);
 const storage = await page.evaluate(async () => ({

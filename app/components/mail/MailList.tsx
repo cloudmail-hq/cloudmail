@@ -155,6 +155,11 @@ const DENSITY: Record<
  */
 const ACTION_TARGET_FLOOR = "min-h-6 min-w-6";
 
+/** A dialog or menu: focus is inside one while it asks about a row. */
+const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"]';
+/** Time for a closed overlay to fade out and let go of focus. */
+const OVERLAY_CLOSE_MS = 400;
+
 /**
  * Whether a swipe right can archive from this view.
  *
@@ -442,30 +447,78 @@ export default function MailList({
 	useEffect(() => () => setNavigableRows([]), [setNavigableRows]);
 
 	/**
-	 * Stable DOM ids for the rows, so `aria-activedescendant` can name one.
+	 * Stable DOM ids for the rows, so the cursor row can be found, scrolled into
+	 * view and focused.
 	 *
 	 * Derived from the collection as well as the message id: two lists mounted at
 	 * once (list beside reading pane) would otherwise emit duplicate element ids
-	 * and the attribute would resolve to whichever rendered first.
+	 * and a lookup would resolve to whichever rendered first.
 	 */
 	const rowDomId = (id: string) => `mailrow-${collectionKey}-${id}`;
 	const checkboxDomId = (id: string) => `mailcheck-${collectionKey}-${id}`;
 
 	const listRef = useRef<HTMLUListElement>(null);
 
+	/*
+	  Keyboard focus in the list.
+
+	  Each row has one button that opens it, with the checkbox and the row
+	  actions beside it. Only the cursor row's controls are tab stops (the first
+	  row's when there is no cursor), so Tab passes the list in a few presses
+	  however long it is. Arrow keys, Home, End, `j` and `k` move between rows.
+	*/
+	const emailsRef = useRef(emails);
+	emailsRef.current = emails;
+	/** Where the cursor row sits, kept for when that row has just been removed. */
+	const cursorIndexRef = useRef(0);
+	const cursorIndex = cursorEmailId ? emails.findIndex((e) => e.id === cursorEmailId) : -1;
+	if (cursorIndex !== -1) cursorIndexRef.current = cursorIndex;
+	const tabStopId = cursorIndex !== -1 ? cursorEmailId : (emails[0]?.id ?? null);
+	/** The row focus was last in. Read when that row goes, to keep focus in the list. */
+	const focusedRowRef = useRef<{ id: string; index: number } | null>(null);
+	// Its position is read again on every render: mail arriving above it, or a
+	// refetch, moves the row, and focus must go to where it was last, not to
+	// where it was when it took focus.
+	const focusedRow = focusedRowRef.current;
+	if (focusedRow) {
+		const at = emails.findIndex((e) => e.id === focusedRow.id);
+		if (at !== -1) focusedRow.index = at;
+	}
+
+	const rowOpenButton = (id: string) =>
+		listRef.current?.querySelector<HTMLElement>(
+			`#${CSS.escape(rowDomId(id))} [data-row-open]`,
+		) ?? null;
+	/** Focus the row at this position, or the nearest one there is. */
+	const focusRowAt = (index: number) => {
+		const rows = emailsRef.current;
+		const target = rows[Math.max(0, Math.min(index, rows.length - 1))];
+		// The cursor effect scrolls the row into view; focusing must not scroll twice.
+		if (target) rowOpenButton(target.id)?.focus({ preventScroll: true });
+	};
+
 	/**
-	 * Keep the cursor row on screen.
+	 * Keep the cursor row on screen, and focus with it.
 	 *
 	 * `j` past the fold is the whole point of a cursor, and a cursor that has
 	 * scrolled out of view is exactly the invisible selection this feature exists
 	 * to avoid. `nearest` rather than `center` so short moves don't jerk the list.
+	 *
+	 * Focus follows only when it is already in the list, on another row: `j`
+	 * pressed with focus elsewhere on the page moves the cursor and leaves focus
+	 * where it was.
 	 */
 	useEffect(() => {
 		if (!cursorEmailId) return;
 		const row = listRef.current?.querySelector<HTMLElement>(
 			`#${CSS.escape(rowDomId(cursorEmailId))}`,
 		);
-		row?.scrollIntoView({ block: "nearest" });
+		if (!row) return;
+		row.scrollIntoView({ block: "nearest" });
+		const active = document.activeElement;
+		if (active && listRef.current?.contains(active) && !row.contains(active)) {
+			row.querySelector<HTMLElement>("[data-row-open]")?.focus({ preventScroll: true });
+		}
 		// `rowDomId` is derived from `collectionKey`, which is already a dependency.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [cursorEmailId, collectionKey]);
@@ -549,9 +602,49 @@ export default function MailList({
 			if (!first) closePanel();
 			clearChecked();
 			onPageChange(1);
+			// A different list: its rows are not the ones focus was in.
+			focusedRowRef.current = null;
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [collectionKey, closePanel, clearChecked]);
+
+	/**
+	 * Keep focus in the list when the focused row goes (archived, deleted, moved).
+	 *
+	 * The browser drops focus to the page when its element is removed, and the
+	 * next Tab would start again from the top bar. Focus goes to the row that took
+	 * the removed one's place. Only when focus has nowhere to be: if it moved on
+	 * to the reading pane or the top bar, it stays there.
+	 *
+	 * A row deleted from a confirm dialog or a menu goes while that overlay still
+	 * has focus. The overlay then closes and finds nothing to give focus back to,
+	 * so this looks again once it has gone.
+	 */
+	const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	useEffect(() => {
+		const last = focusedRowRef.current;
+		if (!last || emails.some((e) => e.id === last.id)) return;
+		focusedRowRef.current = null;
+		const restore = () => {
+			const active = document.activeElement;
+			if (!active || active === document.body) focusRowAt(last.index);
+		};
+		if (!document.activeElement?.closest(OVERLAY)) {
+			restore();
+			return;
+		}
+		// Not cleared when the list changes again: the refetch that follows a
+		// delete would cancel the wait before the dialog has closed.
+		if (restoreTimerRef.current) clearTimeout(restoreTimerRef.current);
+		restoreTimerRef.current = setTimeout(restore, OVERLAY_CLOSE_MS);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [emails]);
+	useEffect(
+		() => () => {
+			if (restoreTimerRef.current) clearTimeout(restoreTimerRef.current);
+		},
+		[],
+	);
 
 	const runBulkAction = async (
 		action: BulkActionRequest["action"],
@@ -980,38 +1073,86 @@ export default function MailList({
 					<MailListSkeleton />
 				) : emails.length > 0 ? (
 					/*
-					  A listbox rather than a pile of buttons.
+					  A list of rows, each with its own controls side by side.
 
-					  Every row used to be `role="button" tabIndex={0}`, which put one tab
-					  stop per message: reaching the pager past a full page of mail took
-					  25 presses, and nothing told assistive tech that the rows were a
-					  single set or which one was current. As a composite widget the list
-					  is one tab stop, `aria-activedescendant` names the cursor row, and
-					  `aria-selected` reports what is ticked.
+					  A row is not one big control. It holds a checkbox, a button
+					  that opens the message, and the row actions, and a control
+					  cannot sit inside another one (the rows used to be
+					  `role="option"`, which may not contain a checkbox or a
+					  button). The open button carries the row's text as its name.
+
+					  The list is still a few tab stops, not one per message: only
+					  the cursor row's controls take Tab. Focusing a row makes it the
+					  cursor row, so the cursor ring is also the focus ring.
 					*/
 					<ul
 						ref={listRef}
-						role="listbox"
+						role="list"
 						aria-label={`${title} — ${totalCount} ${countNoun}${totalCount !== 1 ? "s" : ""}`}
-						aria-multiselectable
-						// Roving tab stop: the list itself is focusable, never the rows.
-						tabIndex={0}
-						aria-activedescendant={
-							cursorEmailId ? rowDomId(cursorEmailId) : undefined
-						}
-						onFocus={() => {
-							// Landing on the list with no cursor puts it on the first row, so
-							// the first `j` or Enter has something to act on.
-							if (!cursorEmailId && emails.length > 0) {
-								setCursorEmailId(emails[0].id);
-							}
+						onFocus={(e) => {
+							// A menu opened from a row is rendered outside the list;
+							// focus inside it finds no row here and is left alone.
+							const id = (e.target as HTMLElement).closest<HTMLElement>("[data-mail-row]")
+								?.dataset.mailRow;
+							if (!id) return;
+							focusedRowRef.current = {
+								id,
+								index: emails.findIndex((m) => m.id === id),
+							};
+							setCursorEmailId(id);
 						}}
-						className="divide-y divide-border/70 outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+						onBlur={(e) => {
+							const list = e.currentTarget;
+							const from = e.target;
+							const to = e.relatedTarget;
+							if (to instanceof Element) {
+								// Focus went to something outside the list. A dialog or
+								// menu the row opened may be about to remove the row, and
+								// focus should come back to the list after it.
+								if (!list.contains(to) && !to.closest(OVERLAY)) {
+									focusedRowRef.current = null;
+								}
+								return;
+							}
+							// Focus went nowhere. Either the row was removed (the note is
+							// kept, and focus is put back) or the reader clicked an empty
+							// part of the page (the element is still there: forget it).
+							// A window losing focus leaves the element focused: kept.
+							setTimeout(() => {
+								const active = document.activeElement;
+								if (from.isConnected && active !== from && !list.contains(active)) {
+									focusedRowRef.current = null;
+								}
+							}, 0);
+						}}
+						onKeyDown={(e) => {
+							if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+							const id = (e.target as HTMLElement).closest<HTMLElement>("[data-mail-row]")
+								?.dataset.mailRow;
+							const at = id ? emails.findIndex((m) => m.id === id) : -1;
+							if (at === -1) return;
+							const to =
+								e.key === "ArrowDown"
+									? at + 1
+									: e.key === "ArrowUp"
+										? at - 1
+										: e.key === "Home"
+											? 0
+											: e.key === "End"
+												? emails.length - 1
+												: -1;
+							if (to < 0 || to >= emails.length || to === at) return;
+							e.preventDefault();
+							focusRowAt(to);
+						}}
+						className="divide-y divide-border/70"
 					>
 						{emails.map((email) => {
 							const isOpen = selectedEmailId === email.id;
 							const isChecked = checkedEmailIds.includes(email.id);
 							const isCursor = cursorEmailId === email.id;
+							// Tab reaches this row's controls; the other rows' are skipped.
+							const rowTabIndex = tabStopId === email.id ? 0 : -1;
 							// A draft is your own unsent work; it never renders as unread.
 							const unread =
 								hasUnread(email) && email.folder_id !== Folders.DRAFT && folderId !== Folders.DRAFT;
@@ -1054,8 +1195,9 @@ export default function MailList({
 								<li
 									key={email.id}
 									id={rowDomId(email.id)}
-									role="option"
-									aria-selected={isChecked}
+									data-mail-row={email.id}
+									// A click anywhere on the row opens it, and so does the
+									// row's button (Enter or Space), whose click arrives here.
 									// Shift-click extends from the anchor; a plain click opens.
 									onClick={(e) => {
 										if (e.shiftKey) {
@@ -1146,10 +1288,11 @@ export default function MailList({
 												className="w-52"
 												// Radix wants a trigger; this menu is opened by a
 												// keystroke instead, so focus is handed to it directly
-												// and returned to the list on close.
+												// and returned to the cursor row on close (or to the
+												// row in its place, when the action removed it).
 												onCloseAutoFocus={(e) => {
 													e.preventDefault();
-													listRef.current?.focus();
+													focusRowAt(cursorIndexRef.current);
 												}}
 											>
 												{cursorMenu === "move" && (
@@ -1295,7 +1438,7 @@ export default function MailList({
 												"absolute left-1.5 h-1.5 w-1.5 rounded-full bg-unread",
 												display.density === "compact" ? "top-1/2 -translate-y-1/2" : display.density === "cozy" ? "top-[17px]" : "top-[23px]",
 											)}
-											aria-label="Unread"
+											aria-hidden
 										/>
 									)}
 
@@ -1307,7 +1450,7 @@ export default function MailList({
 									*/}
 									<div
 										className={cn(
-											"relative flex shrink-0 items-center justify-center",
+											"group/slot relative flex shrink-0 items-center justify-center",
 											display.density === "compact" ? "h-6 w-6" : "h-9 w-9",
 										)}
 									>
@@ -1320,7 +1463,7 @@ export default function MailList({
 													"transition-opacity",
 													hasSelection || isChecked
 														? "opacity-0"
-														: "group-hover:opacity-0 group-focus-within:opacity-0",
+														: "group-hover:opacity-0 group-focus-within/slot:opacity-0",
 												)}
 											/>
 										)}
@@ -1328,6 +1471,7 @@ export default function MailList({
 											id={checkboxDomId(email.id)}
 											type="checkbox"
 											checked={isChecked}
+											tabIndex={rowTabIndex}
 											onChange={() => toggleChecked(email.id)}
 											onClick={(e) => e.stopPropagation()}
 											aria-label={`Select message from ${email.sender}`}
@@ -1358,8 +1502,21 @@ export default function MailList({
 										/>
 									</div>
 
-									<div className="min-w-0 flex-1">
-										<div className={cn("flex items-baseline gap-2", density.heading)}>
+									{/*
+									  The row's button. Its text is the row: who, what, when.
+									  `touch-exempt` because the whole row is already the
+									  target (the click handler is on the row), so the 44px
+									  floor for buttons would only make short rows taller.
+									*/}
+									<button
+										type="button"
+										data-row-open
+										tabIndex={rowTabIndex}
+										aria-current={isOpen ? "true" : undefined}
+										className="touch-exempt block min-w-0 flex-1 cursor-pointer text-left outline-none"
+									>
+										{unread && <span className="sr-only">Unread. </span>}
+										<span className={cn("flex items-baseline gap-2", density.heading)}>
 											<span
 												title={email.participants || email.sender}
 												className={cn(
@@ -1443,9 +1600,11 @@ export default function MailList({
 													"ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs tabular-nums",
 													unread ? "font-semibold text-text-primary" : "text-text-tertiary",
 													// The hover actions sit over the date; hiding it keeps
-													// the two from showing through each other.
-													"group-hover:invisible",
-													isCursor && "invisible",
+													// the two from showing through each other. Faded, not
+													// `invisible`: the date is part of the button's name,
+													// and a hidden one is dropped from what is read out.
+													"group-hover:opacity-0",
+													isCursor && "opacity-0",
 												)}
 											>
 												{/* Delivery / opened / clicked, for mail this mailbox
@@ -1456,7 +1615,7 @@ export default function MailList({
 												)}
 												{formatListDate(email.date)}
 											</span>
-										</div>
+										</span>
 
 										{/*
 										  Subject and snippet as two flex items that each truncate,
@@ -1467,7 +1626,7 @@ export default function MailList({
 										  gets. The subject may shrink to nothing before the row
 										  overflows, and the snippet takes what is left.
 										*/}
-										<div className={cn("flex min-w-0 text-sm", density.subject)}>
+										<span className={cn("flex min-w-0 text-sm", density.subject)}>
 											<span
 												className={cn(
 													"min-w-0 max-w-full shrink truncate",
@@ -1507,8 +1666,8 @@ export default function MailList({
 													)}
 												</span>
 											)}
-										</div>
-									</div>
+										</span>
+									</button>
 
 									{/*
 									  Hover actions.
@@ -1538,6 +1697,7 @@ export default function MailList({
 												});
 											}}
 											title={email.read ? "Mark unread" : "Mark read"}
+											tabIndex={rowTabIndex}
 											aria-label={email.read ? "Mark unread" : "Mark read"}
 											className={cn(
 												"inline-flex items-center justify-center rounded-[6px] text-text-tertiary hover:bg-bg-muted hover:text-text-primary",
@@ -1554,6 +1714,7 @@ export default function MailList({
 												handleRowDelete(email);
 											}}
 											title={isTerminalView ? "Delete forever" : "Move to Trash"}
+											tabIndex={rowTabIndex}
 											aria-label={
 												isTerminalView ? "Delete forever" : "Move to Trash"
 											}
@@ -1573,6 +1734,7 @@ export default function MailList({
 													restoreEmail.mutate({ mailboxId, id: email.id });
 												}}
 												title="Restore to its original folder"
+											tabIndex={rowTabIndex}
 												aria-label="Restore"
 												className={cn(
 													"inline-flex items-center justify-center rounded-[6px] text-text-tertiary hover:bg-bg-muted hover:text-text-primary",

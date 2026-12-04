@@ -77,6 +77,11 @@ export interface ShortcutKeyEvent {
 	/** True when the keystroke came from a text field or the editor. */
 	typing?: boolean;
 	/**
+	 * True when focus is on a control that Enter presses: a button, a link, a
+	 * menu item. Enter there belongs to that control.
+	 */
+	onControl?: boolean;
+	/**
 	 * True when something has already handled this keystroke.
 	 *
 	 * Every Radix overlay — the dropdowns on a row and in the message toolbar, the
@@ -87,6 +92,34 @@ export interface ShortcutKeyEvent {
 	 * it, which is not what the user asked for.
 	 */
 	defaultPrevented?: boolean;
+}
+
+/** What the typing guard needs to know about the element a key was pressed on. */
+export interface KeyTargetInfo {
+	tagName: string;
+	/** `type` of an `<input>`. */
+	inputType?: string;
+	contentEditable?: boolean;
+	/** True when the element is inside a mail list row. */
+	inMailRow?: boolean;
+}
+
+/**
+ * True when a key pressed on this element is the user typing, so no shortcut
+ * may run.
+ *
+ * Every form control counts, with one exception: the checkbox of a mail list
+ * row. It takes no text, and `j`, `k` and `x` have to keep working with focus
+ * on it. Checkboxes anywhere else stay covered: in the Advanced search form
+ * Enter submits the search, and `#` there must not delete the message behind
+ * the panel.
+ */
+export function isTypingElement(target: KeyTargetInfo): boolean {
+	if (target.contentEditable) return true;
+	if (target.tagName === "INPUT") {
+		return !(target.inputType === "checkbox" && target.inMailRow);
+	}
+	return target.tagName === "TEXTAREA" || target.tagName === "SELECT";
 }
 
 /**
@@ -327,6 +360,10 @@ export function resolveShortcut(
 		}
 
 		case "Enter": {
+			// Enter on a focused button presses that button: a mail row's own
+			// button opens the row, "Mark read" marks it read. Claiming the key
+			// here would cancel that press and open the cursor row instead.
+			if (event.onControl) return NOTHING();
 			// Enter opens whatever the cursor is on, and falls back to the top row
 			// so the list can be opened from a cold start.
 			const id = context.cursorId ?? context.rows[0]?.id;

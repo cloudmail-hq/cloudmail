@@ -27,6 +27,7 @@ import { isConfirmOpen } from "~/lib/confirm";
 import { wasTrashed } from "~/lib/delete-outcome";
 import {
 	PREFIX_TIMEOUT_MS,
+	isTypingElement,
 	resolveShortcut,
 	type ShortcutAction,
 	type ShortcutContext,
@@ -55,9 +56,18 @@ import type { Email } from "~/types";
  */
 function isTypingTarget(target: EventTarget | null): boolean {
 	if (!(target instanceof HTMLElement)) return false;
-	if (target.isContentEditable) return true;
-	const tag = target.tagName;
-	return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+	return isTypingElement({
+		tagName: target.tagName,
+		inputType: target instanceof HTMLInputElement ? target.type : undefined,
+		contentEditable: target.isContentEditable,
+		inMailRow: target.closest("[data-mail-row]") !== null,
+	});
+}
+
+/** True when the event came from a control that Enter presses. */
+function isControlTarget(target: EventTarget | null): boolean {
+	if (!(target instanceof HTMLElement)) return false;
+	return target.closest("button, a[href], summary, [role='button'], [role='menuitem'], [role='tab']") !== null;
 }
 
 /**
@@ -490,6 +500,7 @@ export function useKeyboardShortcuts() {
 					ctrlKey: e.ctrlKey,
 					altKey: e.altKey,
 					typing: isTypingTarget(e.target),
+					onControl: isControlTarget(e.target),
 					// Radix overlays close on Escape from a capture-phase listener that
 					// calls `preventDefault()` without stopping propagation, so this
 					// bubble-phase listener still sees the keystroke. Reading the flag is
