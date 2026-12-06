@@ -76,7 +76,7 @@ when a default mailbox is configured.`),
 					return a.emit(output.Result{
 						Data:      res.Approvals,
 						Columns:   approvalColumnsWithMailbox(),
-						Summary:   fmt.Sprintf("%d %s approval(s) in %s", len(res.Approvals), status, where),
+						Summary:   approvalSummary(len(res.Approvals), status, where),
 						Untrusted: []string{"subject"},
 						Empty:     fmt.Sprintf("nothing %s in %s", statusWord(status), where),
 					})
@@ -98,7 +98,7 @@ when a default mailbox is configured.`),
 			return a.emit(output.Result{
 				Data:      items,
 				Columns:   approvalColumns(),
-				Summary:   fmt.Sprintf("%d %s approval(s) in %s", len(items), status, mb),
+				Summary:   approvalSummary(len(items), status, mb),
 				Untrusted: []string{"subject"},
 				Empty:     fmt.Sprintf("nothing %s in %s (only this mailbox was checked; drop --mailbox to check every mailbox you can read)", statusWord(status), mb),
 			})
@@ -599,6 +599,16 @@ func minDuration(a, b time.Duration) time.Duration {
 		return b
 	}
 	return a
+}
+
+// approvalSummary is the stderr line after a listing. Empty for no rows, so
+// the Empty text (which names what was checked and how to look further) is
+// what every output format shows instead.
+func approvalSummary(n int, status, where string) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d %s approval(s) in %s", n, status, where)
 }
 
 // statusWord is how an empty list reads: "nothing pending", "nothing sent".

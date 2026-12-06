@@ -2,7 +2,10 @@ package cmd
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -57,6 +60,49 @@ func TestApprovalListChecksEveryMailboxUnlessOneIsNamed(t *testing.T) {
 		t.Errorf("hit %s", last.path)
 	}
 	_ = stderr
+}
+
+// An agent reads JSON, where the table's "nothing matched" line never shows.
+// An empty result must still say on stderr which mailbox was checked and how
+// to look further (report item 12).
+func TestEmptyResultsNameTheMailboxInJSON(t *testing.T) {
+	srv, _ := fakeDeployment(t, func(r *http.Request, w http.ResponseWriter) bool {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/search"):
+			_, _ = w.Write([]byte(`{"emails":[],"totalCount":0}`))
+		case r.URL.Path == "/api/v1/approvals":
+			_, _ = w.Write([]byte(`{"approvals":[],"mailboxes_checked":["devops@example.com","support@example.com"],"truncated":false}`))
+		default:
+			_, _ = w.Write([]byte(`{"approvals":[]}`))
+		}
+		return true
+	})
+	t.Setenv("CLOUDMAIL_MAILBOX", "devops@example.com")
+	cases := []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"mail", "search", "invoice"}, []string{"devops@example.com", "--all", "--mailbox"}},
+		{[]string{"approval", "list", "--mailbox", "devops@example.com"}, []string{"nothing pending in devops@example.com", "drop --mailbox"}},
+		{[]string{"approval", "list"}, []string{"nothing pending in 2 mailbox(es)"}},
+	}
+	for _, tc := range cases {
+		stdout, stderr, err := captureBoth(t, srv.URL, tc.args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", tc.args, err, stderr)
+		}
+		if strings.Contains(stdout, "nothing") {
+			t.Errorf("%v: the hint leaked into stdout: %s", tc.args, stdout)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(stderr, w) {
+				t.Errorf("%v: stderr lacks %q: %q", tc.args, w, stderr)
+			}
+		}
+		if strings.Contains(stderr, "0 pending approval(s)") {
+			t.Errorf("%v: a zero count instead of the hint: %q", tc.args, stderr)
+		}
+	}
 }
 
 func TestApprovalListFallsBackOnOlderDeployments(t *testing.T) {
@@ -150,14 +196,70 @@ func TestApprovalPolicyAndWhoamiShowSendOutcome(t *testing.T) {
 }
 
 func TestStaleCLIWarning(t *testing.T) {
-	if !olderThan("v0.2.0", "0.3.0") || olderThan("v0.3.0", "0.3.0") || olderThan("v0.4.1", "0.3.0") {
-		t.Error("olderThan compares wrongly")
+	if !behind("v0.2.0", "0.3.0") || !behind("v1.6.1", "2.0.0") || !behind("v1.4.0", "1.6.1") {
+		t.Error("a minor or major release behind must warn")
 	}
-	if olderThan("dev", "0.3.0") || olderThan("881ff10", "0.3.0") || olderThan("v0.2.0", "") {
+	if behind("v0.3.0", "0.3.0") || behind("v0.4.1", "0.3.0") || behind("v1.6.0", "1.6.1") {
+		t.Error("the same, a newer or only a patch-older CLI must not warn")
+	}
+	if behind("dev", "0.3.0") || behind("881ff10", "0.3.0") || behind("v0.2.0", "") {
 		t.Error("an unreadable version must never warn")
 	}
-	if !olderThan("v0.2.0-3-gabc-dirty", "0.3.0") {
+	if behind("v0.0.0-20261204101500-abcdef123456", "1.6.1") {
+		t.Error("an untagged build (Go pseudo-version) must never warn")
+	}
+	if !behind("v0.2.0-3-gabc-dirty", "0.3.0") {
 		t.Error("a git describe suffix should be ignored")
+	}
+}
+
+func TestStaleCLIWarningPrintsTheUpdateCommand(t *testing.T) {
+	srv, _ := fakeDeployment(t, func(r *http.Request, w http.ResponseWriter) bool {
+		w.Header().Set("X-Cloudmail-Cli-Version", "1.6.1")
+		_, _ = w.Write([]byte(`{"role":"member","mailboxes":[],"capabilities":null,"enforced":true}`))
+		return true
+	})
+	old := Version
+	t.Cleanup(func() { Version = old })
+
+	// What Execute does: run the command, then warn after its output.
+	stderrOf := func(version string) string {
+		Version = version
+		t.Setenv("CLOUDMAIL_CONFIG_DIR", t.TempDir())
+		t.Setenv("CLOUDMAIL_BASE_URL", srv.URL)
+		t.Setenv("CLOUDMAIL_TOKEN", "ttk_test_secret")
+		errR, errW, _ := os.Pipe()
+		oldErr := os.Stderr
+		os.Stderr = errW
+		root, app := NewRootCommand()
+		root.SetArgs([]string{"-o", "json", "auth", "whoami"})
+		_, runErr := root.ExecuteC()
+		app.warnIfStale()
+		errW.Close()
+		os.Stderr = oldErr
+		b, _ := io.ReadAll(errR)
+		if runErr != nil {
+			t.Fatalf("whoami: %v\n%s", runErr, b)
+		}
+		return string(b)
+	}
+	if got := stderrOf("v1.4.2"); !strings.Contains(got, "older than the deployment") || !strings.Contains(got, updateHint(runtime.GOOS)) {
+		t.Errorf("no update hint for a CLI two minor releases behind: %q", got)
+	}
+	if got := stderrOf("v1.6.0"); strings.Contains(got, "older than the deployment") {
+		t.Errorf("a CLI only a patch behind was told to update: %q", got)
+	}
+}
+
+func TestUpdateHintIsRunnableOnEachOS(t *testing.T) {
+	for _, goos := range []string{"linux", "darwin"} {
+		if updateHint(goos) != UpdateCommand {
+			t.Errorf("%s: %q", goos, updateHint(goos))
+		}
+	}
+	// sh and a VAR=value prefix do not work in cmd.exe or PowerShell.
+	if got := updateHint("windows"); strings.Contains(got, "| CLOUDMAIL_VERSION=") || !strings.Contains(got, ReleasesURL) {
+		t.Errorf("windows: %q", got)
 	}
 }
 

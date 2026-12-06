@@ -24,6 +24,26 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.6.3 - 2026-12-04
+
+### Fixed
+
+- **The CLI tells you when it is out of date.** Each API response names the
+  CLI release the deployment was built with, but that name was stuck at
+  0.0.1, so no CLI ever counted as older. It is now the deployment's own
+  release rounded down to its minor (1.6.3 is sent as 1.6.0), so CLIs
+  already installed are not told to update after every patch. A CLI a
+  minor or major release behind ends each command with one line on stderr
+  giving the one-line update command (on Windows, a link to the latest
+  release).
+- **An empty CLI result says where it looked, in JSON too.** `mail search`
+  and `approval list` with nothing found name the mailbox checked and point
+  at `--all` or `--mailbox`. That line used to show only in the table
+  format; in JSON, NDJSON and CSV it now goes to stderr, so an agent no
+  longer reads `[]` as "nothing anywhere".
+- **Docs.** The CLI page and `cli/README.md` give the update command for
+  installing or updating a release build, and the Windows download.
+
 ## 1.6.2 - 2026-12-04
 
 ### Fixed

@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -99,7 +100,8 @@ type Result struct {
 	Untrusted []string
 
 	// Empty is what a human sees when there are no rows. "No messages" is more
-	// useful than a bare header row.
+	// useful than a bare header row. In JSON, NDJSON and CSV it goes to stderr
+	// instead, when there is no Summary.
 	Empty string
 }
 
@@ -296,6 +298,7 @@ func (w *Writer) emitJSON(r Result) error {
 		return err
 	}
 	w.note(r)
+	w.noteEmpty(r)
 	return nil
 }
 
@@ -317,6 +320,7 @@ func (w *Writer) emitNDJSON(r Result) error {
 		}
 	}
 	w.note(r)
+	w.noteEmpty(r)
 	return nil
 }
 
@@ -356,6 +360,7 @@ func (w *Writer) emitCSV(r Result) error {
 		return err
 	}
 	w.note(r)
+	w.noteEmpty(r)
 	return nil
 }
 
@@ -584,6 +589,23 @@ func Stringify(v any) string {
 		return "{" + strings.Join(keys, ",") + "}"
 	default:
 		return fmt.Sprint(t)
+	}
+}
+
+// noteEmpty writes Empty to stderr when a machine format printed an empty list
+// and there is no Summary. The table and plain formats show Empty themselves;
+// without this a JSON caller sees only [] and never learns, say, which mailbox
+// was searched or that --all would look further.
+func (w *Writer) noteEmpty(r Result) {
+	if w.quiet || r.Empty == "" || r.Summary != "" {
+		return
+	}
+	src := r.Rows
+	if src == nil {
+		src = r.Data
+	}
+	if v := reflect.ValueOf(src); src == nil || (v.Kind() == reflect.Slice && v.Len() == 0) {
+		fmt.Fprintln(w.errOut, w.dim(r.Empty))
 	}
 }
 

@@ -30,6 +30,18 @@ Check it:
 cloudmail version
 ```
 
+### Install or update a release
+
+Every cloudmail release also publishes the CLI on [GitHub Releases](https://github.com/cloudmail-hq/cloudmail/releases). On macOS and Linux this line installs the latest, or updates the copy you have:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/cloudmail-hq/skills/main/skills/cloudmail/scripts/install.sh | CLOUDMAIL_VERSION=latest sh
+```
+
+On Windows, download the `windows` zip from the [latest release](https://github.com/cloudmail-hq/cloudmail/releases/latest) and replace `cloudmail.exe`.
+
+When the CLI is a minor or major release behind your deployment, each command ends with one line on stderr giving that command (on Windows, the release link). `--quiet` or `CLOUDMAIL_NO_UPDATE_CHECK=1` turns it off.
+
 ## Configure
 
 Point the CLI at your deployment and pick a default mailbox:

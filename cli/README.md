@@ -13,6 +13,26 @@ make build && make install     # stamps the version, commit and build date
 go build -o cloudmail .        # works too; `cloudmail version` then reads the VCS stamp
 ```
 
+### Install or update a release
+
+Every cloudmail release also builds the CLI for macOS, Linux and Windows and
+attaches it to the [GitHub Release](https://github.com/cloudmail-hq/cloudmail/releases).
+On macOS and Linux this line installs the latest, or updates the copy you have:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/cloudmail-hq/skills/main/skills/cloudmail/scripts/install.sh | CLOUDMAIL_VERSION=latest sh
+```
+
+It checks the download against `SHA256SUMS` and installs to `~/.local/bin`
+(`CLOUDMAIL_INSTALL_DIR` picks another directory). On Windows, download the
+`windows` zip from the [latest release](https://github.com/cloudmail-hq/cloudmail/releases/latest)
+and replace `cloudmail.exe`; the update hint links there.
+
+The deployment names its release on every response. When this CLI is a minor
+or major release behind it, each command ends with one stderr line giving the
+command above. A build without a release tag never warns; `--quiet` or
+`CLOUDMAIL_NO_UPDATE_CHECK=1` turns the line off.
+
 ### Renamed from tapemail
 
 This CLI used to be called `tapemail`. The binary, the commands and the environment

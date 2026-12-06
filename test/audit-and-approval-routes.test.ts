@@ -25,6 +25,8 @@ import { decisionRefusal, tokensRelated } from "../workers/routes/approvals";
 import type { Env } from "../workers/types";
 import { sqliteAuthStore } from "./helpers/suppression-store";
 import { prepareOutgoingHtml } from "../shared/outgoing-html";
+import { APP_VERSION } from "../shared/app-version";
+import { minorRelease } from "../shared/cli-version";
 
 const ORIGIN = "https://mail.example.com";
 const SETUP_TOKEN = "correct-horse-battery-staple";
@@ -547,7 +549,15 @@ describe("approvals routes", () => {
 		const h = build();
 		const cookie = await setupOwner(h);
 		const res = await h.request("/api/v1/config", { cookie });
-		expect(res.headers.get("X-Cloudmail-Cli-Version")).toMatch(/^\d+\.\d+\.\d+$/);
+		// The CLI ships with every app release (the public repo's v<version> tag
+		// builds it), so the header comes from the app version, never a stale
+		// constant. It is rounded down to the minor release: a released CLI up
+		// to 1.6.2 warns when older by any amount, so a patch number would nag.
+		expect(res.headers.get("X-Cloudmail-Cli-Version")).toBe(APP_VERSION.replace(/\.\d+$/, ".0"));
+		expect(APP_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+		expect(minorRelease("1.6.3")).toBe("1.6.0");
+		expect(minorRelease("2.0.0")).toBe("2.0.0");
+		expect(minorRelease("dev")).toBe("dev");
 	});
 
 	it("an OAuth app can never decide, whatever its scopes", async () => {
