@@ -411,11 +411,13 @@ export function webhookTroublePayload(input: {
 }): PushPayload {
 	const title =
 		input.trouble === "failing" ? "Webhook failing" : input.trouble === "disabled" ? "Webhook switched off" : "Webhook paused";
+	// No cause for "disabled": a single 410 Gone switches an endpoint off as
+	// well as days of failures. The email and the settings page show the reason.
 	const body =
 		input.trouble === "failing"
 			? `Deliveries to "${input.name}" have failed for over an hour.`
 			: input.trouble === "disabled"
-				? `"${input.name}" was switched off after it kept failing.`
+				? `"${input.name}" was switched off. Open settings for the reason.`
 				: `"${input.name}" needs an administrator to adopt it.`;
 	return {
 		v: 1,

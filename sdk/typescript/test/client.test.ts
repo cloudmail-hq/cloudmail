@@ -132,6 +132,26 @@ describe("request shapes", () => {
 		expect(m.calls.at(-1)!.body).toEqual({ note: "no" });
 	});
 
+	it("returns a retry's outcome, and surfaces the 503 when the owner check could not run", async () => {
+		let status = 200;
+		const m = mockFetch(() =>
+			status === 200
+				? json(200, { delivery: { id: "whd_1", status: "failed" }, outcome: "paused" })
+				: json(503, { error: "Couldn't check that this webhook's owner still has access, so nothing was sent.", code: "owner_check_unavailable" }),
+		);
+		const t = client(m.fetch);
+		const res = await t.webhooks.retryDelivery("whd_1");
+		expect(res.outcome).toBe("paused");
+		expect(res.delivery?.id).toBe("whd_1");
+		status = 503;
+		await expect(t.webhooks.retryDelivery("whd_1")).rejects.toMatchObject({ status: 503, code: "owner_check_unavailable" });
+		// Not keyed, so not retried.
+		expect(m.calls.map((c) => `${c.method} ${c.url.replace("https://mail.example.com", "")}`)).toEqual([
+			"POST /api/v1/webhooks/deliveries/whd_1/retry",
+			"POST /api/v1/webhooks/deliveries/whd_1/retry",
+		]);
+	});
+
 	it("matches the server's list of idempotent routes", async () => {
 		const { MAILBOX_IDEMPOTENT_PATHS, INSTANCE_IDEMPOTENT_PATHS } = await import("../../../workers/lib/idempotency-routes");
 		const server = [...MAILBOX_IDEMPOTENT_PATHS, ...INSTANCE_IDEMPOTENT_PATHS].map((p) => p.replace(/:([A-Za-z0-9_]+)/g, "{$1}"));

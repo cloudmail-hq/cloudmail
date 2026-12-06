@@ -6,6 +6,16 @@
 
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// WebhookDO extends the runtime's DurableObject; in Node it only needs to keep ctx and env.
+vi.mock("cloudflare:workers", () => ({
+	DurableObject: class {
+		constructor(
+			protected ctx: unknown,
+			protected env: unknown,
+		) {}
+	},
+}));
 import {
 	INBOUND_EVENT_ID_RE,
 	WEBHOOK_RETRY_AFTER_MAX_MS,
@@ -42,10 +52,18 @@ import { OwnerCheckCache, checkEndpointOwner } from "../workers/lib/webhooks-acc
 import {
 	WEBHOOK_SETTINGS_PATH,
 	buildWebhookNotice,
+	noticeReached,
+	noticeWorthRetrying,
 	notifyWebhookTrouble,
 	webhookNoticeRecipients,
 } from "../workers/lib/webhooks-notice";
+import * as noticeModule from "../workers/lib/webhooks-notice";
+import * as preSendModule from "../workers/lib/pre-send";
 import { webhookTroublePayload } from "../shared/push-policy";
+import { WebhookDO, noticeOutcome } from "../workers/lib/webhooks-do";
+import { retryToast } from "../app/components/settings/webhook-retry-toast";
+import { Hono } from "hono";
+import { webhooks as webhookRoutes } from "../workers/routes/webhooks";
 import type { AccessIdentity, Principal } from "../workers/lib/authz";
 import { mailboxSqlite } from "./helpers/mailbox-sqlite";
 
@@ -429,6 +447,19 @@ describe("WebhookStore, reliable inbound", () => {
 		expect(attemptOn(ep, "e6", T0 + 5 * HOUR, fail).notice).toBe("failing");
 	});
 
+	it("says it again on the next failure when the failing notice reached nobody", () => {
+		const ep = endpoint();
+		const fail = { statusCode: 500, durationMs: 1, error: null };
+		attemptOn(ep, "e1", T0, fail);
+		expect(attemptOn(ep, "e2", T0 + HOUR, fail).notice).toBe("failing");
+		// A stale clear (another streak's mark) changes nothing.
+		store.clearFailingNotice(ep.id, T0 + 1);
+		expect(attemptOn(ep, "e3", T0 + 2 * HOUR, fail).notice).toBeNull();
+		store.clearFailingNotice(ep.id, T0 + HOUR);
+		expect(attemptOn(ep, "e4", T0 + 3 * HOUR, fail).notice).toBe("failing");
+		expect(attemptOn(ep, "e5", T0 + 4 * HOUR, fail).notice).toBeNull();
+	});
+
 	it("holds a paused endpoint's deliveries, still queues new events, and resumes on adopt", () => {
 		const ep = endpoint({ createdByKind: undefined });
 		expect(store.getEndpointOwner(ep.id)).toEqual({ id: "owner@x.com", kind: "user" });
@@ -739,6 +770,13 @@ describe("webhook trouble notices", () => {
 		expect(payload.body).toContain("Jira");
 	});
 
+	it("gives no cause in the switched-off push, since one 410 Gone does it too", () => {
+		const payload = webhookTroublePayload({ endpointId: "wh_1", name: "Jira", trouble: "disabled", path: WEBHOOK_SETTINGS_PATH });
+		expect(payload.title).toBe("Webhook switched off");
+		expect(payload.body).toBe('"Jira" was switched off. Open settings for the reason.');
+		expect(payload.body).not.toMatch(/kept failing/);
+	});
+
 	function grantsBucket(grants: Record<string, unknown>[]) {
 		const objects = grants.map((g, i) => ({ key: `access/users/${i}.json`, record: g }));
 		return {
@@ -792,12 +830,13 @@ describe("webhook trouble notices", () => {
 		const push = vi.fn(async () => {
 			throw new Error("push down");
 		});
-		const emailed = await notifyWebhookTrouble(
+		const result = await notifyWebhookTrouble(
 			{} as never,
 			{ endpoint, trouble: "failing", lastError: null },
 			{ recipients: async () => ["admin@x.com", "owner@x.com"], push: push as never, origin: "https://mail.x.com" },
 		);
-		expect(emailed).toBe(0);
+		expect(result).toEqual({ emailed: 0, pushed: 0, failed: true });
+		expect(noticeWorthRetrying(result)).toBe(true);
 		expect(push).toHaveBeenCalledTimes(1);
 		const [, keys, payload] = push.mock.calls[0] as unknown as [unknown, string[], { tag: string; url: string }];
 		expect(keys).toEqual(["admin@x.com", "owner@x.com"]);
@@ -805,7 +844,234 @@ describe("webhook trouble notices", () => {
 		expect(payload.url).toBe(WEBHOOK_SETTINGS_PATH);
 
 		const nobody = vi.fn();
-		expect(await notifyWebhookTrouble({} as never, { endpoint, trouble: "failing", lastError: null }, { recipients: async () => [], push: nobody as never })).toBe(0);
+		const none = await notifyWebhookTrouble({} as never, { endpoint, trouble: "failing", lastError: null }, { recipients: async () => [], push: nobody as never });
+		expect(none).toEqual({ emailed: 0, pushed: 0, failed: false });
+		// Nobody to tell is not a failure: trying again would find nobody too.
+		expect(noticeWorthRetrying(none)).toBe(false);
 		expect(nobody).not.toHaveBeenCalled();
+	});
+
+	it("says whether a notice reached anyone, and whether it is worth sending again", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const env = { EMAIL: {}, AUTH_EMAIL_FROM: "Cloudmail <no-reply@x.com>" } as never;
+		const input = { endpoint, trouble: "failing" as const, lastError: null };
+		const recipients = async () => ["admin@x.com"];
+		const pushed = async () => ({ sent: 1, removed: 0, failed: 0 });
+		const pushDown = async () => ({ sent: 0, removed: 0, failed: 1 });
+		const noDevices = async () => ({ sent: 0, removed: 0, failed: 0 });
+
+		// Push reached a phone, the email send threw: reached, not retried.
+		vi.spyOn(preSendModule, "preSendOrThrow").mockResolvedValue({ ok: true, clearance: {} } as never);
+		const send = vi.fn(async () => {
+			throw new Error("SMTP down");
+		});
+		const partly = await notifyWebhookTrouble(env, input, { recipients, push: pushed as never, send: send as never, origin: null });
+		expect(partly).toEqual({ emailed: 0, pushed: 1, failed: true });
+		expect(noticeReached(partly)).toBe(true);
+		expect(noticeWorthRetrying(partly)).toBe(false);
+
+		// The push service failed and there is no sender: nobody heard, try again.
+		const down = await notifyWebhookTrouble({} as never, input, { recipients, push: pushDown as never, origin: null });
+		expect(noticeWorthRetrying(down)).toBe(true);
+
+		// No sender and no subscribed device: nothing failed, nothing to retry.
+		const quiet = await notifyWebhookTrouble({} as never, input, { recipients, push: noDevices as never, origin: null });
+		expect(quiet).toEqual({ emailed: 0, pushed: 0, failed: false });
+		expect(noticeWorthRetrying(quiet)).toBe(false);
+
+		expect(noticeOutcome(partly)).toBe("sent");
+		expect(noticeOutcome(down)).toBe("failed");
+		expect(noticeOutcome(quiet)).toBe("nobody to tell");
+	});
+});
+
+// ── Manual retry and notice follow-up, through WebhookDO ─────────────
+
+describe("WebhookDO retry and notices", () => {
+	const OWNER = "owner@x.com";
+	let db: DatabaseSync;
+	let pending: Promise<unknown>[];
+	let audits: Record<string, unknown>[];
+	let grantRead: () => Promise<unknown>;
+
+	/** A WebhookDO on node:sqlite. The owner holds settings on a@x.com unless `grantRead` says otherwise. */
+	function makeDO() {
+		db = new DatabaseSync(":memory:");
+		const { sql, tx } = sqliteAdapter(db);
+		pending = [];
+		audits = [];
+		const ctx = {
+			storage: { sql, transactionSync: tx, getAlarm: async () => null, setAlarm: async () => {}, deleteAlarm: async () => {} },
+			blockConcurrencyWhile: (fn: () => Promise<void>) => void fn(),
+			waitUntil: (p: Promise<unknown>) => void pending.push(p),
+		};
+		const env = {
+			AUTH_MODE: "access",
+			ADMIN_EMAILS: "admin@x.com",
+			BUCKET: {
+				get: async (key: string) => {
+					if (key.includes(OWNER)) {
+						const grant = await grantRead();
+						return grant ? { json: async () => grant } : null;
+					}
+					return null;
+				},
+				list: async () => ({ objects: [], truncated: false }),
+				put: async (_key: string, body: string) => void audits.push(JSON.parse(body)),
+			},
+		};
+		const hooks = new WebhookDO(ctx as never, env as never);
+		const store = (hooks as unknown as { store: WebhookStore }).store;
+		const ep = store.createEndpoint({
+			name: "Jira",
+			url: "https://hooks.example.com/",
+			secret: "whsec_abcd1234",
+			events: ["message.received"],
+			mailboxes: ["a@x.com"],
+			enabled: true,
+			createdBy: OWNER,
+			createdByKind: "user",
+			now: Date.now(),
+		});
+		store.enqueue({ eventId: "e1", type: "message.received", mailbox: "a@x.com", payload: "{}", now: Date.now() });
+		const delivery = store.listDeliveries(ep.id, 1)[0];
+		return { hooks, store, ep, delivery };
+	}
+
+	beforeEach(() => {
+		grantRead = async () => ({ id: OWNER, role: "member", mailboxes: ["a@x.com"] });
+	});
+
+	it("says a manual retry sent nothing when the owner check cannot run, and keeps the delivery as it was", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const fetch = vi.spyOn(globalThis, "fetch");
+		const { hooks, store, ep, delivery } = makeDO();
+		grantRead = async () => {
+			throw new Error("R2 unavailable");
+		};
+		const result = await hooks.retryDelivery(delivery.id);
+		expect(result?.outcome).toBe("owner_check_failed");
+		expect(result?.delivery?.attempts).toBe(0);
+		expect(fetch).not.toHaveBeenCalled();
+		// Unknown is not lost: the endpoint keeps running.
+		expect(store.getEndpoint(ep.id)!.pausedAt).toBeNull();
+		expect(await hooks.retryDelivery("whd_missing")).toBeNull();
+	});
+
+	it("pauses on a lost owner and says the retry sent nothing, with the pause audit saying who heard", async () => {
+		const fetch = vi.spyOn(globalThis, "fetch");
+		const notify = vi
+			.spyOn(noticeModule, "notifyWebhookTrouble")
+			.mockResolvedValue({ emailed: 0, pushed: 0, failed: true });
+		const { hooks, store, ep, delivery } = makeDO();
+		grantRead = async () => ({ id: OWNER, role: "member", mailboxes: [] });
+		const result = await hooks.retryDelivery(delivery.id);
+		expect(result?.outcome).toBe("paused");
+		expect(fetch).not.toHaveBeenCalled();
+		expect(store.getEndpoint(ep.id)!.pausedAt).not.toBeNull();
+		await Promise.all(pending);
+		expect(notify).toHaveBeenCalledTimes(1);
+		const pause = audits.find((a) => a.action === "webhook.pause") as { detail: Record<string, unknown> } | undefined;
+		expect(pause?.detail.notice).toBe("failed");
+		// Already paused: the next retry says so without asking again.
+		expect((await hooks.retryDelivery(delivery.id))?.outcome).toBe("paused");
+	});
+
+	it("forgets a failing notice that reached nobody, but keeps one that reached someone", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("boom", { status: 500 }));
+		const notify = vi.spyOn(noticeModule, "notifyWebhookTrouble");
+		const { hooks, store, ep, delivery } = makeDO();
+		// Failing for over an hour already.
+		db.prepare(`UPDATE webhook_endpoints SET failing_since = ?, consecutive_failures = 3 WHERE id = ?`).run(Date.now() - 2 * HOUR, ep.id);
+		const failingNoticeAt = () =>
+			(db.prepare(`SELECT failing_notice_at AS at FROM webhook_endpoints WHERE id = ?`).get(ep.id) as { at: number | null }).at;
+
+		notify.mockResolvedValueOnce({ emailed: 0, pushed: 0, failed: true });
+		expect((await hooks.retryDelivery(delivery.id))?.outcome).toBe("sent");
+		await Promise.all(pending);
+		expect(notify).toHaveBeenCalledTimes(1);
+		expect(failingNoticeAt()).toBeNull();
+
+		notify.mockResolvedValueOnce({ emailed: 1, pushed: 0, failed: false });
+		await hooks.retryDelivery(delivery.id);
+		await Promise.all(pending);
+		expect(notify).toHaveBeenCalledTimes(2);
+		expect(failingNoticeAt()).not.toBeNull();
+
+		// Told: the next failure in the streak sends nothing more.
+		await hooks.retryDelivery(delivery.id);
+		await Promise.all(pending);
+		expect(notify).toHaveBeenCalledTimes(2);
+		expect(store.getDelivery(delivery.id)!.attempts).toBe(3);
+	});
+});
+
+// ── POST /api/v1/webhooks/deliveries/:id/retry ──────────────────────
+
+describe("retry route", () => {
+	const admin: Principal = {
+		identity: { kind: "user", id: "admin@x.com", subject: null },
+		role: "admin",
+		mailboxes: null,
+		access: null,
+		enforced: true,
+		developmentBypass: false,
+	};
+	const delivery = { id: "whd_1", endpointId: "wh_1", eventType: "message.received", status: "failed", attempts: 2, lastError: "HTTP 500" };
+	const endpoint = { id: "wh_1", name: "Jira", url: "https://hooks.example.com/x", mailboxes: ["a@x.com"] };
+
+	function call(retry: () => Promise<unknown>) {
+		const app = new Hono();
+		app.use("*", async (c, next) => {
+			c.set("principal" as never, admin as never);
+			await next();
+		});
+		app.route("/", webhookRoutes as never);
+		const stub = { getDelivery: async () => delivery, getEndpoint: async () => endpoint, retryDelivery: retry };
+		const env = { WEBHOOKS: { idFromName: () => "global", get: () => stub }, BUCKET: { put: async () => {} } };
+		return app.request("/deliveries/whd_1/retry", { method: "POST" }, env);
+	}
+
+	it("answers 503 owner_check_unavailable when the owner check could not run", async () => {
+		const res = await call(async () => ({ outcome: "owner_check_failed", delivery }));
+		expect(res.status).toBe(503);
+		const body = (await res.json()) as { code: string; error: string };
+		expect(body.code).toBe("owner_check_unavailable");
+		expect(body.error).toMatch(/nothing was sent/);
+	});
+
+	it("returns the outcome with the delivery otherwise", async () => {
+		const paused = await call(async () => ({ outcome: "paused", delivery }));
+		expect(paused.status).toBe(200);
+		expect(await paused.json()).toEqual({ delivery, outcome: "paused" });
+		const sent = await call(async () => ({ outcome: "sent", delivery: { ...delivery, status: "delivered" } }));
+		expect(((await sent.json()) as { outcome: string }).outcome).toBe("sent");
+		expect((await call(async () => null)).status).toBe(404);
+	});
+});
+
+// ── Settings: what Retry says ───────────────────────────────────────
+
+describe("retryToast", () => {
+	const delivery = (status: "delivered" | "failed", lastError: string | null = null) =>
+		({ id: "whd_1", status, lastError }) as never;
+
+	it("says the endpoint is paused and nothing was sent, not that the receiver failed again", () => {
+		const said = retryToast({ outcome: "paused", delivery: delivery("failed", "HTTP 500: boom") });
+		expect(said.kind).toBe("warning");
+		expect(said.message).toMatch(/^Nothing was sent: this webhook is paused/);
+		expect(said.message).not.toContain("Still failing");
+		expect(said.message).not.toContain("HTTP 500");
+		expect(retryToast({ outcome: "locked", delivery: delivery("failed") }).message).toMatch(/^Nothing was sent/);
+		// An outcome this build does not know still means nothing was sent.
+		expect(retryToast({ outcome: "something_new" as never, delivery: delivery("failed", "HTTP 500") }).message).toBe(
+			"Nothing was sent. Try again shortly.",
+		);
+	});
+
+	it("reports a real attempt as delivered or still failing, also from an older server", () => {
+		expect(retryToast({ outcome: "sent", delivery: delivery("delivered") })).toEqual({ kind: "success", message: "Delivered" });
+		expect(retryToast({ outcome: "sent", delivery: delivery("failed", "HTTP 502") })).toEqual({ kind: "error", message: "Still failing: HTTP 502" });
+		expect(retryToast({ delivery: delivery("failed") }).message).toBe("Still failing: no response");
 	});
 });

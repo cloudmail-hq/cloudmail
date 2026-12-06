@@ -783,7 +783,7 @@ Settings → Webhooks shows the same check in Node and Go.
 
 Retries are scheduled by the webhook Durable Object's alarm, with the five-minute cron as a backstop. Each endpoint keeps its last 100 deliveries with status code, duration, error and every attempt; failed ones can be retried from the UI, the CLI or the API. An event id an endpoint already received in the last 14 days is never queued for it again. An endpoint that fails 20 times in a row over at least three days is switched off automatically and marked in the UI; switching it back on resets the count. Events are handed off in the background, so a slow or broken endpoint never delays or fails mail handling. If the hand-off itself fails, the mailbox retries it after 1, 5 and then every 15 minutes, for up to three days.
 
-**Notices.** After an hour of failed deliveries, and again when an endpoint is switched off, the person who created it and the administrators get an email from the deployment's auth sender and a Web Push notification. The notice names the endpoint, the host it posts to and the last error, never the full URL or anything from the mail.
+**Notices.** After an hour of failed deliveries, and again when an endpoint is switched off, the person who created it and the administrators get an email from the deployment's auth sender and a Web Push notification. The notice names the endpoint, the host it posts to and the last error, never the full URL or anything from the mail. If the failing notice reaches nobody because the email and push sends failed, the next failed delivery tries it again. A switch-off or pause notice is sent once; its audit entry says whether it reached anyone.
 
 **When the owner loses access.** An endpoint runs on the account that created it. Before each delivery, and before a manual retry, that account must still hold what creating the endpoint needed today: **Manage mailbox settings** on every mailbox it covers, or the administrator role for an all-mailbox endpoint. Having been an administrator when it was created does not count. If the account lost that, the endpoint is **paused**: nothing is sent, queued and new events are each held for three days, and the administrators are told. An administrator resumes it with **Adopt** (`POST /:id/adopt`, `cloudmail webhook adopt`), which makes their account the one it runs on. Changing its mailboxes also lifts the pause, and the next delivery checks again.
 
@@ -800,7 +800,7 @@ Retries are scheduled by the webhook Durable Object's alarm, with the five-minut
 | `POST /:id/rotate-secret` | New secret, returned once; the old one stops working at once |
 | `POST /:id/test` | Send a test event now and return the result |
 | `GET /:id/deliveries?limit=50` | Recent deliveries with their attempts |
-| `POST /deliveries/:deliveryId/retry` | Re-send one delivery now (not while the endpoint is paused) |
+| `POST /deliveries/:deliveryId/retry` | Re-send one delivery now. `outcome` is `sent`, or `paused` / `locked` when nothing was sent; 503 `owner_check_unavailable` when the owner's access could not be checked (nothing was sent) |
 | `POST /:id/adopt` | Administrators: run the endpoint on your account; a paused one resumes |
 | `GET /events` | The event list and retry policy |
 

@@ -197,14 +197,23 @@ func (c *Client) ListWebhookDeliveries(ctx context.Context, id string, limit int
 	return out.Deliveries, nil
 }
 
+// WebhookRetry is the answer to a manual retry. Outcome is "sent" (one
+// attempt was made; Delivery has its result), "paused" (the endpoint's owner
+// lost access, so nothing was sent) or "locked" (the licence is locked, so
+// nothing was sent). An empty Outcome is a server before 1.6.2, which always
+// tried. When the owner check could not run, the server answers 503
+// owner_check_unavailable instead.
+type WebhookRetry struct {
+	Delivery *WebhookDelivery `json:"delivery"`
+	Outcome  string           `json:"outcome"`
+}
+
 // RetryWebhookDelivery re-sends one delivery now.
-func (c *Client) RetryWebhookDelivery(ctx context.Context, deliveryID string) (*WebhookDelivery, error) {
+func (c *Client) RetryWebhookDelivery(ctx context.Context, deliveryID string) (*WebhookRetry, error) {
 	if err := requireID("delivery", deliveryID); err != nil {
 		return nil, err
 	}
-	var out struct {
-		Delivery *WebhookDelivery `json:"delivery"`
-	}
+	var out WebhookRetry
 	_, err := c.mutate(ctx, Request{
 		Method:     "POST",
 		Path:       path("webhooks", "deliveries", deliveryID, "retry"),
@@ -213,5 +222,5 @@ func (c *Client) RetryWebhookDelivery(ctx context.Context, deliveryID string) (*
 	if err != nil {
 		return nil, err
 	}
-	return out.Delivery, nil
+	return &out, nil
 }

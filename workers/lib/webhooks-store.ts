@@ -913,6 +913,19 @@ export class WebhookStore {
 		return null;
 	}
 
+	/**
+	 * The "failing" notice sent at `noticeAt` reached nobody: forget it, so the
+	 * next failed attempt sends it again. A mark set later, by a new streak, is
+	 * left alone.
+	 */
+	clearFailingNotice(endpointId: string, noticeAt: number): void {
+		this.sql.exec(
+			`UPDATE webhook_endpoints SET failing_notice_at = NULL WHERE id = ? AND failing_notice_at = ?`,
+			endpointId,
+			noticeAt,
+		);
+	}
+
 	/** Fail everything still queued for an endpoint that has been switched off. */
 	private abandonQueued(endpointId: string, reason: string, now: number): void {
 		this.sql.exec(

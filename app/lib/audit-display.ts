@@ -99,6 +99,9 @@ export function describeAuditDetail(entry: AuditEntry): string | null {
 	if (typeof d.method === "string") parts.push(`with ${d.method}`);
 	if (typeof d.reason === "string") parts.push(String(d.reason).replace(/_/g, " "));
 	if (typeof d.outcome === "string") parts.push(String(d.outcome));
+	// A webhook switch-off or pause notice that reached nobody.
+	if (d.notice === "failed") parts.push("nobody could be told");
+	else if (d.notice === "nobody to tell") parts.push("nobody to tell");
 	// Which credential: the question an operator asks about any agent action.
 	if (typeof d.oauthClientName === "string") parts.push(`app ${d.oauthClientName}`);
 	else if (typeof d.oauthClient === "string") parts.push(`app ${d.oauthClient}`);

@@ -157,6 +157,14 @@ class WebhookDelivery(_Model):
     attemptLog: Optional[List[WebhookAttempt]] = None
 
 
+class WebhookRetry(_Model):
+    """The answer to `webhooks.retry_delivery`."""
+
+    delivery: Optional[WebhookDelivery] = None
+    #: "sent", "paused" or "locked". None from a server before 1.6.2, which always tried.
+    outcome: Optional[str] = None
+
+
 class AgentInbox(_Model):
     address: str
     purpose: Optional[str] = None

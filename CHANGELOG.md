@@ -24,6 +24,28 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.6.2 - 2026-12-04
+
+### Fixed
+
+- **Retry on a paused webhook says why nothing was sent.** Settings →
+  Webhooks used to answer "Still failing" with the receiver's last error,
+  although nothing had been sent. It now says the endpoint is paused and
+  nothing went out, and that an administrator can adopt it.
+- **A retry that couldn't check the owner's access says so.** When the check
+  can't run, `POST /webhooks/deliveries/:id/retry` answers 503
+  `owner_check_unavailable` instead of returning the delivery unchanged, as if
+  it had been retried. Nothing is sent; try again in a few minutes. A
+  successful answer now carries `outcome`: `sent`, `paused` or `locked`. The
+  SDKs and `cloudmail webhook retry` report it.
+- **A webhook failing notice that reached nobody is sent again.** When both
+  the email and the push failed, the next failed delivery tries the notice
+  again instead of never. A switch-off or pause notice is still sent once,
+  and its audit entry now says whether it reached anyone.
+- **The "switched off" push no longer gives a cause.** It said the endpoint
+  "kept failing" even when a single 410 Gone answer switched it off. The
+  email and the settings page show the actual reason.
+
 ## 1.6.1 - 2026-12-04
 
 ### Fixed

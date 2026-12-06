@@ -170,19 +170,32 @@ answered. A failed test is not retried.`),
 	retry := &cobra.Command{
 		Use:   "retry <delivery-id>",
 		Short: "Re-send one delivery now",
-		Long:  "Re-send a failed or retrying delivery immediately and report the result.",
-		Args:  cobra.ExactArgs(1),
+		Long: "Re-send a failed or retrying delivery immediately and report the result.\n\n" +
+			"Nothing is sent while the endpoint is paused (its owner lost access) or the licence is locked; " +
+			"the summary says so. If the owner's access cannot be checked, the server answers 503 and nothing is sent.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			d, err := a.Client.RetryWebhookDelivery(a.Ctx(c), args[0])
+			r, err := a.Client.RetryWebhookDelivery(a.Ctx(c), args[0])
 			if err != nil {
 				return err
 			}
-			return a.emitMutation(output.Result{Data: d, Columns: deliveryColumns()})
+			return a.emitMutation(output.Result{Data: r.Delivery, Columns: deliveryColumns(), Summary: retrySummary(r.Outcome)})
 		},
 	}
 
 	c.AddCommand(list, create, del, test, deliveries, retry)
 	return c
+}
+
+// retrySummary explains a retry that sent nothing; empty when it was sent.
+func retrySummary(outcome string) string {
+	switch outcome {
+	case "paused":
+		return "nothing was sent: the webhook is paused because its owner lost access; an administrator can run `cloudmail webhook adopt`"
+	case "locked":
+		return "nothing was sent: webhook deliveries are on hold until the licence check passes"
+	}
+	return ""
 }
 
 func webhookColumns() []output.Column {

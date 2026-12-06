@@ -3277,7 +3277,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Re-send one delivery now; nothing is sent while the endpoint is paused */
+        /**
+         * Re-send one delivery now; nothing is sent while the endpoint is paused
+         * @description `outcome` says whether anything went out: `sent` (one attempt was made; `delivery` has its result), `paused` (the endpoint's owner lost access, so nothing was sent until an administrator adopts it), or `locked` (the licence is locked, so nothing was sent). 503 `owner_check_unavailable` when the owner's access could not be read: nothing was sent; try again in a few minutes.
+         */
         post: operations["retryWebhookDelivery"];
         delete?: never;
         options?: never;
@@ -13708,13 +13711,16 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        delivery?: components["schemas"]["WebhookDelivery"] | null;
+                        delivery: components["schemas"]["WebhookDelivery"] | null;
+                        /** @enum {string} */
+                        outcome: "sent" | "paused" | "locked";
                     };
                 };
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     getTrackingSettings: {

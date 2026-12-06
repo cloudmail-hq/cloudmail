@@ -52,6 +52,7 @@ import {
 } from "~/queries/webhooks";
 import { ApiError } from "~/services/api";
 import type { WebhookDelivery, WebhookEndpoint, WebhookInput } from "~/services/webhooks-api";
+import { retryToast } from "./webhook-retry-toast";
 import {
 	WEBHOOK_EVENT_LABELS,
 	WEBHOOK_EVENT_TYPES,
@@ -470,9 +471,8 @@ function DeliveryLog({ webhookId }: { webhookId: string }) {
 									disabled={retry.isPending}
 									onClick={async () => {
 										try {
-											const out = await retry.mutateAsync({ deliveryId: d.id, webhookId });
-											if (out?.status === "delivered") toast.success("Delivered");
-											else toast.error(`Still failing: ${out?.lastError ?? "no response"}`);
+											const said = retryToast(await retry.mutateAsync({ deliveryId: d.id, webhookId }));
+											toast[said.kind](said.message);
 										} catch (e) {
 											toast.error(errorMessage(e, "Couldn't retry it."));
 										}

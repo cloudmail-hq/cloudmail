@@ -164,8 +164,27 @@ webhooks.post("/deliveries/:deliveryId/retry", async (c) => {
 	const endpoint = await loadEndpoint(c, delivery.endpointId);
 	if (endpoint instanceof Response) return c.json({ error: "Delivery not found" }, 404);
 	const result = await stub.retryDelivery(delivery.id);
-	await auditWebhook(c, "webhook.replay", endpoint, { delivery: delivery.id, event: delivery.eventType });
-	return c.json({ delivery: result });
+	if (!result) return c.json({ error: "Delivery not found" }, 404);
+	await auditWebhook(c, "webhook.replay", endpoint, {
+		delivery: delivery.id,
+		event: delivery.eventType,
+		...(result.outcome === "sent" ? {} : { outcome: `not sent (${result.outcome.replace(/_/g, " ")})` }),
+	});
+	// The owner check could not run (R2 or the auth store unreadable): nothing
+	// was sent, and the caller should hear that rather than get the old row back.
+	if (result.outcome === "owner_check_failed") {
+		return c.json(
+			{
+				error: "Couldn't check that this webhook's owner still has access, so nothing was sent. Try again in a few minutes.",
+				code: "owner_check_unavailable",
+			},
+			503,
+		);
+	}
+	// The outcomes a 200 can carry; keep in step with WebhookRetryOutcome
+	// (app/services/webhooks-api.ts) and the OpenAPI enum.
+	const outcome: "sent" | "paused" | "locked" = result.outcome;
+	return c.json({ delivery: result.delivery, outcome });
 });
 
 webhooks.get("/:id", async (c) => {

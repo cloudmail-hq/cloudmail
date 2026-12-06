@@ -29,6 +29,7 @@ from .models import (
     Webhook,
     WebhookDelivery,
     WebhookEvent,
+    WebhookRetry,
     WebhookWithSecret,
     is_pending_approval,
 )
@@ -65,6 +66,7 @@ __all__ = [
     "Webhook",
     "WebhookDelivery",
     "WebhookEvent",
+    "WebhookRetry",
     "WebhookWithSecret",
     "is_pending_approval",
     "SseFrame",

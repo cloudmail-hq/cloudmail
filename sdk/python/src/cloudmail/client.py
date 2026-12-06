@@ -33,6 +33,7 @@ from .models import (
     SendResult,
     Webhook,
     WebhookDelivery,
+    WebhookRetry,
     WebhookWithSecret,
 )
 from .sse import SseFrame, SseParser
@@ -769,11 +770,17 @@ class WebhooksResource(_Resource):
         """listWebhookEvents: the event types a webhook can subscribe to, and the retry schedule."""
         return self._client._json("GET", "/api/v1/webhooks/events")
 
-    def retry_delivery(self, delivery_id: str) -> Optional[WebhookDelivery]:
-        """retryWebhookDelivery: deliver a past delivery's event again. Nothing is sent while the endpoint is paused."""
+    def retry_delivery(self, delivery_id: str) -> WebhookRetry:
+        """retryWebhookDelivery: deliver a past delivery's event again.
+
+        `outcome` is "sent" (one attempt was made), "paused" (the owner lost
+        access, so nothing was sent) or "locked" (the licence is locked, so
+        nothing was sent). Raises ServerError (503, code
+        "owner_check_unavailable") when the owner's access could not be
+        checked; nothing was sent then either.
+        """
         body = self._client._json("POST", f"/api/v1/webhooks/deliveries/{_seg(delivery_id)}/retry")
-        delivery = (body or {}).get("delivery")
-        return WebhookDelivery.model_validate(delivery) if delivery else None
+        return WebhookRetry.model_validate(body or {})
 
     def adopt(self, webhook_id: str) -> Webhook:
         """adoptWebhook (administrators): the endpoint runs on your account from now on; a paused one resumes."""

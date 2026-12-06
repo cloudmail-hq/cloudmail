@@ -1,7 +1,8 @@
 /**
  * Tell people when a webhook endpoint is in trouble, by email and Web Push.
  *
- * Three moments, each at most once per streak (the store decides when):
+ * Three moments, each once per streak (the store decides when; a "failing"
+ * notice that reached nobody because a send failed is tried again):
  *
  * - `failing`: every attempt has failed for an hour. Retries continue.
  * - `disabled`: switched off (410 Gone, or three days of failures).
@@ -148,23 +149,58 @@ export async function webhookNoticeRecipients(env: Env, input: WebhookNoticeInpu
 	return ordered.filter((a) => ADDRESS_RE.test(a) && !disabled.has(a)).slice(0, MAX_RECIPIENTS);
 }
 
-/** Email and push everyone who should know. Resolves to how many were emailed. */
-export async function notifyWebhookTrouble(env: Env, input: WebhookNoticeInput, deps: WebhookNoticeDeps = {}): Promise<number> {
-	let emailed = 0;
+/** What a notice did. */
+export interface WebhookNoticeResult {
+	/** People emailed. */
+	emailed: number;
+	/** Push notifications the push services accepted. */
+	pushed: number;
+	/** Something was tried and failed: an email, the push, or the setup before them. */
+	failed: boolean;
+}
+
+/** Reached somebody by email or push. */
+export function noticeReached(result: WebhookNoticeResult): boolean {
+	return result.emailed + result.pushed > 0;
+}
+
+/**
+ * Worth sending again: it reached nobody because something failed. A notice
+ * that reached nobody because there is nobody to tell, or no sender and no
+ * push subscription, would do the same next time.
+ */
+export function noticeWorthRetrying(result: WebhookNoticeResult): boolean {
+	return !noticeReached(result) && result.failed;
+}
+
+/** Email and push everyone who should know. Never throws. */
+export async function notifyWebhookTrouble(
+	env: Env,
+	input: WebhookNoticeInput,
+	deps: WebhookNoticeDeps = {},
+): Promise<WebhookNoticeResult> {
+	const result: WebhookNoticeResult = { emailed: 0, pushed: 0, failed: false };
 	try {
 		const recipients = await (deps.recipients ?? ((i) => webhookNoticeRecipients(env, i)))(input);
-		if (recipients.length === 0) return 0;
+		if (recipients.length === 0) return result;
 		const origin = deps.origin !== undefined ? deps.origin : await deploymentOrigin(env).catch(() => null);
 		const url = origin ? `${origin}${WEBHOOK_SETTINGS_PATH}` : null;
 
-		await (deps.push ?? pushToUsers)(
-			env,
-			recipients,
-			webhookTroublePayload({ endpointId: input.endpoint.id, name: input.endpoint.name, trouble: input.trouble, path: WEBHOOK_SETTINGS_PATH }),
-		).catch((e) => console.error("webhook notice push failed:", (e as Error).message));
+		try {
+			const push = await (deps.push ?? pushToUsers)(
+				env,
+				recipients,
+				webhookTroublePayload({ endpointId: input.endpoint.id, name: input.endpoint.name, trouble: input.trouble, path: WEBHOOK_SETTINGS_PATH }),
+			);
+			result.pushed = push.sent;
+			if (push.failed > 0) result.failed = true;
+		} catch (e) {
+			result.failed = true;
+			console.error("webhook notice push failed:", (e as Error).message);
+		}
 
 		const from = resolveAuthEmailSender(env);
-		if (!from) return 0;
+		if (!from) return result;
 		const content = buildWebhookNotice({ ...input, url });
 		const headers = { "Auto-Submitted": "auto-generated", "X-Auto-Response-Suppress": "All" };
 		for (const to of recipients) {
@@ -184,13 +220,15 @@ export async function notifyWebhookTrouble(env: Env, input: WebhookNoticeInput, 
 					{ to, from: from.name ? { email: from.email, name: from.name } : from.email, subject: content.subject, text: content.text, html: content.html, headers },
 					gate.clearance,
 				);
-				emailed += 1;
+				result.emailed += 1;
 			} catch (e) {
+				result.failed = true;
 				console.error("webhook notice email failed:", (e as Error).message);
 			}
 		}
 	} catch (e) {
+		result.failed = true;
 		console.error("webhook notice failed:", (e as Error).message);
 	}
-	return emailed;
+	return result;
 }

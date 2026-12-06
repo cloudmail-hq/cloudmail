@@ -373,6 +373,25 @@ def test_webhook_endpoints(tt):
 
 
 @respx.mock
+def test_webhook_retry_delivery(tt):
+    route = respx.post(f"{BASE}/api/v1/webhooks/deliveries/whd_1/retry")
+    route.mock(return_value=httpx.Response(200, json={"delivery": {"id": "whd_1", "status": "failed"}, "outcome": "paused"}))
+    paused = tt.webhooks.retry_delivery("whd_1")
+    assert paused.outcome == "paused" and paused.delivery.id == "whd_1"
+    route.mock(
+        return_value=httpx.Response(
+            503,
+            json={"error": "Couldn't check that this webhook's owner still has access, so nothing was sent.", "code": "owner_check_unavailable"},
+        )
+    )
+    with pytest.raises(ServerError) as err:
+        tt.webhooks.retry_delivery("whd_1")
+    assert err.value.status == 503 and err.value.code == "owner_check_unavailable"
+    # Not keyed, so a 503 here is not retried: the call is made once.
+    assert route.call_count == 2
+
+
+@respx.mock
 def test_approvals(tt):
     respx.get(f"{BASE}{MB_PATH}/approvals").mock(return_value=httpx.Response(200, json={"approvals": [{"id": "apr_1", "status": "pending"}]}))
     respx.get(f"{BASE}{MB_PATH}/approvals/count").mock(return_value=httpx.Response(200, json={"pending": 3}))

@@ -536,6 +536,9 @@ export async function pushToUsers(
 			total.failed += tally.failed;
 		}
 	} catch (e) {
+		// Counted, so a caller can tell "the push service broke" from "nobody
+		// had a subscription" and try again later.
+		total.failed += 1;
 		console.error("push to users failed:", (e as Error).message);
 	}
 	return total;

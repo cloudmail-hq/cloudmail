@@ -414,7 +414,13 @@ class WebhooksResource extends Resource {
 		return this.call("listWebhookEvents");
 	}
 
-	/** Deliver a past delivery's event again. Nothing is sent while the endpoint is paused. */
+	/**
+	 * Deliver a past delivery's event again. `outcome` is `sent` (one attempt
+	 * was made), `paused` (the owner lost access, so nothing was sent) or
+	 * `locked` (the licence is locked, so nothing was sent). Throws a
+	 * `ServerError` (503, code `owner_check_unavailable`) when the owner's
+	 * access could not be checked; nothing was sent then either.
+	 */
 	retryDelivery(deliveryId: string) {
 		return this.call("retryWebhookDelivery", { params: { deliveryId } });
 	}

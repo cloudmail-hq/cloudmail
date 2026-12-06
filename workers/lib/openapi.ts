@@ -5496,7 +5496,23 @@ const routes: RouteDef[] = [
 		operationId: "retryWebhookDelivery",
 		tag: "Webhooks",
 		summary: "Re-send one delivery now; nothing is sent while the endpoint is paused",
-		responses: { 200: json(obj({ delivery: nullable(ref("WebhookDelivery")) })) },
+		description:
+			"`outcome` says whether anything went out: `sent` (one attempt was made; `delivery` has its result), " +
+			"`paused` (the endpoint's owner lost access, so nothing was sent until an administrator adopts it), or " +
+			"`locked` (the licence is locked, so nothing was sent). " +
+			"503 `owner_check_unavailable` when the owner's access could not be read: nothing was sent; try again in a few minutes.",
+		responses: {
+			200: json(
+				obj(
+					{
+						delivery: nullable(ref("WebhookDelivery")),
+						outcome: strEnum(["sent", "paused", "locked"]),
+					},
+					["delivery", "outcome"],
+				),
+			),
+		},
+		errors: [503],
 	},
 
 	// ---- Privacy

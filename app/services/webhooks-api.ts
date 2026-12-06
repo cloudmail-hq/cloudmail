@@ -51,6 +51,20 @@ export interface WebhookDelivery {
 	attemptLog?: WebhookAttempt[];
 }
 
+/**
+ * What a manual retry did (`POST /deliveries/:id/retry`). `sent`: one attempt
+ * was made. `paused`: the endpoint is paused (its owner lost access) and
+ * nothing was sent. `locked`: the licence is locked and nothing was sent.
+ * A failed owner check answers 503 instead.
+ */
+export type WebhookRetryOutcome = "sent" | "paused" | "locked";
+
+export interface WebhookRetryResult {
+	delivery: WebhookDelivery | null;
+	/** Absent from servers before 1.6.2, which always tried to send. */
+	outcome?: WebhookRetryOutcome;
+}
+
 export interface WebhookInput {
 	name: string;
 	url: string;
@@ -81,8 +95,5 @@ export const webhooksApi = {
 		request<{ deliveries: WebhookDelivery[] }>(`${BASE}/${id(webhookId)}/deliveries?limit=50`).then((r) => r.deliveries),
 	adopt: (webhookId: string) =>
 		request<{ webhook: WebhookEndpoint }>(`${BASE}/${id(webhookId)}/adopt`, json("POST")).then((r) => r.webhook),
-	retry: (deliveryId: string) =>
-		request<{ delivery: WebhookDelivery | null }>(`${BASE}/deliveries/${id(deliveryId)}/retry`, json("POST")).then(
-			(r) => r.delivery,
-		),
+	retry: (deliveryId: string) => request<WebhookRetryResult>(`${BASE}/deliveries/${id(deliveryId)}/retry`, json("POST")),
 };

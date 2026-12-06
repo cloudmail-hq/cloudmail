@@ -27,7 +27,14 @@ import {
 import { attemptDelivery } from "./webhooks-deliver";
 import { backgroundLocked } from "./licence";
 import { OWNER_CHECK_RETRY_MS, OwnerCheckCache, checkEndpointOwner, type OwnerVerdict } from "./webhooks-access";
-import { notifyWebhookTrouble, webhookHost, type WebhookTrouble } from "./webhooks-notice";
+import {
+	noticeReached,
+	noticeWorthRetrying,
+	notifyWebhookTrouble,
+	webhookHost,
+	type WebhookNoticeResult,
+	type WebhookTrouble,
+} from "./webhooks-notice";
 import { recordAudit } from "./audit";
 import type { WebhookEventType } from "../../shared/webhooks";
 
@@ -37,6 +44,20 @@ const DRAIN_BATCH = 10;
 const DRAIN_PASSES = 5;
 /** While the licence is locked, how often to look again. */
 const LICENCE_PAUSE_MS = 10 * 60 * 1000;
+
+/**
+ * What a manual retry did. `sent`: one attempt was made, or one already under
+ * way is reported. Otherwise nothing went out: `paused`, the owner lost access
+ * and an administrator must adopt the endpoint; `owner_check_failed`, the
+ * owner's access could not be read, so try again shortly; `locked`, the
+ * licence is locked or its state could not be read.
+ */
+export type RetryOutcome = "sent" | "paused" | "owner_check_failed" | "locked";
+
+export interface RetryResult {
+	outcome: RetryOutcome;
+	delivery: WebhookDelivery | null;
+}
 
 export class WebhookDO extends DurableObject<Env> {
 	declare __DURABLE_OBJECT_BRAND: never;
@@ -129,16 +150,15 @@ export class WebhookDO extends DurableObject<Env> {
 	async sendTest(endpointId: string, event: EnqueueInput): Promise<WebhookDelivery | null> {
 		const id = this.store.createTestDelivery(endpointId, event);
 		if (!id) return null;
-		return this.sendNow(id, false);
+		return (await this.sendNow(id, false))?.delivery ?? null;
 	}
 
 	/**
 	 * Re-send one delivery now, whatever its state. Real mail, so the owner
 	 * must still hold the endpoint's authority; if not, it is paused and
-	 * nothing is sent.
+	 * nothing is sent. The outcome says whether anything went out.
 	 */
-	async retryDelivery(deliveryId: string): Promise<WebhookDelivery | null> {
-		if (!this.store.getDelivery(deliveryId)) return null;
+	async retryDelivery(deliveryId: string): Promise<RetryResult | null> {
 		return this.sendNow(deliveryId, true);
 	}
 
@@ -150,32 +170,36 @@ export class WebhookDO extends DurableObject<Env> {
 		return this.store.listDeliveries(endpointId, limit);
 	}
 
-	private async sendNow(deliveryId: string, checkOwner: boolean): Promise<WebhookDelivery | null> {
+	/** Null when there is no such delivery. */
+	private async sendNow(deliveryId: string, checkOwner: boolean): Promise<RetryResult | null> {
+		const current = this.store.getDelivery(deliveryId);
+		if (!current) return null;
+		const now = () => ({ delivery: this.store.getDelivery(deliveryId) });
 		// Locked: report the delivery as it stands, send nothing.
-		if (await backgroundLocked(this.env)) return this.store.getDelivery(deliveryId);
+		if (await backgroundLocked(this.env)) return { outcome: "locked", ...now() };
 		if (checkOwner) {
-			const current = this.store.getDelivery(deliveryId);
-			if (!current) return null;
 			const verdict = await this.ownerVerdict(current.endpointId, Date.now());
-			// Paused, or the grant could not be read: send nothing now.
-			if (verdict !== "ok") return this.store.getDelivery(deliveryId);
+			// Paused, or the grant could not be read: send nothing now, and say which.
+			if (verdict === "lost") return { outcome: "paused", ...now() };
+			if (verdict === "unknown") return { outcome: "owner_check_failed", ...now() };
 		}
 		const due = this.store.claimOne(deliveryId, Date.now());
 		// Already being sent by the scheduler; report its current state.
-		if (!due) return this.store.getDelivery(deliveryId);
+		if (!due) return { outcome: "sent", ...now() };
 		try {
 			await this.attempt(due);
 		} finally {
 			await this.rearm();
 		}
-		return this.store.getDelivery(deliveryId);
+		return { outcome: "sent", ...now() };
 	}
 
 	/** One attempt, filed, with the owner and admins told if the endpoint is in trouble. */
 	private async attempt(due: DueDelivery): Promise<void> {
 		const outcome = await attemptDelivery(due);
-		const result = this.store.recordAttempt(due.id, outcome, Date.now());
-		if (result?.notice) this.tell(due.endpointId, result.notice, result.delivery.lastError);
+		const at = Date.now();
+		const result = this.store.recordAttempt(due.id, outcome, at);
+		if (result?.notice) this.tell(due.endpointId, result.notice, result.delivery.lastError, at);
 	}
 
 	/**
@@ -190,34 +214,54 @@ export class WebhookDO extends DurableObject<Env> {
 		if (endpoint.pausedAt !== null) return "lost";
 		const verdict = await this.owners.verdict(owner, endpoint.mailboxes, now);
 		if (verdict === "lost" && this.store.pauseEndpoint(endpointId, OWNER_LOST_ACCESS_REASON, now)) {
-			this.tell(endpointId, "paused", null);
+			this.tell(endpointId, "paused", null, now);
 		}
 		return verdict;
 	}
 
-	/** Background notice and audit entry; never throws, never delays a send. */
-	private tell(endpointId: string, trouble: WebhookNotice | WebhookTrouble, lastError: string | null): void {
+	/**
+	 * Background notice and audit entry; never throws, never delays a send.
+	 * `at` is when the store decided to tell (it set `failing_notice_at` to it).
+	 */
+	private tell(endpointId: string, trouble: WebhookNotice | WebhookTrouble, lastError: string | null, at: number): void {
 		const endpoint = this.store.getEndpoint(endpointId);
 		if (!endpoint) return;
-		if (trouble === "disabled" || trouble === "paused") {
+		const notice = notifyWebhookTrouble(this.env, { endpoint, trouble, lastError }).catch(
+			(): WebhookNoticeResult => ({ emailed: 0, pushed: 0, failed: true }),
+		);
+		if (trouble === "failing") {
 			this.ctx.waitUntil(
-				recordAudit(this.env.BUCKET, {
-					action: trouble === "disabled" ? "webhook.disable" : "webhook.pause",
-					actor: null,
-					actorRole: "system",
-					mailboxId: null,
-					target: endpoint.id,
-					detail: {
-						webhook: endpoint.id,
-						name: endpoint.name,
-						host: webhookHost(endpoint.url),
-						mailboxes: endpoint.mailboxes === null ? "all" : endpoint.mailboxes.join(","),
-						reason: trouble === "disabled" ? endpoint.disabledReason : endpoint.pausedReason,
-					},
-				}).catch(() => {}),
+				notice.then((result) => {
+					// Reached nobody because a send failed: forget it was sent, so
+					// the next failed attempt tries again.
+					if (noticeWorthRetrying(result)) this.store.clearFailingNotice(endpointId, at);
+				}),
 			);
+			return;
 		}
-		this.ctx.waitUntil(notifyWebhookTrouble(this.env, { endpoint, trouble, lastError }).catch(() => 0));
+		// A pause or switch-off happens once, so there is no next time to try
+		// again; the audit entry says whether anyone was told.
+		this.ctx.waitUntil(
+			notice
+				.then((result) =>
+					recordAudit(this.env.BUCKET, {
+						action: trouble === "disabled" ? "webhook.disable" : "webhook.pause",
+						actor: null,
+						actorRole: "system",
+						mailboxId: null,
+						target: endpoint.id,
+						detail: {
+							webhook: endpoint.id,
+							name: endpoint.name,
+							host: webhookHost(endpoint.url),
+							mailboxes: endpoint.mailboxes === null ? "all" : endpoint.mailboxes.join(","),
+							reason: trouble === "disabled" ? endpoint.disabledReason : endpoint.pausedReason,
+							notice: noticeOutcome(result),
+						},
+					}),
+				)
+				.catch(() => {}),
+		);
 	}
 
 	/** Send everything that is due, then arm the alarm for the next one. */
@@ -312,4 +356,14 @@ export class WebhookDO extends DurableObject<Env> {
 		if (next !== null && next <= Date.now()) await this.drain();
 		else await this.rearm();
 	}
+}
+
+/**
+ * The `notice` field of a `webhook.disable` or `webhook.pause` audit entry:
+ * `sent`, `nobody to tell` (no recipient, sender or push subscription), or
+ * `failed` (every channel that was tried failed).
+ */
+export function noticeOutcome(result: WebhookNoticeResult): "sent" | "nobody to tell" | "failed" {
+	if (noticeReached(result)) return "sent";
+	return result.failed ? "failed" : "nobody to tell";
 }
