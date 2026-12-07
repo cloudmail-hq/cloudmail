@@ -1,5 +1,5 @@
 /**
- * App passwords: the credential a phone or desktop mail app signs in with.
+ * App passwords: the credential a phone's mail app signs in with.
  *
  * A mail app cannot do a passkey or a two-factor prompt. It sends an address
  * and a password on every request (HTTP Basic, over TLS). So the password it

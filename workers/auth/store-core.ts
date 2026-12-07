@@ -855,7 +855,7 @@ const MIGRATIONS: AuthMigration[] = [
 		`CREATE INDEX IF NOT EXISTS session_trusted_browsers_browser ON session_trusted_browsers (trusted_browser_id)`,
 	] },
 	/**
-	 * App passwords: what a phone or desktop mail app signs in with over
+	 * App passwords: what a phone's mail app signs in with over
 	 * ActiveSync (`shared/app-passwords.ts`). `id` is the public half of the
 	 * password, `secret_hash` the SHA-256 of the rest. Each reaches one mailbox.
 	 * Revoked rows are kept, so the id can never be issued twice.

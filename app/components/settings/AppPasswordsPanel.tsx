@@ -1,7 +1,7 @@
 /**
  * Settings → Account & security → App passwords.
  *
- * A password a phone or desktop mail app signs in to one mailbox with, over
+ * A password a phone's mail app signs in to one mailbox with, over
  * Exchange ActiveSync (`shared/app-passwords.ts`). Create one, see it once with
  * what to type into the mail app, list and remove.
  *
@@ -163,9 +163,9 @@ export default function AppPasswordsPanel({ totpEnabled, canManage }: { totpEnab
 						App passwords
 					</h3>
 					<p className="mt-1 text-sm text-text-secondary">
-						Sign in to one mailbox from the Mail app on iPhone or Android, or from Outlook, using Exchange
+						Sign in to one mailbox from the mail app on an iPhone, iPad or Android phone, using Exchange
 						ActiveSync. An app password skips two-factor, reaches that mailbox's mail only, and can be
-						removed any time.
+						removed any time. Apple Mail on a Mac, the new Outlook and Thunderbird can't connect.
 					</p>
 				</div>
 				{mode.kind === "idle" && canManage && allowed && data ? (

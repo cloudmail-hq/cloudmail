@@ -107,7 +107,7 @@ export interface ApiTokenInfo {
 	parentId: string | null;
 }
 
-/** A password a phone or desktop mail app signs in to one mailbox with. */
+/** A password a phone's mail app signs in to one mailbox with. */
 export interface AppPasswordInfo {
 	/** Public id: the first 8 characters of the password. */
 	id: string;

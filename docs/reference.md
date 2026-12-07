@@ -573,7 +573,7 @@ npx wrangler vectorize create-metadata-index cloudmail-semantic --property-name=
 
 ## Mail apps (Exchange ActiveSync)
 
-Phone and desktop mail apps connect over Exchange ActiveSync (EAS), mail over HTTPS. There is no IMAP or SMTP server: Workers serve HTTP, and EAS is the mail protocol that runs over it.
+The iPhone, iPad and Android mail apps connect over Exchange ActiveSync (EAS), mail over HTTPS. There is no IMAP or SMTP server: Workers serve HTTP, and EAS is the mail protocol that runs over it. Apple Mail on a Mac, the new Outlook and Thunderbird can't connect.
 
 **Connecting.** Each person makes an app password for one mailbox at Settings → Account & security → App passwords. In the mail app, add an Exchange account: the email address is the mailbox, the password is the app password, and the server is this deployment's host (for example `mail.example.com`). Autodiscover answers at `/autodiscover/autodiscover.xml` on the app's own host. Apps that look up `autodiscover.<domain>` first need the server typed in by hand. An administrator can turn app passwords off for everyone with "Allow app passwords" in Settings → Users & invites.
 

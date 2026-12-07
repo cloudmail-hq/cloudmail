@@ -24,6 +24,17 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.6.4 - 2026-12-07
+
+### Fixed
+
+- **The app and the docs name the mail apps that connect.** Settings → App
+  passwords, the README and the reference said Outlook and Thunderbird could
+  connect over Exchange ActiveSync. They can't. The iPhone, iPad and Android
+  mail apps connect, for mail only. Apple Mail on a Mac, the new Outlook and
+  Thunderbird can't connect, because there is no IMAP or SMTP server. Nothing
+  in the app's behaviour changed.
+
 ## 1.6.3 - 2026-12-04
 
 ### Fixed

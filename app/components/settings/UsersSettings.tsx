@@ -132,7 +132,7 @@ function AppPasswordsPolicyToggle() {
 			<label htmlFor="allow-app-passwords" className="min-w-0 text-sm">
 				<span className="font-medium text-text-primary">Allow app passwords</span>
 				<span className="block text-xs text-text-secondary">
-					People can connect phone and desktop mail apps with a password that skips two-factor. Turning
+					People can connect the mail app on their phone or tablet with a password that skips two-factor. Turning
 					this off stops every app password from working at once.
 				</span>
 			</label>

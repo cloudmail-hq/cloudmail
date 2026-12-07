@@ -47,7 +47,7 @@ export interface SecurityPolicy {
 	 */
 	requireMfa: boolean;
 	/**
-	 * People may create app passwords for phone and desktop mail apps
+	 * People may create app passwords for the mail apps on their phones
 	 * (`shared/app-passwords.ts`). An app password signs in to one mailbox's
 	 * mail without a second factor, so an administrator can switch them off.
 	 * Off also stops existing ones from working; they are kept, not deleted.

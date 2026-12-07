@@ -1286,7 +1286,7 @@ export function createAuthRoutes(deps: AuthDeps) {
 
 	// -- App passwords (mail apps) ---------------------------------------------
 	//
-	// A password a phone or desktop mail app signs in with over ActiveSync
+	// A password a phone's mail app signs in with over ActiveSync
 	// (`shared/app-passwords.ts`, `workers/lib/eas/`). It skips the second
 	// factor by design, so everything about it needs a browser session, and
 	// making one needs the same recent factor proof as adding a passkey.
