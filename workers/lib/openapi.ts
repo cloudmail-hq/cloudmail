@@ -3265,6 +3265,42 @@ const routes: RouteDef[] = [
 		responses: { 200: binary("application/octet-stream", "Attachment bytes") },
 	},
 	{
+		method: "GET",
+		path: `${MB}/emails/:id/original`,
+		operationId: "getEmailOriginal",
+		tag: "Emails",
+		summary: "Download the message as it arrived (.eml)",
+		description:
+			"The original bytes of an inbound or imported message, as `message/rfc822`. 404 with `stored_original: false` for mail this app sent and mail received before originals were kept (1.8.0).",
+		capability: ["read"],
+		responses: { 200: binary("message/rfc822", "The original message") },
+	},
+	{
+		method: "GET",
+		path: `${MB}/storage`,
+		operationId: "getMailboxStorage",
+		tag: "Mailboxes",
+		summary: "How much this mailbox stores, and how close it is to the database limit",
+		description:
+			"`database_bytes` counts toward the Durable Object limit (`database_limit_bytes`, 10 GB on Workers Paid). Attachments and originals are stored in R2 and don't count.",
+		capability: ["read"],
+		responses: {
+			200: json(
+				obj(
+					{
+						database_bytes: int(),
+						database_limit_bytes: int(),
+						messages: int(),
+						attachment_bytes: int(),
+						original_bytes: int(),
+						originals: int(),
+					},
+					["database_bytes", "database_limit_bytes", "messages", "attachment_bytes", "original_bytes", "originals"],
+				),
+			),
+		},
+	},
+	{
 		method: "POST",
 		path: `${MB}/trash/empty`,
 		operationId: "emptyTrash",

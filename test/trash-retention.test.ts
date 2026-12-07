@@ -52,7 +52,7 @@ describe("purgeExpiredTrash", () => {
 	});
 
 	it("deletes only Trash rows older than the retention window", () => {
-		const { ctx, calls } = fakeCtx({ rowsWritten: [0, 0, 4] });
+		const { ctx, calls } = fakeCtx({ rowsWritten: [0, 0, 0, 4] });
 		const result = purgeExpiredTrash(ctx, { now });
 
 		expect(result.deleted).toBe(4);
@@ -72,7 +72,7 @@ describe("purgeExpiredTrash", () => {
 	});
 
 	it("honours a custom retention window", () => {
-		const { ctx, calls } = fakeCtx({ rowsWritten: [0, 0, 1] });
+		const { ctx, calls } = fakeCtx({ rowsWritten: [0, 0, 0, 1] });
 		purgeExpiredTrash(ctx, { now, retentionDays: 7 });
 
 		const [, cutoff] = calls[calls.length - 1].params as [string, string];
@@ -90,8 +90,9 @@ describe("purgeExpiredTrash", () => {
 					{ email_id: "e2", id: "a2", filename: "photo.png" },
 				],
 				[],
+				[],
 			],
-			rowsWritten: [0, 2, 2],
+			rowsWritten: [0, 2, 0, 2],
 		});
 
 		const result = purgeExpiredTrash(ctx, { now });
@@ -105,7 +106,7 @@ describe("purgeExpiredTrash", () => {
 	});
 
 	it("reports nothing to do on an empty bin", () => {
-		const { ctx } = fakeCtx({ rowsWritten: [0, 0, 0] });
+		const { ctx } = fakeCtx({ rowsWritten: [0, 0, 0, 0] });
 		expect(purgeExpiredTrash(ctx, { now })).toEqual({
 			deleted: 0,
 			stamped: 0,

@@ -8,6 +8,8 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/cloudmail-hq/cloudmail/cli/internal/api"
@@ -34,10 +36,10 @@ func attachExtras(root *cobra.Command, a *App) {
 	add("suppression", suppressionCheck(a))
 	add("template", templateSend(a))
 	add("product", productCreate(a), productDelete(a), productLogo(a), productRefresh(a), productResolve(a))
-	add("mail", mailTabs(a))
+	add("mail", mailTabs(a), mailOriginal(a))
 	add("followup", followupGet(a))
 	add("sequence", sequencePerson(a))
-	add("mailbox", mailboxSemantic(a))
+	add("mailbox", mailboxSemantic(a), mailboxStorage(a))
 	add("auth", authConfig(a))
 }
 
@@ -804,6 +806,76 @@ func mailboxSemantic(a *App) *cobra.Command {
 			}
 			return a.Client.GetSemanticStatus(a.Ctx(c), mb)
 		}, a, cobra.NoArgs)
+}
+
+func mailboxStorage(a *App) *cobra.Command {
+	return rawCmd("storage", "What the mailbox stores, and how close it is to the database limit", `
+database_bytes is what counts toward the mailbox's 10 GB Durable Object limit.
+Attachments and stored originals are kept in R2 and don't count.`,
+		func(c *cobra.Command, _ []string) (json.RawMessage, error) {
+			mb, err := a.mustMailbox()
+			if err != nil {
+				return nil, err
+			}
+			return a.Client.GetMailboxStorage(a.Ctx(c), mb)
+		}, a, cobra.NoArgs)
+}
+
+func mailOriginal(a *App) *cobra.Command {
+	var outFile string
+	cmd := &cobra.Command{
+		Use:   "original <message-id>",
+		Short: "Download a message as it arrived (.eml)",
+		Long: strings.TrimSpace(`
+Download the original bytes of an inbound or imported message. Mail this
+deployment sent, and mail received before 1.8.0, has no stored original.
+
+With --output-file the bytes are written there; without it they go to stdout.`),
+		Example: exampleBlock(
+			"cloudmail mail original <message-id> --output-file ./message.eml",
+			"cloudmail mail original <message-id> > message.eml",
+		),
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			mb, err := a.mustMailbox()
+			if err != nil {
+				return err
+			}
+			if outFile == "" {
+				_, err := a.Client.DownloadOriginal(a.Ctx(c), mb, args[0], a.Out.Out())
+				return err
+			}
+			// Written beside the destination and renamed into place, so a failed
+			// download never leaves a truncated .eml under the name asked for.
+			// 0600: a message can hold anything.
+			tmp, err := os.CreateTemp(filepath.Dir(outFile), ".cloudmail-original-*")
+			if err != nil {
+				return fail.Errf("cannot write next to %s: %v", outFile, err)
+			}
+			defer os.Remove(tmp.Name())
+			if err := tmp.Chmod(0o600); err != nil {
+				tmp.Close()
+				return fail.Errf("cannot write %s: %v", outFile, err)
+			}
+			n, err := a.Client.DownloadOriginal(a.Ctx(c), mb, args[0], tmp)
+			if cerr := tmp.Close(); err == nil && cerr != nil {
+				err = fail.Errf("cannot write %s: %v", outFile, cerr)
+			}
+			if err != nil {
+				return err
+			}
+			if err := os.Rename(tmp.Name(), outFile); err != nil {
+				return fail.Errf("cannot write %s: %v", outFile, err)
+			}
+			return a.emit(output.Result{
+				Data:    map[string]any{"path": outFile, "bytes": n},
+				Summary: fmt.Sprintf("wrote %s to %s", humanBytes(float64(n)), outFile),
+			})
+		},
+	}
+	// No shorthand: -o is the global --output flag.
+	cmd.Flags().StringVar(&outFile, "output-file", "", "write the message to this file")
+	return cmd
 }
 
 func authConfig(a *App) *cobra.Command {

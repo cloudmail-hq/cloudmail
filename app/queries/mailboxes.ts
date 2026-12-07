@@ -135,3 +135,13 @@ export function useDeleteMailbox() {
 		},
 	});
 }
+
+/** What a mailbox stores, and how close its database is to the limit. Refreshed every few minutes at most. */
+export function useMailboxStorage(mailboxId: string | undefined) {
+	return useQuery({
+		queryKey: mailboxId ? [...queryKeys.mailboxes.detail(mailboxId), "storage"] : ["mailboxes", "_disabled", "storage"],
+		queryFn: ({ signal }) => api.getMailboxStorage(mailboxId!, { signal }),
+		enabled: !!mailboxId,
+		staleTime: 5 * 60_000,
+	});
+}

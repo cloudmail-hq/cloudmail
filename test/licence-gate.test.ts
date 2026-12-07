@@ -1177,6 +1177,137 @@ describe("inbound mail while locked", () => {
 		expect(agentFetch).not.toHaveBeenCalled();
 	});
 
+	it("a delivery whose row never lands leaves no original or attachment behind", async () => {
+		const { receiveEmail } = await import("../workers/index");
+		const stub = new Proxy(
+			{},
+			{
+				get: (_t, name: string) => {
+					if (name === "then") return undefined;
+					return async () => {
+						if (name === "createEmail") throw new Error("SQLITE_FULL");
+						if (name === "isSenderBlocked" || name === "isSenderAllowed" || name === "hasMessageId" || name === "isThreadMuted") return false;
+						return null;
+					};
+				},
+			},
+		);
+		const objects = new Set<string>();
+		const e = {
+			DOMAINS: "x.example",
+			EMAIL_ADDRESSES: [],
+			EMAIL: { send: async () => ({ messageId: "p" }) },
+			BUCKET: {
+				head: async (k: string) => (k === "mailboxes/a@x.example.json" ? {} : null),
+				get: async (k: string) => (k === "mailboxes/a@x.example.json" ? { json: async () => ({}) } : null),
+				put: async (k: string) => {
+					objects.add(k);
+				},
+				delete: async (k: string | string[]) => {
+					for (const key of Array.isArray(k) ? k : [k]) objects.delete(key);
+				},
+				list: async () => ({ objects: [], truncated: false }),
+			},
+			MAILBOX: { idFromName: (n: string) => n, get: () => stub },
+			EMAIL_AGENT: { idFromName: (n: string) => n, get: () => ({ fetch: async () => new Response("{}") }) },
+			AUTH_STORE: { idFromName: () => "g", get: () => ({ ...rpc, listDomains: async () => [], routingLookup: async () => ({ aliases: {}, catchAll: {} }) }) },
+		} as unknown as Env;
+		invalidateLicenceCache(e);
+		const raw = [
+			"From: Sender <sender@else.example>",
+			"To: a@x.example",
+			"Subject: With a file",
+			"Message-ID: <m2@else.example>",
+			"MIME-Version: 1.0",
+			'Content-Type: multipart/mixed; boundary="b"',
+			"",
+			"--b",
+			"Content-Type: text/plain",
+			"",
+			"See attached",
+			"--b",
+			'Content-Type: application/pdf; name="a.pdf"',
+			'Content-Disposition: attachment; filename="a.pdf"',
+			"Content-Transfer-Encoding: base64",
+			"",
+			"JVBERi0xLjQK",
+			"--b--",
+		].join("\r\n");
+		const bytes = new TextEncoder().encode(raw);
+		const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
+		await expect(
+			receiveEmail({ raw: new Response(bytes).body!, rawSize: bytes.length, to: "a@x.example", from: "sender@else.example" }, e, ctx),
+		).rejects.toThrow("SQLITE_FULL");
+		expect([...objects].filter((k) => k.startsWith("raw/") || k.startsWith("attachments/"))).toEqual([]);
+	});
+
+	it("a failure after the row committed keeps its original and attachments", async () => {
+		const { receiveEmail } = await import("../workers/index");
+		const stub = new Proxy(
+			{},
+			{
+				get: (_t, name: string) => {
+					if (name === "then") return undefined;
+					return async () => {
+						if (name === "createEmail") throw new Error("RPC dropped");
+						if (name === "rawSize") return 120;
+						if (name === "isSenderBlocked" || name === "isSenderAllowed" || name === "hasMessageId" || name === "isThreadMuted") return false;
+						return null;
+					};
+				},
+			},
+		);
+		const objects = new Set<string>();
+		const e = {
+			DOMAINS: "x.example",
+			EMAIL_ADDRESSES: [],
+			EMAIL: { send: async () => ({ messageId: "p" }) },
+			BUCKET: {
+				head: async (k: string) => (k === "mailboxes/a@x.example.json" ? {} : null),
+				get: async (k: string) => (k === "mailboxes/a@x.example.json" ? { json: async () => ({}) } : null),
+				put: async (k: string) => {
+					objects.add(k);
+				},
+				delete: async (k: string | string[]) => {
+					for (const key of Array.isArray(k) ? k : [k]) objects.delete(key);
+				},
+				list: async () => ({ objects: [], truncated: false }),
+			},
+			MAILBOX: { idFromName: (n: string) => n, get: () => stub },
+			EMAIL_AGENT: { idFromName: (n: string) => n, get: () => ({ fetch: async () => new Response("{}") }) },
+			AUTH_STORE: { idFromName: () => "g", get: () => ({ ...rpc, listDomains: async () => [], routingLookup: async () => ({ aliases: {}, catchAll: {} }) }) },
+		} as unknown as Env;
+		invalidateLicenceCache(e);
+		const raw = [
+			"From: Sender <sender@else.example>",
+			"To: a@x.example",
+			"Subject: With a file",
+			"Message-ID: <m3@else.example>",
+			"MIME-Version: 1.0",
+			'Content-Type: multipart/mixed; boundary="b"',
+			"",
+			"--b",
+			"Content-Type: text/plain",
+			"",
+			"See attached",
+			"--b",
+			'Content-Type: application/pdf; name="a.pdf"',
+			'Content-Disposition: attachment; filename="a.pdf"',
+			"Content-Transfer-Encoding: base64",
+			"",
+			"JVBERi0xLjQK",
+			"--b--",
+		].join("\r\n");
+		const bytes = new TextEncoder().encode(raw);
+		const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
+		await expect(
+			receiveEmail({ raw: new Response(bytes).body!, rawSize: bytes.length, to: "a@x.example", from: "sender@else.example" }, e, ctx),
+		).rejects.toThrow("RPC dropped");
+		// The row is there, so its blobs must be too: the retry stops at the duplicate check.
+		expect([...objects].filter((k) => k.startsWith("raw/"))).toHaveLength(1);
+		expect([...objects].filter((k) => k.startsWith("attachments/"))).toHaveLength(1);
+	});
+
 	it("the email() handler itself never consults the licence", () => {
 		const app = readFileSync(join(ROOT, "workers/app.ts"), "utf8");
 		const handler = app.slice(app.indexOf("async email("));

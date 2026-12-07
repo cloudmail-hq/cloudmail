@@ -5444,6 +5444,136 @@
 				]
 			}
 		},
+		"/api/v1/mailboxes/{mailboxId}/emails/{id}/original": {
+			"get": {
+				"operationId": "getEmailOriginal",
+				"tags": [
+					"Emails"
+				],
+				"summary": "Download the message as it arrived (.eml)",
+				"description": "The original bytes of an inbound or imported message, as `message/rfc822`. 404 with `stored_original: false` for mail this app sent and mail received before originals were kept (1.8.0).",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The original message",
+						"content": {
+							"message/rfc822": {
+								"schema": {
+									"type": "string",
+									"contentMediaType": "message/rfc822"
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:read",
+				"x-mailbox-capability": [
+					"read"
+				]
+			}
+		},
+		"/api/v1/mailboxes/{mailboxId}/storage": {
+			"get": {
+				"operationId": "getMailboxStorage",
+				"tags": [
+					"Mailboxes"
+				],
+				"summary": "How much this mailbox stores, and how close it is to the database limit",
+				"description": "`database_bytes` counts toward the Durable Object limit (`database_limit_bytes`, 10 GB on Workers Paid). Attachments and originals are stored in R2 and don't count.",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"database_bytes": {
+											"type": "integer"
+										},
+										"database_limit_bytes": {
+											"type": "integer"
+										},
+										"messages": {
+											"type": "integer"
+										},
+										"attachment_bytes": {
+											"type": "integer"
+										},
+										"original_bytes": {
+											"type": "integer"
+										},
+										"originals": {
+											"type": "integer"
+										}
+									},
+									"required": [
+										"database_bytes",
+										"database_limit_bytes",
+										"messages",
+										"attachment_bytes",
+										"original_bytes",
+										"originals"
+									]
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:read",
+				"x-mailbox-capability": [
+					"read"
+				]
+			}
+		},
 		"/api/v1/mailboxes/{mailboxId}/trash/empty": {
 			"post": {
 				"operationId": "emptyTrash",

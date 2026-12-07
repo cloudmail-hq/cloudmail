@@ -72,6 +72,17 @@ export function attachmentKey(
 }
 
 /**
+ * The R2 key of a message's original bytes (migration 52, `emails.raw_size`).
+ *
+ * Derived from the row id alone, so a delete path that knows which rows it
+ * removed can remove their originals too. Deleting a key that was never
+ * written is harmless, which is what lets those paths skip checking.
+ */
+export function rawMessageKey(emailId: string): string {
+	return `raw/${emailId}.eml`;
+}
+
+/**
  * Media types this app is willing to render inside its own origin.
  *
  * An allowlist, deliberately. This was a deny-list of types that execute script

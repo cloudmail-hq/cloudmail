@@ -215,6 +215,11 @@ class MailResource extends Resource {
 		});
 	}
 
+	/** The message as it arrived (`message/rfc822`): an unread `Response`. 404 when no original is stored. */
+	original(mailbox: string, emailId: string) {
+		return this.download("getEmailOriginal", { params: { mailboxId: mailbox, id: emailId } });
+	}
+
 	/** One action on many messages (read, unread, star, move, label, trash, delete, ...). */
 	bulk(mailbox: string, input: RequestBody<"bulkEmailAction">) {
 		return this.call("bulkEmailAction", { params: { mailboxId: mailbox }, body: input });
@@ -301,6 +306,11 @@ class MailboxesResource extends Resource {
 	/** Every message as mbox: an unread, streamed `Response`. */
 	export(mailbox: string) {
 		return this.download("exportMailbox", { params: { mailboxId: mailbox } });
+	}
+
+	/** What the mailbox stores, and how close its database is to the limit. */
+	storage(mailbox: string) {
+		return this.call("getMailboxStorage", { params: { mailboxId: mailbox } });
 	}
 }
 

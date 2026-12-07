@@ -30,6 +30,7 @@ import MailboxAccessLog from "~/components/settings/MailboxAccessLog";
 import MailboxAliases from "~/components/settings/MailboxAliases";
 import TrackingSettingsSection from "~/components/settings/TrackingSettings";
 import SendLimitsSettings from "~/components/settings/SendLimitsSettings";
+import StorageSettings from "~/components/settings/StorageSettings";
 import ImportSettingsSection from "~/components/settings/ImportSettings";
 import AgentSendSettings, { type AgentSendValue } from "~/components/settings/AgentSendSettings";
 import type { AutoReplySettings } from "shared/auto-reply";
@@ -803,6 +804,7 @@ export default function MailSettingsRoute() {
 
 				<ImportSettingsSection mailboxId={mailboxId!} />
 				<SendLimitsSettings mailboxId={mailboxId!} />
+				<StorageSettings mailboxId={mailboxId!} />
 				<MailboxDelegates mailboxId={mailboxId!} />
 				<MailboxAccessLog mailboxId={mailboxId!} />
 			</div>

@@ -586,6 +586,15 @@ func (c *Client) GetSemanticStatus(ctx context.Context, mailbox string) (json.Ra
 	return c.getRaw(ctx, mailboxPath(mailbox, "semantic"), nil)
 }
 
+// GetMailboxStorage reports what a mailbox stores and how close its database
+// is to the Durable Object limit.
+func (c *Client) GetMailboxStorage(ctx context.Context, mailbox string) (json.RawMessage, error) {
+	if err := requireMailbox(mailbox); err != nil {
+		return nil, err
+	}
+	return c.getRaw(ctx, mailboxPath(mailbox, "storage"), nil)
+}
+
 // UpdateAIProvider patches a gateway. Needs a signed-in browser session.
 func (c *Client) UpdateAIProvider(ctx context.Context, id string, patch map[string]any) (*AIProvider, error) {
 	route, err := aiProviderPath(id)

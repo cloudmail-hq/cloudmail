@@ -467,6 +467,8 @@ export interface ImportedMessage {
 	starred: boolean;
 	labels: string[];
 	contentHash: string;
+	/** Bytes of the original already written to `rawMessageKey(id)`, or null. */
+	raw_size?: number | null;
 }
 
 /** Label colours for labels an import creates; the UI's neutral grey. */
@@ -547,8 +549,8 @@ export function insertImported(
 		ctx.storage.sql.exec(
 			`INSERT INTO emails (id, folder_id, subject, sender, recipient, cc, bcc, date, read, starred, body,
 			                     in_reply_to, email_references, thread_id, message_id, raw_headers, priority,
-			                     snippet, sender_name, derived_v, trashed_from, trashed_at, triage_state, imported)
-			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, 'imported', 1)`,
+			                     snippet, sender_name, derived_v, trashed_from, trashed_at, triage_state, imported, raw_size)
+			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, 'imported', 1, ?23)`,
 			msg.id,
 			msg.folder,
 			msg.subject,
@@ -572,6 +574,7 @@ export function insertImported(
 			// Restoring from the bin sends it to Archive, the safe default.
 			msg.folder === Folders.TRASH ? Folders.ARCHIVE : null,
 			trashedAt,
+			msg.raw_size ?? null,
 		);
 		for (const att of attachments) {
 			ctx.storage.sql.exec(

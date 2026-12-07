@@ -298,6 +298,8 @@ var readCommands = map[string]bool{
 	"events tail":             true,
 	"mail tabs":               true,
 	"mailbox semantic":        true,
+	"mailbox storage":         true,
+	"mail original":           true,
 	"notification devices":    true,
 	"notification prefs":      true,
 	"product resolve":         true,

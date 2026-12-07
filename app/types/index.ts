@@ -95,6 +95,11 @@ export interface Email {
 	security_warnings?: string | null;
 	/** 1 when the sender was authenticated; a real sender picture needs it. */
 	sender_auth?: number | null;
+	/**
+	 * Bytes of the original stored for this message, on single-message reads.
+	 * Null for mail this app sent and mail from before originals were kept.
+	 */
+	raw_size?: number | null;
 	/** Parsed reader warnings, on single-message and thread reads. */
 	warnings?: import("shared/sender-warning-types").SenderWarning[];
 	/** Raw remote `<img src>` → signed same-origin proxy path. */

@@ -1598,6 +1598,10 @@ const api = {
 		post<AskInboxResponse>("/api/v1/ask", body, { signal: opts?.signal }),
 	getSemanticAvailability: (opts?: { signal?: AbortSignal }) =>
 		get<{ available: boolean; bound: boolean; enabled: boolean }>("/api/v1/ai/semantic", { signal: opts?.signal }),
+	getMailboxStorage: (mailboxId: string, opts?: { signal?: AbortSignal }) =>
+		get<import("shared/mailbox-storage").MailboxStorage>(`/api/v1/mailboxes/${encodeURIComponent(mailboxId)}/storage`, {
+			signal: opts?.signal,
+		}),
 	getSemanticStatus: (mailboxId: string, opts?: { signal?: AbortSignal }) =>
 		get<SemanticStatus>(`/api/v1/mailboxes/${encodeURIComponent(mailboxId)}/semantic`, { signal: opts?.signal }),
 	getAiSettings: (opts?: { signal?: AbortSignal }) => get<AiConfig>("/api/v1/ai/settings", { signal: opts?.signal }),

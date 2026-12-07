@@ -84,6 +84,8 @@ export const OPERATIONS = {
 	markNotSpam: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/emails/{id}/not-spam" },
 	listDeliveryEvents: { method: "GET", path: "/api/v1/mailboxes/{mailboxId}/emails/{id}/delivery-events" },
 	getAttachment: { method: "GET", path: "/api/v1/mailboxes/{mailboxId}/emails/{emailId}/attachments/{attachmentId}" },
+	getEmailOriginal: { method: "GET", path: "/api/v1/mailboxes/{mailboxId}/emails/{id}/original" },
+	getMailboxStorage: { method: "GET", path: "/api/v1/mailboxes/{mailboxId}/storage" },
 	emptyTrash: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/trash/empty" },
 	markAllRead: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/mark-all-read" },
 	saveDraft: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/drafts" },

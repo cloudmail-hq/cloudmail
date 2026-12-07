@@ -101,8 +101,9 @@ describe("deleteOrTrash", () => {
 			rows: [
 				[{ id: "a", folder_id: "trash" }],
 				[{ email_id: "a", id: "att1", filename: "report.pdf" }],
+				[],
 			],
-			rowsWritten: [1, 1, 1],
+			rowsWritten: [1, 1, 0, 1],
 		});
 
 		const result = deleteOrTrash(ctx, ["a"], { now: NOW });
@@ -122,8 +123,8 @@ describe("deleteOrTrash", () => {
 
 	it("destroys a message that is already in Spam", () => {
 		const { ctx } = fakeCtx({
-			rows: [[{ id: "a", folder_id: "spam" }], []],
-			rowsWritten: [1, 0, 1],
+			rows: [[{ id: "a", folder_id: "spam" }], [], []],
+			rowsWritten: [1, 0, 0, 1],
 		});
 
 		expect(deleteOrTrash(ctx, ["a"], { now: NOW })).toEqual({
@@ -146,8 +147,9 @@ describe("deleteOrTrash", () => {
 					{ id: "c", folder_id: "sent" },
 				],
 				[{ email_id: "b", id: "att1", filename: "x.pdf" }],
+				[],
 			],
-			rowsWritten: [3, 1, 1, 2],
+			rowsWritten: [3, 1, 0, 1, 2],
 		});
 
 		const result = deleteOrTrash(ctx, ["a", "b", "c"], { now: NOW });
@@ -161,8 +163,8 @@ describe("deleteOrTrash", () => {
 
 	it("destroys without binning when asked to be permanent", () => {
 		const { ctx, calls } = fakeCtx({
-			rows: [[{ email_id: "a", id: "att1", filename: "x.pdf" }]],
-			rowsWritten: [1, 1],
+			rows: [[{ email_id: "a", id: "att1", filename: "x.pdf" }], []],
+			rowsWritten: [1, 0, 1],
 		});
 
 		const result = deleteOrTrash(ctx, ["a"], { permanent: true, now: NOW });
@@ -175,7 +177,7 @@ describe("deleteOrTrash", () => {
 		// No folder lookup: the caller has already decided, and a superseded
 		// draft must not be routed through the bin.
 		expect(calls.some((c) => /SELECT id, folder_id/.test(c.sql))).toBe(false);
-		expect(flat(calls[1].sql)).toBe("DELETE FROM emails WHERE id IN (?1)");
+		expect(flat(calls[2].sql)).toBe("DELETE FROM emails WHERE id IN (?1)");
 	});
 
 	it("ignores ids that no longer exist rather than reporting them", () => {
@@ -264,8 +266,8 @@ describe("restoreFromTrash", () => {
 describe("emptyTrash", () => {
 	it("returns the blobs it orphaned and deletes by folder, not by id", () => {
 		const { ctx, calls } = fakeCtx({
-			rows: [[{ email_id: "a", id: "att1", filename: "x.pdf" }]],
-			rowsWritten: [1, 4],
+			rows: [[{ email_id: "a", id: "att1", filename: "x.pdf" }], []],
+			rowsWritten: [1, 0, 4],
 		});
 
 		const result = emptyTrash(ctx);
@@ -276,8 +278,8 @@ describe("emptyTrash", () => {
 		});
 		// Not id-based: the point of Empty Trash is not enumerating what is in
 		// there, and the bin can hold more than the bulk id ceiling allows.
-		expect(flat(calls[1].sql)).toBe("DELETE FROM emails WHERE folder_id = ?");
-		expect(calls[1].params).toEqual(["trash"]);
+		expect(flat(calls[2].sql)).toBe("DELETE FROM emails WHERE folder_id = ?");
+		expect(calls[2].params).toEqual(["trash"]);
 	});
 
 	it("scopes the attachment lookup to messages in the bin", () => {

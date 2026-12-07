@@ -73,6 +73,8 @@ export const emails = sqliteTable("emails", {
 	derived_v: integer("derived_v").notNull().default(0),
 	/** 1 when the sender was authenticated, 0 when not, NULL until worked out (migration 48). */
 	sender_auth: integer("sender_auth"),
+	/** Bytes of the original stored at `rawMessageKey(id)`; NULL when none is (migration 52). */
+	raw_size: integer("raw_size"),
 	/**
 	 * Engagement cache (migration 28), recomputed from `delivery_events` by
 	 * `workers/durableObject/engagement.ts` whenever an open or click lands.

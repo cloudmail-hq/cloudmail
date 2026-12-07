@@ -18,7 +18,8 @@ import { cleanFtsSnippet } from "../../shared/plain-snippet";
 import { searchCountSql, searchListSql } from "./search";
 import type { Env } from "../types";
 import { applyMigrations, dropAllTables, mailboxMigrations } from "./migrations";
-import { attachmentKey } from "../lib/attachments";
+import { attachmentKey, rawMessageKey } from "../lib/attachments";
+import { isBlockedAttachment } from "../../shared/attachment-types";
 import {
 	beginIdempotent,
 	completeIdempotent,
@@ -218,6 +219,8 @@ interface EmailData {
 	spam_signals?: string | null;
 	/** JSON array of reader warnings (migration 31); see `shared/sender-warnings`. */
 	security_warnings?: string | null;
+	/** Bytes of the original already written to `rawMessageKey(id)` (migration 52). */
+	raw_size?: number | null;
 }
 
 interface AttachmentData {
@@ -3067,6 +3070,54 @@ export class MailboxDO extends DurableObject<Env> {
 		await summaries.armAlarmAt(this.ctx, Date.now() + triage.TRIAGE_DELAY_MS);
 	}
 
+	// ── Storage ────────────────────────────────────────────────────
+
+	/**
+	 * What this mailbox stores, and how close its database is to the Durable
+	 * Object limit. Only `database_bytes` counts toward that limit (10 GB per
+	 * object on Workers Paid): attachments and stored originals live in R2,
+	 * which has none. Their sizes are summed from the rows, not listed from R2.
+	 */
+	async storageUsage() {
+		const sql = this.ctx.storage.sql;
+		const one = (q: string) => Number((sql.exec(q).toArray()[0] as { n?: number } | undefined)?.n ?? 0);
+		return {
+			database_bytes: sql.databaseSize,
+			messages: one(`SELECT COUNT(*) AS n FROM emails`),
+			attachment_bytes: one(`SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE COALESCE(blocked, 0) = 0`),
+			original_bytes: one(`SELECT COALESCE(SUM(raw_size), 0) AS n FROM emails`),
+			originals: one(`SELECT COUNT(*) AS n FROM emails WHERE raw_size IS NOT NULL`),
+		};
+	}
+
+	/**
+	 * Whether any of the message's parts was refused at delivery. Checked on
+	 * the filename too, as the attachment route does, for rows written before
+	 * the `blocked` column existed.
+	 */
+	async hasBlockedAttachment(id: string): Promise<boolean> {
+		const rows = this.ctx.storage.sql
+			.exec(`SELECT filename, blocked FROM attachments WHERE email_id = ?`, id)
+			.toArray() as { filename: string; blocked: number | null }[];
+		return rows.some((r) => Number(r.blocked) === 1 || isBlockedAttachment(r.filename));
+	}
+
+	/** The stored original's size and the message's subject, or null when the message does not exist. */
+	async originalInfo(id: string): Promise<{ size: number | null; subject: string | null } | null> {
+		const row = this.ctx.storage.sql
+			.exec(`SELECT raw_size, subject FROM emails WHERE id = ?`, id)
+			.toArray()[0] as { raw_size: number | null; subject: string | null } | undefined;
+		return row ? { size: row.raw_size, subject: row.subject } : null;
+	}
+
+	/** Bytes of the stored original, or null when the message has none (or does not exist). */
+	async rawSize(id: string): Promise<number | null> {
+		const row = this.ctx.storage.sql
+			.exec(`SELECT raw_size FROM emails WHERE id = ?`, id)
+			.toArray()[0] as { raw_size: number | null } | undefined;
+		return row?.raw_size ?? null;
+	}
+
 	// ── Cross-namespace transfer ───────────────────────────────────
 	//
 	// Used by the one-off /api/v1/_migrate/* routes. `exportAll` and `stats` are
@@ -3373,6 +3424,19 @@ export class MailboxDO extends DurableObject<Env> {
 		const attachmentKeys = rows.map((row) =>
 			attachmentKey(row.email_id, row.id, row.filename),
 		);
+		// Stored originals (migration 52) live under keys derived from the row id.
+		// Guarded: purge also runs on objects whose schema predates the column.
+		const hasRaw = (
+			this.ctx.storage.sql
+				.exec(`SELECT 1 FROM pragma_table_info('emails') WHERE name = 'raw_size'`)
+				.toArray() as unknown[]
+		).length > 0;
+		if (hasRaw) {
+			const raws = this.ctx.storage.sql
+				.exec(`SELECT id FROM emails WHERE raw_size IS NOT NULL`)
+				.toArray() as { id: string }[];
+			for (const row of raws) attachmentKeys.push(rawMessageKey(row.id));
+		}
 
 		// Derived from sqlite_master rather than listed here: a hand-maintained
 		// list had already fallen six tables behind the schema, and the one it
@@ -3459,6 +3523,7 @@ export class MailboxDO extends DurableObject<Env> {
 					spam_score: email.spam_score ?? null,
 					spam_signals: email.spam_signals ?? null,
 					security_warnings: email.security_warnings ?? null,
+					raw_size: email.raw_size ?? null,
 					// Never for mail this app sent: its headers carry no verdict.
 					sender_auth: isSent ? 0 : derived.senderAuthFlag(email.raw_headers, email.sender),
 					snippet: derivedColumns.snippet,

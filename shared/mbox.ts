@@ -29,7 +29,8 @@
  *
  * ## What an exported message contains
  *
- * As much as was stored. The original MIME is not kept — see the note on
+ * As much as was stored. Originals are kept for inbound and imported mail
+ * since migration 52, but not for sent mail or older mail — see the note on
  * `messageToMbox` — so each message is reconstructed from its columns and its
  * `raw_headers` blob. That is enough to be read by any mail client and to satisfy
  * a portability request, and it is honest about not being a byte-exact original.

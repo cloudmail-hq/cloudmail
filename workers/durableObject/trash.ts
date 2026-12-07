@@ -23,7 +23,7 @@
  */
 
 import { Folders } from "../../shared/folders";
-import { attachmentKey } from "../lib/attachments";
+import { attachmentKey, rawMessageKey } from "../lib/attachments";
 import {
   chunkIds,
   normalizeIds,
@@ -60,6 +60,21 @@ export interface DeleteOutcome {
   attachmentKeys: string[];
 }
 
+/**
+ * R2 keys for attachment rows (`SELECT email_id, id, filename`) plus the
+ * stored originals of the given message ids. Every delete path builds its
+ * list here, so none can report attachments and forget the originals.
+ */
+function blobKeysOf(
+  attachments: OrphanedAttachment[],
+  originals: { id: string }[],
+): string[] {
+  return [
+    ...attachments.map((row) => attachmentKey(row.email_id, row.id, row.filename)),
+    ...originals.map((row) => rawMessageKey(row.id)),
+  ];
+}
+
 /** Collect the R2 keys held by a set of messages, before their rows go away. */
 function attachmentKeysFor(ctx: DurableObjectState, ids: string[]): string[] {
   if (ids.length === 0) return [];
@@ -77,10 +92,14 @@ function attachmentKeysFor(ctx: DurableObjectState, ids: string[]): string[] {
         ...chunk,
       )
       .toArray() as unknown as OrphanedAttachment[];
+    const originals = ctx.storage.sql
+      .exec(
+        `SELECT id FROM emails WHERE id IN (${placeholders(chunk.length)}) AND raw_size IS NOT NULL`,
+        ...chunk,
+      )
+      .toArray() as { id: string }[];
 
-    for (const row of rows) {
-      keys.push(attachmentKey(row.email_id, row.id, row.filename));
-    }
+    keys.push(...blobKeysOf(rows, originals));
   }
 
   return keys;
@@ -373,10 +392,11 @@ export function emptyTrash(ctx: DurableObjectState): {
       Folders.TRASH,
     )
     .toArray() as unknown as OrphanedAttachment[];
+  const originals = ctx.storage.sql
+    .exec(`SELECT id FROM emails WHERE folder_id = ? AND raw_size IS NOT NULL`, Folders.TRASH)
+    .toArray() as { id: string }[];
 
-  const attachmentKeys = rows.map((row) =>
-    attachmentKey(row.email_id, row.id, row.filename),
-  );
+  const attachmentKeys = blobKeysOf(rows, originals);
 
   const cursor = ctx.storage.sql.exec(
     `DELETE FROM emails WHERE folder_id = ?`,
@@ -436,10 +456,16 @@ export function purgeExpiredTrash(
       cutoff,
     )
     .toArray() as unknown as OrphanedAttachment[];
+  const originals = ctx.storage.sql
+    .exec(
+      `SELECT id FROM emails
+		  WHERE folder_id = ?1 AND trashed_at IS NOT NULL AND trashed_at < ?2 AND raw_size IS NOT NULL`,
+      Folders.TRASH,
+      cutoff,
+    )
+    .toArray() as { id: string }[];
 
-  const attachmentKeys = rows.map((row) =>
-    attachmentKey(row.email_id, row.id, row.filename),
-  );
+  const attachmentKeys = blobKeysOf(rows, originals);
 
   const deleted = ctx.storage.sql.exec(
     `DELETE FROM emails

@@ -30,7 +30,7 @@ import {
 import { parseMessageId, parseMessageIdList } from "../../shared/message-ids";
 import { cleanSenderName } from "../../shared/sender-name";
 import * as store from "../durableObject/mail-import";
-import { attachmentKey, sanitizeAttachmentFilename, type StoredAttachment } from "./attachments";
+import { attachmentKey, rawMessageKey, sanitizeAttachmentFilename, type StoredAttachment } from "./attachments";
 import { extractPriority } from "./email-helpers";
 import { ImapClient, ImapError, type ImapTransport } from "./imap";
 import { isEmlEntry, isMboxEntry, readZipDirectory, readZipEntry, ZipError, type RangeReader } from "./zip-reader";
@@ -156,6 +156,8 @@ export async function ingestRawMessage(raw: Uint8Array, input: IngestContext): P
 	}
 	if (parsed.headers.length === 0) return { outcome: "failed", error: "a message had no headers" };
 
+	/** R2 keys this attempt wrote: removed again if it ends without a row. */
+	const written: string[] = [];
 	try {
 		const messageId = parseMessageId(parsed.messageId ?? null);
 		const contentHash = messageId ? `mid:${messageId}` : await sha256Hex(raw);
@@ -183,7 +185,6 @@ export async function ingestRawMessage(raw: Uint8Array, input: IngestContext): P
 
 		const emailId = crypto.randomUUID();
 		const attachments: StoredAttachment[] = [];
-		const written: string[] = [];
 		for (const att of parsed.attachments ?? []) {
 			const attId = crypto.randomUUID();
 			const filename = sanitizeAttachmentFilename(att.filename);
@@ -208,6 +209,12 @@ export async function ingestRawMessage(raw: Uint8Array, input: IngestContext): P
 			attachments.push(base);
 		}
 
+		// The original, so the message can be handed back byte for byte (IMAP,
+		// downloads, backups). Written before the row, like the attachments.
+		const rawKey = rawMessageKey(emailId);
+		await input.bucket.put(rawKey, raw);
+		written.push(rawKey);
+
 		const references = parseMessageIdList(parsed.references ?? null);
 		const result = store.insertImported(
 			input.ctx,
@@ -231,6 +238,7 @@ export async function ingestRawMessage(raw: Uint8Array, input: IngestContext): P
 				starred: placement.starred,
 				labels: placement.labels,
 				contentHash,
+				raw_size: raw.byteLength,
 			},
 			attachments,
 			input.labelCache,
@@ -241,6 +249,8 @@ export async function ingestRawMessage(raw: Uint8Array, input: IngestContext): P
 		}
 		return { outcome: "imported" };
 	} catch (e) {
+		// Nothing names what this attempt wrote, so nothing would ever delete it.
+		if (written.length > 0) await input.bucket.delete(written).catch(() => {});
 		return { outcome: "failed", error: (e as Error).message };
 	}
 }

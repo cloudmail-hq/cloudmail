@@ -95,7 +95,8 @@ const SCHEMA = `
 		body TEXT,
 		in_reply_to TEXT,
 		thread_id TEXT,
-		message_id TEXT
+		message_id TEXT,
+		raw_size INTEGER
 	);
 	CREATE TABLE attachments (
 		id TEXT PRIMARY KEY,

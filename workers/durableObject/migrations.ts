@@ -1514,4 +1514,19 @@ export const mailboxMigrations: Migration[] = [
             );
         `),
 	},
+	{
+		/**
+		 * The original message bytes, kept in R2 at `rawMessageKey(id)`
+		 * (`raw/<emailId>.eml`) for inbound and imported mail. `raw_size` is
+		 * their length, and NULL means no original is stored: mail from before
+		 * this migration, and mail this app sent (the provider builds those
+		 * bytes). Readers then rebuild the message from its stored parts. The
+		 * key is derived from the id, so every path that deletes a row can
+		 * delete the blob without a lookup. See `../lib/raw-message.ts`.
+		 *
+		 * Append-only.
+		 */
+		name: "52_raw_message",
+		sql: txn(`ALTER TABLE emails ADD COLUMN raw_size INTEGER;`),
+	},
 ];

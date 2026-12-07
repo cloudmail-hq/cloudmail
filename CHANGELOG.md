@@ -24,6 +24,23 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.8.0 - 2026-12-07
+
+### Added
+
+- **Original messages are kept.** Every message that arrives or is imported
+  now keeps its original bytes in R2. **Download original** on a message
+  gives you exactly what was received, and so do the API
+  (`GET /api/v1/mailboxes/:id/emails/:emailId/original`), the SDKs and
+  `cloudmail mail original`. Mail you sent, and mail received before this
+  release, has no stored original, and the button still builds a `.eml`
+  from the stored parts as before. Deleting a message for good deletes its
+  original too.
+- **Mailbox storage.** Settings → mailbox → Storage shows how much of the
+  mailbox's 10 GB database is used, with a warning from 80%, plus the R2
+  space taken by attachments and originals. The numbers are also at
+  `GET /api/v1/mailboxes/:id/storage` and `cloudmail mailbox storage`.
+
 ## 1.7.0 - 2026-12-07
 
 ### Changed

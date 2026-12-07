@@ -119,6 +119,7 @@ var operationCommands = map[string]string{
 	"saveDraft":          "draft create",
 	"listEmails":         "mail list",
 	"getEmail":           "mail get",
+	"getEmailOriginal":   "mail original",
 	"sendEmail":          "mail send",
 	"replyToEmail":       "mail reply",
 	"forwardEmail":       "mail forward",
@@ -261,6 +262,7 @@ var operationCommands = map[string]string{
 	"searchEmails":       "mail search",
 	"searchAllMailboxes": "mail search",
 	"getSemanticStatus":  "mailbox semantic",
+	"getMailboxStorage":  "mailbox storage",
 
 	// Sending health
 	"listSendingHealth":     "sending health",

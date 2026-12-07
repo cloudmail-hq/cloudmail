@@ -1,6 +1,7 @@
 package api
 
 import (
+	"io"
 	"context"
 	"fmt"
 	"strings"
@@ -526,6 +527,21 @@ func validateHexColor(c string) error {
 // between a file and stdout. The server refuses executable types with a 403
 // carrying `blocked: true`; classify() turns that into an explanation rather than
 // a bare permission error.
+// DownloadOriginal streams a message's original bytes, as received, into w.
+// The server answers 404 for mail it sent and mail received before originals
+// were kept. Streamed rather than buffered: an original can be 25 MiB, above
+// the ceiling on ordinary responses.
+func (c *Client) DownloadOriginal(ctx context.Context, mailbox, emailID string, w io.Writer) (int64, error) {
+	if err := requireMailbox(mailbox); err != nil {
+		return 0, err
+	}
+	if err := requireID("mail", emailID); err != nil {
+		return 0, err
+	}
+	n, _, err := c.Download(ctx, mailboxPath(mailbox, "emails", emailID, "original"), nil, w)
+	return n, err
+}
+
 func (c *Client) DownloadAttachment(
 	ctx context.Context, mailbox, emailID, attachmentID string,
 ) (data []byte, contentType string, err error) {

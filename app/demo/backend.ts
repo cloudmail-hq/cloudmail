@@ -409,6 +409,24 @@ export class DemoBackend {
 				this.tracking.set(box.id, current);
 				return ok(read ? current : merge(current, body));
 			}
+			case "storage": {
+				// Sized from the seed, so the numbers match what the visitor sees.
+				if (!read) return notFound();
+				const emails = [...box.emails.values()] as Row[];
+				const text = emails.reduce((n, e) => n + String(e.body ?? "").length + String(e.raw_headers ?? "").length + 512, 0);
+				const attachments = emails.reduce(
+					(n, e) => n + (Array.isArray(e.attachments) ? e.attachments.reduce((m: number, a: Row) => m + Number(a.size ?? 0), 0) : 0),
+					0,
+				);
+				return ok({
+					database_bytes: 2_000_000 + text * 3,
+					database_limit_bytes: 10_000_000_000,
+					messages: emails.length,
+					attachment_bytes: attachments,
+					original_bytes: 0,
+					originals: 0,
+				});
+			}
 			case "send-limits": {
 				const limits = box.extra["send-limits"];
 				if (!read && isObject(limits?.caps)) merge(limits.caps, body);

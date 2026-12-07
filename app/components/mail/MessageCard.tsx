@@ -270,15 +270,24 @@ export default function MessageCard({
 		email.sender?.toLowerCase().includes(mailboxEmail.toLowerCase());
 
 	const downloadEml = () => {
-		const url = URL.createObjectURL(toEmlBlob(email));
+		const filename = `${(email.subject || "message").replace(/[^\w.-]+/g, "_").slice(0, 60)}.eml`;
 		const link = document.createElement("a");
+		link.download = filename;
+		// The original as received, when one is stored. A plain link so the
+		// browser streams it rather than buffering a large message in the tab.
+		// Not for a message with a blocked part: the server refuses those, since
+		// the original carries the executable (it gets the rebuilt copy instead).
+		const blockedPart = (email.attachments ?? []).some((a) => !!a.blocked);
+		const original = mailboxId && email.raw_size != null && !blockedPart;
+		const url = original
+			? `/api/v1/mailboxes/${encodeURIComponent(mailboxId!)}/emails/${encodeURIComponent(email.id)}/original`
+			: URL.createObjectURL(toEmlBlob(email));
 		link.href = url;
-		link.download = `${(email.subject || "message").replace(/[^\w.-]+/g, "_").slice(0, 60)}.eml`;
 		document.body.appendChild(link);
 		link.click();
 		document.body.removeChild(link);
 		// Revoked on the next tick so Safari has time to start the download.
-		setTimeout(() => URL.revokeObjectURL(url), 1000);
+		if (!original) setTimeout(() => URL.revokeObjectURL(url), 1000);
 	};
 
 	return (
