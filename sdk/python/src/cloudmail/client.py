@@ -130,6 +130,8 @@ class Cloudmail:
         self.signatures = _r.SignaturesResource(self)
         self.snooze = _r.SnoozeResource(self)
         self.followups = _r.FollowupsResource(self)
+        self.calendar = _r.CalendarResource(self)
+        self.contacts = _r.ContactsResource(self)
         self.triage = _r.TriageResource(self)
         self.screener = _r.ScreenerResource(self)
         self.scheduled_sends = _r.ScheduledSendsResource(self)

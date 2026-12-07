@@ -16,6 +16,13 @@ import type { ChangeSignal } from "./wait";
 
 /** The MailboxDO methods the handlers call. The real stub and the test double both fit. */
 export interface EasStub {
+	/** Contacts lookup for ResolveRecipients; absent on test doubles that do not need it. */
+	calSearchContacts?(
+		query: string,
+		bookIds: string[],
+		limit: number,
+		offset: number,
+	): Promise<{ contacts: { fn: string; emails: string }[]; total: number }>;
 	easTouch(meta: {
 		deviceId: string;
 		deviceType?: string | null;
@@ -93,6 +100,8 @@ export interface EasContext {
 	revalidate: () => Promise<boolean>;
 	/** Connect to the mailbox's change signal (`./wait.ts`). Absent or null means poll. */
 	subscribe?: () => Promise<ChangeSignal | null>;
+	/** The deployment's directory; injected by tests, loaded from R2 and the AuthDO otherwise. */
+	directory?: () => Promise<import("../directory").DirectoryEntry[]>;
 }
 
 export function deviceKeyFor(appPasswordId: string, deviceId: string): string {

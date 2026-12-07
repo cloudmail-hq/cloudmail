@@ -34,6 +34,7 @@ import { webhookStub } from "./lib/webhooks";
 import { expireAgentInboxes } from "./lib/agent-inboxes";
 import { csrfGuard } from "./lib/csrf";
 import { createEasRoutes } from "./routes/eas";
+import { createDavRoutes } from "./routes/dav";
 import { tokenCreateIdempotency } from "./lib/idempotency";
 import { withSecurityHeaders } from "./lib/security-headers";
 import { recordDeploymentOrigin } from "./lib/deployment-origin";
@@ -246,6 +247,14 @@ app.route("/", sendingWebhookRoutes);
  * Sec-Fetch-Site, so the CSRF guard above passes them. See ./routes/eas.ts.
  */
 app.route("/", createEasRoutes(authDeps));
+
+/**
+ * Calendar and contacts apps over CalDAV and CardDAV (`/dav/`, and the
+ * `/.well-known/caldav|carddav` redirects). Signed in the same way as mail
+ * apps, with an app password on every request, so mounted ahead of the
+ * session sign-in for the same reason. See ./routes/dav.ts.
+ */
+app.route("/", createDavRoutes(authDeps));
 
 /**
  * Remote-image privacy proxy. The signed, expiring URL is the credential: the

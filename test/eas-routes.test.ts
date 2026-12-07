@@ -675,6 +675,36 @@ describe("ActiveSync search", () => {
 	});
 });
 
+describe("ActiveSync directory lookups", () => {
+	it("resolves a typed name from the directory and finds it in GAL search", async () => {
+		const h = await build();
+		h.r2.store.set("mailboxes/sales@example.com.json", new TextEncoder().encode(JSON.stringify({ fromName: "Sales Desk" })));
+		const { clearDirectoryCache } = await import("../workers/lib/directory");
+		clearDirectoryCache();
+		const rr = await wbxml(
+			await h.request(q("ResolveRecipients"), {
+				body: el("ResolveRecipients:ResolveRecipients", [el("ResolveRecipients:To", "sales"), el("ResolveRecipients:To", "nobody@else.example")]),
+			}),
+		);
+		const [hit, miss] = childrenOf(rr, "ResolveRecipients:Response");
+		expect(childText(hit!, "ResolveRecipients:Status")).toBe("1");
+		const recipient = child(hit!, "ResolveRecipients:Recipient")!;
+		expect(childText(recipient, "ResolveRecipients:EmailAddress")).toBe("sales@example.com");
+		expect(childText(recipient, "ResolveRecipients:DisplayName")).toBe("Sales Desk");
+		expect(childText(miss!, "ResolveRecipients:Status")).toBe("4");
+
+		const gal = await wbxml(
+			await h.request(q("Search"), {
+				body: el("Search:Search", [el("Search:Store", [el("Search:Name", "GAL"), el("Search:Query", "desk"), el("Search:Options", [el("Search:Range", "0-9")])])]),
+			}),
+		);
+		const store = child(child(gal, "Search:Response")!, "Search:Store")!;
+		expect(childText(store, "Search:Total")).toBe("1");
+		const props = child(child(store, "Search:Result")!, "Search:Properties")!;
+		expect(childText(props, "GAL:EmailAddress")).toBe("sales@example.com");
+	});
+});
+
 describe("ActiveSync provisioning and waiting", () => {
 	it("hands out an open policy and accepts its acknowledgement", async () => {
 		const h = await build();

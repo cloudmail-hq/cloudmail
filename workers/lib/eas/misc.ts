@@ -7,8 +7,9 @@
  * - Provision is the device asking for security policy. This server sets no
  *   policy on a phone (no forced PIN, no remote wipe), and says so in the
  *   form every client knows: a policy that requires nothing ([MS-ASPROV]).
- * - ResolveRecipients looks names up in a directory. There is none, so
- *   nothing resolves and the device uses the address as typed (2.2.1.15).
+ * - ResolveRecipients looks names up in the deployment's directory (its
+ *   mailboxes and groups, `../directory.ts`) and the mailbox's own contacts
+ *   (2.2.1.15). GAL search reads the directory too.
  */
 
 import { child, childText, childrenOf, el, has, type EasNode } from "../../../shared/eas/wbxml";
@@ -17,6 +18,7 @@ import { bodyAsHtml, htmlToEmailText, isPlainTextBody } from "../../../shared/pl
 import { EAS_ID_MAX } from "../../durableObject/eas";
 import { EAS_MAX_SYNC_BODY_CHARS } from "../../durableObject/eas-commands";
 import { senderAddressesFor } from "../../routes/domains";
+import { loadDirectory, searchDirectory, type DirectoryEntry } from "../directory";
 import type { EasContext } from "./context";
 import { bodyContextFor } from "./fetch";
 import { commonErrorFor, wbxmlResponse } from "./http";
@@ -45,8 +47,9 @@ export async function handleSearch(ctx: EasContext, body: EasNode | null): Promi
 	if (stores.length !== 1) return answer(2);
 	const store = stores[0]!;
 	const name = childText(store, `${S}:Name`)?.trim();
-	// No directory and no document library: those searches find nothing.
-	if (name === "GAL" || name === "DocumentLibrary" || name === "Document Library") return answer(1, [el(`${S}:Total`, "0")]);
+	if (name === "GAL") return searchGal(ctx, store, answer);
+	// No document library: that search finds nothing.
+	if (name === "DocumentLibrary" || name === "Document Library") return answer(1, [el(`${S}:Total`, "0")]);
 	if (name !== "Mailbox") return answer(2);
 
 	const query = child(store, `${S}:Query`);
@@ -328,17 +331,107 @@ export async function handleProvision(ctx: EasContext, body: EasNode | null): Pr
 
 const RR = "ResolveRecipients";
 
+/** Most matches one ResolveRecipients `To` answers with. */
+const MAX_RESOLVE_PER_TO = 20;
+
+/** The directory, or an empty one if it cannot be read: a lookup must never fail a send. */
+async function directoryOf(ctx: EasContext): Promise<DirectoryEntry[]> {
+	try {
+		return await (ctx.directory?.() ?? loadDirectory(ctx.env));
+	} catch (e) {
+		console.error("ActiveSync directory unavailable:", (e as Error).message);
+		return [];
+	}
+}
+
+/** Who a typed name or address means: directory entries, then the mailbox's contacts. */
+async function resolveName(ctx: EasContext, directory: DirectoryEntry[], text: string, max: number): Promise<{ name: string; address: string }[]> {
+	const out: { name: string; address: string }[] = [];
+	const seen = new Set<string>();
+	const add = (name: string, address: string) => {
+		const a = address.toLowerCase();
+		if (!a.includes("@") || seen.has(a) || out.length >= max) return;
+		seen.add(a);
+		out.push({ name: name || a, address: a });
+	};
+	for (const e of searchDirectory(directory, text, max)) add(e.name, e.address);
+	if (out.length < max && ctx.stub.calSearchContacts) {
+		try {
+			const { contacts } = await ctx.stub.calSearchContacts(text, [], max, 0);
+			for (const c of contacts) {
+				for (const e of JSON.parse(c.emails || "[]") as { value: string }[]) add(c.fn, e.value);
+			}
+		} catch (e) {
+			console.error("ActiveSync contact lookup failed:", (e as Error).message);
+		}
+	}
+	return out;
+}
+
 export async function handleResolveRecipients(ctx: EasContext, body: EasNode | null): Promise<Response> {
 	const to = body && body.tag === `${RR}:ResolveRecipients` ? childrenOf(body, `${RR}:To`) : [];
 	if (to.length === 0 || to.length > 100) {
 		if (ctx.info.version === "12.1" && to.length === 0) return commonErrorFor(ctx.info, "invalidXml", "ResolveRecipients needs a To.");
 		return wbxmlResponse(el(`${RR}:ResolveRecipients`, [el(`${RR}:Status`, "5")]));
 	}
-	return wbxmlResponse(
-		el(`${RR}:ResolveRecipients`, [
-			el(`${RR}:Status`, "1"),
-			// 4: did not resolve to any directory entry.
-			...to.map((t) => el(`${RR}:Response`, [el(`${RR}:To`, clean(t.text, 256)), el(`${RR}:Status`, "4")])),
-		]),
-	);
+	const options = body ? child(body, `${RR}:Options`) : undefined;
+	const max = Math.min(Math.max(Number(options ? childText(options, `${RR}:MaxAmbiguousRecipients`) : "") || MAX_RESOLVE_PER_TO, 1), MAX_RESOLVE_PER_TO);
+	const directory = await directoryOf(ctx);
+	const responses: EasNode[] = [];
+	for (const t of to) {
+		const text = clean(t.text, 256);
+		const found = text ? await resolveName(ctx, directory, text, max) : [];
+		if (found.length === 0) {
+			// 4: did not resolve to any entry; the device uses the address as typed.
+			responses.push(el(`${RR}:Response`, [el(`${RR}:To`, text), el(`${RR}:Status`, "4")]));
+			continue;
+		}
+		responses.push(
+			el(`${RR}:Response`, [
+				el(`${RR}:To`, text),
+				// 2: ambiguous, more than one match; 1: resolved.
+				el(`${RR}:Status`, found.length > 1 ? "2" : "1"),
+				el(`${RR}:RecipientCount`, String(found.length)),
+				...found.map((r) =>
+					el(`${RR}:Recipient`, [
+						el(`${RR}:Type`, "1"),
+						el(`${RR}:DisplayName`, clean(r.name, 256)),
+						el(`${RR}:EmailAddress`, r.address),
+					]),
+				),
+			]),
+		);
+	}
+	return wbxmlResponse(el(`${RR}:ResolveRecipients`, [el(`${RR}:Status`, "1"), ...responses]));
+}
+
+/** GAL search ([MS-ASCMD] 2.2.3.141): the directory, by name or address. */
+async function searchGal(ctx: EasContext, store: EasNode, answer: (status: number, extra?: (EasNode | null)[]) => Response): Promise<Response> {
+	const text = (childText(store, `${S}:Query`) ?? "").trim().slice(0, 200);
+	if (!text) return answer(2);
+	const options = child(store, `${S}:Options`);
+	const rangeText = options ? childText(options, `${S}:Range`) : undefined;
+	const range = /^\s*(\d{1,6})-(\d{1,6})\s*$/.exec(rangeText ?? "0-99");
+	if (!range || Number(range[1]) > Number(range[2])) return answer(2);
+	const start = Number(range[1]);
+	const end = Math.min(Number(range[2]), start + MAX_SEARCH_RESULTS - 1);
+	const all = searchDirectory(await directoryOf(ctx), text, 1000);
+	const page = all.slice(start, end + 1);
+	if (page.length === 0) return answer(1, [el(`${S}:Result`), el(`${S}:Total`, String(all.length))]);
+	return answer(1, [
+		...page.map((e) => {
+			const [first, ...rest] = (e.name || "").split(" ");
+			return el(`${S}:Result`, [
+				el(`${S}:Properties`, [
+					el("GAL:DisplayName", clean(e.name || e.address, 256)),
+					el("GAL:Alias", e.address.split("@")[0]!),
+					...(first ? [el("GAL:FirstName", clean(first, 128))] : []),
+					...(rest.length ? [el("GAL:LastName", clean(rest.join(" "), 128))] : []),
+					el("GAL:EmailAddress", e.address),
+				]),
+			]);
+		}),
+		el(`${S}:Range`, `${start}-${start + page.length - 1}`),
+		el(`${S}:Total`, String(all.length)),
+	]);
 }

@@ -47,6 +47,7 @@ import * as bulk from "./bulk";
 import * as trash from "./trash";
 import * as eas from "./eas";
 import * as easCommands from "./eas-commands";
+import * as calendar from "./calendar";
 import type { EasCaps, EasCollectionRequest } from "./eas-sync";
 import * as dedupe from "./dedupe";
 import * as references from "./references";
@@ -2119,6 +2120,141 @@ export class MailboxDO extends DurableObject<Env> {
 
 	async easForgetDevicesOf(appPasswordId: string) {
 		return eas.forgetDevicesOf(this.ctx, appPasswordId);
+	}
+
+	// ── Calendars and contacts (CalDAV, CardDAV, /api/v1). See ./calendar.ts. ──
+
+	async calListCalendars() {
+		return calendar.listCalendars(this.ctx, Date.now());
+	}
+
+	async calGetCalendar(id: string) {
+		return calendar.getCalendar(this.ctx, id, Date.now());
+	}
+
+	async calCreateCalendar(id: string, input: calendar.CalendarInput) {
+		return calendar.createCalendar(this.ctx, id, input, Date.now());
+	}
+
+	async calUpdateCalendar(id: string, input: calendar.CalendarInput) {
+		return calendar.updateCalendar(this.ctx, id, input, Date.now());
+	}
+
+	async calDeleteCalendar(id: string) {
+		return calendar.deleteCalendar(this.ctx, id, Date.now());
+	}
+
+	async calDefaultCalendarId() {
+		return calendar.defaultCalendarId(this.ctx, Date.now());
+	}
+
+	async calListBooks() {
+		return calendar.listAddressBooks(this.ctx, Date.now());
+	}
+
+	async calGetBook(id: string) {
+		return calendar.getAddressBook(this.ctx, id, Date.now());
+	}
+
+	async calCreateBook(id: string, input: { name?: string; description?: string }) {
+		return calendar.createAddressBook(this.ctx, id, input, Date.now());
+	}
+
+	async calUpdateBook(id: string, input: { name?: string; description?: string }) {
+		return calendar.updateAddressBook(this.ctx, id, input, Date.now());
+	}
+
+	async calDeleteBook(id: string) {
+		return calendar.deleteAddressBook(this.ctx, id, Date.now());
+	}
+
+	async calDefaultBookId() {
+		return calendar.defaultBookId(this.ctx, Date.now());
+	}
+
+	async calListItems(kind: "event" | "contact", collectionId: string) {
+		return calendar.listItems(this.ctx, kind, collectionId);
+	}
+
+	async calGetItems(kind: "event" | "contact", collectionId: string, names: string[]) {
+		return calendar.getItems(this.ctx, kind, collectionId, names);
+	}
+
+	async calPutEvent(calendarId: string, name: string, ics: string, pre: calendar.Preconditions) {
+		const result = calendar.putEvent(this.ctx, calendarId, name, ics, pre, Date.now(), crypto.randomUUID());
+		this.#calChanged();
+		return result;
+	}
+
+	async calPutContact(bookId: string, name: string, vcard: string, pre: calendar.Preconditions) {
+		const result = calendar.putContact(this.ctx, bookId, name, vcard, pre, Date.now(), crypto.randomUUID());
+		this.#calChanged();
+		return result;
+	}
+
+	async calDeleteItem(kind: "event" | "contact", collectionId: string, name: string, pre: calendar.Preconditions) {
+		const result = calendar.deleteItem(this.ctx, kind, collectionId, name, pre, Date.now());
+		this.#calChanged();
+		return result;
+	}
+
+	async calMoveItem(kind: "event" | "contact", fromId: string, name: string, toId: string, toName: string, overwrite: boolean) {
+		const result = calendar.moveItemSafe(this.ctx, kind, fromId, name, toId, toName, overwrite, Date.now(), crypto.randomUUID());
+		this.#calChanged();
+		return result;
+	}
+
+	async calChanges(kind: "event" | "contact", collectionId: string, since: number, limit: number, initial: boolean | number = false) {
+		return calendar.changesSince(this.ctx, kind, collectionId, since, limit, Date.now(), initial);
+	}
+
+	async calQueryEvents(calendarId: string, from: number | null, to: number | null, uid: string | null) {
+		return calendar.queryEvents(this.ctx, calendarId, from, to, uid);
+	}
+
+	async calPatchDeadProps(kind: "calendar" | "book", id: string, changes: { name: string; value: unknown }[]) {
+		return calendar.patchDeadProps(this.ctx, kind, id, changes, Date.now());
+	}
+
+	async calEventsBetween(from: number, to: number, calendarIds: string[], limit: number) {
+		return calendar.eventsBetween(this.ctx, from, to, calendarIds, limit, Date.now());
+	}
+
+	async calEventById(id: string) {
+		return calendar.eventById(this.ctx, id);
+	}
+
+	async calEventsByUid(uid: string) {
+		return calendar.eventsByUid(this.ctx, uid);
+	}
+
+	async calContactById(id: string) {
+		return calendar.contactById(this.ctx, id);
+	}
+
+	async calSearchContacts(query: string, bookIds: string[], limit: number, offset: number) {
+		return calendar.searchContacts(this.ctx, query, bookIds, limit, offset, Date.now());
+	}
+
+	async calContactsWithEmail(email: string) {
+		return calendar.contactsWithEmail(this.ctx, email);
+	}
+
+	/**
+	 * Tidy calendar tombstones at most once a day per instance. Called from the
+	 * write paths rather than the alarm, which already does a lot and must not
+	 * fail on this.
+	 */
+	#calPurgedAt = 0;
+	#calChanged(): void {
+		const now = Date.now();
+		if (now - this.#calPurgedAt < 24 * 60 * 60 * 1000) return;
+		this.#calPurgedAt = now;
+		try {
+			calendar.purgeTombstones(this.ctx, now);
+		} catch (e) {
+			console.error("Calendar tombstone purge failed:", (e as Error).message);
+		}
 	}
 
 	async getEmailsByLabel(

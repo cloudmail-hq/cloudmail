@@ -577,7 +577,7 @@ The iPhone, iPad and Android mail apps connect over Exchange ActiveSync (EAS), m
 
 **Connecting.** Each person makes an app password for one mailbox at Settings → Account & security → App passwords. In the mail app, add an Exchange account: the email address is the mailbox, the password is the app password, and the server is this deployment's host (for example `mail.example.com`). Autodiscover answers at `/autodiscover/autodiscover.xml` on the app's own host. Apps that look up `autodiscover.<domain>` first need the server typed in by hand. An administrator can turn app passwords off for everyone with "Allow app passwords" in Settings → Users & invites.
 
-**What works.** Protocol versions 12.1, 14.0 and 14.1. Folder list, folder create, rename and delete, sync of every mail folder with read and flag changes both ways, move, delete (to Trash; only Trash and Spam are ever emptied for good), whole-message and attachment download, search in the mailbox, send, reply and forward, and push (Ping, and Sync with `Wait`/`HeartbeatInterval`). The Snoozed, Scheduled and Screener folders are not shown to mail apps. Calendar, contacts, tasks, notes, the global address list, out-of-office changes and remote wipe are not served.
+**What works.** Protocol versions 12.1, 14.0 and 14.1. Folder list, folder create, rename and delete, sync of every mail folder with read and flag changes both ways, move, delete (to Trash; only Trash and Spam are ever emptied for good), whole-message and attachment download, search in the mailbox, send, reply and forward, and push (Ping, and Sync with `Wait`/`HeartbeatInterval`). The Snoozed, Scheduled and Screener folders are not shown to mail apps. Calendar, contacts, tasks, notes, out-of-office changes and remote wipe are not served over ActiveSync (calendars and contacts sync over CalDAV and CardDAV, below). Recipient lookup (ResolveRecipients) reads the deployment's directory and the mailbox's contacts; global address list search reads the directory.
 
 **How an app password is checked.** Every request carries it (HTTP Basic). The username must be the mailbox the password was made for. The password reaches mail in that one mailbox and nothing else: no API, no settings, no other mailbox. It holds the account's own rights there, so a person who may only read a shared mailbox gets a read-only phone. A revoked password, a disabled account, a removed mailbox grant or a locked licence stops the next request, and a long push wait re-checks the password every minute. Failed sign-ins count toward the sign-in rate limit. Revoking a password also drops the sync state of the phones that used it.
 
@@ -596,6 +596,27 @@ The iPhone, iPad and Android mail apps connect over Exchange ActiveSync (EAS), m
 **Storage.** Each mailbox is one Durable Object, and its database holds at most 10 GB on Workers Paid. Message text, headers and the search index count toward that; attachments and originals are in R2 and don't. At the limit new mail can't be stored. Settings → mailbox → Storage shows the database size against the limit, and warns from 8 GB (80%) and urgently from 9.5 GB. The same numbers come from `GET /api/v1/mailboxes/:id/storage` and `cloudmail mailbox storage`.
 
 **Cost.** Originals roughly double what R2 stores for inbound mail. R2 charges about $0.015 per GB-month after the free 10 GB, so 10 GB of extra originals costs about $0.15 a month.
+
+## Calendars and contacts (CalDAV and CardDAV)
+
+Each mailbox has calendars and address books. Calendar and contacts apps sync them over CalDAV and CardDAV, the web app and the API read and change the same data, and every change shows up everywhere on the next sync.
+
+**Connecting.** Use the mailbox address and an app password (Settings → Account & security → App passwords), the same one a mail app uses. The server is this deployment's host: apps look up `/.well-known/caldav` and `/.well-known/carddav`, which point at `/dav/`. When an app asks for a full URL, give `https://<host>/dav/`.
+
+- Apple Calendar and Contacts on a Mac: System Settings → Internet Accounts → Add Other Account → CalDAV account (and again for CardDAV), account type Advanced, server `<host>`, path `/dav/`, port 443, SSL on.
+- iPhone and iPad: Settings → Apps → Calendar → Calendar Accounts → Add Account → Other → Add CalDAV Account (Contacts: Add CardDAV Account), server `<host>`.
+- Thunderbird: New Calendar → On the Network, username the mailbox, location `https://<host>/dav/`. Address books: New Address Book → Add CardDAV Address Book, same location.
+- Android: DAVx⁵, "Login with URL and user name", base URL `https://<host>/dav/`.
+
+**What is there.** A calendar called Calendar and an address book called Contacts, made on first use. Apps can make more calendars and address books with extended MKCOL (RFC 5689), up to 50 of each per mailbox, rename and recolour them, and delete all but the last. Cloudflare's runtime answers the `MKCALENDAR` method with 501 before the Worker sees it, so an app that makes calendars only that way (Apple Calendar's New Calendar) can't; make the calendar with the API instead and the app picks it up on its next sync. The read-only Directory address book lists every mailbox and group address on the domains this deployment serves, with display names; ActiveSync mail apps use it to complete recipients and as the global address list.
+
+**What is stored.** An event is the iCalendar object the app sent, and a contact is its vCard. The app reads the title, times, place, attendees, names, addresses and phone numbers out of them for its own pages, and changes only what an edit names, so alarms, photos, labels and anything else an app wrote survive. An object is at most 512 KB (an event) or 256 KB (a contact), and a calendar or address book holds at most 20,000 items. Tasks (VTODO) and journals are refused.
+
+**Supported.** PROPFIND, PROPPATCH, GET, HEAD, PUT with `If-Match` / `If-None-Match`, DELETE, MOVE between your own collections, MKCOL, and the REPORTs calendar-query (time range and UID), calendar-multiget, addressbook-query (text match), addressbook-multiget and sync-collection. Sync tokens come from a per-collection change counter, and deletions are kept for 90 days so an app that was away still learns about them; an older token makes the app sync from scratch. Recurring events are expanded for time-range queries and for the web app (DAILY, WEEKLY, MONTHLY, YEARLY with INTERVAL, COUNT, UNTIL, BYDAY, BYMONTHDAY, BYMONTH and BYSETPOS; EXDATE, RDATE and changed single occurrences). Time zones are IANA names or Outlook's Windows names, read with the runtime's own zone data.
+
+**Not supported.** Sharing calendars between people, free/busy lookups, server-side scheduling (CalDAV `schedule-inbox`), booking pages and tasks. Invitations are answered from the web app, not by the calendar app.
+
+**Access.** The app password reaches the calendars and address books of its one mailbox, plus the directory. A person who may only read the mailbox gets read-only calendars; changing anything needs the "Organise" capability. Over the API, `/api/v1/mailboxes/:id/calendars`, `/events`, `/address-books`, `/contacts` and `/directory` need `read` to read and `organise` to change, the same as folders and labels.
 
 ## Rate limits
 

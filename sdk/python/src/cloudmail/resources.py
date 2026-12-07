@@ -464,6 +464,81 @@ class SnoozeResource(_Base):
         return self._send("DELETE", f"{_mb(mailbox)}/emails/{_seg(email_id)}/snooze")
 
 
+class CalendarResource(_Base):
+    def list(self, mailbox: str) -> Json:
+        """listCalendars."""
+        return self._get(f"{_mb(mailbox)}/calendars")
+
+    def create(self, mailbox: str, *, name: str, description: Optional[str] = None, color: Optional[str] = None, timezone: Optional[str] = None) -> Json:
+        """createCalendar."""
+        return self._send("POST", f"{_mb(mailbox)}/calendars", _clean({"name": name, "description": description, "color": color, "timezone": timezone}))
+
+    def update(self, mailbox: str, calendar_id: str, **fields: Any) -> Json:
+        """updateCalendar: name, description, color, timezone. Pass color=None to clear the colour."""
+        body = _clean(fields)
+        if "color" in fields and fields["color"] is None:
+            body["color"] = None
+        return self._send("PATCH", f"{_mb(mailbox)}/calendars/{_seg(calendar_id)}", body)
+
+    def delete(self, mailbox: str, calendar_id: str) -> Json:
+        """deleteCalendar."""
+        return self._send("DELETE", f"{_mb(mailbox)}/calendars/{_seg(calendar_id)}")
+
+    def events(self, mailbox: str, *, start: Optional[str] = None, end: Optional[str] = None, calendar: Optional[Sequence[str]] = None, limit: Optional[int] = None) -> Json:
+        """listEvents: occurrences between `start` and `end` (ISO 8601), recurring events expanded."""
+        return self._get(f"{_mb(mailbox)}/events", **{"from": start, "to": end, "calendar": list(calendar) if calendar else None, "limit": limit})
+
+    def create_event(self, mailbox: str, *, summary: str, start: str, **fields: Any) -> Json:
+        """createEvent: end, all_day, timezone, rrule, location, description, attendees, calendar_id."""
+        return self._send("POST", f"{_mb(mailbox)}/events", _clean({"summary": summary, "start": start, **fields}))
+
+    def get_event(self, mailbox: str, event_id: str) -> Json:
+        """getEvent."""
+        return self._get(f"{_mb(mailbox)}/events/{_seg(event_id)}")
+
+    def update_event(self, mailbox: str, event_id: str, **fields: Any) -> Json:
+        """updateEvent. Pass rrule=None to stop it repeating, timezone=None for UTC; other None fields are left out."""
+        body = _clean(fields)
+        for key in ("rrule", "timezone"):
+            if key in fields and fields[key] is None:
+                body[key] = None
+        return self._send("PATCH", f"{_mb(mailbox)}/events/{_seg(event_id)}", body)
+
+    def delete_event(self, mailbox: str, event_id: str) -> Json:
+        """deleteEvent."""
+        return self._send("DELETE", f"{_mb(mailbox)}/events/{_seg(event_id)}")
+
+
+class ContactsResource(_Base):
+    def address_books(self, mailbox: str) -> Json:
+        """listAddressBooks."""
+        return self._get(f"{_mb(mailbox)}/address-books")
+
+    def list(self, mailbox: str, *, q: Optional[str] = None, book: Optional[Sequence[str]] = None, limit: Optional[int] = None, offset: Optional[int] = None) -> Json:
+        """listContacts: search by name, organisation, address or phone."""
+        return self._get(f"{_mb(mailbox)}/contacts", q=q, book=list(book) if book else None, limit=limit, offset=offset)
+
+    def create(self, mailbox: str, *, fn: str, **fields: Any) -> Json:
+        """createContact: given_name, family_name, org, title, emails, phones, note, book_id."""
+        return self._send("POST", f"{_mb(mailbox)}/contacts", _clean({"fn": fn, **fields}))
+
+    def get(self, mailbox: str, contact_id: str) -> Json:
+        """getContact."""
+        return self._get(f"{_mb(mailbox)}/contacts/{_seg(contact_id)}")
+
+    def update(self, mailbox: str, contact_id: str, **fields: Any) -> Json:
+        """updateContact."""
+        return self._send("PATCH", f"{_mb(mailbox)}/contacts/{_seg(contact_id)}", _clean(fields))
+
+    def delete(self, mailbox: str, contact_id: str) -> Json:
+        """deleteContact."""
+        return self._send("DELETE", f"{_mb(mailbox)}/contacts/{_seg(contact_id)}")
+
+    def directory(self, mailbox: str, *, q: Optional[str] = None, limit: Optional[int] = None) -> Json:
+        """searchDirectory: the deployment's mailboxes and group addresses."""
+        return self._get(f"{_mb(mailbox)}/directory", q=q, limit=limit)
+
+
 class FollowupsResource(_Base):
     def list(self, mailbox: str, *, status: Optional[str] = None, limit: Optional[int] = None) -> Json:
         """listFollowups."""

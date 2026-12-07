@@ -163,9 +163,11 @@ export default function AppPasswordsPanel({ totpEnabled, canManage }: { totpEnab
 						App passwords
 					</h3>
 					<p className="mt-1 text-sm text-text-secondary">
-						Sign in to one mailbox from the mail app on an iPhone, iPad or Android phone, using Exchange
-						ActiveSync. An app password skips two-factor, reaches that mailbox's mail only, and can be
-						removed any time. Apple Mail on a Mac, the new Outlook and Thunderbird can't connect.
+						Sign in to one mailbox from the mail app on an iPhone, iPad or Android phone (Exchange
+						ActiveSync), or from a calendar or contacts app such as Apple Calendar, Apple Contacts,
+						Thunderbird or DAVx⁵ (CalDAV and CardDAV). An app password skips two-factor, reaches that
+						mailbox's mail, calendars and contacts only, and can be removed any time. Apple Mail on a Mac,
+						the new Outlook and Thunderbird can't fetch mail.
 					</p>
 				</div>
 				{mode.kind === "idle" && canManage && allowed && data ? (
@@ -219,6 +221,10 @@ export default function AppPasswordsPanel({ totpEnabled, canManage }: { totpEnab
 								<dd className="min-w-0 text-text-primary">The app password above</dd>
 							</div>
 						</dl>
+						<p className="text-[11px] text-text-tertiary">
+							For a calendar or contacts app, add a CalDAV or CardDAV account with the same username and
+							password, and the server <span className="select-all font-mono">{`https://${server}/dav/`}</span>.
+						</p>
 						<div className="flex justify-end">
 							<button
 								type="button"

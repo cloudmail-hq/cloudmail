@@ -3,6 +3,7 @@
 
 import { EAS_MIGRATION_SQL } from "./eas";
 import { PUSH_QUEUE_MIGRATION_SQL } from "./push-queue";
+import { CALENDAR_MIGRATION_SQL } from "./calendar";
 
 export interface Migration {
 	name: string;
@@ -1528,5 +1529,17 @@ export const mailboxMigrations: Migration[] = [
 		 */
 		name: "52_raw_message",
 		sql: txn(`ALTER TABLE emails ADD COLUMN raw_size INTEGER;`),
+	},
+	{
+		/**
+		 * Calendars and contacts: CalDAV and CardDAV collections, their events
+		 * and cards, and the per-collection change counter sync tokens are made
+		 * of. The stored ICS and vCard text is the source of truth; the other
+		 * columns are read out of it for listing. See `./calendar.ts`.
+		 *
+		 * 53 and 54 are reserved for other work in flight. Append-only.
+		 */
+		name: "55_calendar_contacts",
+		sql: txn(CALENDAR_MIGRATION_SQL),
 	},
 ];

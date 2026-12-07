@@ -65,6 +65,12 @@
 			"name": "Follow-ups"
 		},
 		{
+			"name": "Calendar"
+		},
+		{
+			"name": "Contacts"
+		},
+		{
 			"name": "Triage"
 		},
 		{
@@ -8498,6 +8504,1345 @@
 				"x-token-scope": "mail:organize",
 				"x-mailbox-capability": [
 					"organise"
+				]
+			}
+		},
+		"/api/v1/mailboxes/{mailboxId}/calendars": {
+			"get": {
+				"operationId": "listCalendars",
+				"tags": [
+					"Calendar"
+				],
+				"summary": "The mailbox's calendars",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"calendars": {
+											"type": "array",
+											"items": {
+												"$ref": "#/components/schemas/Calendar"
+											}
+										}
+									},
+									"required": [
+										"calendars"
+									]
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:read",
+				"x-mailbox-capability": [
+					"read"
+				]
+			},
+			"post": {
+				"operationId": "createCalendar",
+				"tags": [
+					"Calendar"
+				],
+				"summary": "Make a calendar",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 120
+									},
+									"description": {
+										"type": "string",
+										"maxLength": 2000
+									},
+									"color": {
+										"type": [
+											"string",
+											"null"
+										],
+										"pattern": "^#[0-9a-fA-F]{6}$"
+									},
+									"timezone": {
+										"type": "string",
+										"maxLength": 64
+									}
+								},
+								"required": [
+									"name"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"201": {
+						"description": "Created",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Calendar"
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					}
+				},
+				"x-token-scope": "mail:organize",
+				"x-mailbox-capability": [
+					"organise"
+				]
+			}
+		},
+		"/api/v1/mailboxes/{mailboxId}/calendars/{calendarId}": {
+			"patch": {
+				"operationId": "updateCalendar",
+				"tags": [
+					"Calendar"
+				],
+				"summary": "Rename or recolour a calendar, or change its time zone",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "calendarId",
+						"in": "path",
+						"required": true,
+						"description": "calendarId",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 120
+									},
+									"description": {
+										"type": "string",
+										"maxLength": 2000
+									},
+									"color": {
+										"type": [
+											"string",
+											"null"
+										],
+										"pattern": "^#[0-9a-fA-F]{6}$"
+									},
+									"timezone": {
+										"type": "string",
+										"maxLength": 64
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Calendar"
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:organize",
+				"x-mailbox-capability": [
+					"organise"
+				]
+			},
+			"delete": {
+				"operationId": "deleteCalendar",
+				"tags": [
+					"Calendar"
+				],
+				"summary": "Delete a calendar and its events",
+				"description": "409 `last` for the mailbox's only calendar.",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "calendarId",
+						"in": "path",
+						"required": true,
+						"description": "calendarId",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "Deleted"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					}
+				},
+				"x-token-scope": "mail:organize",
+				"x-mailbox-capability": [
+					"organise"
+				]
+			}
+		},
+		"/api/v1/mailboxes/{mailboxId}/events": {
+			"get": {
+				"operationId": "listEvents",
+				"tags": [
+					"Calendar"
+				],
+				"summary": "Occurrences in a time window",
+				"description": "Every occurrence overlapping `from`–`to` (default: a week ago to a month ahead; at most 400 days), recurring events expanded. Repeat `calendar` to narrow to some calendars.",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "from",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"format": "date-time"
+						}
+					},
+					{
+						"name": "to",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"format": "date-time"
+						}
+					},
+					{
+						"name": "calendar",
+						"in": "query",
+						"required": false,
+						"description": "Calendar id; repeat for several.",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "limit",
+						"in": "query",
+						"required": false,
+						"description": "Default 1000.",
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 2000
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"occurrences": {
+											"type": "array",
+											"items": {
+												"$ref": "#/components/schemas/CalendarOccurrence"
+											}
+										}
+									},
+									"required": [
+										"occurrences"
+									]
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:read",
+				"x-mailbox-capability": [
+					"read"
+				]
+			},
+			"post": {
+				"operationId": "createEvent",
+				"tags": [
+					"Calendar"
+				],
+				"summary": "Make an event",
+				"description": "`start`/`end` are ISO 8601 date-times, or `YYYY-MM-DD` with `all_day` (end exclusive). `timezone` (IANA) is the zone the event keeps its wall-clock time in; default the calendar's. `rrule` is an RFC 5545 RRULE value such as `FREQ=WEEKLY;BYDAY=MO`. Adding attendees stores them; it does not send invitations.",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"calendar_id": {
+										"type": "string",
+										"description": "Default: the default calendar."
+									},
+									"summary": {
+										"type": "string",
+										"maxLength": 1000
+									},
+									"description": {
+										"type": "string",
+										"maxLength": 20000
+									},
+									"location": {
+										"type": "string",
+										"maxLength": 1000
+									},
+									"start": {
+										"type": "string"
+									},
+									"end": {
+										"type": "string"
+									},
+									"all_day": {
+										"type": "boolean"
+									},
+									"timezone": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"rrule": {
+										"type": [
+											"string",
+											"null"
+										],
+										"maxLength": 500
+									},
+									"attendees": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"email": {
+													"type": "string",
+													"format": "email"
+												},
+												"name": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"email"
+											]
+										},
+										"maxItems": 200
+									}
+								},
+								"required": [
+									"summary",
+									"start"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"201": {
+						"description": "Created",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CalendarEvent"
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					}
+				},
+				"x-token-scope": "mail:organize",
+				"x-mailbox-capability": [
+					"organise"
+				]
+			}
+		},
+		"/api/v1/mailboxes/{mailboxId}/events/{eventId}": {
+			"get": {
+				"operationId": "getEvent",
+				"tags": [
+					"Calendar"
+				],
+				"summary": "One event, with its iCalendar text",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "eventId",
+						"in": "path",
+						"required": true,
+						"description": "eventId",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CalendarEvent"
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:read",
+				"x-mailbox-capability": [
+					"read"
+				]
+			},
+			"patch": {
+				"operationId": "updateEvent",
+				"tags": [
+					"Calendar"
+				],
+				"summary": "Change an event",
+				"description": "Only the fields given change; properties a calendar app wrote (alarms, overrides) are kept. 409 `conflict` if it changed meanwhile.",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "eventId",
+						"in": "path",
+						"required": true,
+						"description": "eventId",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"summary": {
+										"type": "string",
+										"maxLength": 1000
+									},
+									"description": {
+										"type": "string",
+										"maxLength": 20000
+									},
+									"location": {
+										"type": "string",
+										"maxLength": 1000
+									},
+									"start": {
+										"type": "string"
+									},
+									"end": {
+										"type": "string"
+									},
+									"all_day": {
+										"type": "boolean"
+									},
+									"timezone": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"rrule": {
+										"type": [
+											"string",
+											"null"
+										],
+										"maxLength": 500
+									},
+									"attendees": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"email": {
+													"type": "string",
+													"format": "email"
+												},
+												"name": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"email"
+											]
+										},
+										"maxItems": 200
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CalendarEvent"
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					}
+				},
+				"x-token-scope": "mail:organize",
+				"x-mailbox-capability": [
+					"organise"
+				]
+			},
+			"delete": {
+				"operationId": "deleteEvent",
+				"tags": [
+					"Calendar"
+				],
+				"summary": "Delete an event (every occurrence)",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "eventId",
+						"in": "path",
+						"required": true,
+						"description": "eventId",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "Deleted"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:organize",
+				"x-mailbox-capability": [
+					"organise"
+				]
+			}
+		},
+		"/api/v1/mailboxes/{mailboxId}/address-books": {
+			"get": {
+				"operationId": "listAddressBooks",
+				"tags": [
+					"Contacts"
+				],
+				"summary": "The mailbox's address books",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"address_books": {
+											"type": "array",
+											"items": {
+												"$ref": "#/components/schemas/AddressBook"
+											}
+										}
+									},
+									"required": [
+										"address_books"
+									]
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:read",
+				"x-mailbox-capability": [
+					"read"
+				]
+			}
+		},
+		"/api/v1/mailboxes/{mailboxId}/contacts": {
+			"get": {
+				"operationId": "listContacts",
+				"tags": [
+					"Contacts"
+				],
+				"summary": "List or search contacts",
+				"description": "`q` matches the name, organisation, an address or a phone number. Repeat `book` to narrow to some address books.",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "q",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"maxLength": 200
+						}
+					},
+					{
+						"name": "book",
+						"in": "query",
+						"required": false,
+						"description": "Address book id; repeat for several.",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "limit",
+						"in": "query",
+						"required": false,
+						"description": "Default 100.",
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 500
+						}
+					},
+					{
+						"name": "offset",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 0
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"contacts": {
+											"type": "array",
+											"items": {
+												"$ref": "#/components/schemas/Contact"
+											}
+										},
+										"total": {
+											"type": "integer"
+										}
+									},
+									"required": [
+										"contacts",
+										"total"
+									]
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:read",
+				"x-mailbox-capability": [
+					"read"
+				]
+			},
+			"post": {
+				"operationId": "createContact",
+				"tags": [
+					"Contacts"
+				],
+				"summary": "Make a contact",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"book_id": {
+										"type": "string",
+										"description": "Default: the default address book."
+									},
+									"fn": {
+										"type": "string",
+										"maxLength": 500
+									},
+									"given_name": {
+										"type": "string",
+										"maxLength": 200
+									},
+									"family_name": {
+										"type": "string",
+										"maxLength": 200
+									},
+									"org": {
+										"type": "string",
+										"maxLength": 500
+									},
+									"title": {
+										"type": "string",
+										"maxLength": 200
+									},
+									"emails": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"value": {
+													"type": "string",
+													"maxLength": 320
+												},
+												"types": {
+													"type": "array",
+													"items": {
+														"type": "string",
+														"maxLength": 20
+													},
+													"maxItems": 5
+												}
+											},
+											"required": [
+												"value"
+											]
+										},
+										"maxItems": 50
+									},
+									"phones": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"value": {
+													"type": "string",
+													"maxLength": 320
+												},
+												"types": {
+													"type": "array",
+													"items": {
+														"type": "string",
+														"maxLength": 20
+													},
+													"maxItems": 5
+												}
+											},
+											"required": [
+												"value"
+											]
+										},
+										"maxItems": 50
+									},
+									"note": {
+										"type": "string",
+										"maxLength": 10000
+									}
+								},
+								"required": [
+									"fn"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"201": {
+						"description": "Created",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Contact"
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					}
+				},
+				"x-token-scope": "mail:organize",
+				"x-mailbox-capability": [
+					"organise"
+				]
+			}
+		},
+		"/api/v1/mailboxes/{mailboxId}/contacts/{contactId}": {
+			"get": {
+				"operationId": "getContact",
+				"tags": [
+					"Contacts"
+				],
+				"summary": "One contact, with its vCard",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "contactId",
+						"in": "path",
+						"required": true,
+						"description": "contactId",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Contact"
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:read",
+				"x-mailbox-capability": [
+					"read"
+				]
+			},
+			"patch": {
+				"operationId": "updateContact",
+				"tags": [
+					"Contacts"
+				],
+				"summary": "Change a contact",
+				"description": "Only the fields given change; a list given replaces that list. Photos, postal addresses and labels a contacts app wrote are kept.",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "contactId",
+						"in": "path",
+						"required": true,
+						"description": "contactId",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"fn": {
+										"type": "string",
+										"maxLength": 500
+									},
+									"given_name": {
+										"type": "string",
+										"maxLength": 200
+									},
+									"family_name": {
+										"type": "string",
+										"maxLength": 200
+									},
+									"org": {
+										"type": "string",
+										"maxLength": 500
+									},
+									"title": {
+										"type": "string",
+										"maxLength": 200
+									},
+									"emails": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"value": {
+													"type": "string",
+													"maxLength": 320
+												},
+												"types": {
+													"type": "array",
+													"items": {
+														"type": "string",
+														"maxLength": 20
+													},
+													"maxItems": 5
+												}
+											},
+											"required": [
+												"value"
+											]
+										},
+										"maxItems": 50
+									},
+									"phones": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"value": {
+													"type": "string",
+													"maxLength": 320
+												},
+												"types": {
+													"type": "array",
+													"items": {
+														"type": "string",
+														"maxLength": 20
+													},
+													"maxItems": 5
+												}
+											},
+											"required": [
+												"value"
+											]
+										},
+										"maxItems": 50
+									},
+									"note": {
+										"type": "string",
+										"maxLength": 10000
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Contact"
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					}
+				},
+				"x-token-scope": "mail:organize",
+				"x-mailbox-capability": [
+					"organise"
+				]
+			},
+			"delete": {
+				"operationId": "deleteContact",
+				"tags": [
+					"Contacts"
+				],
+				"summary": "Delete a contact",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "contactId",
+						"in": "path",
+						"required": true,
+						"description": "contactId",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "Deleted"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:organize",
+				"x-mailbox-capability": [
+					"organise"
+				]
+			}
+		},
+		"/api/v1/mailboxes/{mailboxId}/directory": {
+			"get": {
+				"operationId": "searchDirectory",
+				"tags": [
+					"Contacts"
+				],
+				"summary": "The deployment's mailboxes and group addresses",
+				"description": "Read-only. Every mailbox and group on a domain this deployment serves, with display names; `q` filters by name or address.",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "q",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"maxLength": 200
+						}
+					},
+					{
+						"name": "limit",
+						"in": "query",
+						"required": false,
+						"description": "Default 50.",
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 500
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"entries": {
+											"type": "array",
+											"items": {
+												"$ref": "#/components/schemas/DirectoryEntry"
+											}
+										}
+									},
+									"required": [
+										"entries"
+									]
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:read",
+				"x-mailbox-capability": [
+					"read"
 				]
 			}
 		},
@@ -21962,6 +23307,391 @@
 					"progress"
 				],
 				"description": "A mail import. Never carries a credential. `skipped` counts messages over 25 MB and empty entries; `duplicates` counts messages the mailbox already held (by Message-ID, or content hash when there is none)."
+			},
+			"Calendar": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string"
+					},
+					"color": {
+						"type": [
+							"string",
+							"null"
+						],
+						"pattern": "^#[0-9A-F]{6}$"
+					},
+					"timezone": {
+						"type": "string",
+						"description": "IANA zone floating times and new events default to."
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"syncToken": {
+						"type": "integer",
+						"description": "Change counter, the same one CalDAV sync tokens carry."
+					},
+					"count": {
+						"type": "integer"
+					}
+				},
+				"required": [
+					"id",
+					"name",
+					"timezone",
+					"isDefault",
+					"syncToken",
+					"count"
+				],
+				"description": "A calendar. Also served over CalDAV at /dav/calendars/<mailbox>/<id>/."
+			},
+			"CalendarEvent": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"calendar_id": {
+						"type": "string"
+					},
+					"uid": {
+						"type": "string",
+						"description": "iCalendar UID."
+					},
+					"etag": {
+						"type": "string"
+					},
+					"summary": {
+						"type": "string"
+					},
+					"location": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string"
+					},
+					"start": {
+						"type": [
+							"string",
+							"null"
+						],
+						"format": "date-time"
+					},
+					"end": {
+						"type": [
+							"string",
+							"null"
+						],
+						"format": "date-time",
+						"description": "End of the first occurrence."
+					},
+					"all_day": {
+						"type": "boolean"
+					},
+					"timezone": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"rrule": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"status": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"organizer": {
+						"type": [
+							"object",
+							"null"
+						],
+						"properties": {
+							"email": {
+								"type": "string"
+							},
+							"name": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"email"
+						]
+					},
+					"attendees": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"email": {
+									"type": "string"
+								},
+								"name": {
+									"type": "string"
+								},
+								"partstat": {
+									"type": "string"
+								},
+								"role": {
+									"type": "string"
+								},
+								"rsvp": {
+									"type": "boolean"
+								}
+							},
+							"required": [
+								"email",
+								"partstat"
+							]
+						}
+					},
+					"sequence": {
+						"type": "integer"
+					},
+					"updated_at": {
+						"type": [
+							"string",
+							"null"
+						],
+						"format": "date-time"
+					},
+					"ics": {
+						"type": "string",
+						"description": "The stored iCalendar object, the source of truth."
+					}
+				},
+				"required": [
+					"id",
+					"calendar_id",
+					"uid",
+					"etag",
+					"summary",
+					"start",
+					"all_day",
+					"attendees"
+				]
+			},
+			"CalendarOccurrence": {
+				"type": "object",
+				"properties": {
+					"event_id": {
+						"type": "string"
+					},
+					"calendar_id": {
+						"type": "string"
+					},
+					"start": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"end": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"all_day": {
+						"type": "boolean",
+						"description": "Dates only: start and end are UTC midnight of the dates."
+					},
+					"summary": {
+						"type": "string"
+					},
+					"location": {
+						"type": "string"
+					},
+					"status": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"recurring": {
+						"type": "boolean"
+					},
+					"recurrence_id": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"modified": {
+						"type": "boolean",
+						"description": "This occurrence was changed on its own."
+					}
+				},
+				"required": [
+					"event_id",
+					"calendar_id",
+					"start",
+					"end",
+					"all_day",
+					"summary"
+				]
+			},
+			"AddressBook": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string"
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"syncToken": {
+						"type": "integer"
+					},
+					"count": {
+						"type": "integer"
+					}
+				},
+				"required": [
+					"id",
+					"name",
+					"isDefault",
+					"syncToken",
+					"count"
+				],
+				"description": "An address book. Also served over CardDAV at /dav/addressbooks/<mailbox>/<id>/."
+			},
+			"Contact": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"book_id": {
+						"type": "string"
+					},
+					"uid": {
+						"type": "string"
+					},
+					"etag": {
+						"type": "string"
+					},
+					"fn": {
+						"type": "string",
+						"description": "Display name."
+					},
+					"given_name": {
+						"type": "string"
+					},
+					"family_name": {
+						"type": "string"
+					},
+					"org": {
+						"type": "string"
+					},
+					"title": {
+						"type": "string"
+					},
+					"emails": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"value": {
+									"type": "string"
+								},
+								"types": {
+									"type": "array",
+									"items": {
+										"type": "string"
+									}
+								},
+								"pref": {
+									"type": "boolean"
+								}
+							},
+							"required": [
+								"value"
+							]
+						}
+					},
+					"phones": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"value": {
+									"type": "string"
+								},
+								"types": {
+									"type": "array",
+									"items": {
+										"type": "string"
+									}
+								},
+								"pref": {
+									"type": "boolean"
+								}
+							},
+							"required": [
+								"value"
+							]
+						}
+					},
+					"note": {
+						"type": "string"
+					},
+					"updated_at": {
+						"type": [
+							"string",
+							"null"
+						],
+						"format": "date-time"
+					},
+					"vcard": {
+						"type": "string",
+						"description": "The stored vCard, the source of truth. Only on single-contact answers."
+					}
+				},
+				"required": [
+					"id",
+					"book_id",
+					"uid",
+					"fn",
+					"emails",
+					"phones"
+				]
+			},
+			"DirectoryEntry": {
+				"type": "object",
+				"properties": {
+					"address": {
+						"type": "string",
+						"format": "email"
+					},
+					"name": {
+						"type": "string"
+					},
+					"kind": {
+						"type": "string",
+						"enum": [
+							"mailbox",
+							"group"
+						]
+					}
+				},
+				"required": [
+					"address",
+					"name",
+					"kind"
+				]
 			},
 			"Followup": {
 				"type": "object",

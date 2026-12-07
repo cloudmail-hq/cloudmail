@@ -451,6 +451,62 @@ export class FollowupsResource extends Resource {
 	}
 }
 
+export class CalendarResource extends Resource {
+	list(mailbox: string) {
+		return this.call("listCalendars", { params: mb(mailbox) });
+	}
+	create(mailbox: string, input: RequestBody<"createCalendar">) {
+		return this.call("createCalendar", { params: mb(mailbox), body: input });
+	}
+	update(mailbox: string, calendarId: string, input: RequestBody<"updateCalendar">) {
+		return this.call("updateCalendar", { params: mb(mailbox, { calendarId }), body: input });
+	}
+	delete(mailbox: string, calendarId: string) {
+		return this.call("deleteCalendar", { params: mb(mailbox, { calendarId }) });
+	}
+	/** Occurrences between `from` and `to`, recurring events expanded. */
+	events(mailbox: string, query: QueryParams<"listEvents"> = {}) {
+		return this.call("listEvents", { params: mb(mailbox), query });
+	}
+	createEvent(mailbox: string, input: RequestBody<"createEvent">) {
+		return this.call("createEvent", { params: mb(mailbox), body: input });
+	}
+	getEvent(mailbox: string, eventId: string) {
+		return this.call("getEvent", { params: mb(mailbox, { eventId }) });
+	}
+	updateEvent(mailbox: string, eventId: string, input: RequestBody<"updateEvent">) {
+		return this.call("updateEvent", { params: mb(mailbox, { eventId }), body: input });
+	}
+	deleteEvent(mailbox: string, eventId: string) {
+		return this.call("deleteEvent", { params: mb(mailbox, { eventId }) });
+	}
+}
+
+export class ContactsResource extends Resource {
+	addressBooks(mailbox: string) {
+		return this.call("listAddressBooks", { params: mb(mailbox) });
+	}
+	list(mailbox: string, query: QueryParams<"listContacts"> = {}) {
+		return this.call("listContacts", { params: mb(mailbox), query });
+	}
+	create(mailbox: string, input: RequestBody<"createContact">) {
+		return this.call("createContact", { params: mb(mailbox), body: input });
+	}
+	get(mailbox: string, contactId: string) {
+		return this.call("getContact", { params: mb(mailbox, { contactId }) });
+	}
+	update(mailbox: string, contactId: string, input: RequestBody<"updateContact">) {
+		return this.call("updateContact", { params: mb(mailbox, { contactId }), body: input });
+	}
+	delete(mailbox: string, contactId: string) {
+		return this.call("deleteContact", { params: mb(mailbox, { contactId }) });
+	}
+	/** The deployment's mailboxes and group addresses. */
+	directory(mailbox: string, query: QueryParams<"searchDirectory"> = {}) {
+		return this.call("searchDirectory", { params: mb(mailbox), query });
+	}
+}
+
 export class TriageResource extends Resource {
 	labelPrompts(mailbox: string) {
 		return this.call("listLabelPrompts", { params: mb(mailbox) });

@@ -28,7 +28,7 @@ function setup() {
 describe("migration 52", () => {
 	it("is appended after 51 and adds a nullable raw_size", () => {
 		const names = mailboxMigrations.map((m) => m.name);
-		expect(names.at(-1)).toBe("52_raw_message");
+		expect(names.indexOf("52_raw_message")).toBe(names.indexOf("51_webhook_outbox") + 1);
 		const env = setup();
 		const col = (env.db.prepare(`SELECT * FROM pragma_table_info('emails') WHERE name = 'raw_size'`).all() as { notnull: number }[])[0];
 		expect(col).toBeDefined();

@@ -180,3 +180,10 @@ def test_migration_token_header(cm):
     route = respx.get(f"{BASE}/api/v1/_migrate/mailboxes/agent%40example.com/status").mock(return_value=httpx.Response(200, json={}))
     cm.migration.status(MB, migration_token="mig")
     assert route.calls.last.request.headers["x-migration-token"] == "mig"
+
+
+@respx.mock
+def test_calendar_update_can_clear_the_colour(cm):
+    route = respx.patch(f"{BASE}{MB_PATH}/calendars/work").mock(return_value=httpx.Response(200, json={"id": "work", "color": None}))
+    cm.calendar.update(MB, "work", color=None, name=None)
+    assert body_of(route.calls.last.request) == {"color": None}

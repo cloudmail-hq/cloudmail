@@ -20,6 +20,8 @@ import {
 	DelegatesResource,
 	DomainsResource,
 	FollowupsResource,
+	CalendarResource,
+	ContactsResource,
 	FoldersResource,
 	ImportsResource,
 	LabelsResource,
@@ -640,6 +642,8 @@ export class Cloudmail {
 	readonly signatures: SignaturesResource;
 	readonly snooze: SnoozeResource;
 	readonly followups: FollowupsResource;
+	readonly calendar: CalendarResource;
+	readonly contacts: ContactsResource;
 	readonly triage: TriageResource;
 	readonly screener: ScreenerResource;
 	readonly scheduledSends: ScheduledSendsResource;
@@ -688,6 +692,8 @@ export class Cloudmail {
 		this.signatures = new SignaturesResource(http);
 		this.snooze = new SnoozeResource(http);
 		this.followups = new FollowupsResource(http);
+		this.calendar = new CalendarResource(http);
+		this.contacts = new ContactsResource(http);
 		this.triage = new TriageResource(http);
 		this.screener = new ScreenerResource(http);
 		this.scheduledSends = new ScheduledSendsResource(http);

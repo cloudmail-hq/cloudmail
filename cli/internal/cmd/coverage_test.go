@@ -151,6 +151,24 @@ var operationCommands = map[string]string{
 	"setFollowup":    "followup set",
 	"cancelFollowup": "followup cancel",
 
+	// Calendars and contacts
+	"listCalendars":    "calendar list",
+	"createCalendar":   "calendar create",
+	"updateCalendar":   "calendar rename",
+	"deleteCalendar":   "calendar remove",
+	"listEvents":       "calendar events",
+	"getEvent":         "calendar get",
+	"createEvent":      "calendar add",
+	"updateEvent":      "calendar update",
+	"deleteEvent":      "calendar delete",
+	"listAddressBooks": "contact books",
+	"listContacts":     "contact list",
+	"getContact":       "contact get",
+	"createContact":    "contact add",
+	"updateContact":    "contact update",
+	"deleteContact":    "contact delete",
+	"searchDirectory":  "contact directory",
+
 	// Import
 	"createImport":     "import mbox",
 	"uploadImportPart": "import mbox",
@@ -182,15 +200,15 @@ var operationCommands = map[string]string{
 	"refreshLicence": "licence refresh",
 
 	// Mailboxes, me and config
-	"listMailboxes":   "mailbox list",
-	"getMailbox":      "mailbox get",
-	"createMailbox":   "mailbox create",
-	"updateMailbox":   "mailbox settings",
-	"deleteMailbox":   "mailbox delete",
-	"getMailboxState": "mailbox watch",
-	"getMe":           "auth whoami",
-	"getConfig":       "auth deployment",
-	"getSystemStatus": "status",
+	"listMailboxes":    "mailbox list",
+	"getMailbox":       "mailbox get",
+	"createMailbox":    "mailbox create",
+	"updateMailbox":    "mailbox settings",
+	"deleteMailbox":    "mailbox delete",
+	"getMailboxState":  "mailbox watch",
+	"getMe":            "auth whoami",
+	"getConfig":        "auth deployment",
+	"getSystemStatus":  "status",
 	"getSystemUpdates": "updates",
 
 	// Migration

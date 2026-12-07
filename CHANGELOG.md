@@ -24,6 +24,29 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.9.0 - 2026-12-07
+
+### Added
+
+- **Calendars and contacts that sync to your apps.** Each mailbox now has
+  calendars and address books, served over CalDAV and CardDAV at `/dav/`.
+  Apple Calendar and Contacts (Mac, iPhone, iPad), Thunderbird, and Android
+  apps such as DAVx⁵ connect with the mailbox address and an app password,
+  the same one a mail app uses. Events and contacts keep everything the app
+  wrote, alarms and photos included. Recurring events, time zones,
+  invitations' attendees and incremental sync work.
+- **A directory of the deployment.** A read-only "Directory" address book
+  lists every mailbox and group address with its display name. Mail apps
+  over Exchange ActiveSync use it to complete recipients (ResolveRecipients)
+  and search it as the global address list.
+- **Calendar and contacts in the API, SDKs and CLI.** `/api/v1` routes for
+  calendars, events (recurring events expanded in a time window), address
+  books, contacts and the directory, with matching SDK methods and the
+  `cloudmail calendar` and `cloudmail contact` commands.
+
+The calendar and contacts pages in the web app, and answering invitations,
+follow in the next releases.
+
 ## 1.8.0 - 2026-12-07
 
 ### Added

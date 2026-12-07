@@ -158,6 +158,7 @@ import { analyticsRoutes } from "./routes/analytics";
 import { usageRoutes } from "./routes/usage";
 import { sendingHealthRoutes } from "./routes/sending-health";
 import { FOLLOWUP_SEND_PATHS, followupRoutes, followupSendHook } from "./routes/followups";
+import { calendarRoutes } from "./routes/calendar";
 import { assistantRoutes } from "./routes/assistant";
 import { productRoutes } from "./routes/products";
 import { privacyRoutes } from "./routes/privacy";
@@ -725,8 +726,30 @@ app.on(
 		// left off this list — a grant with `read` revoked could otherwise download
 		// the whole mailbox while being refused a single message.
 		"/api/v1/mailboxes/:mailboxId/export",
+		// Calendars and contacts are mailbox data, read like its mail.
+		"/api/v1/mailboxes/:mailboxId/calendars",
+		"/api/v1/mailboxes/:mailboxId/events",
+		"/api/v1/mailboxes/:mailboxId/events/:eventId",
+		"/api/v1/mailboxes/:mailboxId/address-books",
+		"/api/v1/mailboxes/:mailboxId/contacts",
+		"/api/v1/mailboxes/:mailboxId/contacts/:contactId",
+		"/api/v1/mailboxes/:mailboxId/directory",
 	],
 	requireCapability("read"),
+);
+
+// Changing calendars and contacts is organising, the tier of folders and labels.
+app.on(
+	["POST", "PATCH", "DELETE"],
+	[
+		"/api/v1/mailboxes/:mailboxId/calendars",
+		"/api/v1/mailboxes/:mailboxId/calendars/:calendarId",
+		"/api/v1/mailboxes/:mailboxId/events",
+		"/api/v1/mailboxes/:mailboxId/events/:eventId",
+		"/api/v1/mailboxes/:mailboxId/contacts",
+		"/api/v1/mailboxes/:mailboxId/contacts/:contactId",
+	],
+	requireCapability("organise"),
 );
 
 /**
@@ -5237,6 +5260,8 @@ app.route("/", analyticsRoutes);
 app.route("/", usageRoutes);
 // Follow-up reminders: awaiting-reply list, set and cancel. See ./routes/followups.ts.
 app.route("/", followupRoutes);
+// Calendars, events, contacts and the directory. See ./routes/calendar.ts.
+app.route("/", calendarRoutes);
 // AI thread summaries and the daily brief. See workers/routes/assistant.ts.
 app.route("/", assistantRoutes);
 // Products (per-domain identity) and the unified inbox. See ./routes/products.ts.

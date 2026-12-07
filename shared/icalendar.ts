@@ -596,3 +596,153 @@ export function describeRecurrence(rrule: string | undefined): string | null {
 
 	return out;
 }
+
+// -- Component tree and writer -----------------------------------------
+//
+// Everything above reads one invitation for display. The calendar store needs
+// more: it keeps the client's ICS text as the source of truth, so it must read
+// every component, change a few properties (an attendee's PARTSTAT, a METHOD)
+// and write the object back without losing what it did not understand. These
+// functions do that. Unknown properties and parameters survive a round trip.
+
+export interface ICalProperty {
+	name: string;
+	/** Parameter values as written, quotes stripped, keys upper-cased. */
+	params: Record<string, string>;
+	/** The raw value: TEXT stays escaped. */
+	value: string;
+}
+
+export interface ICalComponent {
+	name: string;
+	properties: ICalProperty[];
+	components: ICalComponent[];
+}
+
+/** Most nesting this reads; real objects use three levels (VCALENDAR > VEVENT > VALARM). */
+const MAX_DEPTH = 8;
+
+/**
+ * Parse an iCalendar object into its component tree. Returns null when the
+ * text has no `BEGIN:VCALENDAR`, or a BEGIN/END pair does not match.
+ */
+export function parseICalendar(text: string): ICalComponent | null {
+	if (!text || !/BEGIN:VCALENDAR/i.test(text)) return null;
+	const stack: ICalComponent[] = [];
+	let root: ICalComponent | null = null;
+	for (const line of unfoldLines(text)) {
+		const parsed = parseContentLine(line);
+		if (!parsed) continue;
+		if (parsed.name === "BEGIN") {
+			if (stack.length >= MAX_DEPTH) return null;
+			const component: ICalComponent = { name: parsed.value.trim().toUpperCase(), properties: [], components: [] };
+			if (stack.length === 0) {
+				if (root) break; // a second VCALENDAR: ignore it
+				root = component;
+			} else stack[stack.length - 1]!.components.push(component);
+			stack.push(component);
+			continue;
+		}
+		if (parsed.name === "END") {
+			const top = stack.pop();
+			if (!top || top.name !== parsed.value.trim().toUpperCase()) return null;
+			if (stack.length === 0) break;
+			continue;
+		}
+		if (stack.length === 0) continue;
+		stack[stack.length - 1]!.properties.push({ name: parsed.name, params: parsed.params, value: parsed.value });
+	}
+	if (!root || stack.length > 0 || root.name !== "VCALENDAR") return null;
+	return root;
+}
+
+/** Escape TEXT (RFC 5545 §3.3.11). */
+export function escapeText(value: string): string {
+	return value.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r\n|\r|\n/g, "\\n");
+}
+
+/** A parameter value, quoted when it holds a character that would end it. */
+function paramValue(value: string): string {
+	const clean = value.replace(/["\r\n]/g, "");
+	return /[;:,]/.test(clean) ? `"${clean}"` : clean;
+}
+
+/**
+ * Fold a content line at 75 octets (RFC 5545 §3.1), never inside a UTF-8
+ * sequence.
+ */
+export function foldLine(line: string): string {
+	const enc = new TextEncoder();
+	if (enc.encode(line).byteLength <= 75) return line;
+	const out: string[] = [];
+	let current = "";
+	let size = 0;
+	let limit = 75;
+	for (const ch of line) {
+		const n = enc.encode(ch).byteLength;
+		if (size + n > limit) {
+			out.push(current);
+			current = "";
+			size = 0;
+			limit = 74; // the leading space counts
+		}
+		current += ch;
+		size += n;
+	}
+	out.push(current);
+	return out.join("\r\n ");
+}
+
+function writeProperty(p: ICalProperty): string {
+	let head = p.name;
+	for (const [k, v] of Object.entries(p.params)) head += `;${k}=${paramValue(v)}`;
+	return foldLine(`${head}:${p.value.replace(/\r\n|\r|\n/g, "\\n")}`);
+}
+
+/** Write a component tree back as iCalendar text, CRLF line ends. */
+export function writeICalendar(component: ICalComponent): string {
+	const lines: string[] = [];
+	const walk = (c: ICalComponent) => {
+		lines.push(`BEGIN:${c.name}`);
+		for (const p of c.properties) lines.push(writeProperty(p));
+		for (const child of c.components) walk(child);
+		lines.push(`END:${c.name}`);
+	};
+	walk(component);
+	return `${lines.join("\r\n")}\r\n`;
+}
+
+export function prop(c: ICalComponent, name: string): ICalProperty | undefined {
+	return c.properties.find((p) => p.name === name);
+}
+
+export function props(c: ICalComponent, name: string): ICalProperty[] {
+	return c.properties.filter((p) => p.name === name);
+}
+
+export function setProp(c: ICalComponent, name: string, value: string, params: Record<string, string> = {}): void {
+	const index = c.properties.findIndex((p) => p.name === name);
+	const next = { name, params, value };
+	if (index === -1) c.properties.push(next);
+	else c.properties[index] = next;
+}
+
+export function removeProps(c: ICalComponent, name: string): void {
+	c.properties = c.properties.filter((p) => p.name !== name);
+}
+
+/** UTC as `YYYYMMDDTHHMMSSZ`. */
+export function formatUtc(date: Date | number): string {
+	return new Date(date).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+}
+
+/** A date as `YYYYMMDD`. */
+export function formatDate(year: number, month: number, day: number): string {
+	return `${String(year).padStart(4, "0")}${String(month).padStart(2, "0")}${String(day).padStart(2, "0")}`;
+}
+
+/** The VEVENTs of a calendar object: the master first, then overrides. */
+export function eventsOf(root: ICalComponent): ICalComponent[] {
+	const events = root.components.filter((c) => c.name === "VEVENT");
+	return [...events.filter((e) => !prop(e, "RECURRENCE-ID")), ...events.filter((e) => prop(e, "RECURRENCE-ID"))];
+}
