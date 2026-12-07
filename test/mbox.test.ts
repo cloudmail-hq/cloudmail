@@ -604,8 +604,8 @@ describe("export paging", () => {
 	/**
 	 * The byte budget, reproduced over the same loop the DO runs.
 	 *
-	 * A row limit alone does not bound memory: a body may approach the 5 MiB message
-	 * limit, so 50 rows can be 250 MiB — which defeats the streaming the export
+	 * A row limit alone does not bound memory: a body may approach the 25 MiB message
+	 * limit, so 50 rows can be over 1 GiB — which defeats the streaming the export
 	 * exists to do.
 	 */
 	function budgetPage(

@@ -150,7 +150,7 @@ The Capability column names what the session needs. A plain word such as `read` 
 | `update_draft` | Replace fields of a draft; the draft gets a new id, returned as `newDraftId` | draft |
 | `send_reply` | Send a threaded reply now | sendAs or sendOnBehalf |
 | `send_email` | Send a new message now | sendAs or sendOnBehalf |
-| `forward_email` | Forward now in the original thread, with an optional note above it. Attachments are re-attached where they fit the 5 MiB message limit; ones that do not fit are named in the forwarded header instead, and blocked ones are left out. `include_attachments: false` forwards without them | sendAs or sendOnBehalf |
+| `forward_email` | Forward now in the original thread, with an optional note above it. Attachments are re-attached where they fit the 25 MiB message limit; ones that do not fit are named in the forwarded header instead, and blocked ones are left out. `include_attachments: false` forwards without them | sendAs or sendOnBehalf |
 | `schedule_send` | Queue a message, reply or forward for later (up to 90 days) | sendAs or sendOnBehalf |
 | `list_scheduled` | Queued sends, soonest first | read |
 | `cancel_scheduled` | Cancel a queued send; it returns to Drafts | sendAs or sendOnBehalf |

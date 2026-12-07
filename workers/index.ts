@@ -2406,7 +2406,7 @@ app.post("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 		);
 	}
 	const onBehalfOf = attribution.mode === "onBehalfOf" ? attribution.sender : null;
-	// Email Service's per-message limits (50 recipients, 32 attachments, 5 MiB,
+	// Email Service's per-message limits (50 recipients, 32 attachments, 25 MiB,
 	// header allowlist), checked before anything is stored or sent.
 	const outgoingHeaders = {
 		...buildOutgoingHeaders({

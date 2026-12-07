@@ -11,6 +11,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_MESSAGE_BYTES, estimateMessageBytes, isMessageWithinLimit } from "../shared/limits";
 import { resetNoOriginWarning } from "../workers/lib/deployment-origin";
 import { applyMigrations, mailboxMigrations } from "../workers/durableObject/migrations";
 import {
@@ -252,6 +253,13 @@ describe("trackOutgoingHtml (API, reply/forward, sequences, templates, agent too
 
 	it("drops tracking rather than push a message over the size limit", async () => {
 		const html = `<p>${"x".repeat(100)}</p><a href="https://t.co/a">a</a>`;
+		// Sized from the estimator itself so the untracked message is a few bytes
+		// under the limit: only the pixel and wrapped link can push it over.
+		const room = MAX_MESSAGE_BYTES - estimateMessageBytes({ html }) - 8;
+		const attachments = [{ content: "A".repeat(Math.floor(room / 1.0263)) }];
+		const sizes = attachments.map((a) => a.content.length);
+		expect(isMessageWithinLimit({ html, encodedAttachmentSizes: sizes })).toBe(true);
+
 		const out = await trackOutgoingHtml({
 			stub: stub(),
 			mailboxId: "m@x.org",
@@ -259,10 +267,23 @@ describe("trackOutgoingHtml (API, reply/forward, sequences, templates, agent too
 			html,
 			baseUrl: "https://mailer.example.net",
 			to: "u@x.org",
-			// Just under the limit before instrumenting.
-			attachments: [{ content: "A".repeat(5 * 1024 * 1024 - 32 * 1024) }],
+			attachments,
 		});
 		expect(out).toBe(html);
+	});
+
+	it("keeps tracking when the instrumented message still fits", async () => {
+		const html = `<p>${"x".repeat(100)}</p><a href="https://t.co/a">a</a>`;
+		const out = await trackOutgoingHtml({
+			stub: stub(),
+			mailboxId: "m@x.org",
+			emailId: "e1",
+			html,
+			baseUrl: "https://mailer.example.net",
+			to: "u@x.org",
+			attachments: [{ content: "A".repeat(1024) }],
+		});
+		expect(out).not.toBe(html);
 	});
 
 	it("leaves text-only and empty bodies alone", async () => {

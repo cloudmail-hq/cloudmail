@@ -235,9 +235,9 @@ describe("SES / Resend validate()", () => {
 		expect(() =>
 			t().validate({ from: "a@ses.example", to: "x@y.example", subject: "s", attachments: [{ content: big, filename: "a.bin", type: "application/octet-stream", disposition: "attachment" }] }),
 		).toThrow(expect.objectContaining({ code: "E_CONTENT_TOO_LARGE" }));
-		// 10 MB is fine (Cloudflare's limit is 5 MiB).
+		// 30 MB is fine (over Cloudflare's 25 MiB, under the providers' 40 MB).
 		expect(() =>
-			t().validate({ from: "a@ses.example", to: "x@y.example", subject: "s", attachments: [{ content: "A".repeat(10_000_000), filename: "a.bin", type: "application/octet-stream", disposition: "attachment" }] }),
+			t().validate({ from: "a@ses.example", to: "x@y.example", subject: "s", attachments: [{ content: "A".repeat(30_000_000), filename: "a.bin", type: "application/octet-stream", disposition: "attachment" }] }),
 		).not.toThrow();
 	});
 

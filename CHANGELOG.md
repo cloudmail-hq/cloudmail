@@ -24,6 +24,18 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.7.0 - 2026-12-07
+
+### Changed
+
+- **Messages can be up to 25 MiB.** Cloudflare Email Service raised its
+  limit from 5 MiB to 25 MiB per message, attachments included, and
+  cloudmail now allows the same. Because attachments grow by about a third
+  when encoded, the files on one message can total about 18 MiB. The
+  composer, the API, the MCP tools, forwarding and mail apps over Exchange
+  ActiveSync all use the new limit. Domains that send through Amazon SES or
+  Resend keep their 40 MB limit.
+
 ## 1.6.4 - 2026-12-07
 
 ### Fixed

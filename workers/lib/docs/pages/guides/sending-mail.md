@@ -37,7 +37,7 @@ curl -X POST "{{BASE_URL}}/api/v1/mailboxes/support@example.com/emails" \
 | `track` | no | `false` sends this message without open and click tracking. `true` cannot turn tracking on for a mailbox that has it off. |
 | `followup` | no | A reminder if nobody replies: `{"mode": "off"}`, `{"mode": "auto"}`, or `{"mode": "manual", "delay_seconds": 259200}`. Omit it to use the mailbox default. |
 
-One message can have up to 50 recipients across `to`, `cc` and `bcc`, up to 32 attachments, and a total size of 5 MiB. Base64 adds about 37% to an attachment's size. A message over the limit is refused with `413`.
+One message can have up to 50 recipients across `to`, `cc` and `bcc`, up to 32 attachments, and a total size of 25 MiB. Base64 adds about 37% to an attachment's size, so the files themselves can total about 18 MiB. Domains that send through Amazon SES or Resend allow 40 MB after encoding (about 28 MiB of files). A message over the limit is refused with `413`.
 
 ## What comes back
 

@@ -4,7 +4,7 @@
  * would refuse fails as a definite rejection with nothing sent.
  *
  * The Cloudflare rules stay in `./send-validation.ts`. These differ: 40 MB
- * after base64 instead of 5 MiB, at most 15 custom headers with printable
+ * after base64 instead of 25 MiB, at most 15 custom headers with printable
  * ASCII values of at most 995 characters, no executable attachments.
  *
  * Sources: SES research §1.1 and §1.3 (MessageHeader, Attachment, quotas);

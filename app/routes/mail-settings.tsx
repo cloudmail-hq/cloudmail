@@ -747,7 +747,7 @@ export default function MailSettingsRoute() {
 								}`}
 							>
 								{forwardingError ??
-									"Blocked senders are never forwarded. Attachments are included up to the 5 MiB message limit; anything larger is named in the forwarded copy instead."}
+									"Blocked senders are never forwarded. Attachments are included up to the 25 MiB message limit; anything larger is named in the forwarded copy instead."}
 							</p>
 						</div>
 					)}

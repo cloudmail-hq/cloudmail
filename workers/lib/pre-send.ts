@@ -47,7 +47,7 @@
  * ## What it checks, in order
  *
  * 1. **Cloudflare's per-message limits** (`shared/send-validation.ts`): 50
- *    recipients, 32 attachments, 5 MiB, the header allowlist. Refused with the
+ *    recipients, 32 attachments, 25 MiB, the header allowlist. Refused with the
  *    provider's own `E_*` code.
  * 2. **Per-mailbox send caps** (`shared/send-caps.ts`), counted by the
  *    mailbox's Durable Object. Skipped for `system` mail (password resets),

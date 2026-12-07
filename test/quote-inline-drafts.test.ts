@@ -185,7 +185,7 @@ describe("POST /drafts keeps the quote's inline images on replace", () => {
 	});
 
 	it("counts the kept images toward the size limit", async () => {
-		const huge = { ...LOGO, size: 6 * 1024 * 1024 };
+		const huge = { ...LOGO, size: 26 * 1024 * 1024 };
 		const { save, calls } = buildApp({ folder_id: "draft", attachments: [huge] });
 		const res = await save({ draft_id: "draft-1", body: BODY, replace_attachments: true, attachments: [file] });
 

@@ -78,10 +78,10 @@ describe("validateOutgoingMessage", () => {
 		).toBe("E_TOO_MANY_ATTACHMENTS");
 	});
 
-	it("refuses a message over 5 MiB including attachments", () => {
+	it("refuses a message over 25 MiB including attachments", () => {
 		expect(
 			codeOf(() =>
-				validateOutgoingMessage({ to: "a@x.co", html: "x", attachments: att(1, 6 * 1024 * 1024) }),
+				validateOutgoingMessage({ to: "a@x.co", html: "x", attachments: att(1, 26 * 1024 * 1024) }),
 			),
 		).toBe("E_CONTENT_TOO_LARGE");
 	});
@@ -131,7 +131,7 @@ describe("sendRejection (route mapping)", () => {
 		});
 		expect(sendRejection({ to: "a@x.co", html: "x", attachments: att(33) })?.status).toBe(400);
 		expect(
-			sendRejection({ to: "a@x.co", html: "x", attachments: att(1, 6 * 1024 * 1024) })?.status,
+			sendRejection({ to: "a@x.co", html: "x", attachments: att(1, 26 * 1024 * 1024) })?.status,
 		).toBe(413);
 		expect(sendRejection({ to: "a@x.co", html: "x", headers: { Bcc: "x" } })).toEqual({
 			status: 400,

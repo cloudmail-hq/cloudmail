@@ -1849,7 +1849,7 @@ export class EmailMCP extends McpAgent<Env> {
 		// ── forward_email ──────────────────────────────────────────
 		this.server.tool(
 			"forward_email",
-			"Forward a message now, with an optional note above it and its attachments where they fit the 5 MiB limit (oversized ones are named instead). Stays in the original thread. Irreversible: confirm the recipient first." + SEND_POLICY_NOTE,
+			"Forward a message now, with an optional note above it and its attachments where they fit the 25 MiB limit (oversized ones are named instead). Stays in the original thread. Irreversible: confirm the recipient first." + SEND_POLICY_NOTE,
 			{
 				mailboxId: mailboxParam,
 				emailId: emailIdParam,

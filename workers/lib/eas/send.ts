@@ -60,8 +60,12 @@ const CM = "ComposeMail";
 
 export type SendCommand = "SendMail" | "SmartReply" | "SmartForward";
 
-/** Bytes of MIME a send may carry. The provider's limit after encoding is lower; this only bounds the parse. */
-export const MAX_SEND_MIME_BYTES = 12 * 1024 * 1024;
+/**
+ * Bytes of MIME a send may carry: Cloudflare Email Service's 25 MiB message
+ * limit plus room for the headers and boundaries the device wrote. It only
+ * bounds the parse; the transport's own limit is checked in `preSend`.
+ */
+export const MAX_SEND_MIME_BYTES = 26 * 1024 * 1024;
 /** `ClientId` is at most 40 characters ([MS-ASCMD] 2.2.3.29). Some clients send more; a little room is allowed. */
 const CLIENT_ID_MAX = 128;
 

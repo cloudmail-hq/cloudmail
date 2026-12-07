@@ -3109,7 +3109,7 @@ export class MailboxDO extends DurableObject<Env> {
 		 * Most body bytes one page may carry.
 		 *
 		 * A row count alone does not bound memory: a body may approach
-		 * `MAX_MESSAGE_BYTES` (5 MiB), so 50 rows could be 250 MiB, and the Worker
+		 * `MAX_MESSAGE_BYTES` (25 MiB), so 50 rows could be over 1 GiB, and the Worker
 		 * then builds an encoded copy of each — defeating the streaming this method
 		 * exists to serve.
 		 */

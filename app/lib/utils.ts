@@ -131,13 +131,11 @@ export async function fileToBase64(file: File): Promise<string> {
 /**
  * Maximum size for a single attachment.
  *
- * Derived from the Cloudflare Email Service 5 MiB per-message ceiling rather
+ * Derived from the Cloudflare Email Service 25 MiB per-message ceiling rather
  * than hardcoded: base64 encoding inflates payloads by ~37%, so the raw file
- * budget is well below 5 MiB. See `shared/limits.ts`.
- *
- * This previously claimed 25 MB, which let users attach files the platform
- * would reject — and because sends are dispatched in `waitUntil()`, the failure
- * was invisible in the UI.
+ * budget is about 18 MiB. See `shared/limits.ts`. Checking up front matters
+ * because sends are dispatched in `waitUntil()`, so a refusal after the
+ * composer closed would be invisible in the UI.
  */
 export const MAX_ATTACHMENT_SIZE = MAX_ATTACHMENT_TOTAL_RAW_BYTES;
 

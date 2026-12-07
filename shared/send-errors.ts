@@ -38,7 +38,7 @@ const FRIENDLY: Record<string, string> = {
 	E_FIELD_MISSING: "The message is missing a recipient, sender or subject.",
 	E_TOO_MANY_RECIPIENTS: "Too many recipients. Cloudflare allows at most 50 across To, Cc and Bcc.",
 	E_TOO_MANY_ATTACHMENTS: "Too many attachments. Cloudflare allows at most 32 per message.",
-	E_CONTENT_TOO_LARGE: "The message is too large. The limit is 5 MiB including attachments.",
+	E_CONTENT_TOO_LARGE: "The message is too large. The limit is 25 MiB including attachments, and attachments grow by about a third when encoded.",
 	E_SENDER_NOT_VERIFIED: "This sending address isn't verified with Cloudflare Email Service yet.",
 	E_SENDER_DOMAIN_NOT_AVAILABLE:
 		"This domain isn't set up for sending in Cloudflare Email Service. Onboard it in the Cloudflare dashboard.",

@@ -1,20 +1,22 @@
 /**
  * Canonical message size limits.
  *
- * Cloudflare Email Service caps a sent message at 5 MiB *including*
- * attachments, and rejects anything larger with
- * `email.sending.error.email.too_big`:
- * https://developers.cloudflare.com/email-service/api/send-emails/rest-api/
+ * Cloudflare Email Service caps a sent message at 25 MiB *including*
+ * attachments, and rejects anything larger with `E_CONTENT_TOO_LARGE`
+ * (`email.sending.error.email.too_big` over REST):
+ * https://developers.cloudflare.com/email-service/api/send-emails/workers-api/
+ * https://developers.cloudflare.com/email-service/platform/limits/
+ *
+ * The limit was 5 MiB until late 2026; the docs say 25 MiB from then on.
  *
  * This module is the single source of truth so the composer, the HTTP send
- * routes, and the agent/MCP send tools all agree. Previously the UI advertised
- * 25 MB while the platform allowed 5 MiB, and because HTTP sends are dispatched
- * inside `waitUntil()` the request returned 202 and the delivery failure was
- * only visible in Worker logs — the message sat in Sent as though it had gone.
+ * routes, and the agent/MCP send tools all agree. Because HTTP sends are
+ * dispatched inside `waitUntil()`, a message over the limit would otherwise get
+ * 202, sit in Sent as though it had gone, and fail only in Worker logs.
  */
 
 /** Hard platform ceiling for a single outbound message. */
-export const MAX_MESSAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_MESSAGE_BYTES = 25 * 1024 * 1024;
 
 /**
  * Reserved for headers, MIME boundaries, and encoding slop we cannot measure

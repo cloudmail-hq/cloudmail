@@ -354,7 +354,7 @@ describe("shared send guards", () => {
 			...BASE_BODY,
 			attachments: [
 				{
-					content: "A".repeat(6 * 1024 * 1024),
+					content: "A".repeat(26 * 1024 * 1024),
 					filename: "huge.pdf",
 					type: "application/pdf",
 					disposition: "attachment",
@@ -372,7 +372,7 @@ describe("shared send guards", () => {
 			...BASE_BODY,
 			attachments: [
 				{
-					content: "A".repeat(6 * 1024 * 1024),
+					content: "A".repeat(26 * 1024 * 1024),
 					filename: "huge.pdf",
 					type: "application/pdf",
 					disposition: "attachment",
