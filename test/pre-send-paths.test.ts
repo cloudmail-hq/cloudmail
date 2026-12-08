@@ -105,6 +105,7 @@ const EXPECTED: Record<string, string> = {
 	"workers/lib/daily-brief.ts :: deliverBriefEmail": "daily brief to its owner (system)",
 	"workers/lib/held-send.ts :: sendComposed": "an approved held send, released by a person (re-gated, released: true)",
 	"workers/lib/eas/send.ts :: handleSend": "mail app send over ActiveSync: SendMail, SmartReply, SmartForward (transactional)",
+	"workers/lib/calendar-mail.ts :: sendCalendarMessage": "invitation answers (RSVP), invitations and cancellations (transactional)",
 };
 
 describe("every send path goes through the pre-send gate", () => {

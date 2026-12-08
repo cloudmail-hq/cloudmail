@@ -1786,6 +1786,67 @@ export interface paths {
         patch: operations["updateContact"];
         trace?: never;
     };
+    "/api/v1/mailboxes/{mailboxId}/emails/{id}/rsvp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The answer this mailbox gave the invitation in a message
+         * @description Read from the event in the calendar: `status` is ACCEPTED, TENTATIVE, DECLINED or DELEGATED, or null when the mailbox has not answered. 404 `no_invitation` when the message has no calendar part.
+         */
+        get: operations["getInvitationAnswer"];
+        put?: never;
+        /**
+         * Answer the invitation in a message
+         * @description Accept, Tentative or Decline: sends a METHOD:REPLY (RFC 5546) to the organiser through the normal send checks, files it in Sent, and puts the event in the calendar with this answer. 404 `no_invitation` when the message has no calendar part; 400 `not_attendee` when the mailbox is not on the guest list; 502 `send_failed` when the email provider refused the reply, and then the calendar is not changed. `status` is `pending_approval` when an approval rule holds the reply: nothing is sent or stored until a person approves. A signed-in person only: tokens and connected apps get 403 `person_required`.
+         */
+        post: operations["rsvpInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mailboxes/{mailboxId}/events/{eventId}/invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send invitations, or a cancellation, for an event you organise
+         * @description Mails every attendee (or `attendees`) a METHOD:REQUEST with the event, or METHOD:CANCEL with `cancel: true`, at most 50 per message. With an API token the mailbox's agent-approval policy applies, as for any send. 409 `not_organizer` for an event someone else organises; 400 `no_attendees` when there is nobody to invite; 502 `send_failed` when the email provider refused a message. When a later batch fails, or the first is held for approval (409 `approval_batch`), the error carries `remaining`: the guests not reached yet, to send to with `attendees`. Answers that come back update each attendee's status.
+         */
+        post: operations["sendEventInvitations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mailboxes/{mailboxId}/recipient-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Addresses for an address field: contacts, then the directory */
+        get: operations["suggestRecipients"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mailboxes/{mailboxId}/directory": {
         parameters: {
             query?: never;
@@ -10059,6 +10120,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         occurrences: components["schemas"]["CalendarOccurrence"][];
+                        /** @description More occurrences fall in the window than `limit`; narrow it. */
+                        truncated: boolean;
                     };
                 };
             };
@@ -10431,6 +10494,161 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getInvitationAnswer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Mailbox address, e.g. support@example.com (URL-encoded). */
+                mailboxId: string;
+                /** @description Resource id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        status: string | null;
+                        event_id: string | null;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    rsvpInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Mailbox address, e.g. support@example.com (URL-encoded). */
+                mailboxId: string;
+                /** @description Resource id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    status: "ACCEPTED" | "TENTATIVE" | "DECLINED";
+                    comment?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Sent, or held for approval */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        status: string;
+                        email_id?: string;
+                        event_id?: string | null;
+                        answer?: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    sendEventInvitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Mailbox address, e.g. support@example.com (URL-encoded). */
+                mailboxId: string;
+                /** @description eventId */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    cancel?: boolean;
+                    attendees?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Sent, or held for approval */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        email_id?: string;
+                        /** @enum {string} */
+                        status: "invited" | "cancelled" | "pending_approval";
+                        approvalId?: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    suggestRecipients: {
+        parameters: {
+            query?: {
+                q?: string;
+                /** @description Default 8. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Mailbox address, e.g. support@example.com (URL-encoded). */
+                mailboxId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        suggestions: {
+                            /** Format: email */
+                            address: string;
+                            name: string;
+                            /** @enum {string} */
+                            source: "contact" | "directory";
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     searchDirectory: {

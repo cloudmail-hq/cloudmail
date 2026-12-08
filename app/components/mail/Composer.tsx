@@ -463,6 +463,7 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 				className="flex min-h-0 flex-1 flex-col"
 			>
 				<ComposeEnvelope
+					mailboxId={mailboxId}
 					fromLabel={fromLabel}
 					fromName={fromName && fromName !== mailbox?.email ? fromName : undefined}
 					fromEmail={fromEmail}

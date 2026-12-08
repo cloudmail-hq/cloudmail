@@ -5,6 +5,7 @@
  * in menus so the strip survives a narrow reading pane.
  */
 
+import { Link } from "react-router";
 import { composerPreloadProps } from "~/components/lazy";
 import {
 	Archive,
@@ -23,6 +24,7 @@ import {
 	Mail,
 	MailX,
 	MoreHorizontal,
+	UserPlus,
 	Pencil,
 	Printer,
 	ReplyAll,
@@ -81,6 +83,8 @@ interface MessageToolbarProps {
 	 * they commit to leaving the list.
 	 */
 	unsubscribeHref?: string;
+	/** `/contacts?add=…` for the sender; absent for mail this mailbox sent. */
+	addContactHref?: string;
 	/**
 	 * Where a reply will actually go, when that is not the sender.
 	 *
@@ -210,6 +214,7 @@ export default function MessageToolbar({
 	onNotSpam,
 	onPrint,
 	unsubscribeHref,
+	addContactHref,
 	replyDestination,
 	isMuted = false,
 	onToggleMute,
@@ -270,6 +275,14 @@ export default function MessageToolbar({
 				<Ban size={13} />
 				Block sender
 			</DropdownMenuItem>
+			{addContactHref && (
+				<DropdownMenuItem asChild className="cursor-pointer">
+					<Link to={addContactHref}>
+						<UserPlus size={13} />
+						Add sender to contacts
+					</Link>
+				</DropdownMenuItem>
+			)}
 			{/*
 			  Next to Block sender, because they are the same intention at two
 			  strengths: ask the sender to stop, or stop accepting them. It used to

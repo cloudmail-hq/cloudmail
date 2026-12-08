@@ -159,6 +159,7 @@ import { usageRoutes } from "./routes/usage";
 import { sendingHealthRoutes } from "./routes/sending-health";
 import { FOLLOWUP_SEND_PATHS, followupRoutes, followupSendHook } from "./routes/followups";
 import { calendarRoutes } from "./routes/calendar";
+import { applyInboundReplies, type CalendarMailStub } from "./lib/calendar-mail";
 import { assistantRoutes } from "./routes/assistant";
 import { productRoutes } from "./routes/products";
 import { privacyRoutes } from "./routes/privacy";
@@ -734,6 +735,9 @@ app.on(
 		"/api/v1/mailboxes/:mailboxId/contacts",
 		"/api/v1/mailboxes/:mailboxId/contacts/:contactId",
 		"/api/v1/mailboxes/:mailboxId/directory",
+		"/api/v1/mailboxes/:mailboxId/recipient-suggestions",
+		// The answer this mailbox gave an invitation: about one message.
+		"/api/v1/mailboxes/:mailboxId/emails/:id/rsvp",
 	],
 	requireCapability("read"),
 );
@@ -773,6 +777,9 @@ app.on(
 		"/api/v1/mailboxes/:mailboxId/emails/:id/reply",
 		"/api/v1/mailboxes/:mailboxId/emails/:id/forward",
 		"/api/v1/mailboxes/:mailboxId/scheduled-sends",
+		// An RSVP and an invitation are mail from the mailbox.
+		"/api/v1/mailboxes/:mailboxId/emails/:id/rsvp",
+		"/api/v1/mailboxes/:mailboxId/events/:eventId/invite",
 	],
 	requireSend,
 );
@@ -4716,6 +4723,30 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 			`Bounce correlation failed for ${mailboxId}:`,
 			(e as Error).message,
 		);
+	}
+
+	/**
+	 * Calendar answers (iTIP REPLY, RFC 5546): set the attendee's PARTSTAT on
+	 * the event this mailbox organises. Only from an authenticated sender, and
+	 * `applyInboundReplies` believes an answer only from the attendee's own
+	 * address, so a forged From cannot mark someone as attending. Background,
+	 * never throws. See ./lib/calendar-mail.ts.
+	 */
+	if (!licenceLocked && !senderBlocked && trust.authenticated && senderAddress) {
+		const replyPart = (parsedEmail.attachments ?? []).find((att) => {
+			const type = (att.mimeType ?? "").toLowerCase();
+			return type.startsWith("text/calendar") || type.startsWith("application/ics") || /\.ics$/i.test(att.filename ?? "");
+		});
+		if (replyPart) {
+			const text = typeof replyPart.content === "string" ? replyPart.content : new TextDecoder().decode(replyPart.content);
+			if (text.length <= 512 * 1024 && /METHOD:REPLY/i.test(text)) {
+				ctx.waitUntil(
+					applyInboundReplies(stub as unknown as CalendarMailStub, mailboxId, senderAddress, text).catch((e) =>
+						console.error(`Calendar reply for ${mailboxId} failed:`, (e as Error).message),
+					),
+				);
+			}
+		}
 	}
 
 	// Feedback-loop (ARF) spam complaints: a permanent `complaint` suppression for

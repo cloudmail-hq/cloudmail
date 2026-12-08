@@ -24,6 +24,38 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.10.0 - 2026-12-07
+
+### Added
+
+- **A calendar in the web app.** Calendar in the top bar shows month, week
+  and day views of a mailbox's calendars, with the events from calendar apps
+  and recurring events expanded. New event and a click on the grid open a
+  dialog with title, time, all day, place, attendees, description and repeat
+  (daily, weekdays, weekly, monthly, yearly).
+- **Invitations.** An event with attendees can be saved and sent: each
+  attendee gets a standard invitation that Gmail, Outlook and Apple Mail show
+  with their own Accept and Decline buttons. Their answers come back by email
+  and update the guest list. Deleting the event can tell them it is cancelled.
+- **Answering invitations.** An invitation in your inbox now has Accept,
+  Maybe and Decline. Your answer goes to the organiser through the normal send
+  checks, is filed in Sent, and the event goes into your calendar with that
+  answer.
+- **Contacts in the web app.** Contacts in the top bar lists, searches and
+  edits a mailbox's address book. "Add sender to contacts" is in a message's
+  menu, and "Add to contacts" is on the People page.
+- **Address suggestions from your contacts.** The To, Cc and Bcc fields and an
+  event's attendees suggest your contacts and the deployment's directory as
+  well as the people you have mailed.
+
+### Changed
+
+- **Section links in the top bar are icons below very wide screens.** With
+  Calendar and Contacts added there are seven, so their names show from 1536
+  pixels wide; narrower windows show the icons, with the name on hover. On a
+  phone, Calendar is in the tab bar (in More when the sending tools are on),
+  and Contacts is under More.
+
 ## 1.9.0 - 2026-12-07
 
 ### Added
@@ -43,9 +75,6 @@ a change to what a licence covers.
   calendars, events (recurring events expanded in a time window), address
   books, contacts and the directory, with matching SDK methods and the
   `cloudmail calendar` and `cloudmail contact` commands.
-
-The calendar and contacts pages in the web app, and answering invitations,
-follow in the next releases.
 
 ## 1.8.0 - 2026-12-07
 

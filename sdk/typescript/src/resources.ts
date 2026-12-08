@@ -480,6 +480,18 @@ export class CalendarResource extends Resource {
 	deleteEvent(mailbox: string, eventId: string) {
 		return this.call("deleteEvent", { params: mb(mailbox, { eventId }) });
 	}
+	/** Mail the attendees a METHOD:REQUEST, or a cancellation with `cancel: true`. */
+	sendInvitations(mailbox: string, eventId: string, input: RequestBody<"sendEventInvitations"> = {}) {
+		return this.call("sendEventInvitations", { params: mb(mailbox, { eventId }), body: input });
+	}
+	/** The answer this mailbox gave the invitation in a message, or status null. */
+	invitationAnswer(mailbox: string, emailId: string) {
+		return this.call("getInvitationAnswer", { params: mb(mailbox, { id: emailId }) });
+	}
+	/** Answer the invitation in a message (needs a signed-in session, not a token). */
+	rsvp(mailbox: string, emailId: string, input: RequestBody<"rsvpInvitation">) {
+		return this.call("rsvpInvitation", { params: mb(mailbox, { id: emailId }), body: input });
+	}
 }
 
 export class ContactsResource extends Resource {
@@ -504,6 +516,10 @@ export class ContactsResource extends Resource {
 	/** The deployment's mailboxes and group addresses. */
 	directory(mailbox: string, query: QueryParams<"searchDirectory"> = {}) {
 		return this.call("searchDirectory", { params: mb(mailbox), query });
+	}
+	/** Contacts, then directory entries, matching what was typed. */
+	suggest(mailbox: string, query: QueryParams<"suggestRecipients"> = {}) {
+		return this.call("suggestRecipients", { params: mb(mailbox), query });
 	}
 }
 

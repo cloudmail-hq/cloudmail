@@ -21,16 +21,18 @@
  * `immutable`-cached by the attachment endpoint, and only fetched for a message
  * that actually has a calendar part.
  *
- * ## No RSVP button
+ * ## Answering
  *
- * Answering means sending a `METHOD=REPLY` with `PARTSTAT` set (RFC 5546 §3.2.3),
- * which is a send: it needs the send capability, an outbound `text/calendar` part
- * and its own tests. Rendering is worth having without it, and a card that shows
- * the meeting is strictly better than an opaque attachment even while the answer
- * still has to go by hand.
+ * Accept, Maybe and Decline send a `METHOD:REPLY` with `PARTSTAT` set (RFC 5546
+ * §3.2.3) to the organiser through the normal send checks, and put the event in
+ * the mailbox's calendar with that answer (`POST …/emails/:id/rsvp`). Shown only
+ * to an attendee of a REQUEST that is not cancelled.
  */
 
 import { useEffect, useState } from "react";
+import { Check, HelpCircle, X as XIcon } from "lucide-react";
+import { useInvitationAnswer, useRsvp } from "~/queries/calendar";
+import { toast } from "~/lib/toast";
 import { CalendarX2, Clock, MapPin, Repeat, Users } from "lucide-react";
 import {
 	awaitsResponse,
@@ -155,6 +157,11 @@ export default function InvitationCard({
 }: InvitationCardProps) {
 	const [event, setEvent] = useState<CalendarEvent | null>(null);
 	const [failed, setFailed] = useState(false);
+	const [answered, setAnswered] = useState<ParticipationStatus | null>(null);
+	const rsvp = useRsvp();
+	// The answer already given lives in the calendar copy, so it survives a reload.
+	const stored = useInvitationAnswer(mailboxId, emailId, !!event && !!mailboxEmail && event.method === "REQUEST");
+	const storedStatus = (stored.data?.status ?? null) as ParticipationStatus | null;
 
 	useEffect(() => {
 		// Nothing legitimate is this large, and the body is sender-controlled.
@@ -195,7 +202,31 @@ export default function InvitationCard({
 	if (failed || !event) return null;
 
 	const cancelled = event.method === "CANCEL" || event.status === "CANCELLED";
-	const unanswered = awaitsResponse(event, mailboxEmail);
+	const given = answered ?? storedStatus;
+	const unanswered = !given && awaitsResponse(event, mailboxEmail);
+	const self = mailboxEmail ? event.attendees.find((a) => a.email === mailboxEmail.toLowerCase()) : undefined;
+	const canAnswer = event.method === "REQUEST" && !cancelled && !!self && !!event.organizer?.email;
+	const current: ParticipationStatus | null = given ?? self?.partstat ?? null;
+	const answer = (status: "ACCEPTED" | "TENTATIVE" | "DECLINED") => {
+		rsvp.mutate(
+			{ mailboxId, emailId, status },
+			{
+				onSuccess: (res) => {
+					if (res.status === "pending_approval") {
+						toast.success("Your answer is waiting for approval. It is sent and added to your calendar once approved.");
+						return;
+					}
+					setAnswered(status);
+					if (res.stored === false) {
+						toast.warning(`${PARTSTAT_LABELS[status]}. The organiser has been told, but the event could not be added to your calendar.`);
+						return;
+					}
+					toast.success(status === "DECLINED" ? "Declined. The organiser has been told." : `${PARTSTAT_LABELS[status]}. Added to your calendar.`);
+				},
+				onError: (e) => toast.error((e as Error)?.message || "The answer could not be sent."),
+			},
+		);
+	};
 	const recurrence = describeRecurrence(event.recurrence);
 	const accepted = event.attendees.filter((a) => a.partstat === "ACCEPTED").length;
 
@@ -289,6 +320,37 @@ export default function InvitationCard({
 							</div>
 						)}
 					</dl>
+
+					{canAnswer && (
+						<div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Answer the invitation">
+							{(
+								[
+									["ACCEPTED", "Accept", Check],
+									["TENTATIVE", "Maybe", HelpCircle],
+									["DECLINED", "Decline", XIcon],
+								] as const
+							).map(([status, label, Icon]) => (
+								<button
+									key={status}
+									type="button"
+									disabled={rsvp.isPending}
+									aria-pressed={current === status}
+									onClick={() => answer(status)}
+									className={
+										current === status
+											? "inline-flex h-8 items-center gap-1 rounded-[6px] bg-accent px-2.5 text-xs font-medium text-accent-foreground disabled:opacity-60"
+											: "inline-flex h-8 items-center gap-1 rounded-[6px] bg-card px-2.5 text-xs font-medium text-text-primary ring-1 ring-border hover:bg-bg-muted disabled:opacity-60"
+									}
+								>
+									<Icon size={12} aria-hidden />
+									{label}
+								</button>
+							))}
+							{current && current !== "NEEDS-ACTION" && (
+								<span className="text-[11px] text-text-tertiary">You answered: {PARTSTAT_LABELS[current]}</span>
+							)}
+						</div>
+					)}
 
 					{/*
 					  The guest list is behind a disclosure. A meeting with forty

@@ -4000,7 +4000,14 @@ const routes: RouteDef[] = [
 			q("calendar", str(), "Calendar id; repeat for several."),
 			q("limit", int({ minimum: 1, maximum: 2000 }), "Default 1000."),
 		],
-		responses: { 200: json(obj({ occurrences: arr(ref("CalendarOccurrence")) }, ["occurrences"])) },
+		responses: {
+			200: json(
+				obj(
+					{ occurrences: arr(ref("CalendarOccurrence")), truncated: bool({ description: "More occurrences fall in the window than `limit`; narrow it." }) },
+					["occurrences", "truncated"],
+				),
+			),
+		},
 	},
 	{
 		method: "POST",
@@ -4168,6 +4175,74 @@ const routes: RouteDef[] = [
 		summary: "Delete a contact",
 		capability: ORGANISE,
 		responses: { 204: noContent("Deleted") },
+	},
+	{
+		method: "POST",
+		path: `${MB}/emails/:id/rsvp`,
+		operationId: "rsvpInvitation",
+		tag: "Calendar",
+		summary: "Answer the invitation in a message",
+		description:
+			"Accept, Tentative or Decline: sends a METHOD:REPLY (RFC 5546) to the organiser through the normal send checks, files it in Sent, " +
+			"and puts the event in the calendar with this answer. 404 `no_invitation` when the message has no calendar part; 400 `not_attendee` " +
+			"when the mailbox is not on the guest list; 502 `send_failed` when the email provider refused the reply, and then the calendar is not changed. " +
+			"`status` is `pending_approval` when an approval rule holds the reply: nothing is sent or stored until a person approves. " +
+			"A signed-in person only: tokens and connected apps get 403 `person_required`.",
+		capability: SEND,
+		body: obj({ status: strEnum(["ACCEPTED", "TENTATIVE", "DECLINED"]), comment: str({ maxLength: 1000 }) }, ["status"], { additionalProperties: false }),
+		responses: { 202: json(obj({ status: str(), email_id: str(), event_id: nullable(str()), answer: str() }, ["status"]), "Sent, or held for approval") },
+		errors: [502],
+	},
+	{
+		method: "GET",
+		path: `${MB}/emails/:id/rsvp`,
+		operationId: "getInvitationAnswer",
+		tag: "Calendar",
+		summary: "The answer this mailbox gave the invitation in a message",
+		description:
+			"Read from the event in the calendar: `status` is ACCEPTED, TENTATIVE, DECLINED or DELEGATED, or null when the mailbox has not answered. " +
+			"404 `no_invitation` when the message has no calendar part.",
+		capability: ["read"],
+		responses: { 200: json(obj({ status: nullable(str()), event_id: nullable(str()) }, ["status", "event_id"])) },
+	},
+	{
+		method: "POST",
+		path: `${MB}/events/:eventId/invite`,
+		operationId: "sendEventInvitations",
+		tag: "Calendar",
+		summary: "Send invitations, or a cancellation, for an event you organise",
+		description:
+			"Mails every attendee (or `attendees`) a METHOD:REQUEST with the event, or METHOD:CANCEL with `cancel: true`, at most 50 per message. " +
+			"With an API token the mailbox's agent-approval policy applies, as for any send. 409 `not_organizer` " +
+			"for an event someone else organises; 400 `no_attendees` when there is nobody to invite; 502 `send_failed` when the email provider refused a message. " +
+			"When a later batch fails, or the first is held for approval (409 `approval_batch`), the error carries `remaining`: the guests not reached yet, " +
+			"to send to with `attendees`. Answers that come back update each attendee's status.",
+		capability: SEND,
+		bodyOptional: true,
+		body: obj({ cancel: bool(), attendees: arr(email(), { maxItems: 200 }) }, [], { additionalProperties: false }),
+		responses: {
+			202: json(
+				obj(
+					{ email_id: str(), status: strEnum(["invited", "cancelled", "pending_approval"]), approvalId: str() },
+					["status"],
+					{ description: "`pending_approval` when the mailbox's agent-approval policy holds a token's send for a person." },
+				),
+				"Sent, or held for approval",
+			),
+		},
+		errors: [409, 502],
+	},
+	{
+		method: "GET",
+		path: `${MB}/recipient-suggestions`,
+		operationId: "suggestRecipients",
+		tag: "Contacts",
+		summary: "Addresses for an address field: contacts, then the directory",
+		capability: ["read"],
+		query: [q("q", str({ maxLength: 200 })), q("limit", int({ minimum: 1, maximum: 25 }), "Default 8.")],
+		responses: {
+			200: json(obj({ suggestions: arr(obj({ address: email(), name: str(), source: strEnum(["contact", "directory"]) }, ["address", "name", "source"])) }, ["suggestions"])),
+		},
 	},
 	{
 		method: "GET",

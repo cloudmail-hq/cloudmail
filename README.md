@@ -82,7 +82,7 @@ no card. After that it needs a licence, paid once.
 
 **What it is not**
 
-- **Not an office suite.** Email, with calendars and contacts that sync to Apple, Thunderbird and Android apps over CalDAV and CardDAV. No documents, drive or video calls, and no shared calendars or free/busy between people.
+- **Not an office suite.** Email, with a calendar and contacts in the web app that also sync to Apple, Thunderbird and Android apps over CalDAV and CardDAV, and invitations that work with Gmail and Outlook. No documents, drive or video calls, and no shared calendars or free/busy between people.
 - **Not an IMAP or SMTP server.** The iPhone, iPad and Android mail apps connect over Exchange ActiveSync with an app password, for mail only. Apple Mail on a Mac, the new Outlook and Thunderbird can't connect. The web app installs on your phone too, with push notifications.
 - **Not a hosted service.** It runs in your Cloudflare account, and you need one.
 
@@ -214,7 +214,7 @@ if (isPendingApproval(result)) console.log("held:", result.approval_url);
 | AI | Built in, on Workers AI in your account or your own gateway | Gemini, depending on plan | Copilot, depending on plan and add-ons |
 | Mailboxes for AI agents | A separate address per agent, with its own token and send rules | A paid seat per agent, or API access to a person's mailbox | A user or shared mailbox through Microsoft Graph |
 | Access for AI agents | MCP server, Agent Skill, CLI, SDKs and REST | Gmail API | Microsoft Graph API |
-| Calendar and contacts | Per mailbox, synced over CalDAV and CardDAV, with a directory of every mailbox. No shared calendars or free/busy | Yes | Yes |
+| Calendar and contacts | Per mailbox, in the web app and over CalDAV and CardDAV, with invitations and RSVP and a directory of every mailbox. No shared calendars or free/busy | Yes | Yes |
 | Documents, calls | No | Yes | Yes |
 | Phone and desktop mail apps | iPhone, iPad and Android mail apps over Exchange ActiveSync, mail only. No desktop mail apps, no IMAP | Yes | Yes |
 | Source code | Fair source, public | Proprietary | Proprietary |

@@ -508,6 +508,18 @@ class CalendarResource(_Base):
         """deleteEvent."""
         return self._send("DELETE", f"{_mb(mailbox)}/events/{_seg(event_id)}")
 
+    def send_invitations(self, mailbox: str, event_id: str, *, cancel: Optional[bool] = None, attendees: Optional[Sequence[str]] = None) -> Json:
+        """sendEventInvitations: mail the attendees a REQUEST, or a cancellation."""
+        return self._send("POST", f"{_mb(mailbox)}/events/{_seg(event_id)}/invite", _clean({"cancel": cancel, "attendees": list(attendees) if attendees else None}))
+
+    def invitation_answer(self, mailbox: str, email_id: str) -> Json:
+        """getInvitationAnswer: the answer this mailbox gave, or status None."""
+        return self._get(f"{_mb(mailbox)}/emails/{_seg(email_id)}/rsvp")
+
+    def rsvp(self, mailbox: str, email_id: str, *, status: str, comment: Optional[str] = None) -> Json:
+        """rsvpInvitation: ACCEPTED, TENTATIVE or DECLINED (needs a signed-in session)."""
+        return self._send("POST", f"{_mb(mailbox)}/emails/{_seg(email_id)}/rsvp", _clean({"status": status, "comment": comment}))
+
 
 class ContactsResource(_Base):
     def address_books(self, mailbox: str) -> Json:
@@ -537,6 +549,10 @@ class ContactsResource(_Base):
     def directory(self, mailbox: str, *, q: Optional[str] = None, limit: Optional[int] = None) -> Json:
         """searchDirectory: the deployment's mailboxes and group addresses."""
         return self._get(f"{_mb(mailbox)}/directory", q=q, limit=limit)
+
+    def suggest(self, mailbox: str, *, q: str, limit: Optional[int] = None) -> Json:
+        """suggestRecipients: contacts, then the directory."""
+        return self._get(f"{_mb(mailbox)}/recipient-suggestions", q=q, limit=limit)
 
 
 class FollowupsResource(_Base):

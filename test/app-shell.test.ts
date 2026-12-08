@@ -45,6 +45,8 @@ const ROUTES = [
 	"/mail/all/inbox",
 	"/mail/all/search?q=x",
 	"/people",
+	"/calendar",
+	"/contacts",
 	"/templates",
 	"/templates/new",
 	"/sequences",
@@ -57,16 +59,16 @@ const ROUTES = [
 
 describe("module model", () => {
 	it("lists the top bar's sections in order; Settings is in the account menu", () => {
-		expect(NAV_MODULES.map((m) => m.id)).toEqual(["mail", "people", "templates", "sequences", "analytics"]);
+		expect(NAV_MODULES.map((m) => m.id)).toEqual(["mail", "people", "calendar", "contacts", "templates", "sequences", "analytics"]);
 		expect(SETTINGS_MODULE.path).toBe("/settings");
 		// The phone tab bar: Mail, People, Analytics, More, Compose. More holds the rest.
-		expect([...MORE_MODULES]).toEqual(["templates", "sequences", "settings"]);
+		expect([...MORE_MODULES]).toEqual(["calendar", "contacts", "templates", "sequences", "settings"]);
 	});
 
 	it("hides the sending tools unless asked for, and gives Settings a tab instead of a one-item More", () => {
-		expect(navModulesFor(false).map((m) => m.id)).toEqual(["mail", "people"]);
+		expect(navModulesFor(false).map((m) => m.id)).toEqual(["mail", "people", "calendar", "contacts"]);
 		expect(navModulesFor(true)).toBe(NAV_MODULES);
-		expect(phoneTabsFor(false)).toEqual({ tabs: ["mail", "people", "settings"], more: [] });
+		expect(phoneTabsFor(false)).toEqual({ tabs: ["mail", "people", "calendar"], more: ["contacts", "settings"] });
 		expect(phoneTabsFor(true)).toEqual({ tabs: ["mail", "people", "analytics"], more: MORE_MODULES });
 	});
 
@@ -77,6 +79,8 @@ describe("module model", () => {
 		expect(activeModule("/mail/all/inbox")).toBe("mail");
 		expect(activeModule("/mail/a%40b.com/settings")).toBe("mail");
 		expect(activeModule("/people")).toBe("people");
+		expect(activeModule("/calendar")).toBe("calendar");
+		expect(activeModule("/contacts")).toBe("contacts");
 		expect(activeModule("/templates/x/edit")).toBe("templates");
 		expect(activeModule("/sequences/new")).toBe("sequences");
 		expect(activeModule("/analytics/dmarc")).toBe("analytics");

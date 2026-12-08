@@ -10,6 +10,8 @@
 export type AppModuleId =
 	| "mail"
 	| "people"
+	| "calendar"
+	| "contacts"
 	| "templates"
 	| "sequences"
 	| "analytics"
@@ -31,6 +33,8 @@ export interface AppModule {
 export const NAV_MODULES: readonly AppModule[] = [
 	{ id: "mail", label: "Mail", path: "/" },
 	{ id: "people", label: "People", path: "/people" },
+	{ id: "calendar", label: "Calendar", path: "/calendar" },
+	{ id: "contacts", label: "Contacts", path: "/contacts" },
 	{ id: "templates", label: "Templates", path: "/templates" },
 	{ id: "sequences", label: "Sequences", path: "/sequences" },
 	{ id: "analytics", label: "Analytics", path: "/analytics" },
@@ -51,7 +55,10 @@ export function isManageRequest(params: URLSearchParams): boolean {
 }
 
 /** What the phone's "More" sheet lists: the modules the tab bar has no room for. */
-export const MORE_MODULES: readonly AppModuleId[] = ["templates", "sequences", "settings"];
+export const MORE_MODULES: readonly AppModuleId[] = ["calendar", "contacts", "templates", "sequences", "settings"];
+
+/** What the More sheet lists when the sending tools are hidden. */
+export const BASIC_MORE_MODULES: readonly AppModuleId[] = ["contacts", "settings"];
 
 /**
  * Sending tools: bulk and outbound marketing (Templates, Sequences) and the
@@ -67,13 +74,13 @@ export function navModulesFor(showPowerTools: boolean): readonly AppModule[] {
 
 /**
  * The phone tab bar between People and Compose: Analytics and a More sheet
- * with the rest, or, without the sending tools, Settings directly (a sheet
- * holding one entry would be a tap for nothing).
+ * with the rest, or, without the sending tools, Calendar and a More sheet with
+ * Contacts and Settings.
  */
 export function phoneTabsFor(showPowerTools: boolean): { tabs: AppModuleId[]; more: readonly AppModuleId[] } {
 	return showPowerTools
 		? { tabs: ["mail", "people", "analytics"], more: MORE_MODULES }
-		: { tabs: ["mail", "people", "settings"], more: [] };
+		: { tabs: ["mail", "people", "calendar"], more: BASIC_MORE_MODULES };
 }
 
 const under = (pathname: string, base: string) =>
@@ -87,7 +94,7 @@ export function activeModule(pathname: string): AppModuleId | null {
 	// `/` is Mail's mailbox list, with Mail's pane; Mail's section link itself
 	// opens a mailbox directly.
 	if (pathname === "/" || under(pathname, "/mail")) return "mail";
-	for (const id of ["people", "templates", "sequences", "analytics", "settings"] as const) {
+	for (const id of ["people", "calendar", "contacts", "templates", "sequences", "analytics", "settings"] as const) {
 		if (under(pathname, `/${id}`)) return id;
 	}
 	return null;

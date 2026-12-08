@@ -3,6 +3,8 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Link, useLocation } from "react-router";
 import {
   BarChart3,
+  BookUser,
+  CalendarDays,
   FileText,
   ListOrdered,
   Mail,
@@ -29,6 +31,8 @@ import { formatBadgeCount } from "shared/folders";
 const ICONS: Record<AppModuleId, React.ElementType> = {
   mail: Mail,
   people: Users,
+  calendar: CalendarDays,
+  contacts: BookUser,
   templates: FileText,
   sequences: ListOrdered,
   analytics: BarChart3,
@@ -93,7 +97,7 @@ export const AppSectionNav = memo(function AppSectionNav({ unread, lastMailboxId
                 aria-label={name}
                 title={name}
                 className={cn(
-                  "flex h-8 min-w-9 items-center justify-center gap-1.5 rounded-[6px] px-2 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring xl:px-2.5 touch:h-11 touch:min-w-11",
+                  "flex h-8 min-w-9 items-center justify-center gap-1.5 rounded-[6px] px-2 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring 2xl:px-2.5 touch:h-11 touch:min-w-11",
                   on
                     ? // A filled accent tint, flat; stronger in dark so it reads on the near-black bar.
                       "bg-accent/12 text-accent-subtle-fg dark:bg-accent/40 dark:text-white"
@@ -101,8 +105,8 @@ export const AppSectionNav = memo(function AppSectionNav({ unread, lastMailboxId
                 )}
               >
                 <Icon className="h-4 w-4 shrink-0" strokeWidth={on ? 2.25 : 1.75} aria-hidden />
-                <span className="hidden whitespace-nowrap xl:inline">{label}</span>
-                {/* Inline, never over the icon: after the icon, or after the label from `xl`. */}
+                <span className="hidden whitespace-nowrap 2xl:inline">{label}</span>
+                {/* Icons only below `2xl` (the name is in the tooltip and aria-label), so seven sections fit beside search; labels return on wide screens. */}
                 <Badge count={count} className="dark:bg-white dark:text-accent" />
               </Link>
             </li>

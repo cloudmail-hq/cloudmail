@@ -13,7 +13,9 @@ import {
   Inbox,
   Send,
   AlertCircle,
+  UserPlus,
 } from "lucide-react";
+import { Link } from "react-router";
 import EmailIframe from "~/components/EmailIframe";
 import QuotedText from "~/components/mail/QuotedText";
 import { useRemoteImageStore } from "~/hooks/useRemoteImageStore";
@@ -273,6 +275,13 @@ export default function PersonDetail({ person, onBack }: PersonDetailProps) {
                 {person.email}
               </span>
             )}
+            <Link
+              to={`/contacts?add=${encodeURIComponent(person.email)}${person.name ? `&name=${encodeURIComponent(person.name)}` : ""}`}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
+            >
+              <UserPlus size={11} aria-hidden />
+              Add to contacts
+            </Link>
             <span className="text-[11px] text-text-tertiary">
               · {person.totalCount} message
               {person.totalCount !== 1 ? "s" : ""}

@@ -395,7 +395,8 @@ export function applyContactInput(base: VCard | null, input: ContactInput, uid: 
 	};
 	const list = (name: "EMAIL" | "TEL", items: { value: string; types?: string[] }[] | undefined) => {
 		if (items === undefined) return;
-		const norm = (v: string) => (name === "EMAIL" ? v.trim().replace(/^mailto:/i, "").toLowerCase() : v.trim());
+		// `mailto:` and `tel:` URIs (vCard 4) are matched by the address they name.
+		const norm = (v: string) => (name === "EMAIL" ? v.trim().replace(/^mailto:/i, "").toLowerCase() : v.trim().replace(/^tel:/i, ""));
 		const wanted = items.map((i) => ({ value: norm(i.value), types: cleanTypes(i.types) })).filter((i) => i.value);
 		const kept = new Set<string>();
 		card.lines = card.lines.filter((l) => {

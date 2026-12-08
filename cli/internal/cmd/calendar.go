@@ -19,7 +19,7 @@ apps over CalDAV (Settings → Mail apps).`,
 		"cloudmail calendar add \"Planning\" --start 2026-12-10T10:00:00Z --end 2026-12-10T11:00:00Z",
 		"cloudmail calendar list",
 	)
-	c.AddCommand(calendarList(a), calendarCreate(a), calendarRename(a), calendarRemove(a), calendarEvents(a), calendarGet(a), calendarAdd(a), calendarUpdate(a), calendarDelete(a))
+	c.AddCommand(calendarList(a), calendarCreate(a), calendarRename(a), calendarRemove(a), calendarEvents(a), calendarGet(a), calendarAdd(a), calendarUpdate(a), calendarDelete(a), calendarInvite(a))
 	return c
 }
 
@@ -322,4 +322,33 @@ func calendarDelete(a *App) *cobra.Command {
 			return a.emitMutation(output.Result{Data: map[string]any{"status": "deleted", "id": args[0], "dry_run": a.DryRun()}, Summary: "event deleted"})
 		},
 	}
+}
+
+func calendarInvite(a *App) *cobra.Command {
+	var cancel bool
+	c := &cobra.Command{
+		Use:   "invite <event-id>",
+		Short: "Email the attendees an invitation (or a cancellation)",
+		Long: strings.TrimSpace(`
+Send every attendee of an event you organise an invitation they can accept from
+Gmail, Outlook or Apple Mail. Their answers update the event. With --cancel,
+send a cancellation instead.`),
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			mb, err := a.mustMailbox()
+			if err != nil {
+				return err
+			}
+			if err := a.Confirm(fmt.Sprintf("email the attendees of %s", args[0]), false); err != nil {
+				return err
+			}
+			res, err := a.Client.SendEventInvitations(a.Ctx(c), mb, args[0], cancel)
+			if err != nil {
+				return err
+			}
+			return a.emitMutation(output.Result{Data: res})
+		},
+	}
+	c.Flags().BoolVar(&cancel, "cancel", false, "send a cancellation")
+	return c
 }

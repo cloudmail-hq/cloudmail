@@ -60,6 +60,10 @@ export default [
 		// Person-centric view of the same mail, across every mailbox.
 		route("people", "routes/people.tsx"),
 
+		// Calendar and contacts, per mailbox. Also served over CalDAV and CardDAV.
+		route("calendar", "routes/calendar.tsx"),
+		route("contacts", "routes/contacts.tsx"),
+
 		// Templates
 		route("templates", "routes/templates.tsx"),
 		{ path: "templates/new", file: "routes/template-editor.tsx", id: "template-new" },

@@ -253,3 +253,18 @@ func (c *Client) SearchDirectory(ctx context.Context, mailbox, query string, lim
 	}
 	return out.Entries, nil
 }
+
+// SendEventInvitations mails the attendees a REQUEST, or a cancellation.
+func (c *Client) SendEventInvitations(ctx context.Context, mailbox, id string, cancel bool) (json.RawMessage, error) {
+	if err := requireMailbox(mailbox); err != nil {
+		return nil, err
+	}
+	if err := requireID("event", id); err != nil {
+		return nil, err
+	}
+	note := "mails every attendee an invitation"
+	if cancel {
+		note = "mails every attendee a cancellation"
+	}
+	return c.mutateRaw(ctx, Request{Method: "POST", Path: mailboxPath(mailbox, "events", id, "invite"), Body: map[string]any{"cancel": cancel}, Note: note})
+}

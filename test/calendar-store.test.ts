@@ -224,3 +224,13 @@ describe("review fixes (ninth round)", () => {
 		expect(cal.eventsBetween(ctx, dec(3), dec(6), [], 100, NOW).map((o) => o.summary)).toEqual(["Moved early"]);
 	});
 });
+
+describe("contact edits keep tel: URIs", () => {
+	it("matches a vCard 4 tel: line by its number", async () => {
+		const { applyContactInput, parseVCard, writeVCard } = await import("../shared/vcard");
+		const card = parseVCard(["BEGIN:VCARD", "VERSION:4.0", "UID:t", "FN:T", "item1.TEL;VALUE=uri;TYPE=cell:tel:+1-555-0100", "item1.X-ABLabel:Work mobile", "END:VCARD", ""].join("\r\n"))!;
+		const out = writeVCard(applyContactInput(card, { fn: "T2", phones: [{ value: "+1-555-0100", types: ["cell"] }] }, "t"));
+		expect(out).toContain("item1.TEL;VALUE=uri;TYPE=cell:tel:+1-555-0100");
+		expect(out).toContain("item1.X-ABLabel:Work mobile");
+	});
+});

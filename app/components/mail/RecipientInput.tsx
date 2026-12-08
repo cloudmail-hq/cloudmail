@@ -1,9 +1,10 @@
 /**
  * Address field with chips and contact autocomplete.
  *
- * Suggestions come from the people aggregate, which is derived from mail this
- * deployment has actually handled — so the addresses offered are ones that
- * exist, rather than a separate address book nobody maintains.
+ * Suggestions come from the mailbox's contacts and the deployment's directory
+ * (when `mailboxId` is given) and from the people aggregate, which is derived
+ * from mail this deployment has actually handled. Contacts come first: those
+ * are the addresses someone chose to keep.
  *
  * The half-typed token is reported upward via `onPendingChange`. Committing only
  * happened on Enter/comma/blur, so sending with ⌘↵ while the caret was still in
@@ -14,6 +15,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, X } from "lucide-react";
 import SenderAvatar from "./SenderAvatar";
 import { usePeople } from "~/queries/people";
+import { useRecipientSuggestions } from "~/queries/calendar";
 import {
 	avatarColor,
 	cn,
@@ -42,6 +44,8 @@ interface RecipientInputProps {
 	describedBy?: string;
 	disabled?: boolean;
 	id?: string;
+	/** The mailbox whose contacts to suggest from, with the directory. */
+	mailboxId?: string;
 }
 
 function domainOf(address: string): string {
@@ -61,6 +65,7 @@ export default function RecipientInput({
 	describedBy,
 	disabled,
 	id,
+	mailboxId,
 }: RecipientInputProps) {
 	const [draft, setDraft] = useState("");
 	const [open, setOpen] = useState(false);
@@ -77,23 +82,36 @@ export default function RecipientInput({
 		{ enabled: !!search },
 	);
 
+	const { data: book } = useRecipientSuggestions(mailboxId, search);
+
 	const suggestions = useMemo(() => {
 		if (!search) return [];
 		const taken = new Set(chips.map((c) => c.toLowerCase()));
-		return (data?.people ?? [])
-			.filter((person) => !taken.has(person.email.toLowerCase()))
-			.slice(0, 6);
-	}, [data?.people, chips, search]);
+		const out: { id: string; email: string; name: string | null; senderAuth?: number }[] = [];
+		for (const s of book ?? []) {
+			if (taken.has(s.address)) continue;
+			taken.add(s.address);
+			out.push({ id: `${s.source}:${s.address}`, email: s.address, name: s.name || null });
+		}
+		for (const person of data?.people ?? []) {
+			const key = person.email.toLowerCase();
+			if (taken.has(key)) continue;
+			taken.add(key);
+			out.push({ id: person.id, email: person.email, name: person.name, senderAuth: person.senderAuth });
+		}
+		return out.slice(0, 8);
+	}, [data?.people, book, chips, search]);
 
-	// Names for chips whose address the people aggregate already knows about, so
-	// a committed recipient reads "Ada Lovelace" rather than a raw address.
+	// Names for chips whose address a contact or the people aggregate already
+	// knows, so a committed recipient reads "Ada Lovelace" rather than an address.
 	const knownNames = useMemo(() => {
 		const map = new Map<string, string>();
 		for (const person of data?.people ?? []) {
 			if (person.name) map.set(person.email.toLowerCase(), person.name);
 		}
+		for (const s of book ?? []) if (s.name) map.set(s.address, s.name);
 		return map;
-	}, [data?.people]);
+	}, [data?.people, book]);
 
 	/** Text left in the box that isn't a usable address yet. */
 	const pendingIsInvalid =

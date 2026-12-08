@@ -47,6 +47,8 @@ interface ComposeEnvelopeProps {
 	disabled?: boolean;
 	/** Off when the composer opens with recipients already set and wants the body. */
 	autoFocusTo?: boolean;
+	/** The mailbox sending, whose contacts and directory are suggested. */
+	mailboxId?: string;
 }
 
 function FieldToggle({
@@ -108,6 +110,7 @@ export default function ComposeEnvelope({
 	errors,
 	disabled,
 	autoFocusTo,
+	mailboxId,
 }: ComposeEnvelopeProps) {
 	// Stable callbacks: RecipientInput reports its pending token from an effect,
 	// so a fresh function each render would loop.
@@ -167,6 +170,7 @@ export default function ComposeEnvelope({
 					onChange={onToChange}
 					onPendingChange={pendingHandlers.to}
 					ownDomains={ownDomains}
+					mailboxId={mailboxId}
 					invalid={!!errors?.to}
 					describedBy={errors?.to ? "compose-to-error" : undefined}
 					disabled={disabled}
@@ -184,6 +188,7 @@ export default function ComposeEnvelope({
 						onChange={onCcChange}
 						onPendingChange={pendingHandlers.cc}
 						ownDomains={ownDomains}
+						mailboxId={mailboxId}
 						invalid={!!errors?.cc}
 						describedBy={errors?.cc ? "compose-cc-error" : undefined}
 						disabled={disabled}
@@ -202,6 +207,7 @@ export default function ComposeEnvelope({
 						onChange={onBccChange}
 						onPendingChange={pendingHandlers.bcc}
 						ownDomains={ownDomains}
+						mailboxId={mailboxId}
 						invalid={!!errors?.bcc}
 						describedBy={errors?.bcc ? "compose-bcc-error" : undefined}
 						disabled={disabled}

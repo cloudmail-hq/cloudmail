@@ -8857,10 +8857,15 @@
 											"items": {
 												"$ref": "#/components/schemas/CalendarOccurrence"
 											}
+										},
+										"truncated": {
+											"type": "boolean",
+											"description": "More occurrences fall in the window than `limit`; narrow it."
 										}
 									},
 									"required": [
-										"occurrences"
+										"occurrences",
+										"truncated"
 									]
 								}
 							}
@@ -9766,6 +9771,393 @@
 				"x-token-scope": "mail:organize",
 				"x-mailbox-capability": [
 					"organise"
+				]
+			}
+		},
+		"/api/v1/mailboxes/{mailboxId}/emails/{id}/rsvp": {
+			"post": {
+				"operationId": "rsvpInvitation",
+				"tags": [
+					"Calendar"
+				],
+				"summary": "Answer the invitation in a message",
+				"description": "Accept, Tentative or Decline: sends a METHOD:REPLY (RFC 5546) to the organiser through the normal send checks, files it in Sent, and puts the event in the calendar with this answer. 404 `no_invitation` when the message has no calendar part; 400 `not_attendee` when the mailbox is not on the guest list; 502 `send_failed` when the email provider refused the reply, and then the calendar is not changed. `status` is `pending_approval` when an approval rule holds the reply: nothing is sent or stored until a person approves. A signed-in person only: tokens and connected apps get 403 `person_required`.",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"status": {
+										"type": "string",
+										"enum": [
+											"ACCEPTED",
+											"TENTATIVE",
+											"DECLINED"
+										]
+									},
+									"comment": {
+										"type": "string",
+										"maxLength": 1000
+									}
+								},
+								"required": [
+									"status"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"202": {
+						"description": "Sent, or held for approval",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"status": {
+											"type": "string"
+										},
+										"email_id": {
+											"type": "string"
+										},
+										"event_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"answer": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"status"
+									]
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"502": {
+						"$ref": "#/components/responses/BadGateway"
+					}
+				},
+				"x-token-scope": "mail:send",
+				"x-mailbox-capability": [
+					"sendAs",
+					"sendOnBehalf"
+				]
+			},
+			"get": {
+				"operationId": "getInvitationAnswer",
+				"tags": [
+					"Calendar"
+				],
+				"summary": "The answer this mailbox gave the invitation in a message",
+				"description": "Read from the event in the calendar: `status` is ACCEPTED, TENTATIVE, DECLINED or DELEGATED, or null when the mailbox has not answered. 404 `no_invitation` when the message has no calendar part.",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"status": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"event_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"status",
+										"event_id"
+									]
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:read",
+				"x-mailbox-capability": [
+					"read"
+				]
+			}
+		},
+		"/api/v1/mailboxes/{mailboxId}/events/{eventId}/invite": {
+			"post": {
+				"operationId": "sendEventInvitations",
+				"tags": [
+					"Calendar"
+				],
+				"summary": "Send invitations, or a cancellation, for an event you organise",
+				"description": "Mails every attendee (or `attendees`) a METHOD:REQUEST with the event, or METHOD:CANCEL with `cancel: true`, at most 50 per message. With an API token the mailbox's agent-approval policy applies, as for any send. 409 `not_organizer` for an event someone else organises; 400 `no_attendees` when there is nobody to invite; 502 `send_failed` when the email provider refused a message. When a later batch fails, or the first is held for approval (409 `approval_batch`), the error carries `remaining`: the guests not reached yet, to send to with `attendees`. Answers that come back update each attendee's status.",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "eventId",
+						"in": "path",
+						"required": true,
+						"description": "eventId",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": false,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"cancel": {
+										"type": "boolean"
+									},
+									"attendees": {
+										"type": "array",
+										"items": {
+											"type": "string",
+											"format": "email"
+										},
+										"maxItems": 200
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"202": {
+						"description": "Sent, or held for approval",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"email_id": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string",
+											"enum": [
+												"invited",
+												"cancelled",
+												"pending_approval"
+											]
+										},
+										"approvalId": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"status"
+									],
+									"description": "`pending_approval` when the mailbox's agent-approval policy holds a token's send for a person."
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"502": {
+						"$ref": "#/components/responses/BadGateway"
+					}
+				},
+				"x-token-scope": "mail:send",
+				"x-mailbox-capability": [
+					"sendAs",
+					"sendOnBehalf"
+				]
+			}
+		},
+		"/api/v1/mailboxes/{mailboxId}/recipient-suggestions": {
+			"get": {
+				"operationId": "suggestRecipients",
+				"tags": [
+					"Contacts"
+				],
+				"summary": "Addresses for an address field: contacts, then the directory",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "q",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"maxLength": 200
+						}
+					},
+					{
+						"name": "limit",
+						"in": "query",
+						"required": false,
+						"description": "Default 8.",
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 25
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"suggestions": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"address": {
+														"type": "string",
+														"format": "email"
+													},
+													"name": {
+														"type": "string"
+													},
+													"source": {
+														"type": "string",
+														"enum": [
+															"contact",
+															"directory"
+														]
+													}
+												},
+												"required": [
+													"address",
+													"name",
+													"source"
+												]
+											}
+										}
+									},
+									"required": [
+										"suggestions"
+									]
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:read",
+				"x-mailbox-capability": [
+					"read"
 				]
 			}
 		},

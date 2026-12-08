@@ -1075,6 +1075,11 @@ export default function MessageView({
 				onNotSpam={handleNotSpam}
 				onPrint={handlePrint}
 				unsubscribeHref={unsubscribeHref}
+				addContactHref={
+					!isOutboundFrom(email.sender, currentMailbox?.email) && email.sender
+						? `/contacts?mailbox=${encodeURIComponent(mailboxId)}&add=${encodeURIComponent(email.sender)}${email.sender_name ? `&name=${encodeURIComponent(email.sender_name)}` : ""}`
+						: undefined
+				}
 				replyDestination={replyDestination}
 				onCancelScheduled={
 					isScheduled

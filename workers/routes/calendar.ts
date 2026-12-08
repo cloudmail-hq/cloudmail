@@ -17,6 +17,9 @@
  *   PATCH  /api/v1/mailboxes/:mailboxId/contacts/:contactId
  *   DELETE /api/v1/mailboxes/:mailboxId/contacts/:contactId
  *   GET    /api/v1/mailboxes/:mailboxId/directory?q                  the deployment's mailboxes and groups
+ *   POST   /api/v1/mailboxes/:mailboxId/emails/:id/rsvp              answer an invitation (session only)
+ *   POST   /api/v1/mailboxes/:mailboxId/events/:eventId/invite       send invitations or a cancellation
+ *   GET    /api/v1/mailboxes/:mailboxId/recipient-suggestions?q      contacts, then the directory
  *
  * Mounted behind `requireMailbox`. Reading needs `read`; writes need
  * `organise`, the same tier as labels and folders. The gates are the
@@ -26,12 +29,18 @@
  */
 
 import { Hono, type Context } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import { EventInputError, buildCalendarObject, extractCalendarObject } from "../../shared/calendar-events";
 import { applyContactInput, parseVCard, summarizeVCard, writeVCard } from "../../shared/vcard";
 import { resolveZone } from "../../shared/timezones";
+import { partstatFor, readComponents, sequenceOf } from "../../shared/itip";
 import type { CalendarView, ContactRow, CreateResult, EventRow } from "../durableObject/calendar";
+import { attachmentKey } from "../lib/attachments";
+import { sendInvitations, sendRsvp, type CalendarMailStub } from "../lib/calendar-mail";
 import { loadDirectory, searchDirectory } from "../lib/directory";
+import { requestActor } from "../lib/pre-send";
+import { trackingBaseUrlFromRequest } from "../lib/tracking-send";
 import type { MailboxContext } from "../lib/mailbox";
 
 type AppContext = Context<MailboxContext>;
@@ -220,8 +229,12 @@ calendarRoutes.get(`${MB}/events`, async (c: AppContext) => {
 	if (to - from > MAX_WINDOW_MS) return c.json({ error: "The window may cover at most 400 days" }, 400);
 	const calendars = (c.req.queries("calendar") ?? []).filter(Boolean).slice(0, 50);
 	const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 1000) || 1000, 1), 2000);
-	const occurrences = await c.var.mailboxStub.calEventsBetween(from, to, calendars, limit);
+	// One more than asked, so a cut-off list says so.
+	const found = await c.var.mailboxStub.calEventsBetween(from, to, calendars, limit + 1);
+	const truncated = found.length > limit;
+	const occurrences = found.slice(0, limit);
 	return c.json({
+		truncated,
 		occurrences: occurrences.map((o) => ({
 			event_id: o.eventId,
 			calendar_id: o.calendarId,
@@ -407,4 +420,160 @@ calendarRoutes.get(`${MB}/directory`, async (c: AppContext) => {
 	const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 50) || 50, 1), 500);
 	const entries = searchDirectory(await loadDirectory(c.env), c.req.query("q") ?? "", limit);
 	return c.json({ entries: entries.map((e) => ({ address: e.address, name: e.name, kind: e.kind })) });
+});
+
+// ── Invitations and answers ────────────────────────────────────────
+
+const RsvpBody = z
+	.object({
+		status: z.enum(["ACCEPTED", "TENTATIVE", "DECLINED"]),
+		comment: z.string().max(1000).optional(),
+	})
+	.strict();
+
+/** The calendar part of a stored message, as text, or null. */
+async function invitationOf(c: AppContext, emailId: string): Promise<{ ics: string; email: Record<string, unknown> } | null> {
+	const email = (await c.var.mailboxStub.getEmail(emailId)) as (Record<string, unknown> & { attachments?: { id: string; mimetype?: string; filename?: string; size?: number }[] }) | null;
+	if (!email) return null;
+	const part = email.attachments?.find((a) => {
+		const base = a.mimetype?.split(";")[0]?.trim().toLowerCase();
+		return base === "text/calendar" || base === "application/ics" || /\.ics$/i.test(a.filename ?? "");
+	});
+	if (!part || (part.size ?? 0) > 512 * 1024) return null;
+	const object = await c.env.BUCKET.get(attachmentKey(emailId, part.id, part.filename ?? ""));
+	if (!object) return null;
+	return { ics: await object.text(), email };
+}
+
+/**
+ * Answer the invitation in a message: Accept, Tentative or Decline. Sends a
+ * REPLY to the organiser through the normal send checks, and puts the event in
+ * the calendar with that answer. A signed-in person only: an answer speaks for
+ * the mailbox's owner, so a token or connected app gets 403 `person_required`.
+ */
+calendarRoutes.post(`${MB}/emails/:id/rsvp`, async (c: AppContext) => {
+	// A person signed in (session, Cloudflare Access, local dev); never a token or connected app.
+	if (c.var.authMethod === "token" || c.var.authMethod === "oauth") {
+		return c.json({ error: "Answering an invitation needs a signed-in person", code: "person_required" }, 403);
+	}
+	const body = RsvpBody.parse(await c.req.json());
+	const mailboxId = c.req.param("mailboxId")!.toLowerCase();
+	const found = await invitationOf(c, c.req.param("id")!);
+	if (!found) return c.json({ error: "This message has no calendar invitation", code: "no_invitation" }, 404);
+	const result = await sendRsvp({
+		env: c.env,
+		stub: c.var.mailboxStub as unknown as CalendarMailStub,
+		mailboxId,
+		actor: requestActor(c),
+		invitation: found.ics,
+		status: body.status,
+		comment: body.comment,
+		original: {
+			id: String(found.email.id),
+			message_id: (found.email.message_id as string | null) ?? null,
+			thread_id: (found.email.thread_id as string | null) ?? null,
+			email_references: (found.email.email_references as string | null) ?? null,
+			subject: String(found.email.subject ?? ""),
+		},
+		now: new Date(),
+	});
+	if (!result.ok) return c.json({ error: result.error, code: result.code }, result.status as ContentfulStatusCode);
+	// Held for approval: nothing was sent and the calendar is unchanged until a person approves.
+	if (result.held) return c.json({ ...(result.response ?? {}), status: "pending_approval", answer: body.status }, 202);
+	return c.json({ status: body.status, email_id: result.emailId, event_id: result.eventId, ...(result.notStored ? { stored: false } : {}) }, 202);
+});
+
+/**
+ * The answer this mailbox has given the invitation in a message, read from the
+ * calendar copy, so the invitation card shows it after a reload. `null` when
+ * it has not answered (or the event is not in the calendar).
+ */
+calendarRoutes.get(`${MB}/emails/:id/rsvp`, async (c: AppContext) => {
+	const mailboxId = c.req.param("mailboxId")!.toLowerCase();
+	const found = await invitationOf(c, c.req.param("id")!);
+	if (!found) return c.json({ error: "This message has no calendar invitation", code: "no_invitation" }, 404);
+	const extracted = extractCalendarObject(found.ics, "UTC");
+	if (!extracted.ok) return c.json({ status: null, event_id: null });
+	const stored = (await c.var.mailboxStub.calEventsByUid(extracted.info.uid)) as EventRow[];
+	// What the invitation names: the series, or the occurrence it carries.
+	const named = readComponents(found.ics).find((x) => x.recurrenceId) ?? null;
+	const revision = named ? sequenceOf(found.ics, named.recurrenceId, named.params) : sequenceOf(found.ics);
+	for (const row of stored) {
+		// An answer to an older revision does not answer this one: the organiser
+		// changed the event and asks again. Compared for the same occurrence.
+		const storedRevision = named ? sequenceOf(row.ics, named.recurrenceId, named.params) : sequenceOf(row.ics);
+		if (storedRevision < revision) continue;
+		// The answer for what this invitation names: the series, or its occurrence.
+		const status = partstatFor(row.ics, found.ics, mailboxId);
+		if (status && status !== "NEEDS-ACTION") return c.json({ status, event_id: row.id });
+	}
+	return c.json({ status: null, event_id: stored[0]?.id ?? null });
+});
+
+const InviteBody = z.object({ cancel: z.boolean().optional(), attendees: z.array(z.string().email()).max(200).optional() }).strict();
+
+/**
+ * Send the invitations (METHOD:REQUEST) for an event this mailbox organises,
+ * or with `cancel: true` a cancellation. Needs send rights; gated with the
+ * other sends in workers/index.ts.
+ */
+calendarRoutes.post(`${MB}/events/:eventId/invite`, async (c: AppContext) => {
+	// An empty body means "invite everyone"; a body that is not JSON is refused,
+	// never read as that.
+	const raw = await c.req.text();
+	let parsed: unknown = {};
+	if (raw.trim()) {
+		try {
+			parsed = JSON.parse(raw);
+		} catch {
+			return c.json({ error: "The body is not JSON", code: "invalid_json" }, 400);
+		}
+	}
+	const body = InviteBody.parse(parsed);
+	const stub = c.var.mailboxStub;
+	const event = await stub.calEventById(c.req.param("eventId")!);
+	if (!event) return c.json({ error: "No such event" }, 404);
+	const result = await sendInvitations({
+		env: c.env,
+		stub: stub as unknown as CalendarMailStub,
+		mailboxId: c.req.param("mailboxId")!.toLowerCase(),
+		actor: requestActor(c),
+		event: event as EventRow,
+		method: body.cancel ? "CANCEL" : "REQUEST",
+		only: body.attendees,
+		now: new Date(),
+		trackingBaseUrl: trackingBaseUrlFromRequest(c.req.url),
+	});
+	if (!result.ok) return c.json({ error: result.error, code: result.code, ...(result.remaining ? { remaining: result.remaining } : {}) }, result.status as ContentfulStatusCode);
+	if (result.held) return c.json(result.response ?? { status: "pending_approval" }, 202);
+	return c.json({ email_id: result.emailId, status: body.cancel ? "cancelled" : "invited" }, 202);
+});
+
+/**
+ * Address suggestions for the composer and the event dialog: the mailbox's
+ * contacts first, then the directory. Reading.
+ */
+calendarRoutes.get(`${MB}/recipient-suggestions`, async (c: AppContext) => {
+	const q = (c.req.query("q") ?? "").trim().slice(0, 200);
+	const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 8) || 8, 1), 25);
+	if (q.length < 1) return c.json({ suggestions: [] });
+	const out: { address: string; name: string; source: "contact" | "directory" }[] = [];
+	const seen = new Set<string>();
+	const { contacts } = await c.var.mailboxStub.calSearchContacts(q, [], limit, 0);
+	for (const contact of contacts) {
+		for (const e of safeJson<{ value: string }[]>(contact.emails, [])) {
+			const a = e.value.toLowerCase();
+			if (!seen.has(a) && out.length < limit) {
+				seen.add(a);
+				out.push({ address: a, name: contact.fn, source: "contact" });
+			}
+		}
+	}
+	for (const e of searchDirectory(await loadDirectory(c.env), q, limit)) {
+		if (!seen.has(e.address) && out.length < limit) {
+			seen.add(e.address);
+			out.push({ address: e.address, name: e.name, source: "directory" });
+		}
+	}
+	return c.json({ suggestions: out });
 });
