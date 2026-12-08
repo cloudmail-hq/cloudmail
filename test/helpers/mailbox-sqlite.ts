@@ -21,10 +21,15 @@ export function mailboxSqlite() {
 			db.exec(trimmed);
 			return { toArray: () => [], rowsWritten: 0, one: () => undefined, [Symbol.iterator]: () => [][Symbol.iterator]() };
 		}
-		const info = db.prepare(trimmed).run(...(bindings as never[]));
+		// Durable Objects count every row a statement wrote, the ones its
+		// triggers wrote included. `total_changes()` does the same here, so code
+		// that relies on `rowsWritten` meeting rows of one table is caught.
+		const before = Number((db.prepare("SELECT total_changes() AS n").get() as { n: number }).n);
+		db.prepare(trimmed).run(...(bindings as never[]));
+		const after = Number((db.prepare("SELECT total_changes() AS n").get() as { n: number }).n);
 		return {
 			toArray: () => [],
-			rowsWritten: Number(info.changes ?? 0),
+			rowsWritten: after - before,
 			one: () => undefined,
 			[Symbol.iterator]: () => [][Symbol.iterator](),
 		};

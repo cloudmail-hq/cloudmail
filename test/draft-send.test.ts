@@ -52,7 +52,11 @@ function fakeCtx(options: { rows?: unknown[][]; rowsWritten?: number[] } = {}) {
 					calls.push({ sql, params });
 					const rows = queuedRows.shift() ?? [];
 					const rowsWritten = queuedWrites.shift() ?? rows.length;
-					return { toArray: () => rows, rowsWritten };
+					// A write counted with RETURNING reads its rows instead.
+					const returned = /\bRETURNING\b/i.test(sql) && rows.length === 0
+						? Array.from({ length: rowsWritten }, (_, i) => ({ id: `r${i}` }))
+						: rows;
+					return { toArray: () => returned, rowsWritten };
 				},
 			},
 			transactionSync: <T>(fn: () => T) => fn(),
@@ -119,6 +123,10 @@ function sqliteCtx(database: DatabaseSync) {
 					// `run` reports changes; `all` returns rows. SQLite will not let us
 					// read rows out of a DELETE, so the two are dispatched on the verb,
 					// matching what the real binding does for `rowsWritten`.
+					if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql) && /\bRETURNING\b/i.test(sql)) {
+						const rows = statement.all(...(params as never[]));
+						return { toArray: () => rows, rowsWritten: rows.length };
+					}
 					if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) {
 						const result = statement.run(...(params as never[]));
 						return {

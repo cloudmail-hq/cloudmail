@@ -115,6 +115,7 @@ export const AUDIT_ACTIONS = [
 	"account.delete",
 	/** The deployment's security policy changed (`detail.requireMfa`). */
 	"security.policy",
+	"security.imap_bridge",
 	/** The privacy notice or retention periods were edited. */
 	"privacy.settings",
 	/** A mailbox's tracking toggles were changed. */
@@ -406,6 +407,7 @@ export const AUDIT_CATEGORIES = {
 	settings: [
 		"mailbox.settings",
 		"security.policy",
+		"security.imap_bridge",
 		"mailbox.create",
 		"mailbox.delete",
 		"mailbox.aliases",

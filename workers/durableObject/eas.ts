@@ -494,7 +494,7 @@ export function folderChange(ctx: DurableObjectState, deviceId: string, keyText:
 			} else {
 				// Its mail goes to the inbox, as in ./folders.ts: `emails.folder_id`
 				// cascades on delete, and deleting a folder must not destroy mail.
-				moved = sql.exec(`UPDATE emails SET folder_id = ? WHERE folder_id = ?`, Folders.INBOX, serverId).rowsWritten;
+				moved = sql.exec(`UPDATE emails SET folder_id = ? WHERE folder_id = ? RETURNING id`, Folders.INBOX, serverId).toArray().length;
 				sql.exec(`DELETE FROM folders WHERE id = ?`, serverId);
 				for (const table of ["eas_items", "eas_pending", "eas_collections", "eas_client_ids"]) {
 					sql.exec(`DELETE FROM ${table} WHERE folder_id = ?`, serverId);

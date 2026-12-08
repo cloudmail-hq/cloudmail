@@ -5,6 +5,7 @@ import { EAS_MIGRATION_SQL } from "./eas";
 import { PUSH_QUEUE_MIGRATION_SQL } from "./push-queue";
 import { CALENDAR_MIGRATION_SQL } from "./calendar";
 import { EAS_PIM_MIGRATION_SQL } from "./eas-pim";
+import { IMAP_BACKFILL_SQL, IMAP_MIGRATION_SQL } from "./imap";
 
 export interface Migration {
 	name: string;
@@ -1556,5 +1557,15 @@ export const mailboxMigrations: Migration[] = [
 		 */
 		name: "56_eas_calendar_contacts",
 		sql: txn(EAS_PIM_MIGRATION_SQL),
+	},
+	{
+		/**
+		 * IMAP state: per-folder UIDs, UIDVALIDITY and MODSEQ, the flags the
+		 * app has no column for, and expunged UIDs, kept current by triggers
+		 * on `emails` and `folders`. Existing mail is numbered oldest first.
+		 * See `./imap.ts`. Append-only.
+		 */
+		name: "57_imap_state",
+		sql: txn(IMAP_MIGRATION_SQL + IMAP_BACKFILL_SQL),
 	},
 ];

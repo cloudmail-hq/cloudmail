@@ -37,7 +37,11 @@ function fakeCtx(options: { rows?: unknown[][]; rowsWritten?: number[] } = {}) {
 					calls.push({ sql, params });
 					const rows = queuedRows.shift() ?? [];
 					const rowsWritten = queuedWrites.shift() ?? rows.length;
-					return { toArray: () => rows, rowsWritten };
+					// A write counted with RETURNING reads its rows instead.
+					const returned = /\bRETURNING\b/i.test(sql) && rows.length === 0
+						? Array.from({ length: rowsWritten }, (_, i) => ({ id: `r${i}` }))
+						: rows;
+					return { toArray: () => returned, rowsWritten };
 				},
 			},
 			transactionSync: <T>(fn: () => T) => fn(),
@@ -177,7 +181,7 @@ describe("deleteOrTrash", () => {
 		// No folder lookup: the caller has already decided, and a superseded
 		// draft must not be routed through the bin.
 		expect(calls.some((c) => /SELECT id, folder_id/.test(c.sql))).toBe(false);
-		expect(flat(calls[2].sql)).toBe("DELETE FROM emails WHERE id IN (?1)");
+		expect(flat(calls[2].sql)).toBe("DELETE FROM emails WHERE id IN (?1) RETURNING id");
 	});
 
 	it("ignores ids that no longer exist rather than reporting them", () => {
@@ -278,7 +282,7 @@ describe("emptyTrash", () => {
 		});
 		// Not id-based: the point of Empty Trash is not enumerating what is in
 		// there, and the bin can hold more than the bulk id ceiling allows.
-		expect(flat(calls[2].sql)).toBe("DELETE FROM emails WHERE folder_id = ?");
+		expect(flat(calls[2].sql)).toBe("DELETE FROM emails WHERE folder_id = ? RETURNING id");
 		expect(calls[2].params).toEqual(["trash"]);
 	});
 

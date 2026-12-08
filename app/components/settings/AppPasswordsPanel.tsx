@@ -58,7 +58,7 @@ interface Created {
 }
 
 /** What a person types into the mail app, in the order the app asks for it. */
-function connectionDetails(input: {
+export function connectionDetails(input: {
 	mailbox: string;
 	server: string;
 }): { label: string; value: string }[] {
@@ -66,6 +66,16 @@ function connectionDetails(input: {
 		{ label: "Account type", value: "Exchange" },
 		{ label: "Email", value: input.mailbox },
 		{ label: "Server", value: input.server },
+		{ label: "Username", value: input.mailbox },
+	];
+}
+
+/** The same for a desktop mail app over IMAP, when an administrator turned it on. */
+export function imapConnectionDetails(input: { mailbox: string; host: string; port: number }): { label: string; value: string }[] {
+	return [
+		{ label: "Account type", value: "IMAP" },
+		{ label: "Incoming server", value: input.host },
+		{ label: "Port", value: `${input.port} (SSL/TLS)` },
 		{ label: "Username", value: input.mailbox },
 	];
 }
@@ -90,6 +100,7 @@ export default function AppPasswordsPanel({ totpEnabled, canManage }: { totpEnab
 	const list = data?.appPasswords ?? [];
 	const allowed = data?.allowed ?? true;
 	const server = data?.server || (typeof window === "undefined" ? "" : window.location.host);
+	const imap = data?.imap ?? null;
 	const addresses = (mailboxes ?? []).map((m) => m.email.toLowerCase());
 	// Nothing picked yet means the first mailbox, which is what the select shows.
 	const chosen = addresses.includes(mailbox) ? mailbox : (addresses[0] ?? "");
@@ -166,8 +177,10 @@ export default function AppPasswordsPanel({ totpEnabled, canManage }: { totpEnab
 						Sign in to one mailbox from the mail app on an iPhone, iPad or Android phone (Exchange
 						ActiveSync), or from a calendar or contacts app such as Apple Calendar, Apple Contacts,
 						Thunderbird or DAVx⁵ (CalDAV and CardDAV). An app password skips two-factor, reaches that
-						mailbox's mail, calendars and contacts only, and can be removed any time. Apple Mail on a Mac,
-						the new Outlook and Thunderbird can't fetch mail.
+						mailbox's mail, calendars and contacts only, and can be removed any time.
+						{imap
+							? " Apple Mail on a Mac, Outlook and Thunderbird can read and file mail over IMAP."
+							: " Apple Mail on a Mac, the new Outlook and Thunderbird can fetch mail only when an administrator turns on IMAP."}
 					</p>
 				</div>
 				{mode.kind === "idle" && canManage && allowed && data ? (
@@ -221,6 +234,26 @@ export default function AppPasswordsPanel({ totpEnabled, canManage }: { totpEnab
 								<dd className="min-w-0 text-text-primary">The app password above</dd>
 							</div>
 						</dl>
+						{imap ? (
+							<>
+								<p className="pt-1 text-[11px] font-medium text-text-secondary">
+									Or in Apple Mail on a Mac, Outlook or Thunderbird
+								</p>
+								<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 rounded-[6px] bg-card p-3 text-[13px] ring-1 ring-border">
+									{imapConnectionDetails({ mailbox: created.mailbox, host: imap.host, port: imap.port }).map((row) => (
+										<div key={row.label} className="contents">
+											<dt className="text-text-secondary">{row.label}</dt>
+											<dd className="min-w-0 select-all break-all font-mono text-xs leading-5 text-text-primary">
+												{row.value}
+											</dd>
+										</div>
+									))}
+								</dl>
+								<p className="text-[11px] text-text-tertiary">
+									Send mail from the web app for now: these apps can read and file mail, not send it.
+								</p>
+							</>
+						) : null}
 						<p className="text-[11px] text-text-tertiary">
 							For a calendar or contacts app, add a CalDAV or CardDAV account with the same username and
 							password, and the server <span className="select-all font-mono">{`https://${server}/dav/`}</span>.

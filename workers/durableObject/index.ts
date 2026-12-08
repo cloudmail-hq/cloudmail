@@ -37,7 +37,7 @@ import { semanticIndex } from "../lib/semantic";
 import { collectBriefData } from "./brief-data";
 import { getAiConfig } from "../lib/ai-config";
 import * as mailImport from "./mail-import";
-import { IMPORT_RESCHEDULE_MS, runImportStep } from "../lib/mail-import";
+import { IMPORT_RESCHEDULE_MS, ingestRawMessage, runImportStep } from "../lib/mail-import";
 import { connectImap } from "../lib/mail-import-imap";
 import { openImportPassword } from "../lib/import-credential-store";
 import { authStore } from "../auth/store";
@@ -48,8 +48,9 @@ import * as trash from "./trash";
 import * as eas from "./eas";
 import * as easCommands from "./eas-commands";
 import * as easPim from "./eas-pim";
+import * as imap from "./imap";
 import * as calendar from "./calendar";
-import type { EasCaps, EasCollectionRequest } from "./eas-sync";
+import { loadItems, type EasCaps, type EasCollectionRequest } from "./eas-sync";
 import * as dedupe from "./dedupe";
 import * as references from "./references";
 import * as folders from "./folders";
@@ -1247,9 +1248,16 @@ export class MailboxDO extends DurableObject<Env> {
 			.get();
 		if (!existing) return false;
 
+		// A draft a mail app uploaded keeps its original bytes. Once edited here
+		// they no longer match, so they are dropped and IMAP serves a rebuild.
+		const hadOriginal =
+			(this.ctx.storage.sql.exec(`SELECT raw_size FROM emails WHERE id = ?`, id).toArray()[0] as { raw_size: number | null } | undefined)
+				?.raw_size != null;
+
 		this.db
 			.update(schema.emails)
 			.set({
+				...(hadOriginal ? { raw_size: null } : {}),
 				subject: fields.subject,
 				recipient: fields.recipient,
 				cc: fields.cc,
@@ -1276,6 +1284,14 @@ export class MailboxDO extends DurableObject<Env> {
 			})
 			.where(eq(schema.emails.id, id))
 			.run();
+		// The delete paths find originals by raw_size, so the blob goes now.
+		if (hadOriginal) {
+			this.ctx.waitUntil(
+				this.env.BUCKET.delete(rawMessageKey(id)).catch((e: unknown) =>
+					console.error(`updateDraft: failed to delete original ${id}:`, (e as Error).message),
+				),
+			);
+		}
 
 		return true;
 	}
@@ -1317,6 +1333,8 @@ export class MailboxDO extends DurableObject<Env> {
 		if (attachments.length > 0) {
 			this.db.insert(schema.attachments).values(attachments).run();
 		}
+		// The message's content changed: IMAP clients must see it as a new one.
+		if (previous.length > 0 || attachments.length > 0) imap.renumberImapMessage(this.ctx, emailId);
 
 		return previous.map((row) => attachmentKey(emailId, row.id, row.filename));
 	}
@@ -2134,6 +2152,186 @@ export class MailboxDO extends DurableObject<Env> {
 
 	async easForgetDevicesOf(appPasswordId: string) {
 		return eas.forgetDevicesOf(this.ctx, appPasswordId);
+	}
+
+	// ── IMAP bridge (see ./imap.ts and workers/routes/imap-bridge.ts) ──
+
+	async imapFolders() {
+		return imap.listImapFolders(this.ctx);
+	}
+
+	async imapMessages(folderId: string, fromUid: number, limit: number) {
+		return imap.listImapMessages(this.ctx, folderId, fromUid, limit);
+	}
+
+	async imapMessagesByUid(folderId: string, uids: number[]) {
+		return imap.imapMessagesByUid(this.ctx, folderId, uids);
+	}
+
+	async imapChanges(folderId: string, sinceModseq: number) {
+		const changes = imap.imapChangesSince(this.ctx, folderId, sinceModseq);
+		if (!changes) return null;
+		// Older than what is kept: the client has to list the folder again.
+		if (sinceModseq <= imap.imapExpungedFloor(this.ctx, folderId)) return { ...changes, complete: false };
+		return changes;
+	}
+
+	async imapStoreFlags(folderId: string, changes: imap.ImapFlagChange[]) {
+		const result = imap.storeImapFlags(this.ctx, folderId, changes);
+		this.#easSignal();
+		return result;
+	}
+
+	async imapMove(from: string, uids: number[], to: string, caps: imap.ImapCaps, mailbox: string) {
+		const result = imap.moveImapMessages(
+			this.ctx,
+			from,
+			uids,
+			to,
+			caps,
+			{
+				now: Date.now(),
+				// From the Worker's sign-in: only this mailbox's own mail goes into Sent.
+				mailboxAddress: mailbox.toLowerCase(),
+				beforeMove: (id, dest) => this.#learn(() => triage.noteMoved(this.ctx, [id], dest)),
+			},
+			{ trashOnly: (ctx, ids, o) => trash.trashOnly(ctx, ids, o), TERMINAL: trash.TERMINAL_FOLDERS },
+			(ctx, ids, folderId, address) => bulk.bulkMove(ctx, ids, folderId, address),
+			canMoveInto,
+		);
+		if (result && result.moved.length > 0) {
+			this.#armSemanticSoon();
+			this.#easSignal();
+		}
+		return result;
+	}
+
+	async imapExpunge(folderId: string, only: number[] | undefined, caps: imap.ImapCaps) {
+		const result = imap.expungeImapMessages(this.ctx, folderId, only, caps, { now: Date.now() }, {
+			trashOnly: (ctx, ids, o) => trash.trashOnly(ctx, ids, o),
+			deleteOrTrash: (ctx, ids, o) => trash.deleteOrTrash(ctx, ids, o),
+			TERMINAL: trash.TERMINAL_FOLDERS,
+		});
+		if (result.expunged.length > 0) {
+			this.#armSemanticSoon();
+			this.#easSignal();
+		}
+		return result;
+	}
+
+	/**
+	 * APPEND: store a message a mail app uploads (a draft it saved, a copy it
+	 * files itself), with its original kept for IMAP. Drafts, Scheduled,
+	 * Snoozed and the Screener take no appended mail except Drafts itself.
+	 * Into Sent, a message that is already there by Message-ID (the copy this
+	 * app stored when it sent it) is not stored twice.
+	 */
+	async imapAppend(folderId: string, raw: Uint8Array, flags: string[], caps: imap.ImapCaps, mailbox: string, copy = false) {
+		if (!imap.appendAllowed(folderId, caps, raw, mailbox)) return { ok: false as const, reason: "forbidden" as const };
+		if (imap.IMAP_HIDDEN_FOLDERS.includes(folderId)) return { ok: false as const, reason: "no_folder" as const };
+		// COPY sends one message at a time and a client retries the whole
+		// command when one fails: a copy already in the folder is not stored twice.
+		if (copy) {
+			const messageId = imap.headerMessageId(raw);
+			const uid = messageId ? imap.copyAlreadyIn(this.ctx, folderId, messageId) : null;
+			if (uid !== null) return { ok: true as const, duplicate: true, uid };
+		}
+		const exists = this.ctx.storage.sql.exec(`SELECT 1 FROM folders WHERE id = ?`, folderId).toArray().length > 0;
+		if (!exists) return { ok: false as const, reason: "no_folder" as const };
+		const lower = flags.map((f) => f.toLowerCase());
+		const result = await ingestRawMessage(raw, {
+			ctx: this.ctx,
+			bucket: this.env.BUCKET as never,
+			mailbox,
+			defaultFolder: "inbox",
+			appendTo: {
+				folder: folderId,
+				read: lower.includes("\\seen") || folderId === Folders.DRAFT,
+				starred: lower.includes("\\flagged"),
+				skipDuplicate: folderId === Folders.SENT,
+			},
+		});
+		if (result.outcome === "imported" || result.outcome === "duplicate") {
+			const where = result.emailId ? imap.imapUidOf(this.ctx, result.emailId) : null;
+			if (result.outcome === "imported") {
+				const extra = flags.filter((f) => !/^\\(seen|flagged|draft|recent)$/i.test(f));
+				if (where && extra.length > 0) imap.storeImapFlags(this.ctx, where.folderId, [{ uid: where.uid, add: extra }]);
+				if (semantic.folderTriggersSemantic(folderId) && result.emailId) this.#queueSemantic(result.emailId);
+				this.#easSignal();
+			}
+			return { ok: true as const, duplicate: result.outcome === "duplicate", uid: where?.folderId === folderId ? where.uid : null };
+		}
+		return { ok: false as const, reason: "invalid" as const, error: result.error ?? "The message could not be read." };
+	}
+
+	async imapSearchText(folderId: string, queries: imap.ImapTextQuery[]) {
+		return imap.searchImapText(this.ctx, folderId, queries);
+	}
+
+	/** The stored fields of one message, for rebuilding its MIME when no original is kept. */
+	async imapItem(emailId: string) {
+		return loadItems(this.ctx, [emailId], easCommands.EAS_MAX_FETCH_BODY_CHARS).get(emailId) ?? null;
+	}
+
+	async imapUidOf(emailId: string) {
+		return imap.imapUidOf(this.ctx, emailId);
+	}
+
+	async imapNoteSize(emailId: string, uid: number, size: number) {
+		imap.noteImapSize(this.ctx, emailId, uid, size);
+	}
+
+	/** The message's attachment refs for rebuilding it, in any folder IMAP shows. */
+	async imapAttachments(emailId: string) {
+		return this.ctx.storage.sql
+			.exec(
+				`SELECT id, filename, mimetype, size, content_id, disposition, blocked FROM attachments WHERE email_id = ? ORDER BY rowid`,
+				emailId,
+			)
+			.toArray()
+			.map((a) => ({
+				key: attachmentKey(emailId, String(a.id), String(a.filename)),
+				filename: String(a.filename),
+				mimetype: String(a.mimetype),
+				size: Number(a.size),
+				contentId: (a.content_id as string | null) ?? null,
+				inline: a.disposition === "inline",
+				blocked: Number(a.blocked) === 1 || isBlockedAttachment(String(a.filename)),
+			}));
+	}
+
+	/** Make a folder for a client's CREATE. Null when the name is taken or reserved. */
+	async imapCreateFolder(name: string) {
+		const clean = name.trim().slice(0, 100);
+		if (!clean || imap.isReservedImapName(clean)) return null;
+		const id = imap.imapFolderSlug(clean);
+		if (!id || imap.IMAP_HIDDEN_FOLDERS.includes(id)) return null;
+		const made = await this.createFolder(id, clean);
+		if (made) this.#easSignal(true);
+		return made;
+	}
+
+	async imapRenameFolder(id: string, name: string) {
+		const clean = name.trim().slice(0, 100);
+		if (!clean || imap.isReservedImapName(clean)) return null;
+		const row = this.ctx.storage.sql.exec(`SELECT is_deletable FROM folders WHERE id = ?`, id).toArray()[0] as
+			| { is_deletable: number }
+			| undefined;
+		if (!row || row.is_deletable !== 1) return null;
+		try {
+			const renamed = await this.updateFolder(id, clean);
+			if (renamed) this.#easSignal(true);
+			return renamed ?? null;
+		} catch (e) {
+			if (e instanceof Error && e.message.includes("UNIQUE constraint failed")) return null;
+			throw e;
+		}
+	}
+
+	async imapDeleteFolder(id: string) {
+		const result = folders.deleteFolder(this.ctx, id);
+		if (result.deleted) this.#easSignal(true);
+		return result;
 	}
 
 	// ── Calendars and contacts (CalDAV, CardDAV, /api/v1). See ./calendar.ts. ──
@@ -3176,6 +3374,11 @@ export class MailboxDO extends DurableObject<Env> {
 		await this.ctx.storage.put(retention.RETENTION_POLICY_KEY, policy);
 		const events = retention.purgeExpiredEvents(this.ctx, policy);
 		const binned = trash.purgeExpiredTrash(this.ctx, { retentionDays: policy.trashDays });
+		try {
+			imap.pruneImapExpunged(this.ctx);
+		} catch (e) {
+			console.error("retention: IMAP expunge pruning failed:", (e as Error).message);
+		}
 		for (const key of binned.attachmentKeys) {
 			await this.env.BUCKET.delete(key).catch((e: unknown) =>
 				console.error(`retention: failed to delete attachment ${key}:`, (e as Error).message),

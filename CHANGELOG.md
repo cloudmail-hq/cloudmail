@@ -24,6 +24,26 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.12.0 - 2026-12-08
+
+### Added
+
+- **Apple Mail on a Mac, Outlook and Thunderbird over IMAP (optional).** An
+  administrator can turn on IMAP in Settings → Users & invites → Mail apps on
+  a computer. It runs through the IMAP bridge, a small program in `bridge/`
+  that you start on a server or as a Cloudflare Container; see
+  [docs/imap.md](docs/imap.md). Mail apps sign in with an app password and
+  get every folder, read and flagged state, moves, deletes, search, saved
+  drafts, and new mail within seconds. Sending from these apps comes later.
+  IMAP is off until you turn it on, and nothing changes for deployments that
+  leave it off.
+
+### Fixed
+
+- Bulk actions, Mark all as read, Empty Trash and folder deletion report how
+  many messages they changed. They counted rows that the database wrote for
+  its own bookkeeping too, so the numbers were too high.
+
 ## 1.11.1 - 2026-12-08
 
 ### Fixed

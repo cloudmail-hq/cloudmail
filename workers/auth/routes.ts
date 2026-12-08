@@ -72,6 +72,13 @@ import { authAudit } from "./audit-events";
 import { recordAuditDeferred } from "../lib/audit";
 import { hasSecondFactor, invalidateSecurityPolicy, mustEnrolFirst } from "./security-policy";
 import { recordDeploymentOrigin } from "../lib/deployment-origin";
+import {
+	generateBridgeKey,
+	publicImapBridgeConfig,
+	readImapBridgeConfig,
+	validImapHost,
+	writeImapBridgeConfig,
+} from "../lib/imap-bridge-config";
 import type { ApiTokenInfo, AuthStoreApi, AuthUser } from "./types";
 import { APP_PASSWORD_NAME_MAX, formatAppPassword, generateAppPassword } from "../../shared/app-passwords";
 import {
@@ -179,6 +186,20 @@ const schemas = {
 	}),
 	setDisabled: z.object({ disabled: z.boolean() }),
 	/** Either field alone is a valid change; the other keeps its saved value. */
+	imapBridge: z
+		.object({
+			enabled: z.boolean().optional(),
+			host: z
+				.string()
+				.trim()
+				.max(253)
+				.refine((v) => v === "" || validImapHost(v), "Use a host name such as imap.example.com")
+				.nullable()
+				.optional(),
+			port: z.number().int().min(1).max(65535).optional(),
+			rotateKey: z.boolean().optional(),
+		})
+		.strict(),
 	securityPolicy: z
 		.object({ requireMfa: z.boolean().optional(), allowAppPasswords: z.boolean().optional() })
 		.refine((v) => v.requireMfa !== undefined || v.allowAppPasswords !== undefined, "Nothing to change"),
@@ -1298,6 +1319,11 @@ export function createAuthRoutes(deps: AuthDeps) {
 			allowed: (await s.getSecurityPolicy()).allowAppPasswords,
 			// The address a mail app is pointed at.
 			server: new URL(c.req.url).host,
+			// Desktop mail apps over IMAP, when an administrator turned it on and set the host.
+			imap: await (async () => {
+				const imap = await readImapBridgeConfig(c.env.BUCKET);
+				return imap.enabled && imap.host ? { host: imap.host, port: imap.port } : null;
+			})(),
 		});
 	});
 
@@ -1548,6 +1574,41 @@ export function createAuthRoutes(deps: AuthDeps) {
 			});
 		}
 		return c.json(saved);
+	});
+
+	/**
+	 * IMAP for desktop mail apps (Settings → Mail apps). Off by default. See
+	 * `workers/lib/imap-bridge-config.ts`. Turning it on the first time makes
+	 * the bridge key, which is shown once; `rotateKey` makes a new one and
+	 * stops the old one at once.
+	 */
+	routes.get("/admin/imap-bridge", async (c) => {
+		return c.json(publicImapBridgeConfig(await readImapBridgeConfig(c.env.BUCKET, { fresh: true })));
+	});
+
+	routes.put("/admin/imap-bridge", async (c) => {
+		const body = await parseBody(c, schemas.imapBridge);
+		if (!body.ok) return body.res;
+		const before = await readImapBridgeConfig(c.env.BUCKET, { fresh: true });
+		const next = { ...before, updatedAt: now() };
+		if (body.data.enabled !== undefined) next.enabled = body.data.enabled;
+		if (body.data.host !== undefined) next.host = body.data.host ? body.data.host.toLowerCase() : null;
+		if (body.data.port !== undefined) next.port = body.data.port;
+		let key: string | null = null;
+		if (body.data.rotateKey || (next.enabled && !before.keyHash)) {
+			key = generateBridgeKey();
+			next.keyHash = await sha256Hex(key);
+			next.keyCreatedAt = now();
+		}
+		const saved = await writeImapBridgeConfig(c.env.BUCKET, next);
+		await recordAuditDeferred(c, {
+			action: "security.imap_bridge",
+			actor: c.var.authUser!.email,
+			actorRole: "admin",
+			mailboxId: null,
+			detail: { enabled: saved.enabled, host: saved.host ?? "", keyRotated: key !== null },
+		});
+		return c.json({ ...publicImapBridgeConfig(saved), ...(key ? { key } : {}) });
 	});
 
 	routes.get("/admin/invites", async (c) => {

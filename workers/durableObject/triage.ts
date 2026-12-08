@@ -877,11 +877,11 @@ function moveFromScreener(ctx: DurableObjectState, ids: string[], folderId: stri
 	for (const chunk of chunkIds([...new Set(ids)], 2)) {
 		moved += ctx.storage.sql.exec(
 			`UPDATE emails SET folder_id = ?1
-			  WHERE folder_id = ?2 AND id IN (${placeholders(chunk.length, 2)})`,
+			  WHERE folder_id = ?2 AND id IN (${placeholders(chunk.length, 2)}) RETURNING id`,
 			folderId,
 			Folders.SCREENER,
 			...chunk,
-		).rowsWritten;
+		).toArray().length;
 	}
 	return moved;
 }

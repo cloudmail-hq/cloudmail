@@ -83,7 +83,7 @@ no card. After that it needs a licence, paid once.
 **What it is not**
 
 - **Not an office suite.** Email, with a calendar and contacts in the web app that also sync to Apple, Thunderbird and Android apps over CalDAV and CardDAV, and invitations that work with Gmail and Outlook. No documents, drive or video calls, and no shared calendars or free/busy between people.
-- **Not an IMAP or SMTP server.** The iPhone, iPad and Android mail apps connect over Exchange ActiveSync with an app password, for mail, calendar and contacts. Apple Mail on a Mac, the new Outlook and Thunderbird can't connect for mail. Apple Calendar and Contacts and Thunderbird can sync calendars and contacts over CalDAV and CardDAV; the new Outlook can't. The web app installs on your phone too, with push notifications.
+- **No SMTP for mail apps, and IMAP is an add-on.** The iPhone, iPad and Android mail apps connect over Exchange ActiveSync with an app password, for mail, calendar and contacts. Apple Mail on a Mac, Outlook and Thunderbird can read and file mail over IMAP when you run the optional [IMAP bridge](docs/imap.md), but can't send through cloudmail yet. Apple Calendar and Contacts and Thunderbird can sync calendars and contacts over CalDAV and CardDAV; the new Outlook can't. The web app installs on your phone too, with push notifications.
 - **Not a hosted service.** It runs in your Cloudflare account, and you need one.
 
 ## Screenshots
@@ -216,7 +216,7 @@ if (isPendingApproval(result)) console.log("held:", result.approval_url);
 | Access for AI agents | MCP server, Agent Skill, CLI, SDKs and REST | Gmail API | Microsoft Graph API |
 | Calendar and contacts | Per mailbox, in the web app and over CalDAV and CardDAV, with invitations and RSVP and a directory of every mailbox. No shared calendars or free/busy | Yes | Yes |
 | Documents, calls | No | Yes | Yes |
-| Phone and desktop mail apps | iPhone, iPad and Android mail apps over Exchange ActiveSync, with calendar and contacts. No desktop mail apps, no IMAP | Yes | Yes |
+| Phone and desktop mail apps | iPhone, iPad and Android mail apps over Exchange ActiveSync, with calendar and contacts. Desktop mail apps read and file mail over IMAP with the optional bridge; no sending from them yet | Yes | Yes |
 | Source code | Fair source, public | Proprietary | Proprietary |
 | Who runs it | You | Google | Microsoft |
 
@@ -367,7 +367,7 @@ You also need a domain on Cloudflare DNS (Cloudflare limits Email Routing to 200
 
 **What does it cost to run?** The first 7 days are free. The licence is $9 or $29 once. Cloudflare bills you about $5 a month for the whole account, however many people use it. See [Cost and plan requirements](#cost-and-plan-requirements).
 
-**Can I read my mail in Outlook or Apple Mail?** In the iPhone, iPad and Android mail apps, yes: they connect over Exchange ActiveSync. Make an app password at Settings → Account & security → App passwords and add an Exchange account with it. The account brings the mailbox's calendars and contacts too. Apple Mail on a Mac, the new Outlook and Thunderbird can't connect, because there is no IMAP or SMTP server.
+**Can I read my mail in Outlook or Apple Mail?** In the iPhone, iPad and Android mail apps, yes: they connect over Exchange ActiveSync. Make an app password at Settings → Account & security → App passwords and add an Exchange account with it. The account brings the mailbox's calendars and contacts too. Apple Mail on a Mac, Outlook and Thunderbird can read and file mail over IMAP once an administrator turns it on and runs the [IMAP bridge](docs/imap.md); sending from them isn't supported yet.
 
 **Can an AI agent send email by itself?** Only if you allow it. By default every agent send waits for a person. An agent mailbox can send on its own to the recipients you allow.
 

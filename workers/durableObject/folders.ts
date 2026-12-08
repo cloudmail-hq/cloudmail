@@ -82,25 +82,25 @@ export function deleteFolder(
 		// Relocate first: while any row still references the folder, the DELETE
 		// below would cascade into it.
 		const relocated = ctx.storage.sql.exec(
-			`UPDATE emails SET folder_id = ?1 WHERE folder_id = ?2`,
+			`UPDATE emails SET folder_id = ?1 WHERE folder_id = ?2 RETURNING id`,
 			fallback,
 			id,
-		).rowsWritten;
+		).toArray().length;
 
 		// A snoozed message parked elsewhere still remembers this folder as its
 		// destination. NULL means "wake up in the inbox".
 		const clearedSnoozeReturns = ctx.storage.sql.exec(
 			`UPDATE emails SET snooze_return_folder = NULL
-			  WHERE snooze_return_folder = ?1`,
+			  WHERE snooze_return_folder = ?1 RETURNING id`,
 			id,
-		).rowsWritten;
+		).toArray().length;
 
 		// Same for a binned message: NULL makes Restore fall back to the inbox,
 		// which `restoreFromTrash` already handles.
 		const clearedTrashOrigins = ctx.storage.sql.exec(
-			`UPDATE emails SET trashed_from = NULL WHERE trashed_from = ?1`,
+			`UPDATE emails SET trashed_from = NULL WHERE trashed_from = ?1 RETURNING id`,
 			id,
-		).rowsWritten;
+		).toArray().length;
 
 		ctx.storage.sql.exec(`DELETE FROM folders WHERE id = ?1`, id);
 

@@ -35,6 +35,7 @@ import { expireAgentInboxes } from "./lib/agent-inboxes";
 import { csrfGuard } from "./lib/csrf";
 import { createEasRoutes } from "./routes/eas";
 import { createDavRoutes } from "./routes/dav";
+import { createImapBridgeRoutes } from "./routes/imap-bridge";
 import { tokenCreateIdempotency } from "./lib/idempotency";
 import { withSecurityHeaders } from "./lib/security-headers";
 import { recordDeploymentOrigin } from "./lib/deployment-origin";
@@ -255,6 +256,14 @@ app.route("/", createEasRoutes(authDeps));
  * session sign-in for the same reason. See ./routes/dav.ts.
  */
 app.route("/", createDavRoutes(authDeps));
+
+/**
+ * The IMAP bridge's API (`/imap-bridge/v1/*`), for desktop mail apps through
+ * the bridge program in `bridge/`. Off until an administrator turns IMAP on;
+ * every request carries the mail app's app password and the bridge key. See
+ * ./routes/imap-bridge.ts and docs/imap.md.
+ */
+app.route("/", createImapBridgeRoutes(authDeps));
 
 /**
  * Remote-image privacy proxy. The signed, expiring URL is the credential: the

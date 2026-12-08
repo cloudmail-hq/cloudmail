@@ -1,0 +1,14 @@
+{
+	// The IMAP bridge as a Cloudflare Container. See README.md here and docs/imap.md.
+	"name": "cloudmail-imap-bridge",
+	"main": "src/index.js",
+	"compatibility_date": "2026-11-20",
+	"workers_dev": true,
+	"observability": { "enabled": true },
+	"containers": [
+		{ "class_name": "ImapBridge", "scheduling_policy": "durable_object", "images": { "bridge": { "dockerfile": "../Dockerfile", "build_context": ".." } } }
+	],
+	"durable_objects": { "bindings": [{ "name": "IMAP_BRIDGE", "class_name": "ImapBridge" }] },
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["ImapBridge"] }],
+	"vars": { "CLOUDMAIL_URL": "https://mail.example.com" }
+}

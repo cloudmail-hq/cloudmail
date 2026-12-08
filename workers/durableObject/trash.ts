@@ -122,9 +122,9 @@ function destroy(
     let count = 0;
     for (const chunk of chunkIds(ids)) {
       count += ctx.storage.sql.exec(
-        `DELETE FROM emails WHERE id IN (${placeholders(chunk.length)})`,
+        `DELETE FROM emails WHERE id IN (${placeholders(chunk.length)}) RETURNING id`,
         ...chunk,
-      ).rowsWritten;
+      ).toArray().length;
     }
     return count;
   });
@@ -162,11 +162,11 @@ function moveToTrash(
 				        trashed_at = ?2,
 				        snoozed_until = NULL,
 				        snooze_return_folder = NULL
-				  WHERE id IN (${placeholders(chunk.length, 2)})`,
+				  WHERE id IN (${placeholders(chunk.length, 2)}) RETURNING id`,
         Folders.TRASH,
         now,
         ...chunk,
-      ).rowsWritten;
+      ).toArray().length;
     }
     return trashed;
   });
@@ -362,11 +362,11 @@ export function restoreFromTrash(
 			        trashed_from = NULL,
 			        trashed_at = NULL
 			  WHERE folder_id = ?2
-			    AND id IN (${placeholders(chunk.length, 2)})`,
+			    AND id IN (${placeholders(chunk.length, 2)}) RETURNING id`,
         Folders.INBOX,
         Folders.TRASH,
         ...chunk,
-      ).rowsWritten;
+      ).toArray().length;
     }
     return restored;
   });
@@ -398,12 +398,12 @@ export function emptyTrash(ctx: DurableObjectState): {
 
   const attachmentKeys = blobKeysOf(rows, originals);
 
-  const cursor = ctx.storage.sql.exec(
-    `DELETE FROM emails WHERE folder_id = ?`,
+  const deleted = ctx.storage.sql.exec(
+    `DELETE FROM emails WHERE folder_id = ? RETURNING id`,
     Folders.TRASH,
-  );
+  ).toArray().length;
 
-  return { deleted: cursor.rowsWritten, attachmentKeys };
+  return { deleted, attachmentKeys };
 }
 
 /**
@@ -435,10 +435,10 @@ export function purgeExpiredTrash(
   // Give undated rows a clock to run against, starting now.
   const stamped = ctx.storage.sql.exec(
     `UPDATE emails SET trashed_at = ?1
-		  WHERE folder_id = ?2 AND trashed_at IS NULL`,
+		  WHERE folder_id = ?2 AND trashed_at IS NULL RETURNING id`,
     now.toISOString(),
     Folders.TRASH,
-  ).rowsWritten;
+  ).toArray().length;
 
   const cutoff = new Date(
     now.getTime() - retentionDays * 24 * 60 * 60 * 1000,
@@ -469,10 +469,10 @@ export function purgeExpiredTrash(
 
   const deleted = ctx.storage.sql.exec(
     `DELETE FROM emails
-		  WHERE folder_id = ?1 AND trashed_at IS NOT NULL AND trashed_at < ?2`,
+		  WHERE folder_id = ?1 AND trashed_at IS NOT NULL AND trashed_at < ?2 RETURNING id`,
     Folders.TRASH,
     cutoff,
-  ).rowsWritten;
+  ).toArray().length;
 
   return { deleted, stamped, attachmentKeys };
 }

@@ -129,6 +129,19 @@ export interface SecurityPolicy {
 	allowAppPasswords: boolean;
 }
 
+/** IMAP for desktop mail apps (Settings → Users & invites → Mail apps). */
+export interface ImapBridgeSettings {
+	enabled: boolean;
+	hasKey: boolean;
+	keyCreatedAt: number | null;
+	/** The host name mail apps connect to. */
+	host: string | null;
+	port: number;
+	updatedAt: number | null;
+	/** Only in the answer that made a new key; never shown again. */
+	key?: string;
+}
+
 /** An MCP client the user approved through OAuth ("Connected apps"). */
 export interface OAuthGrantInfo {
 	id: string;
@@ -356,7 +369,7 @@ const authApi = {
 
 	/** `allowed` is the administrator's switch; `server` is the host a mail app is pointed at. */
 	listAppPasswords: (opts?: { signal?: AbortSignal }) =>
-		request<{ appPasswords: AppPasswordInfo[]; allowed: boolean; server: string }>("/api/auth/app-passwords", {
+		request<{ appPasswords: AppPasswordInfo[]; allowed: boolean; server: string; imap?: { host: string; port: number } | null }>("/api/auth/app-passwords", {
 			method: "GET",
 			signal: opts?.signal,
 		}),
@@ -432,6 +445,12 @@ const authApi = {
 	/** Send only what changes; the other field keeps its saved value. */
 	setSecurityPolicy: (policy: Partial<SecurityPolicy>) =>
 		request<SecurityPolicy>("/api/auth/admin/security-policy", json("PUT", policy)),
+
+	getImapBridge: (opts?: { signal?: AbortSignal }) =>
+		request<ImapBridgeSettings>("/api/auth/admin/imap-bridge", { signal: opts?.signal }),
+
+	setImapBridge: (patch: { enabled?: boolean; host?: string | null; port?: number; rotateKey?: boolean }) =>
+		request<ImapBridgeSettings>("/api/auth/admin/imap-bridge", json("PUT", patch)),
 
 	revokeInvite: (id: string) =>
 		request<void>(`/api/auth/admin/invites/${enc(id)}`, json("DELETE")),

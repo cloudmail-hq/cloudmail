@@ -225,7 +225,7 @@ export function useRevokeApiToken() {
 
 /** The list, whether an administrator allows them, and the server a mail app connects to. */
 export function useAppPasswords(options?: { enabled?: boolean }) {
-	return useQuery<{ appPasswords: AppPasswordInfo[]; allowed: boolean; server: string }>({
+	return useQuery<{ appPasswords: AppPasswordInfo[]; allowed: boolean; server: string; imap?: { host: string; port: number } | null }>({
 		queryKey: queryKeys.auth.appPasswords,
 		queryFn: ({ signal }) => authApi.listAppPasswords({ signal }),
 		enabled: options?.enabled ?? true,
@@ -368,6 +368,27 @@ export function useSetSecurityPolicy() {
 		onSuccess: (policy) => {
 			qc.setQueryData(["auth", "security-policy"], policy);
 			// The switch for app passwords is also what each person's own panel reads.
+			qc.invalidateQueries({ queryKey: queryKeys.auth.appPasswords });
+		},
+	});
+}
+
+export function useImapBridge(enabled = true) {
+	return useQuery({
+		queryKey: ["auth", "imap-bridge"] as const,
+		queryFn: ({ signal }) => authApi.getImapBridge({ signal }),
+		enabled,
+		staleTime: 30_000,
+	});
+}
+
+export function useSetImapBridge() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: (patch: Parameters<typeof authApi.setImapBridge>[0]) => authApi.setImapBridge(patch),
+		onSuccess: (saved) => {
+			const { key: _key, ...rest } = saved;
+			qc.setQueryData(["auth", "imap-bridge"], rest);
 			qc.invalidateQueries({ queryKey: queryKeys.auth.appPasswords });
 		},
 	});

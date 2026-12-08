@@ -49,6 +49,7 @@ import type { AdminUser, InviteInfo, InviteMailboxRole, InviteRole } from "~/ser
 import { authErrorCode, authErrorMessage } from "~/services/auth-api";
 import { describePasskeyError, isPasskeyCancel } from "~/lib/passkeys";
 import { ReauthPrompt } from "./cloudflare-connection-flow";
+import ImapBridgePanel from "./ImapBridgePanel";
 import {
 	ConfirmDialog,
 	InlineError,
@@ -188,6 +189,7 @@ export default function UsersSettings() {
 
 				<SecurityPolicyToggle canTurnOn={Boolean(me?.totpEnabled || me?.hasPasskey)} />
 				<AppPasswordsPolicyToggle />
+				<ImapBridgePanel />
 
 				<UserList
 					users={users.data ?? []}

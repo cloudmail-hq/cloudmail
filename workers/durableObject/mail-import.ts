@@ -449,7 +449,8 @@ export function resolveImportThread(
 
 export interface ImportedMessage {
 	id: string;
-	folder: "inbox" | "sent" | "archive" | "spam" | "trash";
+	/** A built-in import folder, or any existing folder for an IMAP APPEND. */
+	folder: string;
 	subject: string;
 	sender: string;
 	sender_name: string | null;
@@ -526,9 +527,12 @@ export function insertImported(
 	msg: ImportedMessage,
 	attachments: StoredAttachment[],
 	labelCache?: Map<string, string>,
+	options: { skipDuplicate?: boolean } = {},
 ): { outcome: "imported"; id: string } | { outcome: "duplicate"; id: string } {
-	const existing = findExisting(ctx, msg.message_id, msg.contentHash);
-	if (existing) return { outcome: "duplicate", id: existing };
+	if (options.skipDuplicate !== false) {
+		const existing = findExisting(ctx, msg.message_id, msg.contentHash);
+		if (existing) return { outcome: "duplicate", id: existing };
+	}
 
 	const threadId = resolveImportThread(ctx, {
 		id: msg.id,

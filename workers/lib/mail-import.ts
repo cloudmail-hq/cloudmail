@@ -102,6 +102,14 @@ export interface IngestContext {
 	fallbackDate?: Date | null;
 	labelCache?: Map<string, string>;
 	now?: Date;
+	/**
+	 * An IMAP APPEND: file the message in this folder with these flags,
+	 * instead of working the placement out. `skipDuplicate` keeps the import
+	 * rule that a Message-ID already here is not stored twice; APPEND sets it
+	 * only for Sent, because a draft saved again by a mail app often keeps its
+	 * Message-ID, and the app then deletes the older copy.
+	 */
+	appendTo?: { folder: string; read: boolean; starred: boolean; skipDuplicate: boolean } | null;
 }
 
 export type IngestOutcome = "imported" | "duplicate" | "failed" | "skipped";
@@ -145,7 +153,10 @@ export function placementFor(
  * Parse one RFC 5322 message and file it. Never throws: a message that will
  * not parse counts as `failed` and the import moves on.
  */
-export async function ingestRawMessage(raw: Uint8Array, input: IngestContext): Promise<{ outcome: IngestOutcome; error?: string }> {
+export async function ingestRawMessage(
+	raw: Uint8Array,
+	input: IngestContext,
+): Promise<{ outcome: IngestOutcome; error?: string; emailId?: string }> {
 	if (raw.byteLength === 0) return { outcome: "skipped" };
 	if (raw.byteLength > IMPORT_MAX_MESSAGE_BYTES) return { outcome: "skipped", error: "message larger than 25 MB" };
 	let parsed: ParsedEmail;
@@ -161,9 +172,12 @@ export async function ingestRawMessage(raw: Uint8Array, input: IngestContext): P
 	try {
 		const messageId = parseMessageId(parsed.messageId ?? null);
 		const contentHash = messageId ? `mid:${messageId}` : await sha256Hex(raw);
-		const placement = placementFor(parsed, input);
+		const append = input.appendTo ?? null;
+		const placement: { folder: string; labels: string[]; read: boolean; starred: boolean } = append
+			? { folder: append.folder, labels: [], read: append.read, starred: append.starred }
+			: placementFor(parsed, input);
 
-		const existing = store.findExisting(input.ctx, messageId, contentHash);
+		const existing = append && !append.skipDuplicate ? null : store.findExisting(input.ctx, messageId, contentHash);
 		if (existing) {
 			// Seen in another IMAP folder (Gmail exposes labels as folders): the
 			// copy already here gets this folder's label too. Only imported rows,
@@ -174,7 +188,7 @@ export async function ingestRawMessage(raw: Uint8Array, input: IngestContext): P
 					| undefined;
 				if (row?.imported === 1) store.applyImportLabels(input.ctx, existing, placement.labels, input.labelCache);
 			}
-			return { outcome: "duplicate" };
+			return { outcome: "duplicate", emailId: existing };
 		}
 
 		const now = input.now ?? new Date();
@@ -242,12 +256,13 @@ export async function ingestRawMessage(raw: Uint8Array, input: IngestContext): P
 			},
 			attachments,
 			input.labelCache,
+			{ skipDuplicate: !append || append.skipDuplicate },
 		);
 		if (result.outcome === "duplicate") {
 			if (written.length > 0) await input.bucket.delete(written).catch(() => {});
-			return { outcome: "duplicate" };
+			return { outcome: "duplicate", emailId: result.id };
 		}
-		return { outcome: "imported" };
+		return { outcome: "imported", emailId: emailId };
 	} catch (e) {
 		// Nothing names what this attempt wrote, so nothing would ever delete it.
 		if (written.length > 0) await input.bucket.delete(written).catch(() => {});

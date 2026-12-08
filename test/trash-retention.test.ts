@@ -26,7 +26,11 @@ function fakeCtx(options: { rows?: unknown[][]; rowsWritten?: number[] } = {}) {
 					calls.push({ sql, params });
 					const rows = queuedRows.shift() ?? [];
 					const rowsWritten = queuedWrites.shift() ?? rows.length;
-					return { toArray: () => rows, rowsWritten };
+					// A write counted with RETURNING reads its rows instead.
+					const returned = /\bRETURNING\b/i.test(sql) && rows.length === 0
+						? Array.from({ length: rowsWritten }, (_, i) => ({ id: `r${i}` }))
+						: rows;
+					return { toArray: () => returned, rowsWritten };
 				},
 			},
 			transactionSync: <T>(fn: () => T) => fn(),
@@ -59,7 +63,7 @@ describe("purgeExpiredTrash", () => {
 
 		const del = calls[calls.length - 1];
 		expect(flat(del.sql)).toBe(
-			"DELETE FROM emails WHERE folder_id = ?1 AND trashed_at IS NOT NULL AND trashed_at < ?2",
+			"DELETE FROM emails WHERE folder_id = ?1 AND trashed_at IS NOT NULL AND trashed_at < ?2 RETURNING id",
 		);
 
 		const [folder, cutoff] = del.params as [string, string];

@@ -39,7 +39,11 @@ function fakeCtx(options: { rows?: unknown[][]; rowsWritten?: number[] } = {}) {
 					calls.push({ sql, params });
 					const rows = queuedRows.shift() ?? [];
 					const rowsWritten = queuedWrites.shift() ?? rows.length;
-					return { toArray: () => rows, rowsWritten };
+					// A write counted with RETURNING reads its rows instead.
+					const returned = /\bRETURNING\b/i.test(sql) && rows.length === 0
+						? Array.from({ length: rowsWritten }, (_, i) => ({ id: `r${i}` }))
+						: rows;
+					return { toArray: () => returned, rowsWritten };
 				},
 			},
 			transactionSync: <T>(fn: () => T) => fn(),
@@ -188,7 +192,7 @@ describe("bulkUpdateFlags", () => {
 		const { ctx, calls } = fakeCtx({ rowsWritten: [2] });
 		expect(bulkUpdateFlags(ctx, ["a", "b"], { read: true })).toBe(2);
 		expect(flat(calls[0].sql)).toBe(
-			"UPDATE emails SET read = ?1 WHERE id IN (?2, ?3)",
+			"UPDATE emails SET read = ?1 WHERE id IN (?2, ?3) RETURNING id",
 		);
 		expect(calls[0].params).toEqual([1, "a", "b"]);
 	});
@@ -203,7 +207,7 @@ describe("bulkUpdateFlags", () => {
 		const { ctx, calls } = fakeCtx({ rowsWritten: [1] });
 		bulkUpdateFlags(ctx, ["a", "b"], { read: true, starred: false });
 		expect(flat(calls[0].sql)).toBe(
-			"UPDATE emails SET read = ?1, starred = ?2 WHERE id IN (?3, ?4)",
+			"UPDATE emails SET read = ?1, starred = ?2 WHERE id IN (?3, ?4) RETURNING id",
 		);
 		expect(calls[0].params).toEqual([1, 0, "a", "b"]);
 	});
@@ -276,7 +280,7 @@ describe("markAllRead", () => {
 	it("covers the whole mailbox when unscoped", () => {
 		const { ctx, calls } = fakeCtx({ rowsWritten: [12] });
 		expect(markAllRead(ctx)).toBe(12);
-		expect(flat(calls[0].sql)).toBe("UPDATE emails SET read = 1 WHERE read = 0");
+		expect(flat(calls[0].sql)).toBe("UPDATE emails SET read = 1 WHERE read = 0 RETURNING id");
 		expect(calls[0].params).toEqual([]);
 	});
 
@@ -284,7 +288,7 @@ describe("markAllRead", () => {
 		const { ctx, calls } = fakeCtx({ rowsWritten: [3] });
 		markAllRead(ctx, { folder: "inbox" });
 		expect(flat(calls[0].sql)).toBe(
-			"UPDATE emails SET read = 1 WHERE read = 0 AND folder_id = ?1",
+			"UPDATE emails SET read = 1 WHERE read = 0 AND folder_id = ?1 RETURNING id",
 		);
 		expect(calls[0].params).toEqual(["inbox"]);
 	});
@@ -294,7 +298,7 @@ describe("markAllRead", () => {
 		markAllRead(ctx, { labelId: "l1" });
 		expect(flat(calls[0].sql)).toBe(
 			"UPDATE emails SET read = 1 WHERE read = 0 " +
-				"AND id IN (SELECT email_id FROM email_labels WHERE label_id = ?1)",
+				"AND id IN (SELECT email_id FROM email_labels WHERE label_id = ?1) RETURNING id",
 		);
 		expect(calls[0].params).toEqual(["l1"]);
 	});

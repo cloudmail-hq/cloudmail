@@ -32,7 +32,11 @@ function fakeCtx(options: { rows?: unknown[][]; rowsWritten?: number[] } = {}) {
 					calls.push({ sql, params });
 					const rows = queuedRows.shift() ?? [];
 					const rowsWritten = queuedWrites.shift() ?? 0;
-					return { toArray: () => rows, rowsWritten };
+					// A write counted with RETURNING reads its rows instead.
+					const returned = /\bRETURNING\b/i.test(sql) && rows.length === 0
+						? Array.from({ length: rowsWritten }, (_, i) => ({ id: `r${i}` }))
+						: rows;
+					return { toArray: () => returned, rowsWritten };
 				},
 			},
 			transactionSync: <T>(fn: () => T): T => {
@@ -99,7 +103,7 @@ describe("deleteFolder", () => {
 
 		const relocate = calls[1];
 		expect(flat(relocate.sql)).toBe(
-			"UPDATE emails SET folder_id = ?1 WHERE folder_id = ?2",
+			"UPDATE emails SET folder_id = ?1 WHERE folder_id = ?2 RETURNING id",
 		);
 		expect(relocate.params).toEqual([Folders.INBOX, "projects"]);
 	});
@@ -139,7 +143,7 @@ describe("deleteFolder", () => {
 		);
 		expect(cleared).toBeDefined();
 		expect(flat(cleared!.sql)).toBe(
-			"UPDATE emails SET snooze_return_folder = NULL WHERE snooze_return_folder = ?1",
+			"UPDATE emails SET snooze_return_folder = NULL WHERE snooze_return_folder = ?1 RETURNING id",
 		);
 		expect(cleared!.params).toEqual(["projects"]);
 	});
@@ -157,7 +161,7 @@ describe("deleteFolder", () => {
 			flat(c.sql).includes("trashed_from = NULL"),
 		);
 		expect(flat(cleared!.sql)).toBe(
-			"UPDATE emails SET trashed_from = NULL WHERE trashed_from = ?1",
+			"UPDATE emails SET trashed_from = NULL WHERE trashed_from = ?1 RETURNING id",
 		);
 		expect(cleared!.params).toEqual(["projects"]);
 	});

@@ -128,10 +128,10 @@ export function bulkUpdateFlags(
     for (const chunk of chunkIds(list, values.length)) {
       changed += ctx.storage.sql.exec(
         `UPDATE emails SET ${assignments.join(", ")}
-				 WHERE id IN (${placeholders(chunk.length, values.length)})`,
+				 WHERE id IN (${placeholders(chunk.length, values.length)}) RETURNING id`,
         ...values,
         ...chunk,
-      ).rowsWritten;
+      ).toArray().length;
     }
     return changed;
   });
@@ -182,11 +182,11 @@ export function bulkMove(
 				    SET folder_id = ?1,
 				        snoozed_until = NULL,
 				        snooze_return_folder = NULL
-				  WHERE id IN (${placeholders(chunk.length, 1)})${sentGuard}`,
+				  WHERE id IN (${placeholders(chunk.length, 1)})${sentGuard} RETURNING id`,
         folderId,
         ...chunk,
         ...(intoSent ? [mailboxAddress] : []),
-      ).rowsWritten;
+      ).toArray().length;
     }
     return moved;
   });
@@ -267,7 +267,7 @@ export interface MarkAllReadScope {
  * user is actually looking at. The two scopes compose.
  *
  * `read = 0` is part of the predicate so the write touches only rows that
- * change, keeping `rowsWritten` an honest count of what the user affected.
+ * change, so the count is an honest one of what the user affected.
  */
 export function markAllRead(
   ctx: DurableObjectState,
@@ -287,9 +287,10 @@ export function markAllRead(
     );
   }
 
-  const cursor = ctx.storage.sql.exec(
-    `UPDATE emails SET read = 1 WHERE ${conditions.join(" AND ")}`,
+  // Counted with RETURNING: on Durable Objects `rowsWritten` also counts the
+  // rows the triggers on `emails` write.
+  return ctx.storage.sql.exec(
+    `UPDATE emails SET read = 1 WHERE ${conditions.join(" AND ")} RETURNING id`,
     ...values,
-  );
-  return cursor.rowsWritten;
+  ).toArray().length;
 }
