@@ -24,6 +24,17 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.11.1 - 2026-12-08
+
+### Fixed
+
+- **Attachments sent through Cloudflare Email Service arrive intact.** Until
+  now a text attachment (such as a calendar invitation's .ics file) arrived as
+  base64 text, and a binary one (a PDF, an image) arrived empty. Gmail showed
+  invitations from cloudmail as "Unable to load event", and Google Calendar
+  did not record answers sent from cloudmail. The copy in Sent was always
+  right. Amazon SES and Resend were not affected.
+
 ## 1.11.0 - 2026-12-08
 
 ### Added

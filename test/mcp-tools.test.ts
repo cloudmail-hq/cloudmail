@@ -599,7 +599,7 @@ describe("toolForwardEmail", () => {
 		expect(message.headers["In-Reply-To"]).toBe("<m1@example.com>");
 		// The executable is never re-sent.
 		expect(message.attachments.map((a: { filename: string }) => a.filename)).toEqual(["report.csv"]);
-		expect(atob(message.attachments[0].content)).toBe("a,b\n1,2");
+		expect(new TextDecoder().decode(message.attachments[0].content)).toBe("a,b\n1,2");
 		expect(message.html).toContain("Forwarded message");
 		expect(message.html).toContain("alice@example.com");
 

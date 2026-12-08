@@ -45,7 +45,7 @@
 
 import { authSecret } from "../auth/config";
 import type { AuthStoreApi } from "../auth/types";
-import { validateOutgoingMessage } from "../../shared/send-validation";
+import { SendValidationError, validateOutgoingMessage } from "../../shared/send-validation";
 import { sendingDomainOf } from "../../shared/suppressions";
 import type { SendingProvider } from "../../shared/ses-sending";
 import { openResendKey, openSesSecret, type DomainSendingRecord } from "./domain-sending-store";
@@ -132,6 +132,21 @@ const PROVIDER_LABEL: Record<SendingProvider, string> = {
 // -- Cloudflare ------------------------------------------------------------------
 
 /**
+ * Decode a base64 attachment body to bytes. Takes standard or URL-safe
+ * base64, with or without padding or a `data:...;base64,` prefix; returns
+ * null for anything else.
+ */
+export function base64Bytes(b64: string): Uint8Array | null {
+	let clean = b64.replace(/^data:[^,]*;base64,/i, "").replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+	clean = clean.replace(/=+$/, "");
+	if (clean.length % 4 === 1 || !/^[A-Za-z0-9+/]*$/.test(clean)) return null;
+	const bin = atob(clean + "===".slice((clean.length + 3) % 4));
+	const out = new Uint8Array(bin.length);
+	for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+	return out;
+}
+
+/**
  * Cloudflare Email Service through the `send_email` binding. Exactly the path
  * `sendEmail` used before transports existed.
  *
@@ -156,6 +171,11 @@ export class CloudflareTransport implements MailTransport {
 			attachments: message.attachments,
 			headers: message.headers,
 		});
+		for (const att of message.attachments ?? []) {
+			if (base64Bytes(att.content) === null) {
+				throw new SendValidationError("E_ATTACHMENT_INVALID", `The attachment "${att.filename}" is not base64-encoded.`);
+			}
+		}
 	}
 
 	async send(message: OutgoingMessage): Promise<TransportSendResult> {
@@ -167,8 +187,11 @@ export class CloudflareTransport implements MailTransport {
 		if (message.replyTo) out.replyTo = message.replyTo;
 		if (message.headers && Object.keys(message.headers).length > 0) out.headers = message.headers;
 		if (message.attachments && message.attachments.length > 0) {
+			// Bytes, not the base64 string: the binding sends a string as the
+			// part's literal text (7bit), so a base64 string arrived as base64
+			// text and binary parts arrived empty.
 			out.attachments = message.attachments.map((att) => ({
-				content: att.content,
+				content: base64Bytes(att.content) ?? new Uint8Array(0),
 				filename: att.filename,
 				type: att.type,
 				disposition: att.disposition,

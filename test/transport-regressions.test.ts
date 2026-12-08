@@ -15,8 +15,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendEmail } from "../workers/email-sender";
 import { clearanceForTest } from "../workers/lib/pre-send";
+import { SendValidationError } from "../shared/send-validation";
 import {
 	CloudflareTransport,
+	base64Bytes,
 	ResendTransport,
 	SesTransport,
 	invalidateTransportCache,
@@ -201,6 +203,56 @@ describe("From address forms", () => {
 		}
 		expect(send).not.toHaveBeenCalled();
 		expect(new Set(asked)).toEqual(new Set(["ses.example"]));
+	});
+});
+
+describe("Cloudflare attachments", () => {
+	it("hands the binding decoded bytes, not the base64 string", async () => {
+		mailTransportDeps.store = () => storeOf({ anyNonCloudflareSending: async () => false, getDomainSending: async () => null });
+		const { b, send } = binding();
+		const bytes = Uint8Array.from([37, 80, 68, 70, 0, 1, 255, 254, 10]);
+		const content = btoa(String.fromCharCode(...bytes));
+		await sendEmail(
+			env(b),
+			{
+				to: "x@y.example",
+				from: "a@cf.example",
+				subject: "s",
+				text: "t",
+				attachments: [
+					{ content, filename: "f.pdf", type: "application/pdf", disposition: "attachment" },
+					{ content: btoa("BEGIN:VCALENDAR\r\n"), filename: "invite.ics", type: "text/calendar; method=REQUEST", disposition: "attachment" },
+				],
+			},
+			clearanceForTest(),
+		);
+		const sent = send.mock.calls[0]![0] as { attachments: { content: unknown }[] };
+		expect(sent.attachments[0]!.content).toEqual(bytes);
+		expect(new TextDecoder().decode(sent.attachments[1]!.content as Uint8Array)).toBe("BEGIN:VCALENDAR\r\n");
+	});
+
+	it("reads URL-safe, unpadded and data-URL base64", () => {
+		const bytes = Uint8Array.from([251, 255, 191, 0]);
+		const std = btoa(String.fromCharCode(...bytes)); // "+/+/AA=="
+		expect(base64Bytes(std)).toEqual(bytes);
+		expect(base64Bytes(std.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""))).toEqual(bytes);
+		expect(base64Bytes(`data:application/octet-stream;base64,${std}`)).toEqual(bytes);
+		expect(base64Bytes("aGVs\nbG8=")).toEqual(new TextEncoder().encode("hello"));
+		expect(base64Bytes("")).toEqual(new Uint8Array(0));
+	});
+
+	it("refuses content that is not base64 before calling the binding, naming the file", async () => {
+		mailTransportDeps.store = () => storeOf({ anyNonCloudflareSending: async () => false, getDomainSending: async () => null });
+		const { b, send } = binding();
+		const err = await sendEmail(
+			env(b),
+			{ to: "x@y.example", from: "a@cf.example", subject: "s", text: "t", attachments: [{ content: "not base64!!", filename: "n.txt", type: "text/plain", disposition: "attachment" }] },
+			clearanceForTest(),
+		).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(SendValidationError);
+		expect(err).toMatchObject({ code: "E_ATTACHMENT_INVALID" });
+		expect((err as Error).message).toContain("n.txt");
+		expect(send).not.toHaveBeenCalled();
 	});
 });
 

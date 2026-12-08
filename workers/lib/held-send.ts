@@ -232,6 +232,7 @@ const DEFINITE_REJECTIONS = new Set([
 	"E_HEADERS_TOO_MANY",
 	// Our own SES / Resend limit checks (shared/provider-limits.ts), before any request.
 	"E_ATTACHMENT_BLOCKED",
+	"E_ATTACHMENT_INVALID",
 	"E_TOO_MANY_PARTS",
 	// Raised by the transport layer (lib/mail-transport.ts) before any provider
 	// is called: the domain's provider is unusable, so nothing was sent.

@@ -41,6 +41,7 @@ export type SendValidationCode =
 	| "E_HEADERS_TOO_LARGE"
 	| "E_HEADERS_TOO_MANY"
 	| "E_ATTACHMENT_BLOCKED"
+	| "E_ATTACHMENT_INVALID"
 	| "E_TOO_MANY_PARTS";
 
 /** A message the provider would refuse. `code` matches the provider's. */
