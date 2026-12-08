@@ -44,6 +44,8 @@ import {
 	type BodyOptions,
 } from "./item";
 import { EAS_MAX_WAIT_SECONDS, EAS_MIN_WAIT_SECONDS, waitForChanges } from "./wait";
+import { classOf, isPimFolder, type PimOp, type PimSyncRequest, type PimSyncResult } from "../../durableObject/eas-pim";
+import { calendarProperties, contactProperties } from "./pim";
 
 const AS = "AirSync";
 
@@ -56,13 +58,15 @@ export const MAX_SYNC_COMMANDS = 200;
 
 /** What is remembered of a device's last Sync request, for Partial and empty ones. */
 interface StoredSync {
-	collections: { id: string; windowSize: number; deletesAsMoves: boolean; getChanges: boolean }[];
+	collections: StoredCollection[];
 	waitSeconds: number;
 	globalWindow: number | null;
 }
 
 interface ParsedCollection {
 	req: EasCollectionRequest;
+	/** Set for a calendar or address book: what goes to the calendar sync instead. */
+	pim?: PimSyncRequest;
 	/** Body options for this request: the ones just sent, else the stored ones (filled in after the sync). */
 	body: BodyOptions | null;
 	status?: number;
@@ -123,7 +127,8 @@ function parseCommands(commands: EasNode | undefined, itemErrors: { kind: "chang
 			if (!validId) throw new EasProtocolError("Fetch without ServerId");
 			ops.push({ kind: "fetch", id });
 		} else if (node.tag === `${AS}:Add`) {
-			// Mail is never added through Sync in these versions ([MS-ASCMD] 2.2.3.7.2).
+			// Mail is never added through Sync in these versions ([MS-ASCMD] 2.2.3.7.2);
+			// calendars and contacts are (see `parsePimCollection`).
 			throw new EasProtocolError("Add is not supported for mail");
 		} else {
 			throw new EasProtocolError("unknown command");
@@ -153,10 +158,7 @@ export async function handleSync(ctx: EasContext, body: EasNode | null): Promise
 	if (!body) {
 		// Empty request: repeat the last one.
 		if (!stored || stored.collections.length === 0) return syncStatus(13);
-		parsed = stored.collections.map((c) => ({
-			req: { folderId: c.id, syncKey: EAS_CURRENT_KEY, getChanges: c.getChanges, windowSize: c.windowSize, deletesAsMoves: c.deletesAsMoves, ops: [] },
-			body: null,
-		}));
+		parsed = stored.collections.map((c) => storedCollection(c));
 		waitSeconds = stored.waitSeconds;
 		globalWindow = stored.globalWindow;
 	} else {
@@ -210,10 +212,22 @@ export async function handleSync(ctx: EasContext, body: EasNode | null): Promise
 				return syncStatus(4);
 			}
 			seen.add(folderId);
-			// Only mail is served. 12.1 names the class on the collection.
+			// 12.1 names the class on the collection; it must be the folder's.
 			const klass = childText(c, `${AS}:Class`)?.trim();
-			if (klass && klass !== "Email") {
+			const folderClass = classOf(folderId);
+			if (klass && klass !== folderClass) {
 				parsed.push({ req: { folderId, syncKey: key, getChanges: false, windowSize: 0, deletesAsMoves: true, ops: [] }, body: null, status: 12 });
+				continue;
+			}
+			if (folderClass !== "Email") {
+				const pim = parsePimCollection(c, folderId, key);
+				if ("status" in pim) {
+					if (pim.status === 0) return syncStatus(4);
+					parsed.push({ req: { folderId, syncKey: key, getChanges: false, windowSize: 0, deletesAsMoves: true, ops: [] }, body: null, status: pim.status });
+					continue;
+				}
+				commandCount += pim.ops.length;
+				parsed.push({ req: { folderId, syncKey: key, getChanges: pim.getChanges, windowSize: pim.windowSize, deletesAsMoves: true, ops: [] }, body: null, pim });
 				continue;
 			}
 			const initial = key === "0";
@@ -262,21 +276,21 @@ export async function handleSync(ctx: EasContext, body: EasNode | null): Promise
 			// Folders the device did not name keep their settings and their key.
 			for (const c of stored.collections) {
 				if (seen.has(c.id)) continue;
-				parsed.push({
-					req: { folderId: c.id, syncKey: EAS_CURRENT_KEY, getChanges: c.getChanges, windowSize: c.windowSize, deletesAsMoves: c.deletesAsMoves, ops: [] },
-					body: null,
-				});
+				parsed.push(storedCollection(c));
 			}
 		}
 	}
 
 	const runnable = parsed.filter((p) => p.status === undefined);
-	const hasCommands = runnable.some((p) => p.req.ops.length > 0) || itemErrors.size > 0;
+	const mail = runnable.filter((p) => !p.pim);
+	const pims = runnable.filter((p) => p.pim);
+	const hasCommands = runnable.some((p) => p.req.ops.length > 0 || (p.pim?.ops.length ?? 0) > 0) || itemErrors.size > 0;
 	const hasInitial = runnable.some((p) => p.req.syncKey === "0");
 	const now = ctx.now();
 
-	let results = runnable.length ? await ctx.stub.easSync(ctx.deviceKey, runnable.map((p) => p.req), ctx.caps, now, globalWindow) : [];
+	let results = mail.length ? await ctx.stub.easSync(ctx.deviceKey, mail.map((p) => p.req), ctx.caps, now, globalWindow) : [];
 	afterSync(ctx, results);
+	let pimResults = await runPim(ctx, pims.map((p) => p.pim!), now, globalWindow, results);
 
 	// Remember the shape of this request for a later Partial or empty one.
 	if (body) {
@@ -287,6 +301,7 @@ export async function handleSync(ctx: EasContext, body: EasNode | null): Promise
 				deletesAsMoves: p.req.deletesAsMoves,
 				// After its first sync a folder is asked for changes like any other.
 				getChanges: p.req.syncKey === "0" ? true : p.req.getChanges,
+				...(p.pim ? { pim: { filterType: p.pim.filterType, bodyLimit: p.pim.bodyLimit } } : {}),
 			})),
 			waitSeconds,
 			globalWindow,
@@ -294,35 +309,49 @@ export async function handleSync(ctx: EasContext, body: EasNode | null): Promise
 		if (JSON.stringify(next) !== JSON.stringify(stored)) await ctx.stub.easSetSlot(ctx.deviceKey, "sync_request", next);
 	}
 
-	const quiet = (list: EasCollectionResult[]) =>
+	const quiet = (list: EasCollectionResult[], pimList: PimSyncResult[]) =>
 		list.every(
 			(r) =>
 				r.status === 1 &&
 				r.adds.length + r.changes.length + r.deletes.length + r.softDeletes.length + r.responses.length === 0,
-		);
+		) && pimList.every((r) => r.status === 1 && r.adds.length + r.changes.length + r.deletes.length + r.responses.length === 0);
 	const allOk = parsed.every((p) => p.status === undefined);
 
 	// Wait for something to report, if the device asked to.
-	if (waitSeconds > 0 && allOk && !hasCommands && !hasInitial && quiet(results)) {
+	if (waitSeconds > 0 && allOk && !hasCommands && !hasInitial && quiet(results, pimResults)) {
 		const folders = runnable.map((p) => p.req.folderId);
 		const outcome = await waitForChanges(ctx, folders, waitSeconds);
 		if (outcome.revoked) return httpError(401, "Sign in again.", { "WWW-Authenticate": 'Basic realm="Mail", charset="UTF-8"' });
 		if (outcome.changed.length > 0 || outcome.missing.length > 0) {
-			const again = runnable.map((p) => ({ ...p.req, syncKey: EAS_CURRENT_KEY, options: null }));
-			results = await ctx.stub.easSync(ctx.deviceKey, again, ctx.caps, ctx.now(), globalWindow);
+			const again = mail.map((p) => ({ ...p.req, syncKey: EAS_CURRENT_KEY, options: null }));
+			results = again.length ? await ctx.stub.easSync(ctx.deviceKey, again, ctx.caps, ctx.now(), globalWindow) : [];
 			afterSync(ctx, results);
+			pimResults = await runPim(ctx, pims.map((p) => ({ ...p.pim!, syncKey: EAS_CURRENT_KEY, ops: [] })), ctx.now(), globalWindow, results);
 		}
 	}
 
 	// Nothing to say and nothing asked: an empty answer ([MS-ASCMD] 2.2.1.21.2).
-	if (allOk && !hasCommands && !hasInitial && quiet(results) && results.every((r, i) => keyUnchanged(r, runnable[i]!.req))) {
+	if (
+		allOk &&
+		!hasCommands &&
+		!hasInitial &&
+		quiet(results, pimResults) &&
+		results.every((r, i) => keyUnchanged(r, mail[i]!.req)) &&
+		pimResults.every((r, i) => pims[i]!.pim!.syncKey === EAS_CURRENT_KEY || pims[i]!.pim!.syncKey === r.syncKey)
+	) {
 		return emptyResponse();
 	}
 
 	const byFolder = new Map(results.map((r) => [r.folderId, r]));
+	const pimByFolder = new Map(pimResults.map((r) => [r.folderId, r]));
 	const budget: MimeBudget = { bytes: MAX_SYNC_MIME_ATTACHMENT_BYTES };
 	const collections: EasNode[] = [];
 	for (const p of parsed) {
+		if (p.pim) {
+			const r = pimByFolder.get(p.req.folderId);
+			collections.push(r ? pimCollectionNode(ctx, r, v121) : await collectionNode(ctx, p.req.folderId, p.req.syncKey, 5, v121));
+			continue;
+		}
 		const r = byFolder.get(p.req.folderId);
 		if (p.status !== undefined || !r) {
 			const key = p.req.syncKey === EAS_CURRENT_KEY ? "0" : p.req.syncKey;
@@ -337,7 +366,8 @@ export async function handleSync(ctx: EasContext, body: EasNode | null): Promise
 		}
 	}
 	// A folder that no longer exists means the folder list is out of date.
-	if (results.some((r) => r.status === 12) && results.every((r) => r.status === 12)) return syncStatus(12);
+	const all = [...results.map((r) => r.status), ...pimResults.map((r) => r.status)];
+	if (all.length && all.every((s) => s === 12)) return syncStatus(12);
 	return wbxmlResponse(el(`${AS}:Sync`, [el(`${AS}:Collections`, collections)]));
 }
 
@@ -380,7 +410,7 @@ async function collectionNode(
 	},
 ): Promise<EasNode> {
 	const head = [
-		v121 ? el(`${AS}:Class`, "Email") : null,
+		v121 ? el(`${AS}:Class`, classOf(folderId)) : null,
 		el(`${AS}:SyncKey`, syncKey),
 		el(`${AS}:CollectionId`, folderId),
 		el(`${AS}:Status`, String(status)),
@@ -431,5 +461,142 @@ async function collectionNode(
 		commands.length ? el(`${AS}:Commands`, commands) : null,
 		responses.length ? el(`${AS}:Responses`, responses) : null,
 		result.moreAvailable ? el(`${AS}:MoreAvailable`) : null,
+	]);
+}
+
+// ── Calendars and address books ────────────────────────────────────
+
+interface StoredCollection {
+	id: string;
+	windowSize: number;
+	deletesAsMoves: boolean;
+	getChanges: boolean;
+	pim?: { filterType: number | null; bodyLimit: number };
+}
+
+function storedCollection(c: StoredCollection): ParsedCollection {
+	const req = { folderId: c.id, syncKey: EAS_CURRENT_KEY, getChanges: c.getChanges, windowSize: c.windowSize, deletesAsMoves: c.deletesAsMoves, ops: [] };
+	if (!isPimFolder(c.id)) return { req, body: null };
+	return {
+		req,
+		body: null,
+		pim: { folderId: c.id, syncKey: EAS_CURRENT_KEY, getChanges: c.getChanges, windowSize: c.windowSize, filterType: c.pim?.filterType ?? null, bodyLimit: c.pim?.bodyLimit ?? -1, ops: [] },
+	};
+}
+
+/** Body characters a calendar or contacts item may carry. */
+const MAX_PIM_BODY_CHARS = 32_000;
+
+/**
+ * A Calendar or Contacts collection of a Sync request. `status` 0 means the
+ * whole request is malformed; another status fails only this collection.
+ */
+function parsePimCollection(c: EasNode, folderId: string, key: string): PimSyncRequest | { status: number } {
+	const initial = key === "0";
+	const getChanges = boolean(c, `${AS}:GetChanges`, !initial);
+	if (initial && getChanges) return { status: 4 };
+	const windowText = childText(c, `${AS}:WindowSize`);
+	const w = windowText === undefined ? 100 : number(windowText, 100_000);
+	if (w === null) return { status: 0 };
+	let filterType: number | null = null;
+	let bodyLimit = -1;
+	const options = childrenOf(c, `${AS}:Options`)[0];
+	const filterText = childText(c, `${AS}:FilterType`) ?? (options ? childText(options, `${AS}:FilterType`) : undefined);
+	if (filterText !== undefined) {
+		filterType = number(filterText, 255);
+		if (filterType === null || filterType > EAS_MAX_FILTER_TYPE) return { status: 4 };
+	}
+	if (options) {
+		try {
+			const body = parseBodyOptions(options);
+			const pref = body.preferences.find((p) => p.type === 1) ?? body.preferences[0];
+			bodyLimit = pref ? Math.min(pref.truncationSize ?? MAX_PIM_BODY_CHARS, MAX_PIM_BODY_CHARS) : 0;
+		} catch (e) {
+			if (!(e instanceof EasProtocolError)) throw e;
+			return { status: 4 };
+		}
+	}
+	const ops: PimOp[] = [];
+	const commands = child(c, `${AS}:Commands`);
+	for (const node of commands?.children ?? []) {
+		const id = childText(node, `${AS}:ServerId`)?.trim() ?? "";
+		const validId = id.length > 0 && id.length <= EAS_ID_MAX;
+		if (node.tag === `${AS}:Add`) {
+			const clientId = childText(node, `${AS}:ClientId`)?.trim() ?? "";
+			if (!clientId || clientId.length > 64) return { status: 4 };
+			ops.push({ kind: "add", clientId, data: child(node, `${AS}:ApplicationData`) });
+		} else if (node.tag === `${AS}:Change`) {
+			if (!validId) return { status: 4 };
+			ops.push({ kind: "change", id, data: child(node, `${AS}:ApplicationData`) });
+		} else if (node.tag === `${AS}:Delete`) {
+			if (!validId) return { status: 4 };
+			ops.push({ kind: "delete", id });
+		} else if (node.tag === `${AS}:Fetch`) {
+			if (!validId) return { status: 4 };
+			ops.push({ kind: "fetch", id });
+		} else return { status: 4 };
+	}
+	if (commands && ops.length === 0) return { status: 4 };
+	return { folderId, syncKey: key, getChanges, windowSize: w === 0 || w > EAS_MAX_WINDOW ? EAS_MAX_WINDOW : w, filterType, bodyLimit, ops };
+}
+
+/**
+ * Calendar and contact collections, within what is left of the Sync-level
+ * WindowSize after mail ([MS-ASCMD] 2.2.3.199.1: the most items in the whole
+ * answer). Each gets the budget left, at least one item, so a collection
+ * always moves on and says when more is waiting.
+ */
+async function runPim(ctx: EasContext, requests: PimSyncRequest[], now: number, globalWindow: number | null = null, mail: EasCollectionResult[] = []): Promise<PimSyncResult[]> {
+	if (!requests.length) return [];
+	if (globalWindow !== null) {
+		let left = globalWindow - mail.reduce((n, r) => n + r.adds.length + r.changes.length + r.deletes.length + r.softDeletes.length, 0);
+		requests = requests.map((r) => {
+			const own = r.windowSize > 0 && r.windowSize <= EAS_MAX_WINDOW ? r.windowSize : EAS_MAX_WINDOW;
+			const window = Math.max(1, Math.min(own, left));
+			left -= window;
+			return { ...r, windowSize: window };
+		});
+	}
+	if (!ctx.stub.easSyncPim) {
+		return requests.map((r) => ({ folderId: r.folderId, status: 12, syncKey: r.syncKey, adds: [], changes: [], deletes: [], moreAvailable: false, responses: [], bodyLimit: 0, applied: 0 }));
+	}
+	return ctx.stub.easSyncPim(ctx.deviceKey, requests, ctx.caps, now);
+}
+
+function pimData(ctx: EasContext, item: PimSyncResult["adds"][number], bodyLimit: number): EasNode {
+	const props = item.kind === "event"
+		? calendarProperties(item.text, { mailbox: ctx.mailboxId, calendarZone: item.zone, bodyLimit: Math.max(0, bodyLimit), now: ctx.now() })
+		: contactProperties(item.text, Math.max(0, bodyLimit));
+	return el(`${AS}:ApplicationData`, props);
+}
+
+function pimCollectionNode(ctx: EasContext, r: PimSyncResult, v121: boolean): EasNode {
+	const head = [
+		v121 ? el(`${AS}:Class`, classOf(r.folderId)) : null,
+		el(`${AS}:SyncKey`, r.syncKey),
+		el(`${AS}:CollectionId`, r.folderId),
+		el(`${AS}:Status`, String(r.status)),
+	];
+	if (r.status !== 1) return el(`${AS}:Collection`, head);
+	const limit = r.bodyLimit < 0 ? MAX_PIM_BODY_CHARS : r.bodyLimit;
+	const commands: EasNode[] = [
+		...r.adds.map((item) => el(`${AS}:Add`, [el(`${AS}:ServerId`, item.id), pimData(ctx, item, limit)])),
+		...r.changes.map((item) => el(`${AS}:Change`, [el(`${AS}:ServerId`, item.id), pimData(ctx, item, limit)])),
+		...r.deletes.map((id) => el(`${AS}:Delete`, [el(`${AS}:ServerId`, id)])),
+	];
+	const responses: EasNode[] = r.responses.map((x) => {
+		if (x.kind === "add") {
+			return el(`${AS}:Add`, [el(`${AS}:ClientId`, x.clientId ?? ""), x.status === 1 ? el(`${AS}:ServerId`, x.id) : null, el(`${AS}:Status`, String(x.status))]);
+		}
+		if (x.kind === "fetch") {
+			return el(`${AS}:Fetch`, [el(`${AS}:ServerId`, x.id), el(`${AS}:Status`, String(x.status)), x.item ? pimData(ctx, x.item, MAX_PIM_BODY_CHARS) : null]);
+		}
+		return el(`${AS}:${x.kind === "change" ? "Change" : "Delete"}`, [el(`${AS}:ServerId`, x.id), el(`${AS}:Status`, String(x.status))]);
+	});
+	return el(`${AS}:Collection`, [
+		...head,
+		commands.length ? el(`${AS}:Commands`, commands) : null,
+		responses.length ? el(`${AS}:Responses`, responses) : null,
+		r.moreAvailable ? el(`${AS}:MoreAvailable`) : null,
 	]);
 }

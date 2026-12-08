@@ -366,6 +366,21 @@ export function updateCalendar(ctx: Ctx, id: string, input: CalendarInput, now: 
  * app and RSVPs always need one to put events in. Deleting the default makes
  * the oldest remaining one the default.
  */
+/**
+ * What mail apps held of a deleted calendar or address book (`./eas-pim.ts`).
+ * A collection made again under the same id starts clean, and the next
+ * FolderSync tells the device the folder went.
+ */
+function forgetEasFolder(ctx: Ctx, folderId: string): void {
+	for (const table of ["eas_items", "eas_pending", "eas_collections", "eas_client_ids"]) {
+		try {
+			ctx.storage.sql.exec(`DELETE FROM ${table} WHERE folder_id = ?`, folderId);
+		} catch {
+			/* before migration 56 there is no eas_client_ids */
+		}
+	}
+}
+
 export function deleteCalendar(ctx: Ctx, id: string, now: number): "deleted" | "not_found" | "last" {
 	ensureDefaults(ctx, now);
 	const row = calendarRow(ctx, id);
@@ -375,6 +390,7 @@ export function deleteCalendar(ctx: Ctx, id: string, now: number): "deleted" | "
 	ctx.storage.transactionSync(() => {
 		ctx.storage.sql.exec(`DELETE FROM events WHERE calendar_id = ?`, id);
 		ctx.storage.sql.exec(`DELETE FROM calendars WHERE id = ?`, id);
+		forgetEasFolder(ctx, `cal.${id}`);
 		if (row.is_default === 1) {
 			ctx.storage.sql.exec(
 				`UPDATE calendars SET is_default = 1 WHERE id = (SELECT id FROM calendars ORDER BY created_at, id LIMIT 1)`,
@@ -465,6 +481,7 @@ export function deleteAddressBook(ctx: Ctx, id: string, now: number): "deleted" 
 	ctx.storage.transactionSync(() => {
 		ctx.storage.sql.exec(`DELETE FROM contacts WHERE book_id = ?`, id);
 		ctx.storage.sql.exec(`DELETE FROM address_books WHERE id = ?`, id);
+		forgetEasFolder(ctx, `book.${id}`);
 		if (row.is_default === 1) {
 			ctx.storage.sql.exec(
 				`UPDATE address_books SET is_default = 1 WHERE id = (SELECT id FROM address_books ORDER BY created_at, id LIMIT 1)`,

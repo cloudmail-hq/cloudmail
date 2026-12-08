@@ -349,12 +349,12 @@ export function diffFolder(
 
 	// Confirmed messages that are gone, aged out, or changed.
 	const held = sql.exec(
-		`SELECT i.email_id AS id, i.stamp AS old, e.folder_id AS folder, e.date AS date, ${EAS_STAMP_SQL} AS stamp
-		   FROM eas_items i LEFT JOIN emails e ON e.id = i.email_id
+		`SELECT i.item_id AS id, i.stamp AS old, e.folder_id AS folder, e.date AS date, ${EAS_STAMP_SQL} AS stamp
+		   FROM eas_items i LEFT JOIN emails e ON e.id = i.item_id
 		  WHERE i.device_id = ?1 AND i.folder_id = ?2
 		    AND (e.id IS NULL OR e.folder_id != ?2 OR COALESCE(e.date, '') < ?3 OR ${EAS_STAMP_SQL} != i.stamp)
 		    AND (?4 = 0 OR NOT EXISTS (SELECT 1 FROM eas_pending p
-		          WHERE p.device_id = ?1 AND p.folder_id = ?2 AND p.email_id = i.email_id))`,
+		          WHERE p.device_id = ?1 AND p.folder_id = ?2 AND p.item_id = i.item_id))`,
 		deviceId,
 		folderId,
 		since,
@@ -365,8 +365,8 @@ export function diffFolder(
 	if (assumePending && !diff.more) {
 		// Messages the unconfirmed answer added or changed.
 		const told = sql.exec(
-			`SELECT p.email_id AS id, COALESCE(p.stamp, '') AS old, e.folder_id AS folder, e.date AS date, ${EAS_STAMP_SQL} AS stamp
-			   FROM eas_pending p LEFT JOIN emails e ON e.id = p.email_id
+			`SELECT p.item_id AS id, COALESCE(p.stamp, '') AS old, e.folder_id AS folder, e.date AS date, ${EAS_STAMP_SQL} AS stamp
+			   FROM eas_pending p LEFT JOIN emails e ON e.id = p.item_id
 			  WHERE p.device_id = ?1 AND p.folder_id = ?2 AND p.op = 'A'`,
 			deviceId,
 			folderId,
@@ -381,11 +381,11 @@ export function diffFolder(
 			   FROM emails e
 			  WHERE e.folder_id = ?2 AND COALESCE(e.date, '') >= ?3 AND length(e.id) <= ${EAS_ID_MAX}
 			    AND NOT EXISTS (SELECT 1 FROM eas_items i
-			          WHERE i.device_id = ?1 AND i.folder_id = ?2 AND i.email_id = e.id
+			          WHERE i.device_id = ?1 AND i.folder_id = ?2 AND i.item_id = e.id
 			            AND (?4 = 0 OR NOT EXISTS (SELECT 1 FROM eas_pending p
-			                  WHERE p.device_id = ?1 AND p.folder_id = ?2 AND p.email_id = e.id)))
+			                  WHERE p.device_id = ?1 AND p.folder_id = ?2 AND p.item_id = e.id)))
 			    AND (?4 = 0 OR NOT EXISTS (SELECT 1 FROM eas_pending p
-			          WHERE p.device_id = ?1 AND p.folder_id = ?2 AND p.email_id = e.id AND p.op = 'A'))
+			          WHERE p.device_id = ?1 AND p.folder_id = ?2 AND p.item_id = e.id AND p.op = 'A'))
 			  ORDER BY e.date DESC`,
 			deviceId,
 			folderId,
@@ -419,15 +419,15 @@ export function folderHasChanges(
 /** Apply the answer the device has now confirmed it received. */
 function confirmPending(sql: Sql, deviceId: string, folderId: string): void {
 	sql.exec(
-		`INSERT OR REPLACE INTO eas_items (device_id, folder_id, email_id, stamp)
-		 SELECT device_id, folder_id, email_id, COALESCE(stamp, '') FROM eas_pending
+		`INSERT OR REPLACE INTO eas_items (device_id, folder_id, item_id, stamp)
+		 SELECT device_id, folder_id, item_id, COALESCE(stamp, '') FROM eas_pending
 		  WHERE device_id = ?1 AND folder_id = ?2 AND op = 'A'`,
 		deviceId,
 		folderId,
 	);
 	sql.exec(
 		`DELETE FROM eas_items WHERE device_id = ?1 AND folder_id = ?2
-		    AND email_id IN (SELECT email_id FROM eas_pending WHERE device_id = ?1 AND folder_id = ?2 AND op = 'D')`,
+		    AND item_id IN (SELECT item_id FROM eas_pending WHERE device_id = ?1 AND folder_id = ?2 AND op = 'D')`,
 		deviceId,
 		folderId,
 	);

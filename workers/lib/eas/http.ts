@@ -46,6 +46,7 @@ export const EAS_COMMANDS = [
 	"ItemOperations",
 	"Provision",
 	"ResolveRecipients",
+	"MeetingResponse",
 ] as const;
 export type EasCommand = (typeof EAS_COMMANDS)[number];
 

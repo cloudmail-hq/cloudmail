@@ -46,10 +46,22 @@ describe("ActiveSync folder list", () => {
 		const r = eas.folderSync(box.ctx, "dev1", "0");
 		expect(r.status).toBe(1);
 		const ids = r.adds.map((f) => f.id).sort();
-		expect(ids).toEqual(["archive", "draft", "inbox", "sent", "spam", "trash"]);
-		expect(Object.fromEntries(r.adds.map((f) => [f.id, f.type]))).toMatchObject({ inbox: 2, draft: 3, trash: 4, sent: 5, archive: 12, spam: 12 });
+		expect(ids).toEqual(["archive", "book.contacts", "cal.default", "draft", "inbox", "sent", "spam", "trash"]);
+		expect(Object.fromEntries(r.adds.map((f) => [f.id, f.type]))).toMatchObject({ inbox: 2, draft: 3, trash: 4, sent: 5, archive: 12, spam: 12, "cal.default": 8, "book.contacts": 9 });
 		expect(r.adds.every((f) => f.parent === "0")).toBe(true);
 		expect(Number(r.key)).toBeGreaterThan(0);
+	});
+
+	it("tells the phone when another calendar becomes the default", async () => {
+		const box = setup();
+		const cal = await import("../workers/durableObject/calendar");
+		cal.createCalendar(box.ctx, "work", { name: "Work" }, NOW);
+		const first = eas.folderSync(box.ctx, "dev1", "0");
+		expect(first.adds.find((f) => f.id === "cal.work")!.type).toBe(13);
+		expect(cal.deleteCalendar(box.ctx, "default", NOW)).toBe("deleted");
+		const next = eas.folderSync(box.ctx, "dev1", first.key);
+		expect(next.deletes.sort()).toEqual(["cal.default", "cal.work"]);
+		expect(next.adds).toEqual([expect.objectContaining({ id: "cal.work", type: 8 })]);
 	});
 
 	it("answers with the same key when nothing changed, and with changes when something did", () => {
@@ -94,7 +106,8 @@ describe("ActiveSync folder list", () => {
 		// A full resync is always allowed and issues a key from a new base.
 		const reset = eas.folderSync(box.ctx, "dev1", "0");
 		expect(reset.status).toBe(1);
-		expect(reset.adds.length).toBe(6);
+		// Six mail folders, the default calendar and the default address book.
+		expect(reset.adds.length).toBe(8);
 	});
 
 	it("creates, renames and deletes folders, and keeps built-in ones", () => {

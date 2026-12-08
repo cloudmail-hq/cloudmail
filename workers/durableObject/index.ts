@@ -47,6 +47,7 @@ import * as bulk from "./bulk";
 import * as trash from "./trash";
 import * as eas from "./eas";
 import * as easCommands from "./eas-commands";
+import * as easPim from "./eas-pim";
 import * as calendar from "./calendar";
 import type { EasCaps, EasCollectionRequest } from "./eas-sync";
 import * as dedupe from "./dedupe";
@@ -1994,12 +1995,13 @@ export class MailboxDO extends DurableObject<Env> {
 	 * put a message into a folder; anything else is caught by the Worker's slow
 	 * backstop check. A no-op (one cheap call) when nobody is waiting.
 	 */
-	#easSignal(): void {
+	#easSignal(force = false): void {
 		try {
 			const sockets = this.ctx.getWebSockets("eas");
 			if (sockets.length === 0) return;
 			const version = this.#easVersion();
-			if (version === this.#easSignalled) return;
+			// Calendar and contact writes do not move the mail counter, so they force it.
+			if (version === this.#easSignalled && !force) return;
 			this.#easSignalled = version;
 			for (const ws of sockets) {
 				try {
@@ -2039,6 +2041,18 @@ export class MailboxDO extends DurableObject<Env> {
 		);
 		if (results.some((r) => r.applied > 0)) this.#armSemanticSoon();
 		return results;
+	}
+
+	/** Sync calendars and address books for a device (`./eas-pim.ts`). Each folder is its own transaction. */
+	async easSyncPim(deviceId: string, requests: easPim.PimSyncRequest[], caps: EasCaps, now: number) {
+		const results = requests.map((req) => easPim.syncPim(this.ctx, deviceId, req, caps, { now, mailbox: this.mailboxAddress() ?? "" }));
+		if (results.some((r) => r.applied > 0)) this.#calChanged();
+		return results;
+	}
+
+	/** The event a MeetingResponse answered, for its CalendarId. */
+	async easEventFolder(eventId: string) {
+		return easPim.eventFolder(this.ctx, eventId);
 	}
 
 	async easCheckChanges(deviceId: string, folderIds: string[], now: number) {
@@ -2247,6 +2261,8 @@ export class MailboxDO extends DurableObject<Env> {
 	 */
 	#calPurgedAt = 0;
 	#calChanged(): void {
+		// Phones waiting on a calendar or address book learn of it now.
+		this.#easSignal(true);
 		const now = Date.now();
 		if (now - this.#calPurgedAt < 24 * 60 * 60 * 1000) return;
 		this.#calPurgedAt = now;

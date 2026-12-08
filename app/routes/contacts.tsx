@@ -23,7 +23,12 @@ export function meta() {
 	return [{ title: "Contacts" }];
 }
 
-type Panel = { kind: "none" } | { kind: "view"; id: string } | { kind: "edit"; id: string } | { kind: "new"; seed?: ContactSeed };
+/**
+ * The detail pane. `contact` is the copy the panel was opened with (a saved
+ * one included), so it shows even when the loaded list does not hold it: a
+ * search it does not match, or a page not fetched yet.
+ */
+type Panel = { kind: "none" } | { kind: "view"; id: string; contact?: ContactView } | { kind: "edit"; id: string; contact?: ContactView } | { kind: "new"; seed?: ContactSeed };
 
 function Avatar({ c }: { c: ContactView }) {
 	const key = c.emails[0]?.value ?? c.fn;
@@ -70,7 +75,9 @@ export default function ContactsPage() {
 	const contacts = useMemo(() => data?.pages.flatMap((p) => p.contacts) ?? [], [data]);
 	const total = data?.pages.at(-1)?.total ?? 0;
 	const selectedId = panel.kind === "view" || panel.kind === "edit" ? panel.id : null;
-	const selected = useMemo(() => contacts.find((c) => c.id === selectedId) ?? null, [contacts, selectedId]);
+	const kept = panel.kind === "view" || panel.kind === "edit" ? panel.contact : undefined;
+	// The list's copy when it has one (it is refreshed after a save), else the one the panel kept.
+	const selected = useMemo(() => contacts.find((c) => c.id === selectedId) ?? (kept?.id === selectedId ? kept : null) ?? null, [contacts, selectedId, kept]);
 
 	const detail = (() => {
 		if (!mailboxId) return null;
@@ -78,7 +85,7 @@ export default function ContactsPage() {
 			return (
 				<div className="p-4 md:p-6">
 					<h2 className="mb-3 text-[15px] font-semibold text-text-primary">New contact</h2>
-					<ContactForm mailboxId={mailboxId} contact={null} seed={panel.seed} onDone={(saved) => setPanel(saved ? { kind: "view", id: saved.id } : { kind: "none" })} />
+					<ContactForm mailboxId={mailboxId} contact={null} seed={panel.seed} onDone={(saved) => setPanel(saved ? { kind: "view", id: saved.id, contact: saved } : { kind: "none" })} />
 				</div>
 			);
 		}
@@ -86,7 +93,7 @@ export default function ContactsPage() {
 			return (
 				<div className="p-4 md:p-6">
 					<h2 className="mb-3 text-[15px] font-semibold text-text-primary">Edit contact</h2>
-					<ContactForm mailboxId={mailboxId} contact={selected} onDone={(saved) => setPanel(saved ? { kind: "view", id: saved.id } : { kind: "none" })} />
+					<ContactForm mailboxId={mailboxId} contact={selected} onDone={(saved) => setPanel(saved ? { kind: "view", id: saved.id, contact: saved } : { kind: "none" })} />
 				</div>
 			);
 		}
@@ -99,7 +106,7 @@ export default function ContactsPage() {
 							<h2 className="truncate text-[17px] font-semibold text-text-primary">{selected.fn || selected.emails[0]?.value}</h2>
 							{(selected.title || selected.org) && <p className="truncate text-sm text-text-secondary">{[selected.title, selected.org].filter(Boolean).join(", ")}</p>}
 						</div>
-						<button type="button" className="text-sm font-medium text-accent hover:underline" onClick={() => setPanel({ kind: "edit", id: selected.id })}>
+						<button type="button" className="text-sm font-medium text-accent hover:underline" onClick={() => setPanel({ kind: "edit", id: selected.id, contact: selected })}>
 							Edit
 						</button>
 					</div>

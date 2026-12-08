@@ -72,6 +72,17 @@ const WINDOWS_ZONES: Record<string, string> = {
 	"Canada Central Standard Time": "America/Regina",
 };
 
+/** The Windows name Outlook and Exchange use for an IANA zone, when there is a common one. */
+export function windowsNameOf(zone: string): string | null {
+	for (const [name, iana] of Object.entries(WINDOWS_ZONES)) if (iana === zone && name !== "Coordinated Universal Time") return name;
+	return null;
+}
+
+/** The IANA zones the Windows names stand for, for matching a zone described only by its rules. */
+export function commonZones(): string[] {
+	return [...new Set(Object.values(WINDOWS_ZONES))];
+}
+
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function formatterFor(zone: string): Intl.DateTimeFormat | null {

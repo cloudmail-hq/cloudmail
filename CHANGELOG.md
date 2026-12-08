@@ -24,6 +24,28 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.11.0 - 2026-12-08
+
+### Added
+
+- **Calendar and contacts in phone apps over Exchange ActiveSync.** The
+  Exchange account a phone already uses for mail now brings the mailbox's
+  calendars and address books too, so the iPhone, iPad and Android Calendar
+  and Contacts apps show them and can change them. They are the same events
+  and contacts as in the web app and in CalDAV and CardDAV apps. Time zones,
+  repeating events with their deleted and moved dates, reminders, attendees,
+  and contact names, numbers, addresses and birthdays sync both ways, and
+  what a phone has no field for is kept.
+- **Answering invitations from a phone.** Accept, Maybe and Decline in a
+  phone's mail or calendar app put the answer on the event. The phone mails the
+  reply to the organiser itself.
+
+### Changed
+
+- Mail apps that use ActiveSync see more folders after their next folder
+  sync: one for each calendar and address book. Nothing needs to be set up
+  again.
+
 ## 1.10.0 - 2026-12-07
 
 ### Added

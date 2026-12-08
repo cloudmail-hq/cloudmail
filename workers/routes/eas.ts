@@ -30,6 +30,7 @@ import {
 	readBody,
 	type EasRequestInfo,
 } from "../lib/eas/http";
+import { handleMeetingResponse } from "../lib/eas/meeting";
 import { handleProvision, handleResolveRecipients, handleSearch, handleSettings } from "../lib/eas/misc";
 import { handlePing } from "../lib/eas/ping";
 import { MAX_SEND_MIME_BYTES, handleSend } from "../lib/eas/send";
@@ -88,6 +89,8 @@ async function dispatch(ctx: EasContext, body: EasNode | null, raw: Uint8Array):
 			return handleProvision(ctx, body);
 		case "ResolveRecipients":
 			return handleResolveRecipients(ctx, body);
+		case "MeetingResponse":
+			return handleMeetingResponse(ctx, body);
 		case "SendMail":
 		case "SmartReply":
 		case "SmartForward":

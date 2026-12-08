@@ -253,12 +253,17 @@ function answerIn(stored: string, invitation: string, mailboxId: string, status:
  * replaces only that occurrence, and an invitation older than the stored
  * event changes nothing but the answer.
  */
-async function keepAnswer(stub: CalendarMailStub, mailboxId: string, invitation: string, status: ReplyStatus): Promise<string | null> {
+export async function keepAnswer(stub: CalendarMailStub, mailboxId: string, invitation: string, status: ReplyStatus): Promise<string | null> {
 	const extracted = extractCalendarObject(invitation, "UTC");
 	if (!extracted.ok) return null;
 	const uid = extracted.info.uid;
+	const from = organizerOf(invitation);
 	for (let attempt = 0; attempt < 3; attempt += 1) {
-		const existing = (await stub.calEventsByUid(uid))[0];
+		const all = await stub.calEventsByUid(uid);
+		// Only the same organiser's event takes an invitation's details: a UID
+		// someone else knows must not let them rewrite another person's meeting.
+		const existing = all.find((e) => organizerOf(e.ics) === from) ?? (all.length ? null : undefined);
+		if (existing === null) return null;
 		const calendarId = existing?.calendar_id ?? (await stub.calDefaultCalendarId());
 		const name = existing?.name ?? `${uid.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120)}.ics`;
 		const merged = existing ? (mergeInvitation(existing.ics, invitation) ?? existing.ics) : stripMethod(invitation);
@@ -303,6 +308,11 @@ export async function sendInvitations(input: InviteInput): Promise<CalendarSendR
 	// A send that needs approval holds one message for a person to review; the
 	// whole guest list then goes in that one held send's batches when it fits,
 	// and otherwise the person sees how many are left.
+	// A cancellation is a newer revision. Once any of it is sent or held, the
+	// stored event moves one past it, so an invitation sent later (the delete
+	// failed, or the event is revived) is newer than the cancel and guests'
+	// calendars do not ignore it.
+	const keepCancelSequence = () => (input.method === "CANCEL" ? keepSequence(input.stub, input.event, sequenceOf(ics) + 1) : Promise.resolve());
 	let last: CalendarSendResult | null = null;
 	for (let i = 0; i < recipients.length; i += MAX_INVITE_RECIPIENTS) {
 		const batch = recipients.slice(i, i + MAX_INVITE_RECIPIENTS);
@@ -310,10 +320,14 @@ export async function sendInvitations(input: InviteInput): Promise<CalendarSendR
 		// A refusal stops the rest; a batch already sent stays sent. `remaining`
 		// names who was not reached, to send again with `attendees` set to them.
 		if (!result.ok) {
-			return i === 0 ? result : { ...result, error: `${result.error} (${i} of ${recipients.length} were already invited)`, remaining: recipients.slice(i) };
+			if (i === 0) return result;
+			await keepCancelSequence();
+			return { ...result, error: `${result.error} (${i} of ${recipients.length} were already invited)`, remaining: recipients.slice(i) };
 		}
 		if (result.held) {
 			// Held for approval: stop here, so one action never leaves several approvals behind.
+			// A held cancellation will carry this SEQUENCE once approved, so it is kept now.
+			await keepCancelSequence();
 			const left = recipients.slice(i + batch.length);
 			if (left.length === 0) return result;
 			return {
@@ -326,31 +340,41 @@ export async function sendInvitations(input: InviteInput): Promise<CalendarSendR
 		}
 		last = result;
 	}
-	// A cancellation is a newer revision. The stored event moves one past it,
-	// so an invitation sent later (the delete failed, or the event is revived)
-	// is newer than the cancel and guests' calendars do not ignore it.
-	if (input.method === "CANCEL") await keepSequence(input.stub, input.event, sequenceOf(ics) + 1);
+	await keepCancelSequence();
 	return last!;
 }
 
-/** Raise the stored event's SEQUENCE (series and occurrences) to at least `to`. */
+/** Raise each stored component's SEQUENCE past the cancellation that went out: to at least `to`, and two past its own. */
 async function keepSequence(stub: CalendarMailStub, event: EventRow, to: number): Promise<void> {
-	const root = parseICalendar(event.ics);
-	if (!root) return;
-	let changed = false;
-	for (const e of eventsOf(root)) {
-		const now = Number.parseInt(prop(e, "SEQUENCE")?.value ?? "0", 10) || 0;
-		if (now < to) {
-			setProp(e, "SEQUENCE", String(to));
-			changed = true;
+	// Read again and retry when the event changed meanwhile (an answer came
+	// in, a phone edited it): the bump must land or a later invitation is ignored.
+	let current: EventRow | undefined = event;
+	for (let attempt = 0; attempt < 3 && current; attempt += 1) {
+		const root = parseICalendar(current.ics);
+		if (!root) return;
+		let changed = false;
+		for (const e of eventsOf(root)) {
+			const now = Number.parseInt(prop(e, "SEQUENCE")?.value ?? "0", 10) || 0;
+			// The cancel mailed each component at its own SEQUENCE + 1, so each is
+			// stored one past that: an occurrence already above the series too.
+			const target = Math.max(to, now + 2);
+			if (now < target) {
+				setProp(e, "SEQUENCE", String(target));
+				changed = true;
+			}
 		}
+		if (!changed) return;
+		try {
+			const put = await stub.calPutEvent(current.calendar_id, current.name, writeICalendar(root), { ifMatch: [current.etag] });
+			if (put.status === "created" || put.status === "updated") return;
+			if (put.status !== "precondition_failed") break;
+		} catch (e) {
+			console.error("Could not keep the cancellation's SEQUENCE:", (e as Error).message);
+			return;
+		}
+		current = (await stub.calEventsByUid(event.uid)).find((e) => e.id === event.id);
 	}
-	if (!changed) return;
-	try {
-		await stub.calPutEvent(event.calendar_id, event.name, writeICalendar(root), { ifMatch: [event.etag] });
-	} catch (e) {
-		console.error("Could not keep the cancellation's SEQUENCE:", (e as Error).message);
-	}
+	console.error("Could not keep the cancellation's SEQUENCE for", event.id);
 }
 
 function sendInviteBatch(input: InviteInput, to: string[], ics: string, summary: string, when: string): Promise<CalendarSendResult> {

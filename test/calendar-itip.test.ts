@@ -523,3 +523,68 @@ describe("review fixes (sixth round)", () => {
 		expect(sentSeq(sent.messages[1]!)).toBeGreaterThan(sentSeq(sent.messages[0]!));
 	});
 });
+
+describe("review fixes (seventh round)", () => {
+	it("an invitation from another organiser does not rewrite a stored event with the same UID", async () => {
+		const box = mailboxSqlite();
+		const s = stub(box);
+		await sendRsvp({ env, stub: s, mailboxId: ME, actor, invitation: INVITE, status: "ACCEPTED", original, now: NOW });
+		const forged = INVITE.replace("ORGANIZER;CN=Bob:mailto:bob@gmail.com", "ORGANIZER:mailto:mallory@evil.example").replace("SEQUENCE:0", "SEQUENCE:5").replace("SUMMARY:Coffee", "SUMMARY:Moved by Mallory");
+		const r = await sendRsvp({ env, stub: s, mailboxId: ME, actor, invitation: forged, status: "ACCEPTED", original, now: NOW });
+		expect(r).toMatchObject({ ok: true, notStored: true });
+		const [stored] = cal.eventsByUid(box.ctx, "abc123@google.com");
+		expect(stored!.ics).toContain("SUMMARY:Coffee");
+		expect(stored!.ics).not.toContain("Mallory");
+	});
+
+	it("keeps the cancellation's SEQUENCE when a later batch fails or the send is held", async () => {
+		for (const outcome of ["fail", "held"] as const) {
+			sent.messages.length = 0;
+			const box = mailboxSqlite();
+			const guests = Array.from({ length: 70 }, (_, i) => ({ email: `c${i}@example.org` }));
+			const ics = buildCalendarObject(null, { summary: "Big", start: "2026-12-10T10:00:00Z", end: "2026-12-10T11:00:00Z", organizer: { email: ME }, attendees: guests }, `big-${outcome}`, NOW);
+			cal.putEvent(box.ctx, "default", "b.ics", ics, {}, NOW.getTime(), "e1");
+			if (outcome === "fail") sent.failAt = 2;
+			else gate.next = { ok: false, outcome: "hold_for_approval", status: 202, code: "held_for_approval", response: { status: "pending_approval" } };
+			await sendInvitations({ env, stub: stub(box), mailboxId: ME, actor, event: cal.eventById(box.ctx, "e1")!, method: "CANCEL", now: NOW });
+			expect(sequenceOf(cal.eventById(box.ctx, "e1")!.ics), outcome).toBe(2);
+		}
+	});
+});
+
+describe("review fixes (eighth round)", () => {
+	it("keeps the cancellation's SEQUENCE when the event changed meanwhile", async () => {
+		sent.messages.length = 0;
+		const box = mailboxSqlite();
+		const base = stub(box);
+		const ics = buildCalendarObject(null, { summary: "Race", start: "2026-12-10T10:00:00Z", end: "2026-12-10T11:00:00Z", organizer: { email: ME }, attendees: [{ email: "ada@example.org" }, { email: "alan@example.org" }] }, "race", NOW);
+		cal.putEvent(box.ctx, "default", "r.ics", ics, {}, NOW.getTime(), "e1");
+		const event = cal.eventById(box.ctx, "e1")!;
+		// An answer lands after the event was read for the cancellation.
+		cal.putEvent(box.ctx, "default", "r.ics", setPartstat(event.ics, "alan@example.org", "ACCEPTED")!, { ifMatch: [event.etag] }, NOW.getTime(), "x");
+		await sendInvitations({ env, stub: base, mailboxId: ME, actor, event, method: "CANCEL", now: NOW });
+		const after = cal.eventById(box.ctx, "e1")!;
+		expect(sequenceOf(after.ics)).toBe(2);
+		expect(parseCalendarEvent(after.ics)!.attendees.find((a) => a.email === "alan@example.org")!.partstat).toBe("ACCEPTED");
+	});
+});
+
+describe("review fixes (ninth round)", () => {
+	it("a cancellation moves each occurrence past the SEQUENCE it was sent at", async () => {
+		sent.messages.length = 0;
+		const box = mailboxSqlite();
+		const ics = [
+			"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN",
+			"BEGIN:VEVENT", "UID:seq", "DTSTAMP:20261201T000000Z", "DTSTART:20261210T150000Z", "DTEND:20261210T160000Z", "RRULE:FREQ=WEEKLY", "SUMMARY:W", `ORGANIZER:mailto:${ME}`, "ATTENDEE:mailto:ada@example.org", "SEQUENCE:0", "END:VEVENT",
+			"BEGIN:VEVENT", "UID:seq", "DTSTAMP:20261201T000000Z", "RECURRENCE-ID:20261217T150000Z", "DTSTART:20261217T170000Z", "DTEND:20261217T180000Z", "SUMMARY:W", `ORGANIZER:mailto:${ME}`, "ATTENDEE:mailto:ada@example.org", "SEQUENCE:5", "END:VEVENT",
+			"END:VCALENDAR", "",
+		].join("\r\n");
+		cal.putEvent(box.ctx, "default", "seq.ics", ics, {}, NOW.getTime(), "e1");
+		await sendInvitations({ env, stub: stub(box), mailboxId: ME, actor, event: cal.eventById(box.ctx, "e1")!, method: "CANCEL", now: NOW });
+		const cancel = atob((sent.messages[0]!.attachments as { content: string }[])[0]!.content);
+		const stored = cal.eventById(box.ctx, "e1")!.ics;
+		for (const [rid, params] of [[null, {}], ["20261217T150000Z", {}]] as const) {
+			expect(sequenceOf(stored, rid, params), String(rid)).toBeGreaterThan(sequenceOf(cancel, rid, params));
+		}
+	});
+});

@@ -9,6 +9,7 @@
 import type { FolderChange, FolderChangeResult, FolderSyncResult } from "../../durableObject/eas";
 import type { ChangeCheck, MoveRequest, MoveResult } from "../../durableObject/eas-commands";
 import type { EasCaps, EasCollectionRequest, EasCollectionResult, EasItem } from "../../durableObject/eas-sync";
+import type { PimSyncRequest, PimSyncResult } from "../../durableObject/eas-pim";
 import type { Env } from "../../types";
 import type { EasIdentity } from "./auth";
 import type { EasRequestInfo } from "./http";
@@ -41,6 +42,14 @@ export interface EasStub {
 		globalWindow?: number | null,
 	): Promise<EasCollectionResult[]>;
 	easCheckChanges(deviceId: string, folderIds: string[], now: number): Promise<ChangeCheck>;
+	/** Calendars and address books (`workers/durableObject/eas-pim.ts`). Absent on test doubles that only do mail. */
+	easSyncPim?(deviceId: string, requests: PimSyncRequest[], caps: EasCaps, now: number): Promise<PimSyncResult[]>;
+	easEventFolder?(eventId: string): Promise<string | null>;
+	calEventById?(id: string): Promise<unknown>;
+	calPutEvent?(calendarId: string, name: string, ics: string, pre: { ifMatch?: string[] | null; ifNoneMatchAny?: boolean }): Promise<{ status: string; id?: string; etag?: string }>;
+	calEventsByUid?(uid: string): Promise<unknown[]>;
+	calDefaultCalendarId?(): Promise<string>;
+	getEmail?(id: string): Promise<unknown>;
 	easEstimate(
 		deviceId: string,
 		folderId: string,

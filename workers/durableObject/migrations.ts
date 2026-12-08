@@ -4,6 +4,7 @@
 import { EAS_MIGRATION_SQL } from "./eas";
 import { PUSH_QUEUE_MIGRATION_SQL } from "./push-queue";
 import { CALENDAR_MIGRATION_SQL } from "./calendar";
+import { EAS_PIM_MIGRATION_SQL } from "./eas-pim";
 
 export interface Migration {
 	name: string;
@@ -1541,5 +1542,19 @@ export const mailboxMigrations: Migration[] = [
 		 */
 		name: "55_calendar_contacts",
 		sql: txn(CALENDAR_MIGRATION_SQL),
+	},
+	{
+		/**
+		 * ActiveSync Calendar and Contacts folders (`./eas-pim.ts`). What a
+		 * device holds is no longer only mail, so `eas_items` and `eas_pending`
+		 * name an item, not an email: the folder id says which kind (`cal.…`
+		 * and `book.…` are calendars and address books). `eas_client_ids`
+		 * remembers the item a device's Add made, so a repeated Add whose
+		 * answer was lost does not store a second copy.
+		 *
+		 * Append-only.
+		 */
+		name: "56_eas_calendar_contacts",
+		sql: txn(EAS_PIM_MIGRATION_SQL),
 	},
 ];

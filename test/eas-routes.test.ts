@@ -24,6 +24,8 @@ import type { AuthDeps } from "../workers/auth/middleware";
 import { AuthStore, type AuthSql } from "../workers/auth/store-core";
 import * as eas from "../workers/durableObject/eas";
 import * as easCommands from "../workers/durableObject/eas-commands";
+import * as easPim from "../workers/durableObject/eas-pim";
+import * as cal from "../workers/durableObject/calendar";
 import type { EasCaps, EasCollectionRequest } from "../workers/durableObject/eas-sync";
 import { clearEasAuthBlocks } from "../workers/lib/eas/auth";
 import type { EasStub } from "../workers/lib/eas/context";
@@ -116,6 +118,30 @@ function mailboxStub(box: ReturnType<typeof mailboxSqlite>): EasStub & { created
 		},
 		async easSync(id, requests: EasCollectionRequest[], caps: EasCaps, now, globalWindow = null) {
 			return easCommands.syncAll(ctx, id, requests, caps, deps(now), globalWindow);
+		},
+		async easSyncPim(id, requests, caps, now) {
+			let n = 0;
+			return requests.map((r) => easPim.syncPim(ctx, id, r, caps, { now, mailbox: SUPPORT, newId: () => `new${++n}-${now}` }));
+		},
+		async easEventFolder(eventId) {
+			return easPim.eventFolder(ctx, eventId);
+		},
+		async calEventById(id) {
+			return cal.eventById(ctx, id);
+		},
+		async calEventsByUid(uid) {
+			return cal.eventsByUid(ctx, uid);
+		},
+		async calPutEvent(c, name, ics, pre) {
+			return cal.putEvent(ctx, c, name, ics, pre, NOW, `ev-${name}`);
+		},
+		async calDefaultCalendarId() {
+			return cal.defaultCalendarId(ctx, NOW);
+		},
+		async getEmail(id) {
+			const row = box.db.prepare(`SELECT * FROM emails WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
+			if (!row) return null;
+			return { ...row, attachments: box.db.prepare(`SELECT * FROM attachments WHERE email_id = ?`).all(id) };
 		},
 		async easCheckChanges(id, folders, now) {
 			return easCommands.checkChanges(ctx, id, folders, now);
@@ -381,7 +407,7 @@ describe("ActiveSync folders and mail", () => {
 		const folders = await wbxml(await h.request(q("FolderSync"), { body: el("FolderHierarchy:FolderSync", [el("FolderHierarchy:SyncKey", "0")]) }));
 		expect(childText(folders, "FolderHierarchy:Status")).toBe("1");
 		const adds = childrenOf(child(folders, "FolderHierarchy:Changes")!, "FolderHierarchy:Add");
-		expect(adds.map((a) => childText(a, "FolderHierarchy:ServerId")).sort()).toEqual(["archive", "draft", "inbox", "sent", "spam", "trash"]);
+		expect(adds.map((a) => childText(a, "FolderHierarchy:ServerId")).sort()).toEqual(["archive", "book.contacts", "cal.default", "draft", "inbox", "sent", "spam", "trash"]);
 
 		const { answer } = await primeFolder(h);
 		const add = childrenOf(child(answer, "AirSync:Commands")!, "AirSync:Add")[0]!;
@@ -759,5 +785,328 @@ describe("ActiveSync provisioning and waiting", () => {
 		expect(text).toContain("<Type>MobileSync</Type>");
 		expect(text).toContain(`<Url>${ORIGIN}/Microsoft-Server-ActiveSync</Url>`);
 		expect(autodiscoverAddress(xml)).toBe(SUPPORT);
+	});
+});
+
+// ── calendars and contacts ─────────────────────────────────────────
+
+const EVENT = (uid: string, extra: string[] = []) =>
+	["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", `UID:${uid}`, "DTSTART;TZID=Europe/London:20261210T100000", "DTEND;TZID=Europe/London:20261210T110000", "SUMMARY:Planning", "LOCATION:Room 1", ...extra, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+const CARD = (uid: string) => ["BEGIN:VCARD", "VERSION:3.0", `UID:${uid}`, "FN:Ada Lovelace", "N:Lovelace;Ada;;;", "EMAIL;TYPE=work:ada@example.org", "TEL;TYPE=cell:+44 20 7946 0000", "item1.X-ABLabel:keep me", "END:VCARD", ""].join("\r\n");
+
+/** Initial sync of a folder with nothing in it: the second answer is empty, and the key stays. */
+async function primeEmpty(h: Harness, folderId: string, device = "dev1") {
+	const first = collection(await wbxml(await h.request(q("Sync", device), { body: syncBody(folderId, "0") })), folderId);
+	const key = childText(first, "AirSync:SyncKey")!;
+	const next = await h.request(q("Sync", device), { body: syncBody(folderId, key) });
+	expect(next.status).toBe(200);
+	expect((await next.arrayBuffer()).byteLength).toBe(0);
+	return { key };
+}
+
+describe("ActiveSync calendars and contacts", () => {
+	it("syncs an event to the device with its zone, and a change back from it", async () => {
+		const h = await build();
+		cal.putEvent(h.box.ctx, "default", "plan.ics", EVENT("plan-1", ["BEGIN:VALARM", "TRIGGER:-PT15M", "ACTION:DISPLAY", "END:VALARM", "X-APPLE-KEEP:yes"]), {}, NOW, "ev1");
+		const { key, answer } = await primeFolder(h, "cal.default");
+		const add = childrenOf(child(answer, "AirSync:Commands")!, "AirSync:Add")[0]!;
+		expect(childText(add, "AirSync:ServerId")).toBe("ev1");
+		const data = child(add, "AirSync:ApplicationData")!;
+		expect(childText(data, "Calendar:Subject")).toBe("Planning");
+		expect(childText(data, "Calendar:StartTime")).toBe("20261210T100000Z");
+		expect(childText(data, "Calendar:Reminder")).toBe("15");
+		const tz = childText(data, "Calendar:Timezone")!;
+		const { zoneOfBlob } = await import("../shared/eas/timezone");
+		expect(zoneOfBlob(tz, NOW)).toBe("Europe/London");
+
+		// The phone moves it an hour later and renames it.
+		const change = el("AirSync:Commands", [
+			el("AirSync:Change", [
+				el("AirSync:ServerId", "ev1"),
+				el("AirSync:ApplicationData", [
+					el("Calendar:Timezone", tz),
+					el("Calendar:AllDayEvent", "0"),
+					el("Calendar:StartTime", "20261210T110000Z"),
+					el("Calendar:EndTime", "20261210T120000Z"),
+					el("Calendar:Subject", "Planning (moved)"),
+					el("Calendar:Reminder", "10"),
+					el("Calendar:BusyStatus", "2"),
+				]),
+			]),
+		]);
+		const after = collection(await wbxml(await h.request(q("Sync"), { body: syncBody("cal.default", key, [change]) })), "cal.default");
+		expect(childText(after, "AirSync:Status")).toBe("1");
+		const stored = cal.eventById(h.box.ctx, "ev1")!;
+		expect(stored.summary).toBe("Planning (moved)");
+		expect(stored.ics).toContain("DTSTART;TZID=Europe/London:20261210T110000");
+		expect(stored.ics).toContain("TRIGGER:-PT10M");
+		expect(stored.ics).toContain("X-APPLE-KEEP:yes");
+		expect(stored.ics).toContain("LOCATION:Room 1");
+		// Its own change is not sent back.
+		const quiet = await h.request(q("Sync"), { body: syncBody("cal.default", childText(after, "AirSync:SyncKey")!) });
+		expect(quiet.status).toBe(200);
+		if (quiet.headers.get("content-length") !== "0") {
+			const c = collection(await wbxml(quiet), "cal.default");
+			expect(child(c, "AirSync:Commands")).toBeUndefined();
+		}
+	});
+
+	it("adds an event from the phone, answers a repeated Add with the same item, and deletes it", async () => {
+		const h = await build();
+		const { key } = await primeEmpty(h, "cal.default");
+		const addCmd = el("AirSync:Commands", [
+			el("AirSync:Add", [
+				el("AirSync:ClientId", "c-1"),
+				el("AirSync:ApplicationData", [
+					el("Calendar:Timezone", (await import("../shared/eas/timezone")).utcBlob()),
+					el("Calendar:AllDayEvent", "0"),
+					el("Calendar:StartTime", "20261215T090000Z"),
+					el("Calendar:EndTime", "20261215T093000Z"),
+					el("Calendar:Subject", "Dentist"),
+					el("Calendar:UID", "phone-uid-1"),
+					el("Calendar:Recurrence", [el("Calendar:Type", "1"), el("Calendar:DayOfWeek", "2"), el("Calendar:Occurrences", "3")]),
+				]),
+			]),
+		]);
+		const first = collection(await wbxml(await h.request(q("Sync"), { body: syncBody("cal.default", key, [addCmd]) })), "cal.default");
+		const resp = child(child(first, "AirSync:Responses")!, "AirSync:Add")!;
+		expect(childText(resp, "AirSync:Status")).toBe("1");
+		const id = childText(resp, "AirSync:ServerId")!;
+		const stored = cal.eventById(h.box.ctx, id)!;
+		expect(stored.uid).toBe("phone-uid-1");
+		expect(stored.rrule).toBe("FREQ=WEEKLY;BYDAY=MO;COUNT=3");
+		// The answer was lost: the phone repeats the old key and the same Add.
+		const again = collection(await wbxml(await h.request(q("Sync"), { body: syncBody("cal.default", key, [addCmd]) })), "cal.default");
+		expect(childText(child(child(again, "AirSync:Responses")!, "AirSync:Add")!, "AirSync:ServerId")).toBe(id);
+		expect(cal.eventsByUid(h.box.ctx, "phone-uid-1")).toHaveLength(1);
+
+		const del = el("AirSync:Commands", [el("AirSync:Delete", [el("AirSync:ServerId", id)])]);
+		const gone = collection(await wbxml(await h.request(q("Sync"), { body: syncBody("cal.default", childText(again, "AirSync:SyncKey")!, [del]) })), "cal.default");
+		expect(childText(gone, "AirSync:Status")).toBe("1");
+		expect(cal.eventById(h.box.ctx, id)).toBeNull();
+	});
+
+	it("syncs contacts both ways and keeps what the phone has no field for", async () => {
+		const h = await build();
+		cal.putContact(h.box.ctx, "contacts", "ada.vcf", CARD("ada"), {}, NOW, "c1");
+		const { key, answer } = await primeFolder(h, "book.contacts");
+		const data = child(childrenOf(child(answer, "AirSync:Commands")!, "AirSync:Add")[0]!, "AirSync:ApplicationData")!;
+		expect(childText(data, "Contacts:FirstName")).toBe("Ada");
+		expect(childText(data, "Contacts:Email1Address")).toBe("ada@example.org");
+		expect(childText(data, "Contacts:MobilePhoneNumber")).toBe("+44 20 7946 0000");
+
+		const change = el("AirSync:Commands", [
+			el("AirSync:Change", [
+				el("AirSync:ServerId", "c1"),
+				el("AirSync:ApplicationData", [
+					el("Contacts:FirstName", "Ada"),
+					el("Contacts:LastName", "King"),
+					el("Contacts:Email1Address", "ada@example.org"),
+					el("Contacts:Email2Address", "\"Ada\" <ada@home.example>"),
+					el("Contacts:MobilePhoneNumber", "+44 20 7946 0000"),
+					el("Contacts:CompanyName", "Analytical Engines"),
+				]),
+			]),
+		]);
+		const after = collection(await wbxml(await h.request(q("Sync"), { body: syncBody("book.contacts", key, [change]) })), "book.contacts");
+		expect(childText(after, "AirSync:Status")).toBe("1");
+		const row = cal.contactById(h.box.ctx, "c1")!;
+		expect(row.fn).toBe("Ada King");
+		expect(row.org).toBe("Analytical Engines");
+		expect(JSON.parse(row.emails).map((e: { value: string }) => e.value)).toEqual(["ada@example.org", "ada@home.example"]);
+		expect(row.vcard).toContain("X-ABLabel:keep me");
+	});
+
+	it("refuses changes from a read-only password and sends the server's copy back", async () => {
+		const h = await build();
+		cal.putContact(h.box.ctx, "contacts", "ada.vcf", CARD("ada"), {}, NOW, "c1");
+		const { key } = await primeFolder(h, "book.contacts");
+		const r = easPim.syncPim(
+			h.box.ctx,
+			`${h.appPasswordId}:dev1`,
+			{ folderId: "book.contacts", syncKey: key, getChanges: true, windowSize: 100, filterType: null, bodyLimit: 0, ops: [{ kind: "delete", id: "c1" }] },
+			{ organise: false, delete: false, destroy: false },
+			{ now: NOW, mailbox: SUPPORT },
+		);
+		expect(cal.contactById(h.box.ctx, "c1")).not.toBeNull();
+		expect(r.adds.map((a) => a.id)).toEqual(["c1"]);
+	});
+
+	it("answers an invitation from the phone with MeetingResponse", async () => {
+		const h = await build();
+		const invite = ["BEGIN:VCALENDAR", "VERSION:2.0", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:inv-1@google.com", "DTSTART:20261212T150000Z", "DTEND:20261212T160000Z", "SUMMARY:Coffee", "ORGANIZER;CN=Bob:mailto:bob@gmail.com", `ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${SUPPORT}`, "SEQUENCE:0", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+		h.box.insert({ id: "m-inv", subject: "Invitation: Coffee", sender: "bob@gmail.com" });
+		h.box.db.exec(`INSERT INTO attachments (id, email_id, filename, mimetype, size) VALUES ('a1', 'm-inv', 'invite.ics', 'text/calendar', ${invite.length})`);
+		const { attachmentKey } = await import("../workers/lib/attachments");
+		await h.r2.put(attachmentKey("m-inv", "a1", "invite.ics"), invite);
+
+		const res = await wbxml(
+			await h.request(q("MeetingResponse"), {
+				body: el("MeetingResponse:MeetingResponse", [
+					el("MeetingResponse:Request", [el("MeetingResponse:UserResponse", "1"), el("MeetingResponse:CollectionId", "inbox"), el("MeetingResponse:RequestId", "m-inv")]),
+				]),
+			}),
+		);
+		const result = child(res, "MeetingResponse:Result")!;
+		expect(childText(result, "MeetingResponse:Status")).toBe("1");
+		expect(childText(result, "MeetingResponse:CalendarId")).toBeTruthy();
+		await h.settle();
+		// 14.1 has no SendResponse: the phone mails the reply itself, so the server only records it.
+		expect(sent.messages).toHaveLength(0);
+		const [stored] = cal.eventsByUid(h.box.ctx, "inv-1@google.com");
+		expect(stored!.ics).toContain("PARTSTAT=ACCEPTED");
+
+		// With SendResponse (16.x), the server sends the reply.
+		const again = await wbxml(
+			await h.request(q("MeetingResponse"), {
+				body: el("MeetingResponse:MeetingResponse", [
+					el("MeetingResponse:Request", [
+						el("MeetingResponse:UserResponse", "3"),
+						el("MeetingResponse:CollectionId", "inbox"),
+						el("MeetingResponse:RequestId", "m-inv"),
+						el("MeetingResponse:SendResponse", [el("MeetingResponse:Status", "1")]),
+					]),
+				]),
+			}),
+		);
+		expect(childText(child(again, "MeetingResponse:Result")!, "MeetingResponse:Status")).toBe("1");
+		await h.settle();
+		expect(sent.messages).toHaveLength(1);
+		expect(sent.messages[0]!.to).toEqual(["bob@gmail.com"]);
+	});
+
+	it("an item changed before the device confirms its Add is still sent after a Ping check", async () => {
+		const h = await build();
+		const { key } = await primeEmpty(h, "book.contacts");
+		cal.putContact(h.box.ctx, "contacts", "ada.vcf", CARD("ada"), {}, NOW, "c1");
+		// The server sends the Add; the device has not confirmed it yet.
+		const sentAdd = collection(await wbxml(await h.request(q("Sync"), { body: syncBody("book.contacts", key) })), "book.contacts");
+		expect(childrenOf(child(sentAdd, "AirSync:Commands")!, "AirSync:Add")).toHaveLength(1);
+		const row = cal.contactById(h.box.ctx, "c1")!;
+		cal.putContact(h.box.ctx, "contacts", "ada.vcf", CARD("ada").replace("FN:Ada Lovelace", "FN:Ada King"), { ifMatch: [row.etag] }, NOW + 1000, "x");
+		expect(easCommands.checkChanges(h.box.ctx, `${h.appPasswordId}:dev1`, ["book.contacts"], NOW + 2000).changed).toEqual(["book.contacts"]);
+		// The device confirms the Add with the next key, and gets the change.
+		const next = collection(await wbxml(await h.request(q("Sync"), { body: syncBody("book.contacts", childText(sentAdd, "AirSync:SyncKey")!) })), "book.contacts");
+		const changes = childrenOf(child(next, "AirSync:Commands")!, "AirSync:Change");
+		expect(changes.map((c) => childText(c, "AirSync:ServerId"))).toEqual(["c1"]);
+	});
+
+	it("a refused change from the phone is answered with the server's copy", async () => {
+		const h = await build();
+		cal.putEvent(h.box.ctx, "default", "plan.ics", EVENT("plan-r"), {}, NOW, "ev1");
+		const { key } = await primeFolder(h, "cal.default");
+		const bad = el("AirSync:Commands", [
+			el("AirSync:Change", [el("AirSync:ServerId", "ev1"), el("AirSync:ApplicationData", [el("Calendar:StartTime", "20261210T110000Z"), el("Calendar:EndTime", "20261210T100000Z")])]),
+		]);
+		const after = collection(await wbxml(await h.request(q("Sync"), { body: syncBody("cal.default", key, [bad]) })), "cal.default");
+		expect(childText(child(child(after, "AirSync:Responses")!, "AirSync:Change")!, "AirSync:Status")).toBe("6");
+		// The same answer may already carry the server's copy; otherwise the next Sync does.
+		const inline = child(after, "AirSync:Commands");
+		if (inline) {
+			expect(childrenOf(inline, "AirSync:Change").map((c) => childText(c, "AirSync:ServerId"))).toEqual(["ev1"]);
+			return;
+		}
+		const res = await h.request(q("Sync"), { body: syncBody("cal.default", childText(after, "AirSync:SyncKey")!) });
+		const next = collection(await wbxml(res), "cal.default");
+		expect(childrenOf(child(next, "AirSync:Commands")!, "AirSync:Change").map((c) => childText(c, "AirSync:ServerId"))).toEqual(["ev1"]);
+	});
+
+	it("MeetingResponse with SendResponse needs the right to send from the mailbox", async () => {
+		const authz = await import("../workers/lib/authz");
+		const spy = vi.spyOn(authz, "sendAttributionFor").mockReturnValue(null);
+		try {
+			const h = await build();
+			const mine = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:mine", "DTSTART:20261212T150000Z", "DTEND:20261212T160000Z", "SUMMARY:Mine", "ORGANIZER:mailto:bob@gmail.com", `ATTENDEE:mailto:${SUPPORT}`, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+			cal.putEvent(h.box.ctx, "default", "m.ics", mine, {}, NOW, "ev3");
+			const res = await wbxml(
+				await h.request(q("MeetingResponse"), {
+					body: el("MeetingResponse:MeetingResponse", [
+						el("MeetingResponse:Request", [el("MeetingResponse:UserResponse", "1"), el("MeetingResponse:CollectionId", "cal.default"), el("MeetingResponse:RequestId", "ev3"), el("MeetingResponse:SendResponse", [])]),
+					]),
+				}),
+			);
+			expect(childText(child(res, "MeetingResponse:Result")!, "MeetingResponse:Status")).toBe("3");
+			await h.settle();
+			expect(sent.messages).toHaveLength(0);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("keeps the body limit when a later Sync sends only a calendar window", async () => {
+		const h = await build();
+		const dev = `${h.appPasswordId}:dev1`;
+		// The device exists once it has made a request.
+		await primeEmpty(h, "cal.default");
+		const base = { folderId: "cal.default", getChanges: true, windowSize: 100, ops: [] as never[] };
+		const all = { organise: true, delete: true, destroy: true };
+		const first = easPim.syncPim(h.box.ctx, dev, { ...base, syncKey: "0", filterType: 0, bodyLimit: 1000 }, all, { now: NOW, mailbox: SUPPORT });
+		expect(first.status).toBe(1);
+		easPim.syncPim(h.box.ctx, dev, { ...base, syncKey: first.syncKey, filterType: 4, bodyLimit: -1 }, all, { now: NOW, mailbox: SUPPORT });
+		const row = h.box.db.prepare(`SELECT options FROM eas_collections WHERE device_id = ? AND folder_id = 'cal.default'`).get(dev) as { options: string };
+		expect(JSON.parse(row.options)).toEqual({ filterType: 4, bodyLimit: 1000 });
+	});
+
+	it("a MeetingResponse from the inbox merges the updated invitation and answers only its occurrence", async () => {
+		const h = await build();
+		const series = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:wk@google.com", "DTSTAMP:20261201T000000Z", "DTSTART:20261210T150000Z", "DTEND:20261210T160000Z", "RRULE:FREQ=WEEKLY", "SUMMARY:Weekly", "ORGANIZER:mailto:bob@gmail.com", `ATTENDEE;PARTSTAT=ACCEPTED:mailto:${SUPPORT}`, "SEQUENCE:0", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+		cal.putEvent(h.box.ctx, "default", "wk.ics", series, {}, NOW, "ev-wk");
+		// The organiser moves the 17 December occurrence an hour later and asks again.
+		const moved = ["BEGIN:VCALENDAR", "VERSION:2.0", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:wk@google.com", "DTSTAMP:20261201T000000Z", "RECURRENCE-ID:20261217T150000Z", "DTSTART:20261217T160000Z", "DTEND:20261217T170000Z", "SUMMARY:Weekly", "ORGANIZER:mailto:bob@gmail.com", `ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${SUPPORT}`, "SEQUENCE:1", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+		h.box.insert({ id: "m-wk", subject: "Updated: Weekly", sender: "bob@gmail.com" });
+		h.box.db.exec(`INSERT INTO attachments (id, email_id, filename, mimetype, size) VALUES ('a-wk', 'm-wk', 'invite.ics', 'text/calendar', ${moved.length})`);
+		const { attachmentKey } = await import("../workers/lib/attachments");
+		await h.r2.put(attachmentKey("m-wk", "a-wk", "invite.ics"), moved);
+		const res = await wbxml(
+			await h.request(q("MeetingResponse"), {
+				body: el("MeetingResponse:MeetingResponse", [el("MeetingResponse:Request", [el("MeetingResponse:UserResponse", "3"), el("MeetingResponse:CollectionId", "inbox"), el("MeetingResponse:RequestId", "m-wk")])]),
+			}),
+		);
+		expect(childText(child(res, "MeetingResponse:Result")!, "MeetingResponse:Status")).toBe("1");
+		const stored = cal.eventById(h.box.ctx, "ev-wk")!.ics;
+		expect(stored).toContain("DTSTART:20261217T160000Z");
+		const { eventsOf, parseICalendar, prop, props } = await import("../shared/icalendar");
+		const events = eventsOf(parseICalendar(stored)!);
+		const mine = (e: (typeof events)[number]) => props(e, "ATTENDEE").find((a) => a.value.toLowerCase().endsWith(SUPPORT))!.params.PARTSTAT;
+		expect(mine(events.find((e) => !prop(e, "RECURRENCE-ID"))!)).toBe("ACCEPTED");
+		expect(mine(events.find((e) => prop(e, "RECURRENCE-ID"))!)).toBe("DECLINED");
+	});
+
+	it("calendar collections share the Sync-level WindowSize with mail", async () => {
+		const h = await build();
+		for (let i = 0; i < 5; i += 1) cal.putEvent(h.box.ctx, "default", `w${i}.ics`, EVENT(`w-${i}`), {}, NOW, `evw${i}`);
+		const first = collection(await wbxml(await h.request(q("Sync"), { body: syncBody("cal.default", "0") })), "cal.default");
+		const body = el("AirSync:Sync", [
+			el("AirSync:Collections", [el("AirSync:Collection", [el("AirSync:SyncKey", childText(first, "AirSync:SyncKey")!), el("AirSync:CollectionId", "cal.default"), el("AirSync:WindowSize", "100")])]),
+			el("AirSync:WindowSize", "2"),
+		]);
+		const answer = collection(await wbxml(await h.request(q("Sync"), { body })), "cal.default");
+		expect(childrenOf(child(answer, "AirSync:Commands")!, "AirSync:Add")).toHaveLength(2);
+		expect(child(answer, "AirSync:MoreAvailable")).toBeDefined();
+	});
+
+	it("MeetingResponse refuses an event the mailbox is not on", async () => {
+		const h = await build();
+		const other = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:not-me", "DTSTART:20261212T150000Z", "DTEND:20261212T160000Z", "SUMMARY:Theirs", "ORGANIZER:mailto:bob@gmail.com", "ATTENDEE:mailto:someone@else.example", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+		cal.putEvent(h.box.ctx, "default", "n.ics", other, {}, NOW, "ev2");
+		const res = await wbxml(
+			await h.request(q("MeetingResponse"), {
+				body: el("MeetingResponse:MeetingResponse", [el("MeetingResponse:Request", [el("MeetingResponse:UserResponse", "1"), el("MeetingResponse:CollectionId", "cal.default"), el("MeetingResponse:RequestId", "ev2")])]),
+			}),
+		);
+		expect(childText(child(res, "MeetingResponse:Result")!, "MeetingResponse:Status")).toBe("2");
+	});
+
+	it("tells a waiting phone when a calendar changes, and refuses the wrong class", async () => {
+		const h = await build();
+		const { key } = await primeEmpty(h, "cal.default");
+		expect(easCommands.checkChanges(h.box.ctx, `${h.appPasswordId}:dev1`, ["cal.default"], NOW).changed).toEqual([]);
+		cal.putEvent(h.box.ctx, "default", "x.ics", EVENT("x"), {}, NOW, "ev9");
+		expect(easCommands.checkChanges(h.box.ctx, `${h.appPasswordId}:dev1`, ["cal.default"], NOW).changed).toEqual(["cal.default"]);
+		const wrong = collection(
+			await wbxml(await h.request(q("Sync"), { version: "12.1", body: syncBody("cal.default", key, [el("AirSync:Class", "Email")]) })),
+			"cal.default",
+		);
+		expect(childText(wrong, "AirSync:Status")).toBe("12");
 	});
 });

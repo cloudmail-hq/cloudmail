@@ -57,8 +57,8 @@ export async function handlePing(ctx: EasContext, body: EasNode | null): Promise
 				// The same folder twice, or one without an id or class, is a syntax error.
 				if (!id || id.length > EAS_ID_MAX || !klass || seen.has(id)) return status(4);
 				seen.add(id);
-				// Only mail is served; other classes never change here.
-				if (klass === "Email") mail.push(id);
+				// Mail, calendars and address books are served; other classes never change here.
+				if (klass === "Email" || klass === "Calendar" || klass === "Contacts") mail.push(id);
 			}
 			if (seen.size > MAX_PING_FOLDERS) return status(6, [el(`${P}:MaxFolders`, String(MAX_PING_FOLDERS))]);
 			folders = mail;

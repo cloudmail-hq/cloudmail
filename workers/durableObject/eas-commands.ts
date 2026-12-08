@@ -43,6 +43,7 @@ import {
 	type EasStoredOptions,
 } from "./eas-sync";
 import * as trash from "./trash";
+import { checkPim, estimatePim, isPimFolder } from "./eas-pim";
 
 type Sql = DurableObjectState["storage"]["sql"];
 
@@ -162,7 +163,7 @@ export function syncCollection(
 		/** A refused command leaves the device out of step; the diff below fixes it. */
 		let outOfStep = false;
 		const forget = (id: string) =>
-			sql.exec(`DELETE FROM eas_items WHERE device_id = ? AND folder_id = ? AND email_id = ?`, deviceId, folderId, id);
+			sql.exec(`DELETE FROM eas_items WHERE device_id = ? AND folder_id = ? AND item_id = ?`, deviceId, folderId, id);
 
 		for (const op of req.ops) {
 			if (op.kind === "fetch") {
@@ -180,7 +181,7 @@ export function syncCollection(
 				if (!caps.organise) {
 					// Mark the device's copy as stale so the server's state is sent back.
 					sql.exec(
-						`UPDATE eas_items SET stamp = '' WHERE device_id = ? AND folder_id = ? AND email_id = ?`,
+						`UPDATE eas_items SET stamp = '' WHERE device_id = ? AND folder_id = ? AND item_id = ?`,
 						deviceId,
 						folderId,
 						op.id,
@@ -195,7 +196,7 @@ export function syncCollection(
 				// change made elsewhere that it has not been sent yet stays unsent.
 				const held = rows<{ stamp: string }>(
 					sql,
-					`SELECT stamp FROM eas_items WHERE device_id = ? AND folder_id = ? AND email_id = ?`,
+					`SELECT stamp FROM eas_items WHERE device_id = ? AND folder_id = ? AND item_id = ?`,
 					deviceId,
 					folderId,
 					op.id,
@@ -206,7 +207,7 @@ export function syncCollection(
 						(op.flagged === undefined ? held[1] : flagged ? "1" : "0") +
 						held.slice(2);
 					sql.exec(
-						`UPDATE eas_items SET stamp = ? WHERE device_id = ? AND folder_id = ? AND email_id = ?`,
+						`UPDATE eas_items SET stamp = ? WHERE device_id = ? AND folder_id = ? AND item_id = ?`,
 						next,
 						deviceId,
 						folderId,
@@ -355,7 +356,7 @@ export function syncCollection(
 
 		for (const [id, op, stamp] of pending) {
 			sql.exec(
-				`INSERT OR REPLACE INTO eas_pending (device_id, folder_id, email_id, op, stamp) VALUES (?, ?, ?, ?, ?)`,
+				`INSERT OR REPLACE INTO eas_pending (device_id, folder_id, item_id, op, stamp) VALUES (?, ?, ?, ?, ?)`,
 				deviceId,
 				folderId,
 				id,
@@ -436,6 +437,12 @@ export function checkChanges(ctx: DurableObjectState, deviceId: string, folderId
 	const out: ChangeCheck = { changed: [], missing: [] };
 	const version = mailboxVersion(sql);
 	for (const folderId of folderIds) {
+		if (isPimFolder(folderId)) {
+			const state = checkPim(ctx, deviceId, folderId, now);
+			if (state === "missing") out.missing.push(folderId);
+			else if (state === "changed") out.changed.push(folderId);
+			continue;
+		}
 		if (!isSyncableFolder(ctx, folderId)) {
 			out.missing.push(folderId);
 			continue;
@@ -479,6 +486,7 @@ export function estimateChanges(
 	now: number,
 ): { status: 1 | 2 | 3 | 4; estimate: number } {
 	const sql = ctx.storage.sql;
+	if (isPimFolder(folderId)) return estimatePim(ctx, deviceId, folderId, keyText, filterType, now);
 	if (!isSyncableFolder(ctx, folderId)) return { status: 2, estimate: 0 };
 	const key = parseKey(keyText);
 	const row = easCollection(sql, deviceId, folderId);
@@ -537,7 +545,7 @@ export function moveItems(
 			}
 			if (!moved) return { id: m.id, status: 5 };
 			// The device drops it from the source folder itself.
-			sql.exec(`DELETE FROM eas_items WHERE device_id = ? AND folder_id = ? AND email_id = ?`, deviceId, m.from, m.id);
+			sql.exec(`DELETE FROM eas_items WHERE device_id = ? AND folder_id = ? AND item_id = ?`, deviceId, m.from, m.id);
 			return { id: m.id, status: 3, newId: m.id };
 		}),
 	);

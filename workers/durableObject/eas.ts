@@ -27,6 +27,7 @@
  */
 
 import { Folders } from "../../shared/folders";
+import { pimFolders } from "./eas-pim";
 
 /** Migration body; registered in ./migrations.ts. */
 export const EAS_MIGRATION_SQL = `
@@ -169,7 +170,7 @@ export function getDevice(ctx: DurableObjectState, deviceId: string): EasDeviceR
 export function forgetDevice(ctx: DurableObjectState, deviceId: string): void {
 	const sql = ctx.storage.sql;
 	ctx.storage.transactionSync(() => {
-		for (const table of ["eas_items", "eas_pending", "eas_collections", "eas_sent", "eas_devices"]) {
+		for (const table of ["eas_items", "eas_pending", "eas_collections", "eas_client_ids", "eas_sent", "eas_devices"]) {
 			sql.exec(`DELETE FROM ${table} WHERE device_id = ?`, deviceId);
 		}
 	});
@@ -299,12 +300,16 @@ export function releaseSend(ctx: DurableObjectState, deviceId: string, clientId:
 
 // ── Folder list ────────────────────────────────────────────────────
 
-/** The folders a mail app sees, in a stable order. */
-export function folderList(ctx: DurableObjectState): EasFolder[] {
+/**
+ * The folders a mail app sees, in a stable order: the mail folders, then each
+ * calendar and address book (`./eas-pim.ts`, ids `cal.…` and `book.…`).
+ */
+export function folderList(ctx: DurableObjectState, now = Date.now()): EasFolder[] {
 	const found = rows<{ id: string; name: string }>(ctx.storage.sql, `SELECT id, name FROM folders ORDER BY id`);
-	return found
-		.filter((f) => !HIDDEN_FOLDERS.includes(f.id) && f.id.length <= EAS_ID_MAX && f.id !== "0")
+	const mail = found
+		.filter((f) => !HIDDEN_FOLDERS.includes(f.id) && f.id.length <= EAS_ID_MAX && f.id !== "0" && !/^(cal|book)\./.test(f.id))
 		.map((f) => ({ id: f.id, name: f.name, type: FOLDER_TYPES[f.id] ?? USER_MAIL_FOLDER, parent: "0" }));
+	return [...mail, ...pimFolders(ctx, now).filter((f) => f.id.length <= EAS_ID_MAX)];
 }
 
 export function isSyncableFolder(ctx: DurableObjectState, folderId: string): boolean {
@@ -313,11 +318,12 @@ export function isSyncableFolder(ctx: DurableObjectState, folderId: string): boo
 }
 
 /** What the device believes about a folder: its name and parent. */
-type FolderSnapshot = Record<string, { n: string; p: string }>;
+/** What a device was told about each folder. `t` (type) is absent in snapshots older than 1.11.0. */
+type FolderSnapshot = Record<string, { n: string; p: string; t?: number }>;
 
 function snapshotOf(folders: EasFolder[]): FolderSnapshot {
 	const out: FolderSnapshot = {};
-	for (const f of folders) out[f.id] = { n: f.name, p: f.parent };
+	for (const f of folders) out[f.id] = { n: f.name, p: f.parent, t: f.type };
 	return out;
 }
 
@@ -387,13 +393,19 @@ export function folderSync(
 
 		const adds: EasFolder[] = [];
 		const updates: EasFolder[] = [];
+		// A folder whose type changed (another calendar became the default) is
+		// removed and added again: an Update cannot change a folder's type.
+		const retyped: string[] = [];
 		for (const f of current) {
 			const had = known[f.id];
 			if (!had) adds.push(f);
-			else if (had.n !== f.name || had.p !== f.parent) updates.push(f);
+			else if (had.t !== undefined && had.t !== f.type) {
+				retyped.push(f.id);
+				adds.push(f);
+			} else if (had.n !== f.name || had.p !== f.parent) updates.push(f);
 		}
 		const live = new Set(current.map((f) => f.id));
-		const deletes = Object.keys(known).filter((id) => !live.has(id));
+		const deletes = [...Object.keys(known).filter((id) => !live.has(id)), ...retyped];
 		if (!adds.length && !updates.length && !deletes.length) {
 			return { status: 1 as const, key: String(key), ...none };
 		}
@@ -484,7 +496,7 @@ export function folderChange(ctx: DurableObjectState, deviceId: string, keyText:
 				// cascades on delete, and deleting a folder must not destroy mail.
 				moved = sql.exec(`UPDATE emails SET folder_id = ? WHERE folder_id = ?`, Folders.INBOX, serverId).rowsWritten;
 				sql.exec(`DELETE FROM folders WHERE id = ?`, serverId);
-				for (const table of ["eas_items", "eas_pending", "eas_collections"]) {
+				for (const table of ["eas_items", "eas_pending", "eas_collections", "eas_client_ids"]) {
 					sql.exec(`DELETE FROM ${table} WHERE folder_id = ?`, serverId);
 				}
 				delete known[serverId];
