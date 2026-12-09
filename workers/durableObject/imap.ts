@@ -32,8 +32,11 @@
  * any change in it had.
  *
  * The bridge is optional and off by default. The tables exist in every
- * mailbox, because a trigger has to see every change from the start for the
- * UIDs to mean anything; they cost a few bytes per message.
+ * mailbox but stay empty, and the triggers don't exist, until the mailbox's
+ * first IMAP request (see "On and off" below). While IMAP is off, mail writes
+ * touch nothing here. The one exception is `imap_keywords`: a mailbox that
+ * used IMAP keeps one row per message a mail app marked \Answered or with a
+ * keyword, so they come back if IMAP is turned on again.
  */
 
 import { Folders } from "../../shared/folders";
@@ -60,7 +63,7 @@ export const IMAP_HIDDEN_FOLDERS: readonly string[] = [Folders.SCHEDULED, Folder
  * Existing mail is numbered in date order, oldest first, so a client's first
  * sync shows the same order it will see for new mail.
  */
-export const IMAP_MIGRATION_SQL = `
+export const IMAP_TABLES_SQL = `
     CREATE TABLE IF NOT EXISTS imap_state (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         modseq INTEGER NOT NULL
@@ -97,9 +100,31 @@ export const IMAP_MIGRATION_SQL = `
     );
     CREATE INDEX IF NOT EXISTS idx_imap_expunged_modseq ON imap_expunged(folder_id, modseq);
 
-    INSERT OR IGNORE INTO imap_folders (folder_id, uidvalidity)
-        SELECT id, CAST(strftime('%s', 'now') AS INTEGER) FROM folders;
+    -- \Answered and keywords a mail app set, kept while IMAP state is off so
+    -- turning it on again gives them back. Only messages that have some.
+    CREATE TABLE IF NOT EXISTS imap_keywords (
+        email_id TEXT PRIMARY KEY,
+        flags TEXT NOT NULL
+    );
+`;
 
+/** The trigger names, for dropping them while IMAP is off. */
+export const IMAP_TRIGGERS = [
+	"imap_folder_insert",
+	"imap_folder_delete",
+	"imap_email_insert",
+	"imap_email_move",
+	"imap_email_edit",
+	"imap_email_flags",
+	"imap_email_delete",
+] as const;
+
+/**
+ * The triggers that keep the IMAP state current. They exist only while this
+ * mailbox uses IMAP (see {@link activateImap}): with IMAP off, mail writes
+ * touch nothing here, so they cost nothing.
+ */
+export const IMAP_TRIGGERS_SQL = `
     CREATE TRIGGER IF NOT EXISTS imap_folder_insert AFTER INSERT ON folders BEGIN
         -- A folder made again under an old id gets a new UIDVALIDITY. Any UIDs
         -- still held under that id (mail that pointed at a folder row that was
@@ -205,7 +230,7 @@ export const IMAP_MIGRATION_SQL = `
 /**
  * Number the mail that existed before the migration, oldest first. Runs in the
  * same migration, after the tables and triggers exist. Kept apart from
- * {@link IMAP_MIGRATION_SQL} so the trigger text reads on its own.
+ * {@link IMAP_TRIGGERS_SQL} so the trigger text reads on its own.
  */
 export const IMAP_BACKFILL_SQL = `
     INSERT INTO imap_folders (folder_id, uidvalidity)
@@ -223,6 +248,97 @@ export const IMAP_BACKFILL_SQL = `
     UPDATE imap_folders
        SET uidnext = COALESCE((SELECT MAX(uid) FROM imap_uids u WHERE u.folder_id = imap_folders.folder_id), 0) + 1;
 `;
+
+// ── On and off ─────────────────────────────────────────────────────
+//
+// IMAP is optional, and a mailbox that doesn't use it must cost nothing for
+// it. So the tables are empty and the triggers don't exist until the first
+// IMAP request for this mailbox (`activateImap`). The daily retention pass
+// takes them away again (`deactivateImap`) when an administrator has turned
+// IMAP off, or when nothing has used IMAP here for {@link IMAP_IDLE_DAYS}.
+// A client that comes back after that gets a new UIDVALIDITY and syncs the
+// folder again, which is what IMAP clients do when UIDVALIDITY changes.
+
+/**
+ * Keep the flags only IMAP stores (\Answered and keywords; \Deleted is a mark
+ * for the next expunge and is not kept) before the UID rows go.
+ */
+export const IMAP_KEEP_KEYWORDS_SQL = `
+    INSERT OR REPLACE INTO imap_keywords (email_id, flags)
+        SELECT email_id, TRIM(REPLACE(' ' || flags || ' ', ' \\Deleted ', ' ')) FROM imap_uids
+         WHERE TRIM(REPLACE(' ' || flags || ' ', ' \\Deleted ', ' ')) <> '';
+`;
+
+/** Days without an IMAP request after which a mailbox stops keeping IMAP state. */
+export const IMAP_IDLE_DAYS = 30;
+
+/** Durable Object storage keys. */
+export const IMAP_LAST_USED_KEY = "imap:lastUsed";
+export const IMAP_UIDVALIDITY_FLOOR_KEY = "imap:uidvalidityFloor";
+
+/** Whether this mailbox keeps IMAP state now (its triggers exist). */
+export function isImapActive(ctx: DurableObjectState): boolean {
+	return rows(ctx.storage.sql, `SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'imap_email_insert'`).length > 0;
+}
+
+/**
+ * Start keeping IMAP state: number every message (oldest first), then create
+ * the triggers that keep it current. One transaction, so a message written at
+ * the same time is either numbered by the backfill or by its trigger.
+ * `uidvalidityFloor` is the highest UIDVALIDITY this mailbox handed out
+ * before; new folders start above it, so a client that synced before a
+ * deactivation sees the change and syncs again.
+ */
+export function activateImap(ctx: DurableObjectState, uidvalidityFloor = 0): boolean {
+	if (isImapActive(ctx)) return false;
+	const sql = ctx.storage.sql;
+	ctx.storage.transactionSync(() => {
+		for (const table of ["imap_uids", "imap_expunged", "imap_folders"]) sql.exec(`DELETE FROM ${table}`);
+		sql.exec(`INSERT OR REPLACE INTO imap_state (id, modseq) VALUES (1, 1)`);
+		const now = Math.floor(Date.now() / 1000);
+		const validity = Math.max(now, uidvalidityFloor + 1);
+		sql.exec(`INSERT INTO imap_folders (folder_id, uidvalidity) SELECT id, ? FROM folders`, validity);
+		sql.exec(
+			`INSERT INTO imap_folders (folder_id, uidvalidity)
+			   SELECT DISTINCT folder_id, ? FROM emails WHERE folder_id NOT IN (SELECT folder_id FROM imap_folders)`,
+			validity,
+		);
+		sql.exec(
+			`INSERT INTO imap_uids (folder_id, uid, email_id, modseq)
+			   SELECT folder_id, ROW_NUMBER() OVER (PARTITION BY folder_id ORDER BY COALESCE(date, ''), id), id, 1 FROM emails`,
+		);
+		sql.exec(
+			`UPDATE imap_folders
+			    SET uidnext = COALESCE((SELECT MAX(uid) FROM imap_uids u WHERE u.folder_id = imap_folders.folder_id), 0) + 1`,
+		);
+		// The flags a mail app set before IMAP state was last turned off.
+		sql.exec(
+			`UPDATE imap_uids SET flags = (SELECT k.flags FROM imap_keywords k WHERE k.email_id = imap_uids.email_id)
+			  WHERE email_id IN (SELECT email_id FROM imap_keywords)`,
+		);
+		sql.exec(`DELETE FROM imap_keywords`);
+		sql.exec(IMAP_TRIGGERS_SQL);
+	});
+	return true;
+}
+
+/**
+ * Stop keeping IMAP state: drop the triggers and empty the tables, so mail
+ * writes touch nothing IMAP. The flags only IMAP stores are kept in
+ * `imap_keywords` (one short row per message that has some). Returns the
+ * highest UIDVALIDITY that was in use, for the next {@link activateImap}.
+ */
+export function deactivateImap(ctx: DurableObjectState): { wasActive: boolean; uidvalidity: number } {
+	const sql = ctx.storage.sql;
+	const wasActive = isImapActive(ctx);
+	const top = Number(rows<{ v: number | null }>(sql, `SELECT MAX(uidvalidity) AS v FROM imap_folders`)[0]?.v ?? 0);
+	ctx.storage.transactionSync(() => {
+		for (const name of IMAP_TRIGGERS) sql.exec(`DROP TRIGGER IF EXISTS ${name}`);
+		sql.exec(IMAP_KEEP_KEYWORDS_SQL);
+		for (const table of ["imap_uids", "imap_expunged", "imap_folders"]) sql.exec(`DELETE FROM ${table}`);
+	});
+	return { wasActive, uidvalidity: top };
+}
 
 // ── Reading ────────────────────────────────────────────────────────
 
@@ -552,6 +668,7 @@ export const IMAP_EXPUNGED_KEEP = 5000;
  */
 export function pruneImapExpunged(ctx: DurableObjectState): number {
 	const sql = ctx.storage.sql;
+	if (!isImapActive(ctx)) return 0;
 	let removed = 0;
 	const folders = rows<{ folder_id: string }>(
 		sql,
@@ -819,6 +936,7 @@ export function isImapFolder(ctx: DurableObjectState, folderId: string): boolean
  */
 export function renumberImapMessage(ctx: DurableObjectState, emailId: string): void {
 	const sql = ctx.storage.sql;
+	if (!isImapActive(ctx)) return;
 	const current = imapUidOf(ctx, emailId);
 	if (!current) return;
 	ctx.storage.transactionSync(() => {
@@ -877,4 +995,15 @@ export function copyAlreadyIn(ctx: DurableObjectState, folderId: string, message
 		folderId,
 	)[0];
 	return row ? Number(row.uid) : null;
+}
+
+/**
+ * While IMAP state is off nothing removes a deleted message's kept flags, so
+ * the daily pass does. Cheap when there are none, which is every mailbox that
+ * never used IMAP.
+ */
+export function pruneImapKeywords(ctx: DurableObjectState): number {
+	const sql = ctx.storage.sql;
+	if (rows(sql, `SELECT 1 FROM imap_keywords LIMIT 1`).length === 0) return 0;
+	return rows(sql, `DELETE FROM imap_keywords WHERE email_id NOT IN (SELECT id FROM emails) RETURNING email_id`).length;
 }

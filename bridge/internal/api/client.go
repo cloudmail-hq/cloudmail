@@ -44,6 +44,10 @@ type Creds struct {
 	ClientIP string
 	// Client is what the mail app said it is (IMAP ID), for "last used by".
 	Client string
+	// UIDValidity, when set, is the UIDVALIDITY the session holds for the
+	// folder it names UIDs in. The Worker refuses the request (409) when the
+	// folder was renumbered since.
+	UIDValidity uint32
 }
 
 // Error is an answer the Worker refused.
@@ -73,6 +77,9 @@ func (c *Client) do(ctx context.Context, creds Creds, method, path string, body 
 	}
 	if creds.Client != "" {
 		req.Header.Set("X-Cloudmail-Client", creds.Client)
+	}
+	if creds.UIDValidity != 0 {
+		req.Header.Set("X-Imap-Uidvalidity", strconv.FormatUint(uint64(creds.UIDValidity), 10))
 	}
 	if c.UserAgent != "" {
 		req.Header.Set("User-Agent", c.UserAgent)

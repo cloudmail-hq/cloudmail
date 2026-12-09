@@ -52,7 +52,7 @@ enter the IMAP server name: the host name mail apps will connect to, such as
 `imap.example.com`. Copy the **bridge key** shown: it is shown once. "New
 bridge key" makes another and stops the old one.
 
-While IMAP is off, the `/imap-bridge/v1` routes answer 404 to everyone.
+While IMAP is off, the `/imap-bridge/v1` routes answer 404 to everyone, and IMAP costs nothing: no bridge runs, and mail changes do no IMAP work. A mailbox that used IMAP before keeps only one short row per message a mail app marked answered or labelled, so those come back if IMAP is turned on again. A mailbox starts keeping it (message numbers for IMAP) on its first IMAP sign-in. The daily cleanup removes it again when IMAP is turned off, or after 30 days without IMAP use; a mail app that connects after that downloads its folders again.
 
 ## 2. Run the bridge
 

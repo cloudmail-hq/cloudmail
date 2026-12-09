@@ -33,9 +33,9 @@ func (m *matcher) textHits(field, value string) (map[uint32]bool, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	uids, err := m.s.opts.API.SearchText(ctx, m.s.creds, m.sel.folder.ID, []api.TextQuery{{Field: field, Value: value}})
+	uids, err := m.s.opts.API.SearchText(ctx, m.s.held(m.sel), m.sel.folder.ID, []api.TextQuery{{Field: field, Value: value}})
 	if err != nil {
-		return nil, errFor(err)
+		return nil, m.s.fail(errFor(err))
 	}
 	hits := make(map[uint32]bool, len(uids))
 	for _, u := range uids {
@@ -97,7 +97,7 @@ func (m *matcher) match(uid uint32, c *imap.SearchCriteria) (bool, error) {
 		} else {
 			b, err := m.s.body(m.sel.folder.ID, uid)
 			if err != nil {
-				return false, errFor(err)
+				return false, m.s.fail(errFor(err))
 			}
 			size = int64(len(b))
 		}
@@ -251,7 +251,7 @@ func (m *matcher) uidContains(set imap.UIDSet, uid uint32) bool {
 func (m *matcher) header(uid uint32) (*mail.Header, error) {
 	b, err := m.s.body(m.sel.folder.ID, uid)
 	if err != nil {
-		return nil, errFor(err)
+		return nil, m.s.fail(errFor(err))
 	}
 	h, err := textproto.ReadHeader(bufio.NewReader(bytes.NewReader(b)))
 	if err != nil {

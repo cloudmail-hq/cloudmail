@@ -21,6 +21,7 @@ import type { Env } from "../types";
 import { purgeExpiredAudit } from "./audit";
 import { listMailboxes } from "./email-helpers";
 import { getPrivacySettings } from "./privacy";
+import { readImapBridgeConfig } from "./imap-bridge-config";
 
 export const RETENTION_STATE_KEY = "retention/state.json";
 export const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -63,7 +64,7 @@ export function retentionDue(state: RetentionState, now: number): boolean {
 }
 
 interface MailboxRetentionStub {
-	applyRetention(policy: RetentionPolicy): Promise<{
+	applyRetention(policy: RetentionPolicy, options?: { imapEnabled?: boolean }): Promise<{
 		trackingEvents: number;
 		deliveryEvents: number;
 		trash: number;
@@ -88,6 +89,8 @@ export async function runRetentionTick(
 	if (!retentionDue(state, now)) return null;
 
 	const policy = (await getPrivacySettings(env.BUCKET)).retention;
+	// Mailboxes stop keeping IMAP state when IMAP is off for the deployment.
+	const imapEnabled = (await readImapBridgeConfig(env.BUCKET, { fresh: true })).enabled;
 	const progress = state.inProgress ?? { startedAt: now, nextMailbox: 0, auditDone: false };
 	const totals: RetentionTotals = {
 		mailboxes: 0,
@@ -106,7 +109,7 @@ export async function runRetentionTick(
 		const id = mailboxes[i];
 		try {
 			const stub = env.MAILBOX.get(env.MAILBOX.idFromName(id)) as unknown as MailboxRetentionStub;
-			const result = await stub.applyRetention(policy);
+			const result = await stub.applyRetention(policy, { imapEnabled });
 			totals.trackingEvents += result.trackingEvents;
 			totals.deliveryEvents += result.deliveryEvents;
 			totals.trash += result.trash;

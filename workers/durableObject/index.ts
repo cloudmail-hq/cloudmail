@@ -2156,7 +2156,40 @@ export class MailboxDO extends DurableObject<Env> {
 
 	// ── IMAP bridge (see ./imap.ts and workers/routes/imap-bridge.ts) ──
 
+	/**
+	 * Called by the bridge routes before every IMAP request. Turns IMAP state
+	 * on for this mailbox the first time (numbering its mail and adding the
+	 * triggers), and notes when IMAP was last used, at most once an hour, so
+	 * the daily pass can turn it off again for a mailbox nothing uses.
+	 */
+	async imapTouch() {
+		const now = Date.now();
+		if (!imap.isImapActive(this.ctx)) {
+			const floor = Number((await this.ctx.storage.get(imap.IMAP_UIDVALIDITY_FLOOR_KEY)) ?? 0);
+			// Noted first, so the daily pass never finds active state with no use recorded.
+			await this.ctx.storage.put(imap.IMAP_LAST_USED_KEY, now);
+			imap.activateImap(this.ctx, floor);
+			return;
+		}
+		const last = Number((await this.ctx.storage.get(imap.IMAP_LAST_USED_KEY)) ?? 0);
+		if (now - last > 60 * 60 * 1000) await this.ctx.storage.put(imap.IMAP_LAST_USED_KEY, now);
+	}
+
+	/** Stop keeping IMAP state here; see imap.deactivateImap. */
+	async imapDeactivate() {
+		const result = imap.deactivateImap(this.ctx);
+		if (result.uidvalidity > 0) {
+			const floor = Number((await this.ctx.storage.get(imap.IMAP_UIDVALIDITY_FLOOR_KEY)) ?? 0);
+			await this.ctx.storage.put(imap.IMAP_UIDVALIDITY_FLOOR_KEY, Math.max(floor, result.uidvalidity));
+		}
+		await this.ctx.storage.delete(imap.IMAP_LAST_USED_KEY);
+		return result.wasActive;
+	}
+
 	async imapFolders() {
+		// A bridge request that skipped imapTouch (a Worker from before 1.12.1
+		// during a deploy) still gets real UIDVALIDITY and UIDNEXT values.
+		if (!imap.isImapActive(this.ctx)) await this.imapTouch();
 		return imap.listImapFolders(this.ctx);
 	}
 
@@ -3369,15 +3402,31 @@ export class MailboxDO extends DurableObject<Env> {
 	 * event purging and the trash sweep now; when a batch fills, the alarm
 	 * finishes the rest in further bounded batches.
 	 */
-	async applyRetention(policyInput: RetentionPolicy) {
+	async applyRetention(policyInput: RetentionPolicy, options: { imapEnabled?: boolean } = {}) {
 		const policy = normalizeRetention(policyInput);
 		await this.ctx.storage.put(retention.RETENTION_POLICY_KEY, policy);
 		const events = retention.purgeExpiredEvents(this.ctx, policy);
 		const binned = trash.purgeExpiredTrash(this.ctx, { retentionDays: policy.trashDays });
 		try {
-			imap.pruneImapExpunged(this.ctx);
+			// IMAP state costs a few writes on every mail change, so it is kept only
+			// while IMAP is on for the deployment and something used it lately.
+			if (imap.isImapActive(this.ctx)) {
+				const stored = await this.ctx.storage.get(imap.IMAP_LAST_USED_KEY);
+				if (stored === undefined) {
+					// Active with no use recorded: start the idle clock now rather than
+					// treat it as unused for ever.
+					await this.ctx.storage.put(imap.IMAP_LAST_USED_KEY, Date.now());
+				}
+				const idle = stored !== undefined && Date.now() - Number(stored) > imap.IMAP_IDLE_DAYS * 86_400_000;
+				// Only an explicit "off" from the caller turns IMAP state off, so a
+				// caller that doesn't know (an older Worker mid-deploy) changes nothing.
+				if (options.imapEnabled === false || idle) await this.imapDeactivate();
+				else imap.pruneImapExpunged(this.ctx);
+			} else {
+				imap.pruneImapKeywords(this.ctx);
+			}
 		} catch (e) {
-			console.error("retention: IMAP expunge pruning failed:", (e as Error).message);
+			console.error("retention: IMAP upkeep failed:", (e as Error).message);
 		}
 		for (const key of binned.attachmentKeys) {
 			await this.env.BUCKET.delete(key).catch((e: unknown) =>

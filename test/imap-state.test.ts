@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { mailboxSqlite } from "./helpers/mailbox-sqlite";
+import { mailboxSqlite as plainMailbox } from "./helpers/mailbox-sqlite";
+import { activateImap } from "../workers/durableObject/imap";
+
+/** A mailbox that uses IMAP: its state is on, as after its first IMAP request. */
+function mailboxSqlite() {
+	const box = plainMailbox();
+	activateImap(box.ctx);
+	return box;
+}
 import { applyMigrations, mailboxMigrations } from "../workers/durableObject/migrations";
 import {
 	deletedImapUids,
@@ -135,35 +143,22 @@ describe("IMAP state", () => {
 		expect(listImapMessages(box.ctx, "inbox", 5, 2).hasMore).toBe(false);
 	});
 
-	it("numbers mail that existed before the migration, oldest first", () => {
-		const db = new DatabaseSync(":memory:");
-		const exec = (query: string, ...bindings: unknown[]) => {
-			const trimmed = query.trim();
-			if (/^(select|with)/i.test(trimmed)) {
-				const r = db.prepare(trimmed).all(...(bindings as never[]));
-				return { toArray: () => r, [Symbol.iterator]: () => r[Symbol.iterator]() };
-			}
-			if (bindings.length === 0) db.exec(trimmed);
-			else db.prepare(trimmed).run(...(bindings as never[]));
-			return { toArray: () => [], [Symbol.iterator]: () => [][Symbol.iterator]() };
-		};
-		const sql = { exec } as unknown as SqlStorage;
-		const at = mailboxMigrations.findIndex((m) => m.name === "57_imap_state");
-		applyMigrations(sql, mailboxMigrations.slice(0, at));
-		db.prepare(`INSERT INTO emails (id, folder_id, date) VALUES ('new', 'inbox', '2026-10-02T00:00:00Z')`).run();
-		db.prepare(`INSERT INTO emails (id, folder_id, date) VALUES ('old', 'inbox', '2026-10-01T00:00:00Z')`).run();
-		db.prepare(`INSERT INTO emails (id, folder_id, date) VALUES ('arch', 'archive', '2026-10-03T00:00:00Z')`).run();
-		applyMigrations(sql, mailboxMigrations);
-		const uids = db.prepare(`SELECT email_id, folder_id, uid FROM imap_uids ORDER BY folder_id, uid`).all();
+	it("numbers existing mail oldest first when IMAP is turned on", () => {
+		const box = plainMailbox();
+		box.db.prepare(`INSERT INTO emails (id, folder_id, date) VALUES ('new', 'inbox', '2026-10-02T00:00:00Z')`).run();
+		box.db.prepare(`INSERT INTO emails (id, folder_id, date) VALUES ('old', 'inbox', '2026-10-01T00:00:00Z')`).run();
+		box.db.prepare(`INSERT INTO emails (id, folder_id, date) VALUES ('arch', 'archive', '2026-10-03T00:00:00Z')`).run();
+		activateImap(box.ctx);
+		const uids = box.db.prepare(`SELECT email_id, folder_id, uid FROM imap_uids ORDER BY folder_id, uid`).all();
 		expect(uids).toEqual([
 			{ email_id: "arch", folder_id: "archive", uid: 1 },
 			{ email_id: "old", folder_id: "inbox", uid: 1 },
 			{ email_id: "new", folder_id: "inbox", uid: 2 },
 		]);
-		expect((db.prepare(`SELECT uidnext FROM imap_folders WHERE folder_id = 'inbox'`).get() as { uidnext: number }).uidnext).toBe(3);
-		db.prepare(`INSERT INTO emails (id, folder_id) VALUES ('later', 'inbox')`).run();
-		expect((db.prepare(`SELECT uid FROM imap_uids WHERE email_id = 'later'`).get() as { uid: number }).uid).toBe(3);
+		box.db.prepare(`INSERT INTO emails (id, folder_id) VALUES ('later', 'inbox')`).run();
+		expect((box.db.prepare(`SELECT uid FROM imap_uids WHERE email_id = 'later'`).get() as { uid: number }).uid).toBe(3);
 	});
+
 });
 
 describe("IMAP state for edited and sized messages", () => {
@@ -289,5 +284,97 @@ describe("IMAP state, second review", () => {
 		expect(appendAllowed("archive", { ...full, append: false }, enc("a@b.example"), "support@example.com")).toBe(false);
 		expect(appendAllowed("draft", { ...full, append: false }, enc("a@b.example"), "support@example.com")).toBe(true);
 		expect(appendAllowed("draft", { ...full, draft: false }, enc("a@b.example"), "support@example.com")).toBe(false);
+	});
+});
+
+
+describe("IMAP state costs nothing while off", () => {
+	it("has no triggers and writes no IMAP rows until IMAP is turned on", async () => {
+		const { isImapActive } = await import("../workers/durableObject/imap");
+		const box = plainMailbox();
+		expect(isImapActive(box.ctx)).toBe(false);
+		const triggers = box.db.prepare(`SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'imap_%'`).all();
+		expect(triggers).toEqual([]);
+		box.insert({ id: "a" });
+		box.db.prepare(`UPDATE emails SET read = 1, folder_id = 'archive' WHERE id = 'a'`).run();
+		box.db.prepare(`DELETE FROM emails WHERE id = 'a'`).run();
+		for (const table of ["imap_uids", "imap_expunged", "imap_folders"]) {
+			expect((box.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n, table).toBe(0);
+		}
+		// A mail write costs what it did before IMAP existed: the row and the
+		// mailbox change counter (migration 19), nothing for IMAP.
+		box.insert({ id: "b" });
+		expect(box.ctx.storage.sql.exec(`UPDATE emails SET read = ? WHERE id = 'b'`, 1).rowsWritten).toBe(2);
+		box.db.exec("DROP TRIGGER mailbox_state_update");
+		expect(box.ctx.storage.sql.exec(`UPDATE emails SET read = ? WHERE id = 'b'`, 0).rowsWritten).toBe(1);
+	});
+
+	it("turns off again, and comes back with a new UIDVALIDITY so clients resync", async () => {
+		const { deactivateImap, isImapActive } = await import("../workers/durableObject/imap");
+		const box = mailboxSqlite();
+		box.insert({ id: "a" });
+		const before = listImapFolders(box.ctx).find((f) => f.id === "inbox")!.uidvalidity;
+		const off = deactivateImap(box.ctx);
+		expect(off).toEqual({ wasActive: true, uidvalidity: before });
+		expect(isImapActive(box.ctx)).toBe(false);
+		expect((box.db.prepare(`SELECT COUNT(*) AS n FROM imap_uids`).get() as { n: number }).n).toBe(0);
+		activateImap(box.ctx, off.uidvalidity);
+		expect(listImapFolders(box.ctx).find((f) => f.id === "inbox")!.uidvalidity).toBeGreaterThan(before);
+		expect(imapUidOf(box.ctx, "a")).toEqual({ folderId: "inbox", uid: 1 });
+	});
+});
+
+describe("IMAP state off and on keeps the flags only IMAP stores", () => {
+	it("gives \\Answered and keywords back after IMAP state was off", async () => {
+		const { deactivateImap } = await import("../workers/durableObject/imap");
+		const box = mailboxSqlite();
+		box.insert({ id: "a" });
+		box.insert({ id: "b" });
+		storeImapFlags(box.ctx, "inbox", [{ uid: 1, add: ["\\Answered", "$Work", "\\Deleted"] }]);
+		const off = deactivateImap(box.ctx);
+		expect((box.db.prepare(`SELECT flags FROM imap_keywords WHERE email_id = 'a'`).get() as { flags: string }).flags).toBe("$Work \\Answered");
+		activateImap(box.ctx, off.uidvalidity);
+		const [a] = imapMessagesByUid(box.ctx, "inbox", [1]);
+		expect(a!.flags.sort()).toEqual(["$Work", "\\Answered"]);
+		expect((box.db.prepare(`SELECT COUNT(*) AS n FROM imap_keywords`).get() as { n: number }).n).toBe(0);
+	});
+
+	it("keeps the flags through migration 58 for a mailbox upgraded from 1.12.0", async () => {
+		const { DatabaseSync } = await import("node:sqlite");
+		const { applyMigrations, mailboxMigrations } = await import("../workers/durableObject/migrations");
+		const db = new DatabaseSync(":memory:");
+		const exec = (query: string, ...bindings: unknown[]) => {
+			const q = query.trim();
+			if (/^(select|with)/i.test(q)) {
+				const r = db.prepare(q).all(...(bindings as never[]));
+				return { toArray: () => r, [Symbol.iterator]: () => r[Symbol.iterator]() };
+			}
+			if (bindings.length === 0) db.exec(q);
+			else db.prepare(q).run(...(bindings as never[]));
+			return { toArray: () => [], [Symbol.iterator]: () => [][Symbol.iterator]() };
+		};
+		const sql = { exec } as unknown as SqlStorage;
+		const at = mailboxMigrations.findIndex((m) => m.name === "58_imap_on_demand");
+		applyMigrations(sql, mailboxMigrations.slice(0, at));
+		db.prepare(`INSERT INTO emails (id, folder_id) VALUES ('m', 'inbox')`).run();
+		db.prepare(`UPDATE imap_uids SET flags = '\\Answered' WHERE email_id = 'm'`).run();
+		applyMigrations(sql, mailboxMigrations);
+		expect(db.prepare(`SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'imap_%'`).all()).toEqual([]);
+		expect(db.prepare(`SELECT email_id, flags FROM imap_keywords`).all()).toEqual([{ email_id: "m", flags: "\\Answered" }]);
+	});
+});
+
+describe("kept IMAP flags while off", () => {
+	it("are removed for messages deleted while IMAP state was off", async () => {
+		const { deactivateImap, pruneImapKeywords } = await import("../workers/durableObject/imap");
+		const box = mailboxSqlite();
+		box.insert({ id: "a" });
+		box.insert({ id: "b" });
+		storeImapFlags(box.ctx, "inbox", [{ uid: 1, add: ["$Work"] }, { uid: 2, add: ["\\Answered"] }]);
+		deactivateImap(box.ctx);
+		box.db.prepare(`DELETE FROM emails WHERE id = 'a'`).run();
+		expect(pruneImapKeywords(box.ctx)).toBe(1);
+		expect(box.db.prepare(`SELECT email_id FROM imap_keywords`).all()).toEqual([{ email_id: "b" }]);
+		expect(pruneImapKeywords(plainMailbox().ctx)).toBe(0);
 	});
 });

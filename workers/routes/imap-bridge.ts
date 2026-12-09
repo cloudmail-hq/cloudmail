@@ -39,6 +39,9 @@ import type { MailboxContext } from "../lib/mailbox";
 
 export const IMAP_BRIDGE_PREFIX = "/imap-bridge/v1";
 
+/** Folder routes whose request or answer names messages by UID. */
+const UID_ROUTES = /^\/(flags|move|expunge|search|messages\/\d{1,12}\/raw)$/;
+
 /** JSON request bodies. A STORE of 5,000 UIDs is about 200 KB. */
 const MAX_JSON_BYTES = 1024 * 1024;
 /** Most attachment bytes read to rebuild one message, as ActiveSync allows. */
@@ -50,6 +53,7 @@ type C = Context<MailboxContext>;
 
 /** The MailboxDO methods these routes use. */
 export interface ImapBridgeStub {
+	imapTouch(): Promise<void>;
 	imapFolders(): Promise<unknown[]>;
 	imapMessages(folderId: string, fromUid: number, limit: number): Promise<unknown>;
 	imapMessagesByUid(folderId: string, uids: number[]): Promise<{ uid: number; emailId: string; size: number | null; rawSize: number | null }[]>;
@@ -247,6 +251,13 @@ export function createImapBridgeRoutes(authDeps: AuthDeps, options: ImapBridgeRo
 		const identity = auth.identity;
 		const mailboxId = identity.mailboxId;
 		const stub = stubFor(c.env, mailboxId);
+		try {
+			// The first IMAP request turns IMAP state on for this mailbox.
+			await stub.imapTouch();
+		} catch (e) {
+			console.error("IMAP bridge: turning IMAP state on failed:", (e as Error)?.stack ?? e);
+			return json(503, { error: "Try again shortly.", retryAfter: "30" });
+		}
 		const caps = capsFor(identity);
 		const path = new URL(c.req.url).pathname.slice(IMAP_BRIDGE_PREFIX.length);
 		const method = c.req.method.toUpperCase();
@@ -306,6 +317,24 @@ export function createImapBridgeRoutes(authDeps: AuthDeps, options: ImapBridgeRo
 				const result = (await stub.imapAppend(folderId, raw, flags, caps, mailboxId, copy)) as { ok: boolean; reason?: string };
 				if (result.ok) return json(201, result);
 				return json(result.reason === "forbidden" ? 403 : result.reason === "no_folder" ? 404 : 400, result);
+			}
+			// A request about UIDs carries the UIDVALIDITY the bridge holds for the
+			// folder. If the numbering changed since (IMAP state was turned off and
+			// on), those UIDs name other messages now, so the request is refused
+			// and the bridge ends the session; the mail app syncs again.
+			// Required: a bridge that sends none (one from before 1.12.1) could
+			// otherwise change other messages after a renumber.
+			const heldValidity = c.req.header("x-imap-uidvalidity");
+			if (UID_ROUTES.test(rest) && heldValidity === undefined) {
+				return json(400, { error: "Update the IMAP bridge: this request needs X-Imap-Uidvalidity.", code: "bridge_outdated" });
+			}
+			if (heldValidity !== undefined && UID_ROUTES.test(rest)) {
+				const folders = (await stub.imapFolders()) as { id: string; uidvalidity: number }[];
+				const current = folders.find((f) => f.id === folderId)?.uidvalidity;
+				if (current === undefined) return notFound();
+				if (String(current) !== heldValidity) {
+					return json(409, { error: "This folder was renumbered; sync it again.", code: "uidvalidity_changed" });
+				}
 			}
 			if (rest === "/changes" && method === "GET") {
 				const since = Math.max(0, Number(c.req.query("since") ?? 0) || 0);

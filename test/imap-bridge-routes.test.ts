@@ -90,6 +90,9 @@ function stubFor(box: ReturnType<typeof mailboxSqlite>, r2: ReturnType<typeof bu
 	// The folder guards live in the module functions, so these call them as the
 	// Durable Object does, with no checks of their own.
 	return {
+		imapTouch: async () => {
+			imap.activateImap(ctx);
+		},
 		imapFolders: async () => imap.listImapFolders(ctx),
 		imapMessages: async (f, from, limit) => imap.listImapMessages(ctx, f, from, limit),
 		imapMessagesByUid: async (f, uids) => imap.imapMessagesByUid(ctx, f, uids),
@@ -173,6 +176,17 @@ async function build(): Promise<Harness> {
 		};
 		const key = init.key === undefined ? KEY : init.key;
 		if (key) headers["X-Cloudmail-Bridge-Key"] = key;
+		// What the bridge sends with every UID request: the folder's current
+		// UIDVALIDITY, unless the test sets its own.
+		const uidRoute = /^\/folders\/([^/]+)\/(flags|move|expunge|search|messages\/\d+\/raw)$/.exec(path);
+		if (uidRoute && headers["X-Imap-Uidvalidity"] === undefined && init.headers?.["X-Imap-Uidvalidity"] !== "omit") {
+			// The bridge has always listed and selected the folder before it names
+			// UIDs, which turned IMAP state on.
+			imap.activateImap(box.ctx);
+			const folder = imap.listImapFolders(box.ctx).find((f) => f.id === decodeURIComponent(uidRoute[1]!));
+			headers["X-Imap-Uidvalidity"] = folder ? String(folder.uidvalidity) : "0";
+		}
+		if (headers["X-Imap-Uidvalidity"] === "omit") delete headers["X-Imap-Uidvalidity"];
 		let body: BodyInit | undefined;
 		if (init.raw) body = init.raw as Uint8Array<ArrayBuffer>;
 		else if (init.body !== undefined) {
@@ -191,6 +205,18 @@ async function build(): Promise<Harness> {
 beforeEach(() => clearEasAuthBlocks());
 
 describe("IMAP bridge API", () => {
+	it("turns IMAP state on for a mailbox only when IMAP is used", async () => {
+		const h = await build();
+		expect(imap.isImapActive(h.box.ctx)).toBe(false);
+		await h.request("/folders");
+		expect(imap.isImapActive(h.box.ctx)).toBe(false);
+		await h.enable();
+		await h.request("/folders", { key: null });
+		expect(imap.isImapActive(h.box.ctx)).toBe(false);
+		await h.request("/folders");
+		expect(imap.isImapActive(h.box.ctx)).toBe(true);
+	});
+
 	it("is not there until an administrator turns IMAP on", async () => {
 		const h = await build();
 		expect((await h.request("/folders")).status).toBe(404);
@@ -232,6 +258,8 @@ describe("IMAP bridge API", () => {
 		h.box.insert({ id: "rebuilt", subject: "No original", body: "<p>Hello <b>there</b></p>" });
 		const original = new TextEncoder().encode("From: a@example.com\r\nSubject: Hi\r\n\r\nBody\r\n");
 		await h.r2.put(rawMessageKey("orig"), original);
+		// The first IMAP request turns IMAP state on and numbers the mail.
+		await h.request("/session");
 		// Storing an original changes what IMAP serves, so the message gets a new UID.
 		h.box.db.prepare(`UPDATE emails SET raw_size = ? WHERE id = 'orig'`).run(original.byteLength);
 		const origUid = imap.imapUidOf(h.box.ctx, "orig")!.uid;
@@ -384,9 +412,40 @@ describe("IMAP bridge API", () => {
 	it("answers a wait at once when something already changed", async () => {
 		const h = await build();
 		await h.enable();
+		await h.request("/session");
 		h.box.insert({ id: "a" });
 		const res = await (await h.request("/folders/inbox/wait?since=1&seconds=5")).json();
 		expect(res).toMatchObject({ changed: true });
+	});
+
+	it("refuses UID requests made against an older numbering of the folder", async () => {
+		const h = await build();
+		await h.enable();
+		h.box.insert({ id: "a" });
+		const held = ((await (await h.request("/folders")).json()) as { folders: { id: string; uidvalidity: number }[] }).folders.find((f) => f.id === "inbox")!.uidvalidity;
+		const ok = await h.request("/folders/inbox/flags", { method: "POST", body: { changes: [{ uid: 1, add: ["\\Seen"] }] }, headers: { "X-Imap-Uidvalidity": String(held) } });
+		expect(ok.status).toBe(200);
+		// IMAP state off and on again: the folder is numbered afresh.
+		const off = imap.deactivateImap(h.box.ctx);
+		imap.activateImap(h.box.ctx, off.uidvalidity);
+		const stale = await h.request("/folders/inbox/flags", { method: "POST", body: { changes: [{ uid: 1, add: ["\\Flagged"] }] }, headers: { "X-Imap-Uidvalidity": String(held) } });
+		expect(stale.status).toBe(409);
+		expect(await stale.json()).toMatchObject({ code: "uidvalidity_changed" });
+		const raw = await h.request("/folders/inbox/messages/1/raw", { headers: { "X-Imap-Uidvalidity": String(held) } });
+		expect(raw.status).toBe(409);
+		const search = await h.request("/folders/inbox/search", { method: "POST", body: { text: [{ field: "text", value: "x" }] }, headers: { "X-Imap-Uidvalidity": String(held) } });
+		expect(search.status).toBe(409);
+		expect((h.box.db.prepare(`SELECT starred FROM emails WHERE id = 'a'`).get() as { starred: number }).starred).toBe(0);
+	});
+
+	it("refuses UID requests from a bridge that sends no UIDVALIDITY", async () => {
+		const h = await build();
+		await h.enable();
+		h.box.insert({ id: "a" });
+		await h.request("/session");
+		const res = await h.request("/folders/inbox/flags", { method: "POST", body: { changes: [{ uid: 1, add: ["\\Seen"] }] }, headers: { "X-Imap-Uidvalidity": "omit" } });
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({ code: "bridge_outdated" });
 	});
 
 	it("creates and renames folders but not reserved names", async () => {

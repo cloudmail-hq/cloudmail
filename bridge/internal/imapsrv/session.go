@@ -50,12 +50,13 @@ func NewSession(opts *Options, conn *imapserver.Conn) *Session {
 			}
 		}
 	}
-	return &Session{opts: opts, remote: remote, cache: newBodyCache(opts.FetchCache)}
+	return &Session{opts: opts, conn: conn, remote: remote, cache: newBodyCache(opts.FetchCache)}
 }
 
 // Session is one client connection.
 type Session struct {
 	opts   *Options
+	conn   *imapserver.Conn
 	remote string
 
 	creds   api.Creds
@@ -86,6 +87,45 @@ func (s *selection) seqOf(uid uint32) uint32 {
 	return 0
 }
 
+// held is the session's credentials plus the UIDVALIDITY it holds for the
+// selected folder, for requests that name messages by UID.
+func (s *Session) held(sel *selection) api.Creds {
+	c := s.creds
+	c.UIDValidity = sel.folder.UIDValidity
+	return c
+}
+
+// errClosing is what a command answers once bye has closed the connection.
+// go-imap turns a returned *imap.Error into a tagged reply, and RFC 3501
+// allows BYE only untagged, so a BYE is never returned as an error: bye()
+// sends it untagged and closes the connection, and the tagged NO that follows
+// has nowhere to go.
+var errClosing = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeUnavailable, Text: "Closing"}
+
+// bye ends the session with an untagged BYE and closes the connection, so the
+// mail app reconnects and syncs again.
+func (s *Session) bye(text string) error {
+	if s.conn != nil {
+		_ = s.conn.Bye(text)
+	}
+	return errClosing
+}
+
+// byeErr marks errFor's answers that must end the session.
+type byeErr struct{ text string }
+
+func (b *byeErr) Error() string { return b.text }
+
+// fail turns an error from errFor into what a command returns: a BYE ends the
+// session, anything else is the command's NO.
+func (s *Session) fail(err error) error {
+	var b *byeErr
+	if errors.As(err, &b) {
+		return s.bye(b.text)
+	}
+	return err
+}
+
 func (s *Session) ctx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 60*time.Second)
 }
@@ -102,6 +142,9 @@ func errFor(err error) error {
 		case 404:
 			return &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeNonExistent, Text: "No such mailbox or message"}
 		case 409:
+			if strings.Contains(e.Message, "renumbered") {
+				return &byeErr{text: "This folder was renumbered; reconnect to sync it again"}
+			}
 			return &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeAlreadyExists, Text: e.Message}
 		case 413:
 			return &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeTooBig, Text: e.Message}
@@ -136,7 +179,7 @@ func (s *Session) Login(username, password string) error {
 		if api.IsStatus(err, 401) || api.IsStatus(err, 403) {
 			return imapserver.ErrAuthFailed
 		}
-		return errFor(err)
+		return s.fail(errFor(err))
 	}
 	s.creds = creds
 	s.session = sess
@@ -150,7 +193,7 @@ func (s *Session) folders() ([]api.Folder, error) {
 	defer cancel()
 	f, err := s.opts.API.Folders(ctx, s.creds)
 	if err != nil {
-		return nil, errFor(err)
+		return nil, s.fail(errFor(err))
 	}
 	return f, nil
 }
@@ -251,7 +294,7 @@ func (s *Session) Create(mailbox string, options *imap.CreateOptions) error {
 	ctx, cancel := s.ctx()
 	defer cancel()
 	if err := s.opts.API.CreateFolder(ctx, s.creds, mailbox); err != nil {
-		return errFor(err)
+		return s.fail(errFor(err))
 	}
 	return nil
 }
@@ -267,7 +310,7 @@ func (s *Session) Delete(mailbox string) error {
 	ctx, cancel := s.ctx()
 	defer cancel()
 	if err := s.opts.API.DeleteFolder(ctx, s.creds, f.ID); err != nil {
-		return errFor(err)
+		return s.fail(errFor(err))
 	}
 	return nil
 }
@@ -283,7 +326,7 @@ func (s *Session) Rename(mailbox, newName string, options *imap.RenameOptions) e
 	ctx, cancel := s.ctx()
 	defer cancel()
 	if err := s.opts.API.RenameFolder(ctx, s.creds, f.ID, newName); err != nil {
-		return errFor(err)
+		return s.fail(errFor(err))
 	}
 	return nil
 }
@@ -309,7 +352,7 @@ func (s *Session) Select(mailbox string, options *imap.SelectOptions) (*imap.Sel
 	defer cancel()
 	msgs, err := s.opts.API.Messages(ctx, s.creds, f.ID)
 	if err != nil {
-		return nil, errFor(err)
+		return nil, s.fail(errFor(err))
 	}
 	sel := &selection{
 		folder:   *f,
@@ -384,20 +427,20 @@ func (s *Session) refresh(w *imapserver.UpdateWriter, allowExpunge bool) error {
 	ch, err := s.opts.API.Changes(ctx, s.creds, sel.folder.ID, s.modseqOf(sel))
 	if err != nil {
 		if api.IsStatus(err, 404) {
-			return &imap.Error{Type: imap.StatusResponseTypeBye, Text: "This folder is gone"}
+			return s.bye("This folder is gone")
 		}
 		if api.IsStatus(err, 401) {
-			return &imap.Error{Type: imap.StatusResponseTypeBye, Text: "Sign in again"}
+			return s.bye("Sign in again")
 		}
 		// A failed check must not end the command; the next one retries.
 		s.logf("changes for %s failed: %v", sel.folder.ID, err)
 		return nil
 	}
 	if ch.UIDValidity != sel.folder.UIDValidity {
-		return &imap.Error{Type: imap.StatusResponseTypeBye, Text: "This folder was recreated; reconnect"}
+		return s.bye("This folder was recreated; reconnect")
 	}
 	if !ch.Complete {
-		return &imap.Error{Type: imap.StatusResponseTypeBye, Text: "Too many changes; reconnect to resync"}
+		return s.bye("Too many changes; reconnect to resync")
 	}
 	return s.apply(w, sel, ch, allowExpunge)
 }
@@ -511,10 +554,10 @@ func (s *Session) Idle(w *imapserver.UpdateWriter, stop <-chan struct{}) error {
 		}
 		if err != nil {
 			if api.IsStatus(err, 401) {
-				return &imap.Error{Type: imap.StatusResponseTypeBye, Text: "Sign in again"}
+				return s.bye("Sign in again")
 			}
 			if api.IsStatus(err, 404) {
-				return &imap.Error{Type: imap.StatusResponseTypeBye, Text: "This folder is gone"}
+				return s.bye("This folder is gone")
 			}
 			// Back off briefly and keep idling.
 			select {
@@ -616,7 +659,13 @@ func (s *Session) body(folderID string, uid uint32) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	rc, _, err := s.opts.API.Raw(ctx, s.creds, folderID, uid)
+	creds := s.creds
+	s.mu.Lock()
+	if s.selected != nil && s.selected.folder.ID == folderID {
+		creds.UIDValidity = s.selected.folder.UIDValidity
+	}
+	s.mu.Unlock()
+	rc, _, err := s.opts.API.Raw(ctx, creds, folderID, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -664,7 +713,7 @@ func (s *Session) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet, options *
 				if api.IsStatus(err, 404) {
 					continue
 				}
-				return errFor(err)
+				return s.fail(errFor(err))
 			}
 		}
 		// A non-PEEK body fetch marks the message read. It is stored first and
@@ -672,9 +721,12 @@ func (s *Session) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet, options *
 		// server doesn't have.
 		if markSeen && !hasImapFlag(flags, imap.FlagSeen) {
 			ctx, cancel := s.ctx()
-			stored, err := s.opts.API.StoreFlags(ctx, s.creds, sel.folder.ID, []api.FlagChange{{UID: uid, Add: []string{`\Seen`}}})
+			stored, err := s.opts.API.StoreFlags(ctx, s.held(sel), sel.folder.ID, []api.FlagChange{{UID: uid, Add: []string{`\Seen`}}})
 			cancel()
 			if err != nil {
+				if api.IsStatus(err, 409) {
+					return s.fail(errFor(err))
+				}
 				s.logf("mark seen failed: %v", err)
 			} else if len(stored) == 1 {
 				flags = toFlags(stored[0].Flags)
@@ -784,9 +836,9 @@ func (s *Session) Store(w *imapserver.FetchWriter, numSet imap.NumSet, flags *im
 	}
 	ctx, cancel := s.ctx()
 	defer cancel()
-	result, err := s.opts.API.StoreFlags(ctx, s.creds, sel.folder.ID, changes)
+	result, err := s.opts.API.StoreFlags(ctx, s.held(sel), sel.folder.ID, changes)
 	if err != nil {
-		return errFor(err)
+		return s.fail(errFor(err))
 	}
 	s.mu.Lock()
 	for _, m := range result {
@@ -834,9 +886,9 @@ func (s *Session) Expunge(w *imapserver.ExpungeWriter, uids *imap.UIDSet) error 
 	}
 	ctx, cancel := s.ctx()
 	defer cancel()
-	gone, refused, err := s.opts.API.Expunge(ctx, s.creds, sel.folder.ID, only)
+	gone, refused, err := s.opts.API.Expunge(ctx, s.held(sel), sel.folder.ID, only)
 	if err != nil {
-		return errFor(err)
+		return s.fail(errFor(err))
 	}
 	if err := s.writeExpunged(sel, gone, w.WriteExpunge); err != nil {
 		return err
@@ -886,9 +938,9 @@ func (s *Session) Move(w *imapserver.MoveWriter, numSet imap.NumSet, dest string
 	}
 	ctx, cancel := s.ctx()
 	defer cancel()
-	res, err := s.opts.API.Move(ctx, s.creds, sel.folder.ID, uids, target.ID)
+	res, err := s.opts.API.Move(ctx, s.held(sel), sel.folder.ID, uids, target.ID)
 	if err != nil {
-		return errFor(err)
+		return s.fail(errFor(err))
 	}
 	if len(res.Moved) > 0 {
 		var src, dst imap.UIDSet
@@ -932,7 +984,7 @@ func (s *Session) Copy(numSet imap.NumSet, dest string) (*imap.CopyData, error) 
 	for _, uid := range uids {
 		buf, err := s.body(sel.folder.ID, uid)
 		if err != nil {
-			return nil, errFor(err)
+			return nil, s.fail(errFor(err))
 		}
 		s.mu.Lock()
 		flags := flagNames(sel.flags[uid])
@@ -941,7 +993,7 @@ func (s *Session) Copy(numSet imap.NumSet, dest string) (*imap.CopyData, error) 
 		res, err := s.opts.API.Append(ctx, s.creds, target.ID, buf, flags, true)
 		cancel()
 		if err != nil {
-			return nil, errFor(err)
+			return nil, s.fail(errFor(err))
 		}
 		if res.UID != nil {
 			data.SourceUIDs.AddNum(imap.UID(uid))
@@ -971,7 +1023,7 @@ func (s *Session) Append(mailbox string, r imap.LiteralReader, options *imap.App
 	defer cancel()
 	res, err := s.opts.API.Append(ctx, s.creds, f.ID, buf, flags, false)
 	if err != nil {
-		return nil, errFor(err)
+		return nil, s.fail(errFor(err))
 	}
 	data := &imap.AppendData{UIDValidity: f.UIDValidity}
 	if res.UID != nil {

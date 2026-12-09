@@ -5,7 +5,7 @@ import { EAS_MIGRATION_SQL } from "./eas";
 import { PUSH_QUEUE_MIGRATION_SQL } from "./push-queue";
 import { CALENDAR_MIGRATION_SQL } from "./calendar";
 import { EAS_PIM_MIGRATION_SQL } from "./eas-pim";
-import { IMAP_BACKFILL_SQL, IMAP_MIGRATION_SQL } from "./imap";
+import { IMAP_BACKFILL_SQL, IMAP_KEEP_KEYWORDS_SQL, IMAP_TABLES_SQL, IMAP_TRIGGERS, IMAP_TRIGGERS_SQL } from "./imap";
 
 export interface Migration {
 	name: string;
@@ -1566,6 +1566,26 @@ export const mailboxMigrations: Migration[] = [
 		 * See `./imap.ts`. Append-only.
 		 */
 		name: "57_imap_state",
-		sql: txn(IMAP_MIGRATION_SQL + IMAP_BACKFILL_SQL),
+		sql: txn(IMAP_TABLES_SQL + IMAP_TRIGGERS_SQL + IMAP_BACKFILL_SQL),
+	},
+	{
+		/**
+		 * IMAP costs nothing until it is used. Migration 57 numbered every
+		 * mailbox's mail and added triggers to every mail write; this drops the
+		 * triggers and empties the tables again. The flags only IMAP stores
+		 * (\Answered, keywords) are kept in `imap_keywords`. `activateImap` in
+		 * `./imap.ts` builds the state back, with those flags, on the mailbox's
+		 * next IMAP request; mail apps then see a new UIDVALIDITY and sync the
+		 * folders again. Append-only.
+		 */
+		name: "58_imap_on_demand",
+		sql: txn(`
+            CREATE TABLE IF NOT EXISTS imap_keywords (email_id TEXT PRIMARY KEY, flags TEXT NOT NULL);
+            ${IMAP_KEEP_KEYWORDS_SQL}
+            ${IMAP_TRIGGERS.map((t) => `DROP TRIGGER IF EXISTS ${t};`).join("\n            ")}
+            DELETE FROM imap_uids;
+            DELETE FROM imap_expunged;
+            DELETE FROM imap_folders;
+        `),
 	},
 ];

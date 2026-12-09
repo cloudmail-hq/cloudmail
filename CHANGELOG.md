@@ -24,6 +24,25 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.12.1 - 2026-12-09
+
+### Changed
+
+- **IMAP costs nothing until it is used.** 1.12.0 kept IMAP's bookkeeping
+  (message numbers and change records) for every mailbox, even with IMAP off,
+  which added a few database writes to every change to mail. Now a mailbox
+  starts keeping it on its first IMAP sign-in. The daily cleanup stops it
+  again, and removes those rows, when IMAP is turned off or nothing has used
+  IMAP in that mailbox for 30 days. A mail app that comes back after that
+  downloads its folders again, with its answered marks and labels kept. With
+  IMAP off, nothing runs for it and mail changes do no IMAP work.
+- **If you run the IMAP bridge, rebuild it with this release** (`docker build`
+  as in [docs/imap.md](docs/imap.md), then restart the container). The bridge
+  from 1.12.0 can still list folders, but it can't read messages or change
+  them through a 1.12.1 deployment: requests that name messages now carry the
+  folder's numbering, so a renumbered folder can never change the wrong
+  message.
+
 ## 1.12.0 - 2026-12-08
 
 ### Added

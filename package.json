@@ -1,6 +1,6 @@
 {
 	"name": "cloudmail",
-	"version": "1.12.0",
+	"version": "1.12.1",
 	"private": true,
 	"description": "Self-hosted email with an AI agent on Cloudflare Workers. Keep the Worker name in the deploy form. Email Routing rules and the mailbox Durable Objects are tied to it. If you change it, set the WORKER_SCRIPT_NAME variable to the new name, or connect a Cloudflare token afterwards and the app detects the renamed Worker.",
 	"license": "SEE LICENSE IN LICENSE",
