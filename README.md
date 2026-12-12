@@ -5,21 +5,13 @@
       <img src="docs/images/logo.svg" alt="cloudmail" height="72">
     </picture>
   </a>
-  <h1>cloudmail: business email on your own domain, in your own Cloudflare account</h1>
-  <p>
-    <strong>The Google Workspace and Outlook alternative for email.</strong><br>
-    Mailboxes for your team and your AI agents, with AI-drafted replies. Self-hosted, and paid once.
-  </p>
-  <p>
-    <a href="https://trycloudmail.com/pricing"><img src="docs/images/button-buy.svg" alt="Buy a licence, from $9" height="44"></a>
-    &nbsp;
-    <a href="https://demo.trycloudmail.com"><img src="docs/images/button-demo.svg" alt="Try the live demo" height="44"></a>
-    &nbsp;
-    <a href="https://trycloudmail.com"><img src="docs/images/button-site.svg" alt="Visit trycloudmail.com" height="44"></a>
-  </p>
-  <p>
-    <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/cloudmail-hq/cloudmail"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" height="40"></a>
-  </p>
+  <p><a href="README.zh-CN.md">简体中文</a></p>
+  <h1>One inbox for all your domains on Cloudflare</h1>
+  <p>Read mail for several projects in one place. Hit Reply and the address matches the mailbox that received it.<br>
+    Give teammates their own logins and agents their own mailboxes, with a person approving sends.</p>
+  <p><a href="https://deploy.workers.cloudflare.com/?url=https://github.com/cloudmail-hq/cloudmail"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" height="40"></a></p>
+  <p>Try it for 7 days without a card. Then pay once per deployment, $9 for one domain or $29 for unlimited domains.<br>
+    No per-user fee. Budget about $5/month for Cloudflare Workers Paid, plus any extra usage.</p>
   <p>
     <a href="https://demo.trycloudmail.com">Live demo</a> ·
     <a href="https://trycloudmail.com/features">Features</a> ·
@@ -65,7 +57,7 @@ no card. After that it needs a licence, paid once.
     </td>
     <td width="50%" valign="top">
       <strong>Paid once</strong><br>
-      $9 or $29, once. No per-seat fee, so adding a person or an agent costs nothing.
+      $9 or $29, once. No per-seat fee from us. Cloudflare usage still applies.
     </td>
   </tr>
   <tr>
@@ -224,7 +216,7 @@ Full comparisons: [Google Workspace](https://trycloudmail.com/compare/google-wor
 
 ## Replacing Gmail "Send mail as"
 
-Google removes Gmail's "Send mail as" for addresses it does not host in January 2027. If your domain forwards into Gmail through Cloudflare Email Routing, cloudmail keeps receiving there and sends from your own address through Amazon SES or Resend. [What changes, and what each alternative costs](https://trycloudmail.com/gmail-send-as-alternative).
+Google removes Gmail's "Send mail as" for addresses it does not host in January 2027. If your domain forwards into Gmail through Cloudflare Email Routing, cloudmail can receive your mail through Email Routing instead. Send from your own address through Cloudflare Email Service, Amazon SES or Resend. [What changes, and what each alternative costs](https://trycloudmail.com/gmail-send-as-alternative).
 
 ## Deploy
 
@@ -361,7 +353,7 @@ You also need a domain on Cloudflare DNS (Cloudflare limits Email Routing to 200
 
 ## Questions
 
-**Is cloudmail a Google Workspace or Microsoft 365 alternative?** For email, yes: mailboxes on your own domains, shared inboxes, search and a phone app. It has no calendar, documents or calls.
+**Is cloudmail a Google Workspace or Microsoft 365 alternative?** For email, yes: mailboxes on your own domains, shared inboxes, search and a phone app. It includes a calendar and contacts. You’ll need other tools for documents and calls.
 
 **Where is my mail stored?** In your Cloudflare account: one database per mailbox, and attachments in your R2 bucket.
 
