@@ -116,9 +116,10 @@ const SEND_BATCH_SIZE = 25;
  * The claim is released by the code after the provider call. If the isolate
  * dies during that call (deploy, eviction, CPU limit) nothing releases it, and
  * a row stuck in `sending` was invisible to the alarm forever: the message sat
- * in Scheduled with no error. The claim time is stamped into `send_at`, which a
- * `sending` row does not otherwise use. Far longer than any provider call, so a
- * live delivery is never touched.
+ * in Scheduled with no error. The claim time replaces `send_at` (the original
+ * due time is not kept: a retry or a settled row gets its own time anyway, and
+ * the schedule list then shows when delivery was attempted). Far longer than
+ * any provider call, so a live delivery is never touched.
  *
  * A stale claim is settled as `unconfirmed`, not retried: the provider may have
  * accepted the message before the isolate died, and the policy for that case
