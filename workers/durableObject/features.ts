@@ -797,7 +797,15 @@ function settleStaleSendingClaims(ctx: DurableObjectState, now: Date): void {
 				Folders.SCHEDULED,
 			);
 		});
-		recordDelivery(ctx, email_id, { error: message, unconfirmed: true });
+		// A provider event may have settled the message since the claim (it is
+		// `sent`, `delivered`, bounced…): that evidence wins, so only a message
+		// with no answer yet is marked as interrupted.
+		const status = ctx.storage.sql
+			.exec(`SELECT delivery_status FROM emails WHERE id = ?1`, email_id)
+			.toArray()[0]?.delivery_status as string | null | undefined;
+		if (status == null || status === "queued") {
+			recordDelivery(ctx, email_id, { error: message, unconfirmed: true });
+		}
 		console.error(`scheduled send ${email_id} was left mid-delivery; marked unconfirmed.`);
 	}
 }

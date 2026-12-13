@@ -104,4 +104,12 @@ describe("interrupted scheduled send", () => {
 		expect(row().status).toBe("unconfirmed");
 		expect(db.prepare(`SELECT folder_id FROM emails WHERE id='m1'`).get()).toEqual({ folder_id: "trash" });
 	});
+
+	it("keeps a provider acceptance recorded after the claim", async () => {
+		db.exec(`UPDATE emails SET delivery_status='sent' WHERE id='m1'`);
+		await processDueScheduledSends(ctx, env, { now: new Date("2026-08-18T10:00:00.000Z"), licenceLocked: async () => false });
+		expect(row().status).toBe("unconfirmed");
+		const email = db.prepare(`SELECT delivery_status, delivery_error FROM emails WHERE id='m1'`).get();
+		expect(email).toEqual({ delivery_status: "sent", delivery_error: null });
+	});
 });
