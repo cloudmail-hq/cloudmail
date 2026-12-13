@@ -35,7 +35,7 @@ That builds the demo into `build-demo/client` and serves it on http://127.0.0.1:
 
 The demo keeps nothing in the browser: no cookie, no storage, no IndexedDB, no cache and no service worker.
 
-The only requests the page makes are GETs for its own static files and for the Inter font from Google Fonts, the same font request the app makes. They carry no body and no referrer. One thing still reaches the static host: the address of a page when it is loaded or reloaded. That address holds the text of a search (`?q=`) and the name of a folder a visitor created, so reloading on such a page sends it as part of the page request, as on any website. No code runs on the host to read it.
+The only requests the page makes are GETs for its own static files. The Geist font is bundled with them, so nothing goes to a third party. They carry no body and no referrer. One thing still reaches the static host: the address of a page when it is loaded or reloaded. That address holds the text of a search (`?q=`) and the name of a folder a visitor created, so reloading on such a page sends it as part of the page request, as on any website. No code runs on the host to read it.
 
 It is not a way to run cloudmail. There is no mail backend in it: it cannot receive, store or send a message, and it has no licence check to pass or skip.
 

@@ -68,14 +68,15 @@ const LIGHT = {
 	scheme: "light",
 };
 
+// Neutral greys to match the dark card (#1a1a1a), no blue cast.
 const DARK = {
-	canvas: "#16181d",
-	ink: "#e8eaed",
+	canvas: "#1a1a1a",
+	ink: "#e8e8e8",
 	link: "#93b8ff",
-	quoteBorder: "#3a3f4a",
-	quoteInk: "#9aa3af",
-	codeBg: "#22252c",
-	rule: "#2f333c",
+	quoteBorder: "#3f3f3f",
+	quoteInk: "#a3a3a3",
+	codeBg: "#252525",
+	rule: "#333333",
 	scheme: "dark",
 };
 
