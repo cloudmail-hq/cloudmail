@@ -99,6 +99,9 @@ describe("signing", () => {
 	it("normalises sources: entities, protocol-relative, http upgraded, junk refused", () => {
 		expect(normalizeRemoteImageUrl("https://a.example/x?a=1&amp;b=2")).toBe("https://a.example/x?a=1&b=2");
 		expect(normalizeRemoteImageUrl("//a.example/x.png")).toBe("https://a.example/x.png");
+		// Decoded once: `&amp;#38;` in markup is the text `&#38;`, not `&`.
+		expect(normalizeRemoteImageUrl("https://a.example/x?a=1&amp;#38;b=2")).toBe("https://a.example/x?a=1&#38;b=2");
+		expect(normalizeRemoteImageUrl("https://a.example/x?a=1&#38;b=2&#x26;c=3")).toBe("https://a.example/x?a=1&b=2&c=3");
 		expect(normalizeRemoteImageUrl("http://a.example/x.png")).toBe("https://a.example/x.png");
 		expect(normalizeRemoteImageUrl("data:image/png;base64,AAA")).toBeNull();
 		expect(normalizeRemoteImageUrl(`https://a.example/${"x".repeat(3000)}`)).toBeNull();

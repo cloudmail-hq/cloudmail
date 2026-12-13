@@ -191,6 +191,19 @@ describe("demo mail", () => {
 		}
 	});
 
+	it("ignores __proto__ in a settings patch", () => {
+		const d = start();
+		const res = d.call("PUT", "/api/v1/preferences", JSON.parse('{"__proto__": {"polluted": true}, "constructor": {"prototype": {"polluted": true}}, "probe": 1}'));
+		expect(res.status).toBe(200);
+		expect(d.get("/api/v1/preferences").probe).toBe(1);
+		expect(({} as Row).polluted).toBeUndefined();
+	});
+
+	it("decodes an escaped entity once in snippets", async () => {
+		const { htmlToText } = await import("../app/demo/store");
+		expect(htmlToText("<p>&amp;lt;b&amp;gt; &lt;i&gt; &amp;amp;</p>")).toBe("&lt;b&gt; <i> &amp;");
+	});
+
 	it("lists the Screener and applies Yes and No for the visit", () => {
 		const d = start();
 		expect(d.get(mb()).settings.screener).toBe("unknown_only");

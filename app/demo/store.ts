@@ -80,16 +80,13 @@ const byDateDesc = (a: Row, b: Row) => (a.date < b.date ? 1 : a.date > b.date ? 
 const byDateAsc = (a: Row, b: Row) => -byDateDesc(a, b);
 const conversationOf = (e: Row): string => e.thread_id ?? e.id;
 
+const ENTITIES: Record<string, string> = { nbsp: " ", lt: "<", gt: ">", quot: '"', "#39": "'", amp: "&" };
+
 export function htmlToText(html: string): string {
 	return String(html ?? "")
 		.replace(/<(style|script)[\s\S]*?<\/\1>/gi, " ")
 		.replace(/<[^>]+>/g, " ")
-		.replace(/&nbsp;/g, " ")
-		.replace(/&amp;/g, "&")
-		.replace(/&lt;/g, "<")
-		.replace(/&gt;/g, ">")
-		.replace(/&quot;/g, '"')
-		.replace(/&#39;/g, "'")
+		.replace(/&(nbsp|lt|gt|quot|#39|amp);/g, (_, name: string) => ENTITIES[name]!)
 		.replace(/\s+/g, " ")
 		.trim();
 }

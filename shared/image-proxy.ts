@@ -53,11 +53,8 @@ export function findImageSources(html: string | null | undefined): string[] {
  * Cloudflare and the sender rewrite the image.
  */
 export function normalizeRemoteImageUrl(raw: string): string | null {
-	let value = raw
-		.trim()
-		.replace(/&amp;/gi, "&")
-		.replace(/&#38;/g, "&")
-		.replace(/&#x26;/gi, "&");
+	// One pass, so `&amp;#38;` decodes once to the literal `&#38;` the markup means.
+	let value = raw.trim().replace(/&(?:amp|#38|#x26);/gi, "&");
 	if (value.startsWith("//")) value = `https:${value}`;
 	if (/^http:\/\//i.test(value)) value = `https://${value.slice(7)}`;
 	if (!/^https:\/\//i.test(value)) return null;

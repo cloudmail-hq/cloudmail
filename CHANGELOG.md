@@ -24,6 +24,19 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.14.1 - 2026-12-13
+
+### Fixed
+
+- Remote image URLs with an escaped ampersand such as `&amp;#38;` are decoded
+  once, so the image proxy fetches the address the message gave.
+- The demo's settings merge ignores `__proto__`, `constructor` and
+  `prototype` keys.
+- The demo's HTML-to-text helper decodes `&amp;lt;` to the text `&lt;`
+  instead of `<`.
+- The TypeScript SDK trims trailing slashes from `baseUrl` without a regular
+  expression, which could run slowly on a long run of slashes.
+
 ## 1.14.0 - 2026-12-13
 
 ### Changed

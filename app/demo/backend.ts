@@ -41,7 +41,8 @@ function isObject(v: unknown): v is Row {
 function merge(target: Row, patch: unknown): Row {
 	if (!isObject(patch)) return target;
 	for (const [k, v] of Object.entries(patch)) {
-		if (v === undefined) continue;
+		// JSON.parse makes "__proto__" an own key; merging into it would change Object.prototype.
+		if (v === undefined || k === "__proto__" || k === "constructor" || k === "prototype") continue;
 		if (isObject(v) && isObject(target[k])) merge(target[k], v);
 		else target[k] = v;
 	}

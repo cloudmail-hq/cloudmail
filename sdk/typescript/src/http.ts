@@ -125,7 +125,7 @@ export const SEND_POST_PATHS: ReadonlySet<string> = new Set([
 /** 503 codes the server answers before running the handler; safe to retry anywhere. */
 const REFUSED_BEFORE_RUNNING = new Set(["idempotency_unavailable", "licence_unavailable"]);
 
-export const SDK_VERSION = "1.1.0";
+export const SDK_VERSION = "1.1.1";
 
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const MAX_RETRY_AFTER_MS = 30_000;
@@ -196,7 +196,7 @@ export class HttpClient {
 	constructor(options: ClientOptions) {
 		if (!options.baseUrl) throw new TypeError("baseUrl is required");
 		if (!options.token) throw new TypeError("token is required");
-		this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+		this.baseUrl = trimTrailingSlashes(options.baseUrl);
 		this.token = options.token;
 		this.maxRetries = Math.max(0, options.maxRetries ?? 2);
 		this.timeoutMs = options.timeoutMs ?? 30_000;
@@ -300,3 +300,10 @@ export class HttpClient {
 }
 
 export { CloudmailError };
+
+/** Drop trailing slashes. A loop, not /\/+$/, which backtracks on long runs of "/". */
+function trimTrailingSlashes(url: string): string {
+	let end = url.length;
+	while (end > 0 && url.charCodeAt(end - 1) === 47 /* / */) end--;
+	return url.slice(0, end);
+}

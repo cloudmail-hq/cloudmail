@@ -347,6 +347,16 @@ describe("errors", () => {
 		expect(pkg.private).toBe(false);
 	});
 
+	it("trims trailing slashes from the base URL, quickly on a long run", async () => {
+		const { fetch, calls } = mockFetch(() => json(200, []));
+		await client(fetch, { baseUrl: "https://mail.example.com///" }).mailboxes.list();
+		expect(calls[0]!.url).toBe("https://mail.example.com/api/v1/mailboxes");
+		const started = Date.now();
+		client(fetch, { baseUrl: `https://a${"/".repeat(100_000)}x` });
+		// The old /\/+$/ took about 30 s here; a loose bound keeps loaded CI runners from flaking.
+		expect(Date.now() - started).toBeLessThan(2000);
+	});
+
 	it("rejects a missing token or base URL", () => {
 		expect(() => client(async () => json(200, {}), { token: "" })).toThrow(/token/);
 		expect(() => client(async () => json(200, {}), { baseUrl: "" })).toThrow(/baseUrl/);
