@@ -80,3 +80,28 @@ it("skips the detail fan-out when any mutation started during the thread GET", a
 	await settle();
 	expect(qc.getQueryData(queryKeys.emails.detail("mb", "a"))).toEqual({ id: "a", subject: "fresh" });
 });
+
+it("skips the fan-out when a mutation was already pending as the GET began", async () => {
+	const qc = new QueryClient();
+	qc.setQueryData(queryKeys.emails.detail("mb", "a"), { id: "a", subject: "fresh" });
+	let finishMutation!: () => void;
+	void qc
+		.getMutationCache()
+		.build(qc, { mutationFn: () => new Promise<void>((r) => { finishMutation = r; }) })
+		.execute(undefined);
+	await settle();
+	let release!: () => void;
+	api.getThread.mockImplementationOnce(
+		() => new Promise((resolve) => { release = () => resolve([{ id: "a", subject: "stale" }]); }),
+	);
+	prefetchConversation(qc, "mb", { id: "a", thread_id: "t3", thread_count: 2 }, "inbox");
+	await settle();
+	// The star finishes first, then the older GET lands.
+	finishMutation();
+	await settle();
+	release();
+	await settle();
+	expect(qc.getQueryData(queryKeys.emails.detail("mb", "a"))).toEqual({ id: "a", subject: "fresh" });
+	// And the raced thread answer is marked stale so the reader refetches it.
+	expect(qc.getQueryState(queryKeys.emails.thread("mb", "t3", "inbox"))?.isInvalidated).toBe(true);
+});

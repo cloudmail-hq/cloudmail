@@ -176,23 +176,39 @@ export function usePrefetchConversation() {
 type PrefetchTarget = { id: string; thread_id?: string | null; thread_count?: number | null };
 
 /**
- * How many mutations this client has started, ever. The mutation cache keeps
- * a finished mutation until it is garbage-collected, so counting `added`
- * events is the reliable signal; a prefetch compares the count before and
- * after its GET to learn whether anything changed mail meanwhile.
+ * A count of mutation activity on this client: one for each mutation that
+ * starts and one for each that settles. A prefetch reads it before and after
+ * its GET; a change means mail may have changed while the request was out.
  */
-const mutationCounters = new WeakMap<QueryClient, { n: number }>();
-function mutationsStarted(qc: QueryClient): number {
-	let counter = mutationCounters.get(qc);
+const mutationActivity = new WeakMap<QueryClient, { n: number }>();
+function mutationTick(qc: QueryClient): number {
+	let counter = mutationActivity.get(qc);
 	if (!counter) {
 		const c = { n: 0 };
 		counter = c;
-		mutationCounters.set(qc, c);
+		mutationActivity.set(qc, c);
 		qc.getMutationCache().subscribe((event) => {
 			if (event.type === "added") c.n += 1;
+			else if (
+				event.type === "updated" &&
+				(event.action.type === "success" || event.action.type === "error")
+			)
+				c.n += 1;
 		});
 	}
 	return counter.n;
+}
+
+/**
+ * Runs `fetch` and reports whether any mutation was running when it began, or
+ * started or settled before it returned. Such an answer may predate the change.
+ */
+async function guardedFetch<T>(qc: QueryClient, fetch: () => Promise<T>) {
+	const before = mutationTick(qc);
+	const busy = qc.isMutating() > 0;
+	const data = await fetch();
+	const raced = busy || qc.isMutating() > 0 || mutationTick(qc) !== before;
+	return { data, raced };
 }
 
 /** The body of `usePrefetchConversation`, apart from React so a test can call it. */
@@ -202,31 +218,57 @@ export function prefetchConversation(
 	email: PrefetchTarget,
 	folder?: string,
 ): void {
-		void qc.prefetchQuery({
-			queryKey: queryKeys.emails.detail(mailboxId, email.id),
-			queryFn: ({ signal }) => api.getEmail(mailboxId, email.id, { signal }) as Promise<Email>,
-			staleTime: 30_000,
-		});
-		const threadId = email.thread_id;
-		if (!threadId || (email.thread_count ?? 1) < 2) return;
-		void qc.prefetchQuery({
-			queryKey: queryKeys.emails.thread(mailboxId, threadId, folder),
+	// A prefetch that raced a mutation still caches its answer (prefetchQuery
+	// always does), so the key is marked stale straight after: the reader then
+	// refetches instead of trusting it.
+	const detailKey = queryKeys.emails.detail(mailboxId, email.id);
+	let detailRaced = false;
+	void qc
+		.prefetchQuery({
+			queryKey: detailKey,
 			queryFn: async ({ signal }) => {
-				const startedAt = mutationsStarted(qc);
-				const emails = (await api.getThread(mailboxId, threadId, {
-					signal,
-					...(folder ? { folder } : {}),
-				})) as Email[];
-				// Cancelled, or any mutation began while the GET was out (move, priority,
-				// mark thread read, a draft save...): this copy may predate it, so leave
-				// the per-message caches to the mutation and its refetch.
-				if (signal.aborted || mutationsStarted(qc) !== startedAt) return emails;
+				const { data, raced } = await guardedFetch(
+					qc,
+					() => api.getEmail(mailboxId, email.id, { signal }) as Promise<Email>,
+				);
+				detailRaced = raced;
+				return data;
+			},
+			staleTime: 30_000,
+		})
+		.then(() => {
+			if (detailRaced) void qc.invalidateQueries({ queryKey: detailKey, exact: true });
+		});
+
+	const threadId = email.thread_id;
+	if (!threadId || (email.thread_count ?? 1) < 2) return;
+	const threadKey = queryKeys.emails.thread(mailboxId, threadId, folder);
+	let threadRaced = false;
+	void qc
+		.prefetchQuery({
+			queryKey: threadKey,
+			queryFn: async ({ signal }) => {
+				const { data: emails, raced } = await guardedFetch(
+					qc,
+					async () =>
+						(await api.getThread(mailboxId, threadId, {
+							signal,
+							...(folder ? { folder } : {}),
+						})) as Email[],
+				);
+				threadRaced = raced;
+				// Cancelled, or a mutation overlapped the GET: leave each message's
+				// detail to the mutation and its refetch.
+				if (signal.aborted || raced) return emails;
 				for (const e of emails) {
 					qc.setQueryData(queryKeys.emails.detail(mailboxId, e.id), e);
 				}
 				return emails;
 			},
 			staleTime: 30_000,
+		})
+		.then(() => {
+			if (threadRaced) void qc.invalidateQueries({ queryKey: threadKey, exact: true });
 		});
 }
 
