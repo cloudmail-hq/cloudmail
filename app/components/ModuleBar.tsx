@@ -133,7 +133,8 @@ export function ModulePane({
 			aria-label={navLabel}
 			data-module-pane
 			// A floating panel, like Mail's folder rail: 8px in from the window edge
-			// and the top bar, and 8px short of the bottom.
+			// and 8px short of the bottom. It starts right under the top bar, which
+			// has the page colour, so the gap above it is the bar itself.
 			className="sticky top-[var(--app-topbar-h)] ml-2 hidden h-[calc(100dvh-var(--app-topbar-h)-0.5rem)] w-[208px] shrink-0 flex-col overflow-hidden rounded-xl bg-card md:flex"
 		>
 			{header ? (
