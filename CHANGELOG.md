@@ -24,6 +24,23 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.15.0 - 2026-12-13
+
+### Changed
+
+- **Mail uses Zero's icons.** The sidebar, list, toolbar, selection bar and
+  reader draw 32 filled icons taken from Zero (Mail-0/Zero, MIT, see
+  `LICENSES/MIT-Zero.txt`) in place of the outline set. They follow the text
+  colour, so they suit light and dark themes.
+- **Empty lists show one picture and one line.** An empty folder, label,
+  search, filter, Screener, Awaiting reply or All inboxes now shows Zero's
+  letter drawing, a title, a short line and at most one button.
+- **List rows are rounded and have no dividers.** The open row is tinted, the
+  thread size shows as `[4]` after the sender, and the date stays quiet.
+- **The reader header is calmer.** The subject is set in medium weight with
+  the thread size after it, and Reply, Reply all and Forward are filled
+  buttons with no outline.
+
 ## 1.14.2 - 2026-12-13
 
 ### Fixed
