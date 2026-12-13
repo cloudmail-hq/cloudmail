@@ -24,6 +24,15 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.16.1 - 2026-12-13
+
+### Changed
+
+- **One bold line per list row.** As in Zero, the sender is bold on an unread
+  row and medium on a read one, and the subject stays regular weight. Unread
+  subjects are full ink and read ones grey, so the list is calmer and still
+  shows what is new.
+
 ## 1.16.0 - 2026-12-13
 
 ### Changed

@@ -1522,10 +1522,12 @@ export default function MailList({
 											<span
 												title={email.participants || email.sender}
 												className={cn(
+													// Zero's weights: the sender carries the row, bold
+													// when unread and medium when read, both in ink.
 													"truncate text-sm",
 													unread
 														? "font-semibold text-text-primary"
-														: "text-text-secondary",
+														: "font-medium text-text-primary",
 												)}
 											>
 												{formatParticipants(email)}
@@ -1637,9 +1639,9 @@ export default function MailList({
 											<span
 												className={cn(
 													"min-w-0 max-w-full shrink truncate",
-													unread
-														? "font-semibold text-text-primary"
-														: "text-text-primary",
+													// The subject stays regular weight; only its colour
+													// says unread, so one bold line leads each row.
+													unread ? "text-text-primary" : "text-text-secondary",
 												)}
 											>
 												{email.subject?.trim() || "(no subject)"}
