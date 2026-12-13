@@ -24,7 +24,7 @@ it("warms the message the reader opens first", async () => {
 	const qc = new QueryClient();
 	prefetchConversation(qc, "mb", { id: "x" }, "inbox");
 	await settle();
-	expect(api.getEmail).toHaveBeenCalledWith("mb", "x");
+	expect(api.getEmail).toHaveBeenCalledWith("mb", "x", expect.objectContaining({ signal: expect.anything() }));
 	expect(api.getThread).not.toHaveBeenCalled();
 	expect(qc.getQueryData(queryKeys.emails.detail("mb", "x"))).toEqual({ id: "x", subject: "s-x" });
 });
@@ -33,7 +33,11 @@ it("warms a thread under the reader's own key and fills each message's detail", 
 	const qc = new QueryClient();
 	prefetchConversation(qc, "mb", { id: "a", thread_id: "t1", thread_count: 2 }, "inbox");
 	await settle();
-	expect(api.getThread).toHaveBeenCalledWith("mb", "t1", { folder: "inbox" });
+	expect(api.getThread).toHaveBeenCalledWith(
+		"mb",
+		"t1",
+		expect.objectContaining({ folder: "inbox", signal: expect.anything() }),
+	);
 	expect(qc.getQueryData(queryKeys.emails.thread("mb", "t1", "inbox"))).toHaveLength(2);
 	expect(qc.getQueryData(queryKeys.emails.detail("mb", "b"))).toEqual({ id: "b", subject: "second" });
 });
@@ -45,4 +49,18 @@ it("does not fetch again while the cache is fresh", async () => {
 	prefetchConversation(qc, "mb", { id: "x" });
 	await settle();
 	expect(api.getEmail).toHaveBeenCalledTimes(1);
+});
+
+it("writes no message details when the thread prefetch is cancelled mid-flight", async () => {
+	const qc = new QueryClient();
+	let release!: () => void;
+	api.getThread.mockImplementationOnce(
+		() => new Promise((resolve) => { release = () => resolve([{ id: "a", subject: "stale" }]); }),
+	);
+	prefetchConversation(qc, "mb", { id: "a", thread_id: "t1", thread_count: 2 }, "inbox");
+	await settle();
+	await qc.cancelQueries({ queryKey: ["emails", "mb", "thread"] });
+	release();
+	await settle();
+	expect(qc.getQueryData(queryKeys.emails.detail("mb", "a"))).not.toEqual({ id: "a", subject: "stale" });
 });

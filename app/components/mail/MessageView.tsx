@@ -117,7 +117,12 @@ export default function MessageView({
 	const { data: email, error: emailError } = useEmail(mailboxId, emailId);
 	// Scoped to the folder on screen: in Trash a conversation shows only its
 	// trashed messages, so deleting one no longer reads as deleting the thread.
-	const { data: threadRaw } = useThreadReplies(
+	const {
+		data: threadRaw,
+		isPending: threadPending,
+		isError: threadFailed,
+		refetch: refetchThread,
+	} = useThreadReplies(
 		mailboxId,
 		email?.thread_id,
 		folderId,
@@ -736,9 +741,23 @@ export default function MessageView({
 	 * names of its attachments. A single message prints the same way.
 	 */
 	const handlePrint = () => {
-		// Drafts are not part of what was said.
+		// A thread's other messages arrive in a second query. Printing before it
+		// lands would silently leave the replies out, and a print can't update.
+		if (email.thread_id && (email.thread_count ?? 1) > 1 && (threadPending || threadFailed)) {
+			if (threadFailed) {
+				showToast({
+					kind: "error",
+					message: "Couldn't load the whole conversation to print.",
+					action: { label: "Retry", onClick: () => void refetchThread() },
+				});
+			} else {
+				showToast({ kind: "info", message: "Still loading the conversation. Try Print again in a moment." });
+			}
+			return;
+		}
+		// Drafts are not part of what was said, nor are discarded ones in Trash.
 		const printable = [...messages]
-			.filter((msg) => msg.folder_id !== Folders.DRAFT)
+			.filter((msg) => msg.folder_id !== Folders.DRAFT && !discardedDraftIds.has(msg.id))
 			.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 		if (printable.length === 0) printable.push(email);
 

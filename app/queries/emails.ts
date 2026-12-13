@@ -184,15 +184,20 @@ export function prefetchConversation(
 ): void {
 		void qc.prefetchQuery({
 			queryKey: queryKeys.emails.detail(mailboxId, email.id),
-			queryFn: () => api.getEmail(mailboxId, email.id) as Promise<Email>,
+			queryFn: ({ signal }) => api.getEmail(mailboxId, email.id, { signal }) as Promise<Email>,
 			staleTime: 30_000,
 		});
 		const threadId = email.thread_id;
 		if (!threadId || (email.thread_count ?? 1) < 2) return;
 		void qc.prefetchQuery({
 			queryKey: queryKeys.emails.thread(mailboxId, threadId, folder),
-			queryFn: async () => {
-				const emails = (await api.getThread(mailboxId, threadId, folder ? { folder } : {})) as Email[];
+			queryFn: async ({ signal }) => {
+				const emails = (await api.getThread(mailboxId, threadId, {
+					signal,
+					...(folder ? { folder } : {}),
+				})) as Email[];
+				// Cancelled while in flight (a mutation started): write nothing.
+				if (signal.aborted) return emails;
 				for (const e of emails) {
 					qc.setQueryData(queryKeys.emails.detail(mailboxId, e.id), e);
 				}
@@ -284,6 +289,14 @@ export function useUpdateEmail() {
 			await qc.cancelQueries({
 				queryKey: ["emails", mailboxId],
 				predicate: isListQuery,
+			});
+			// And any in-flight GET of this message or a conversation, such as a
+			// hover prefetch: one that resolved after this write would cache the
+			// old read/starred state as fresh. A cancelled query keeps what the
+			// cache held and drops the late answer.
+			await qc.cancelQueries({ queryKey: queryKeys.emails.detail(mailboxId, id), exact: true });
+			await qc.cancelQueries({
+				queryKey: ["emails", mailboxId, "thread"],
 			});
 
 			// Snapshot current email list caches for rollback
