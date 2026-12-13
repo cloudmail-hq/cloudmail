@@ -1533,10 +1533,9 @@ export default function MailList({
 											{(email.thread_count ?? 1) > 1 && (
 												// Zero's "[4]": the thread's size in quiet brackets.
 												<span className="shrink-0 text-xs tabular-nums text-text-tertiary">
-													<span aria-hidden>[</span>
-													{email.thread_count}
-													<span aria-hidden>]</span>
-													<span className="sr-only"> messages</span>
+													<span aria-hidden>[{email.thread_count}]</span>
+													{/* A space first, so a screen reader never runs the count into the text before it. */}
+													<span className="sr-only">{` (${email.thread_count} messages)`}</span>
 												</span>
 											)}
 											{email.priority === "high" && (

@@ -1128,10 +1128,9 @@ export default function MessageView({
 					{email.subject?.trim() || "(no subject)"}
 					{hasThread && (
 						<span className="ml-1.5 font-normal tabular-nums text-text-tertiary">
-							<span aria-hidden>[</span>
-							{messages.length}
-							<span aria-hidden>]</span>
-							<span className="sr-only"> messages</span>
+							<span aria-hidden>[{messages.length}]</span>
+							{/* A space first, so a screen reader never runs the count into the text before it. */}
+							<span className="sr-only">{` (${messages.length} messages)`}</span>
 						</span>
 					)}
 				</h2>
