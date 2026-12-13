@@ -175,6 +175,26 @@ export function usePrefetchConversation() {
 
 type PrefetchTarget = { id: string; thread_id?: string | null; thread_count?: number | null };
 
+/**
+ * How many mutations this client has started, ever. The mutation cache keeps
+ * a finished mutation until it is garbage-collected, so counting `added`
+ * events is the reliable signal; a prefetch compares the count before and
+ * after its GET to learn whether anything changed mail meanwhile.
+ */
+const mutationCounters = new WeakMap<QueryClient, { n: number }>();
+function mutationsStarted(qc: QueryClient): number {
+	let counter = mutationCounters.get(qc);
+	if (!counter) {
+		const c = { n: 0 };
+		counter = c;
+		mutationCounters.set(qc, c);
+		qc.getMutationCache().subscribe((event) => {
+			if (event.type === "added") c.n += 1;
+		});
+	}
+	return counter.n;
+}
+
 /** The body of `usePrefetchConversation`, apart from React so a test can call it. */
 export function prefetchConversation(
 	qc: QueryClient,
@@ -192,12 +212,15 @@ export function prefetchConversation(
 		void qc.prefetchQuery({
 			queryKey: queryKeys.emails.thread(mailboxId, threadId, folder),
 			queryFn: async ({ signal }) => {
+				const startedAt = mutationsStarted(qc);
 				const emails = (await api.getThread(mailboxId, threadId, {
 					signal,
 					...(folder ? { folder } : {}),
 				})) as Email[];
-				// Cancelled while in flight (a mutation started): write nothing.
-				if (signal.aborted) return emails;
+				// Cancelled, or any mutation began while the GET was out (move, priority,
+				// mark thread read, a draft save...): this copy may predate it, so leave
+				// the per-message caches to the mutation and its refetch.
+				if (signal.aborted || mutationsStarted(qc) !== startedAt) return emails;
 				for (const e of emails) {
 					qc.setQueryData(queryKeys.emails.detail(mailboxId, e.id), e);
 				}

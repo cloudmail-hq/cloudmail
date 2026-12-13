@@ -64,3 +64,19 @@ it("writes no message details when the thread prefetch is cancelled mid-flight",
 	await settle();
 	expect(qc.getQueryData(queryKeys.emails.detail("mb", "a"))).not.toEqual({ id: "a", subject: "stale" });
 });
+
+it("skips the detail fan-out when any mutation started during the thread GET", async () => {
+	const qc = new QueryClient();
+	qc.setQueryData(queryKeys.emails.detail("mb", "a"), { id: "a", subject: "fresh" });
+	let release!: () => void;
+	api.getThread.mockImplementationOnce(
+		() => new Promise((resolve) => { release = () => resolve([{ id: "a", subject: "stale" }]); }),
+	);
+	prefetchConversation(qc, "mb", { id: "a", thread_id: "t2", thread_count: 2 }, "inbox");
+	await settle();
+	// Any mutation at all, e.g. a move or a priority change.
+	void qc.getMutationCache().build(qc, { mutationFn: async () => "ok" }).execute(undefined);
+	release();
+	await settle();
+	expect(qc.getQueryData(queryKeys.emails.detail("mb", "a"))).toEqual({ id: "a", subject: "fresh" });
+});
