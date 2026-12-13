@@ -158,7 +158,11 @@ export function binClockSql(targetParam: string): string {
 	            WHEN folder_id = ${trash} THEN trashed_from
 	            -- The same move drops the snooze, so Restore must not put the
 	            -- message back in Snoozed with no wake time.
-	            WHEN folder_id = '${Folders.SNOOZED}' THEN COALESCE(snooze_return_folder, '${Folders.INBOX}')
+	            WHEN folder_id = '${Folders.SNOOZED}' THEN COALESCE(NULLIF(snooze_return_folder, ${trash}), '${Folders.INBOX}')
+	            -- A queued send cannot be put back in the queue by Restore (send
+	            -- and cancel need a pending row), so restore it to Inbox as the
+	            -- plain move did before.
+	            WHEN folder_id = '${Folders.SCHEDULED}' THEN NULL
 	            ELSE folder_id END,
 	        trashed_at = CASE
 	            WHEN ${targetParam} != ${trash} THEN NULL

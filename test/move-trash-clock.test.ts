@@ -67,12 +67,22 @@ describe("move out of and back into Trash", () => {
 	it("restores a message binned from Snoozed to where the snooze would have returned it", () => {
 		db.exec(`INSERT INTO folders VALUES ('snoozed','Snoozed');
 			INSERT INTO emails (id, folder_id, snoozed_until, snooze_return_folder)
-			VALUES ('s1','snoozed','2026-07-05T09:00:00.000Z','archive'),('s2','snoozed','2026-07-05T09:00:00.000Z',NULL)`);
-		bulkMove(ctx, ["s1", "s2"], "trash");
-		const rows = db.prepare(`SELECT id, trashed_from, snoozed_until FROM emails WHERE id IN ('s1','s2') ORDER BY id`).all();
+			VALUES ('s1','snoozed','2026-07-05T09:00:00.000Z','archive'),('s2','snoozed','2026-07-05T09:00:00.000Z',NULL),
+				('s3','snoozed','2026-07-05T09:00:00.000Z','trash')`);
+		bulkMove(ctx, ["s1", "s2", "s3"], "trash");
+		const rows = db.prepare(`SELECT id, trashed_from, snoozed_until FROM emails WHERE id LIKE 's%' ORDER BY id`).all();
 		expect(rows).toEqual([
 			{ id: "s1", trashed_from: "archive", snoozed_until: null },
 			{ id: "s2", trashed_from: "inbox", snoozed_until: null },
+			// A snooze that would have returned it to Trash: Restore must take it out.
+			{ id: "s3", trashed_from: "inbox", snoozed_until: null },
 		]);
+	});
+
+	it("does not record Scheduled as the place to restore a queued send to", () => {
+		db.exec(`INSERT INTO folders VALUES ('scheduled','Scheduled');
+			INSERT INTO emails (id, folder_id) VALUES ('q1','scheduled')`);
+		bulkMove(ctx, ["q1"], "trash");
+		expect(db.prepare(`SELECT trashed_from FROM emails WHERE id='q1'`).get()).toEqual({ trashed_from: null });
 	});
 });
