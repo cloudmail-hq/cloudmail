@@ -150,7 +150,7 @@ describe("checkNames", () => {
 		}
 	});
 
-	it("leaves out tracked symlinks, so a link to a folder or to nothing doesn't stop the scan", () => {
+	it("reads no tracked symlink, so a link to a folder or to nothing doesn't stop the scan, but checks its name", () => {
 		const dir = mkdtempSync(join(tmpdir(), "tt-names-git-"));
 		try {
 			const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { stdio: "pipe" });
@@ -161,9 +161,11 @@ describe("checkNames", () => {
 			symlinkSync("shared", join(dir, "to-folder"));
 			symlinkSync("missing.txt", join(dir, "to-nothing"));
 			git("add", "-A");
-			const files = trackedFiles(dir) as string[];
-			expect(files).toEqual(["shared/legacy-names.ts", "shared/licence-token.ts"]);
-			expect(checkNames(dir, files)).toEqual([]);
+			expect(checkNames(dir, trackedFiles(dir))).toEqual([]);
+			// A link's own name is still checked; only its contents are skipped.
+			symlinkSync("shared", join(dir, `${OLD}-link`));
+			git("add", "-A");
+			expect(checkNames(dir, trackedFiles(dir)).join("\n")).toContain(`${OLD}-link: file name:`);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

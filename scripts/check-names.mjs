@@ -97,15 +97,24 @@ function isRegularFile(dir, rel) {
 }
 
 /**
- * The regular files git tracks in dir, so node_modules and build output are
- * left out. Tracked symlinks and submodules are skipped: reading them would
- * fail (a directory, or a link to nothing), and they hold no text of their own.
+ * Every path git tracks in dir, so node_modules and build output are left
+ * out. Symlinks and submodules are listed too: their names are checked like
+ * any other path, and only their contents are skipped (see readText).
  */
 export function trackedFiles(dir) {
 	return execFileSync("git", ["-C", dir, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 1 << 28 })
 		.split("\0")
-		.filter((rel) => rel && isRegularFile(dir, rel))
+		.filter(Boolean)
 		.sort();
+}
+
+/**
+ * A file's lines, or none when it isn't a regular file: a tracked symlink
+ * (to a folder, or to nothing) or a submodule holds no text of its own, and
+ * reading it would fail.
+ */
+function readLines(dir, rel) {
+	return isRegularFile(dir, rel) ? readFileSync(join(dir, rel), "utf8").split("\n") : [];
 }
 
 /**
@@ -125,11 +134,9 @@ export function scanLegacyName(dir, files = listFiles(dir)) {
 		// A path is checked as a line of its own, so only a path-wide entry allows it.
 		if (LEGACY_NAME.test(rel)) check(rel, rel, " file name:");
 		if (BINARY.test(rel)) continue;
-		readFileSync(join(dir, rel), "utf8")
-			.split("\n")
-			.forEach((line, i) => {
-				if (LEGACY_NAME.test(line)) check(rel, line, `${i + 1}:`);
-			});
+		readLines(dir, rel).forEach((line, i) => {
+			if (LEGACY_NAME.test(line)) check(rel, line, `${i + 1}:`);
+		});
 	}
 	return { hits, unused: LEGACY_NAME_ALLOW.filter((e) => !used.has(e)).map((e) => e.reason) };
 }
@@ -139,11 +146,9 @@ export function findForbiddenWording(dir, files = listFiles(dir)) {
 	const hits = [];
 	for (const rel of files) {
 		if (SCAN_SKIP.test(rel)) continue;
-		readFileSync(join(dir, rel), "utf8")
-			.split("\n")
-			.forEach((line, i) => {
-				if (FORBIDDEN_WORDING.some((re) => re.test(line))) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`);
-			});
+		readLines(dir, rel).forEach((line, i) => {
+			if (FORBIDDEN_WORDING.some((re) => re.test(line))) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`);
+		});
 	}
 	return hits;
 }
