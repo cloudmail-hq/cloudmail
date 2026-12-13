@@ -4,7 +4,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -25,10 +25,11 @@ const OTHER = ["Saa", "SMail"].join("");
 /**
  * The whole tree is checked in this repository's CI, pull requests from forks
  * included (GitHub sets GITHUB_REPOSITORY to the base repository for them).
- * Not in a customer's copy, whose own files may say anything. Locally, run
+ * Not in a customer's copy, whose own files may say anything, and not in a
+ * tree that isn't a git checkout (the file list comes from git). Locally, run
  * `node scripts/check-names.mjs` for the same scan.
  */
-const isThisRepoCi = process.env.GITHUB_REPOSITORY === "cloudmail-hq/cloudmail";
+const isThisRepoCi = process.env.GITHUB_REPOSITORY === "cloudmail-hq/cloudmail" && existsSync(join(root, ".git"));
 
 describe("check-names on this repository", () => {
 	it.runIf(isThisRepoCi)("finds no old name, no fork wording, and no stale allow-list entry", () => {
