@@ -1,0 +1,66 @@
+/**
+ * A plain move must not carry a stale bin clock.
+ *
+ * `trashed_at` is only set and cleared by the trash/restore paths. A message
+ * moved out of Trash with an ordinary move (drag, Move to…, IMAP MOVE, the
+ * API) kept the old `trashed_at`. Moving it back into Trash the same way then
+ * left that old stamp in place, so the retention sweep treated it as binned
+ * weeks ago and could destroy it on the very next alarm.
+ */
+import { DatabaseSync } from "node:sqlite";
+import { beforeEach, describe, expect, it } from "vitest";
+import { bulkMove } from "../workers/durableObject/bulk";
+import { purgeExpiredTrash } from "../workers/durableObject/trash";
+
+function sqlStorage(db: DatabaseSync): DurableObjectState {
+	return {
+		storage: {
+			sql: {
+				exec(query: string, ...bindings: unknown[]) {
+					const rows = db.prepare(query).all(...(bindings as never[])) as Record<string, unknown>[];
+					return { toArray: () => rows, rowsWritten: rows.length, [Symbol.iterator]: () => rows[Symbol.iterator]() };
+				},
+			},
+			transactionSync: <T>(fn: () => T) => fn(),
+		},
+	} as unknown as DurableObjectState;
+}
+
+let db: DatabaseSync;
+let ctx: DurableObjectState;
+const now = new Date("2026-06-30T12:00:00.000Z");
+
+beforeEach(() => {
+	db = new DatabaseSync(":memory:");
+	db.exec(`
+		CREATE TABLE folders (id TEXT PRIMARY KEY, name TEXT);
+		INSERT INTO folders VALUES ('inbox','Inbox'),('trash','Trash'),('archive','Archive');
+		CREATE TABLE emails (id TEXT PRIMARY KEY, folder_id TEXT, sender TEXT, trashed_from TEXT, trashed_at TEXT,
+			snoozed_until TEXT, snooze_return_folder TEXT, raw_size INTEGER);
+		CREATE TABLE attachments (id TEXT, email_id TEXT, filename TEXT);
+		-- Binned 29 days ago.
+		INSERT INTO emails (id, folder_id, trashed_from, trashed_at) VALUES ('m1','trash','inbox','2026-06-01T12:00:00.000Z');
+	`);
+	ctx = sqlStorage(db);
+});
+
+describe("move out of and back into Trash", () => {
+	it("does not let the retention sweep destroy a message just moved into Trash", () => {
+		expect(bulkMove(ctx, ["m1"], "inbox")).toBe(1);
+		expect(bulkMove(ctx, ["m1"], "trash")).toBe(1);
+		// A day later the old stamp would be past the 30-day window.
+		const result = purgeExpiredTrash(ctx, { now: new Date(now.getTime() + 2 * 86400_000) });
+		expect(result.deleted).toBe(0);
+		expect(db.prepare(`SELECT folder_id FROM emails WHERE id='m1'`).get()).toEqual({ folder_id: "trash" });
+	});
+
+	it("clears the bin clock on a message moved out of Trash", () => {
+		bulkMove(ctx, ["m1"], "archive");
+		expect(db.prepare(`SELECT trashed_at FROM emails WHERE id='m1'`).get()).toEqual({ trashed_at: null });
+	});
+
+	it("keeps the clock when a binned message is moved onto Trash again", () => {
+		bulkMove(ctx, ["m1"], "trash");
+		expect(db.prepare(`SELECT trashed_at FROM emails WHERE id='m1'`).get()).toEqual({ trashed_at: "2026-06-01T12:00:00.000Z" });
+	});
+});

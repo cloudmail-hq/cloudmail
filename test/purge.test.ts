@@ -16,6 +16,7 @@
  * returned whichever new message inherited that rowid.
  */
 
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
@@ -421,5 +422,23 @@ describe("purge round-trip", () => {
 			.prepare(`SELECT version FROM mailbox_state WHERE id = 1`)
 			.get() as { version: number };
 		expect(after.version).toBe(0);
+	});
+});
+
+/**
+ * `MailboxDO.purge()` cannot run in Node (it extends the runtime's
+ * DurableObject), so this reads its source. Before compatibility date
+ * 2026-02-24 (`delete_all_deletes_alarm`), `storage.deleteAll()` leaves a set
+ * alarm in place, and a snooze or AI-queue alarm would then wake the emptied
+ * object, or a mailbox later re-created at the same address.
+ */
+describe("purge clears the alarm", () => {
+	it("deletes the alarm before deleteAll", () => {
+		const source = readFileSync(new URL("../workers/durableObject/index.ts", import.meta.url), "utf8");
+		const fn = source.slice(source.indexOf("async purge("));
+		const deleteAlarm = fn.indexOf("this.ctx.storage.deleteAlarm()");
+		const deleteAll = fn.indexOf("this.ctx.storage.deleteAll()");
+		expect(deleteAlarm).toBeGreaterThan(-1);
+		expect(deleteAll).toBeGreaterThan(deleteAlarm);
 	});
 });

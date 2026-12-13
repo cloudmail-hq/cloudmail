@@ -893,3 +893,17 @@ describe("threadMessagesSql", () => {
 		}
 	});
 });
+
+describe("participantsInclude (subject-fallback threading)", () => {
+	it("does not match an address that merely contains the sender's", async () => {
+		const { participantsInclude } = await import("../workers/durableObject/threading");
+		expect(participantsInclude(["jimbob@corp.com", "me@example.org"], "bob@corp.com")).toBe(false);
+		expect(participantsInclude(["bob@corp.com.evil.io"], "bob@corp.com")).toBe(false);
+	});
+
+	it("matches exact addresses in comma lists and Name <addr> form", async () => {
+		const { participantsInclude } = await import("../workers/durableObject/threading");
+		expect(participantsInclude(["alice@x.org,bob@corp.com"], "Bob@Corp.com")).toBe(true);
+		expect(participantsInclude(["", "me@example.org, bob smith <bob@corp.com>"], "bob@corp.com")).toBe(true);
+	});
+});

@@ -36,6 +36,27 @@ export const NORMALIZED_SUBJECT_SQL = `LOWER(TRIM(
 		're: ', ''), 'fwd: ', ''), 'fw: ', '')
 ))`;
 
+/**
+ * Whether `address` is one of the participants in comma-joined sender and
+ * recipient lists (`GROUP_CONCAT` output, entries may be `Name <addr>`).
+ *
+ * Exact per-address comparison. The subject fallback used `String.includes`
+ * over the joined text, so `bob@corp.com` matched a thread with
+ * `jimbob@corp.com` and its mail was filed into a stranger's conversation.
+ */
+export function participantsInclude(lists: string[], address: string): boolean {
+	const needle = address.trim().toLowerCase();
+	if (!needle) return false;
+	for (const list of lists) {
+		for (const entry of list.split(",")) {
+			const bracketed = /<([^<>]+)>/.exec(entry);
+			const value = (bracketed ? bracketed[1] : entry).trim().toLowerCase();
+			if (value === needle) return true;
+		}
+	}
+	return false;
+}
+
 export const ALLOWED_SORT_COLUMNS = [
 	"id",
 	"subject",

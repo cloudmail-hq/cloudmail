@@ -140,6 +140,30 @@ export function bulkUpdateFlags(
 // ── Move ───────────────────────────────────────────────────────────
 
 /**
+ * SET assignments that keep the bin clock right across a plain move.
+ *
+ * `trashed_at` drives the retention sweep, and only the trash and restore
+ * paths used to touch it. A message moved out of Trash by an ordinary move
+ * kept its old stamp, so moving it back in (drag, Move to…, IMAP MOVE) left a
+ * weeks-old clock on it and the next alarm could destroy it. Leaving Trash now
+ * clears the clock; entering it from elsewhere starts one, recording where the
+ * message came from as the trash path does. Must come before `folder_id` is
+ * assigned, because SQLite evaluates every expression against the old row
+ * either way, and placing it first keeps that obvious.
+ */
+export function binClockSql(targetParam: string): string {
+	const trash = `'${Folders.TRASH}'`;
+	return `trashed_from = CASE
+	            WHEN ${targetParam} != ${trash} THEN NULL
+	            WHEN folder_id = ${trash} THEN trashed_from
+	            ELSE folder_id END,
+	        trashed_at = CASE
+	            WHEN ${targetParam} != ${trash} THEN NULL
+	            WHEN folder_id = ${trash} THEN trashed_at
+	            ELSE strftime('%Y-%m-%dT%H:%M:%fZ', 'now') END`;
+}
+
+/**
  * Move many messages into one folder.
  *
  * Returns null when the destination does not exist, so the route can answer
@@ -179,7 +203,8 @@ export function bulkMove(
         : "";
       moved += ctx.storage.sql.exec(
         `UPDATE emails
-				    SET folder_id = ?1,
+				    SET ${binClockSql("?1")},
+				        folder_id = ?1,
 				        snoozed_until = NULL,
 				        snooze_return_folder = NULL
 				  WHERE id IN (${placeholders(chunk.length, 1)})${sentGuard} RETURNING id`,

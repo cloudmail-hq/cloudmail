@@ -497,7 +497,7 @@ export class MailboxDO extends DurableObject<Env> {
 			? rawSortColumn
 			: "date";
 
-		const offset = (page - 1) * limit;
+		const offset = (Math.max(page, 1) - 1) * limit;
 
 		const conditions: SQL[] = [];
 		if (folder) {
@@ -655,7 +655,7 @@ export class MailboxDO extends DurableObject<Env> {
 			return this.getEmails(options);
 		}
 
-		const offset = (page - 1) * limit;
+		const offset = (Math.max(page, 1) - 1) * limit;
 		const sql =
 			folder === Folders.DRAFT
 				? threading.draftListSql(options, sortColumn, sortDirection)
@@ -1422,11 +1422,12 @@ export class MailboxDO extends DurableObject<Env> {
 		if (!folder) return false;
 
 		this.#learn(() => triage.noteMoved(this.ctx, [id], folderId));
-		this.db
-			.update(schema.emails)
-			.set({ folder_id: folderId })
-			.where(eq(schema.emails.id, id))
-			.run();
+		// Keeps the bin clock right when the move crosses Trash; see bulk.binClockSql.
+		this.ctx.storage.sql.exec(
+			`UPDATE emails SET ${bulk.binClockSql("?1")}, folder_id = ?1 WHERE id = ?2`,
+			folderId,
+			id,
+		);
 		this.#easSignal();
 
 		return true;
@@ -1759,8 +1760,7 @@ export class MailboxDO extends DurableObject<Env> {
 			if (normalizedSender) {
 				const threadSenders = String((row as any).senders || "");
 				const threadRecipients = String((row as any).recipients || "");
-				const allParticipants = `${threadSenders},${threadRecipients}`;
-				if (!allParticipants.includes(normalizedSender)) {
+				if (!threading.participantsInclude([threadSenders, threadRecipients], normalizedSender)) {
 					continue;
 				}
 			}
@@ -3845,6 +3845,15 @@ export class MailboxDO extends DurableObject<Env> {
 		dropAllTables(this.ctx.storage.sql);
 
 		// Sweep up key-value entries and any pending alarm the tables did not hold.
+		// The alarm is deleted explicitly: before compatibility date 2026-02-24
+		// (`delete_all_deletes_alarm`) `deleteAll()` leaves it set, so a snooze or
+		// AI-queue alarm would still wake the emptied object, or a mailbox
+		// re-created at this address.
+		try {
+			await this.ctx.storage.deleteAlarm();
+		} catch (e) {
+			console.error("purge: deleteAlarm failed:", (e as Error).message);
+		}
 		try {
 			await this.ctx.storage.deleteAll();
 		} catch (e) {

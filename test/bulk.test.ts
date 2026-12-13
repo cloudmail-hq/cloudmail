@@ -232,7 +232,8 @@ describe("bulkMove", () => {
 		expect(bulkMove(ctx, ["a", "b"], "archive")).toBe(2);
 
 		const update = flat(calls[1].sql);
-		expect(update).toContain("SET folder_id = ?1");
+		expect(update).toContain("folder_id = ?1,");
+		expect(update).toContain("trashed_at = CASE");
 		expect(update).toContain("snoozed_until = NULL");
 		expect(update).toContain("snooze_return_folder = NULL");
 		expect(update).toContain("WHERE id IN (?2, ?3)");

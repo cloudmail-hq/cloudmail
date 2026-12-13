@@ -552,11 +552,18 @@ function slugify(text: string) { // can return "" for non-alphanumeric input
 		.replace(/--+/g, "-").replace(/^-+/, "").replace(/-+$/, "");
 }
 
+/**
+ * An integer query parameter, or undefined when absent or not an integer.
+ *
+ * `page` and `limit` end up bound to SQLite `LIMIT`/`OFFSET`, which throws
+ * "datatype mismatch" on a non-integer, so `?limit=10.5` used to be a 500.
+ * Truncated rather than rejected, matching how the DO already clamps ranges.
+ */
 function intQuery(c: AppContext, key: string): number | undefined {
 	const v = c.req.query(key);
 	if (!v) return undefined;
-	const n = Number(v);
-	return Number.isNaN(n) ? undefined : n;
+	const n = Math.trunc(Number(v));
+	return Number.isFinite(n) ? n : undefined;
 }
 
 function boolQuery(c: AppContext, key: string): boolean | undefined {

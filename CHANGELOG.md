@@ -24,6 +24,28 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.16.3 - 2026-12-13
+
+### Fixed
+
+- **A send interrupted mid-delivery no longer sits in Scheduled forever.** If
+  the Worker stopped while handing a scheduled or undo-window message to the
+  provider, the message stayed in Scheduled with no error. After 10 minutes it
+  now moves to Sent marked "delivery was interrupted". It is not sent again,
+  because the provider may already have accepted it.
+- **Mail moved back into Trash gets a fresh 30-day clock.** A message taken out
+  of Trash with a normal move and later moved back in kept its old trash date,
+  so the retention sweep could delete it right away. Moves now clear the date
+  when a message leaves Trash and set it when one enters.
+- **Subject threading matches whole addresses.** Mail without reply headers
+  could join another person's conversation with the same subject when one
+  address contained the other (`bob@` and `jimbob@`).
+- **Deleted mailboxes leave no alarm behind.** Deleting a mailbox now also
+  cancels its pending alarm, so a mailbox re-created at the same address does
+  not inherit it.
+- **`page` and `limit` with decimals no longer fail.** `?limit=10.5` on the
+  list and search API returned a server error; it is now rounded down.
+
 ## 1.16.2 - 2026-12-13
 
 ### Changed

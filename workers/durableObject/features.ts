@@ -110,6 +110,22 @@ const RETRY_INTERVAL_MS = 5 * 60 * 1000;
 /** Cap on messages delivered per alarm firing, to bound the alarm's runtime. */
 const SEND_BATCH_SIZE = 25;
 
+/**
+ * How long a `sending` claim is honoured before the alarm gives up on it.
+ *
+ * The claim is released by the code after the provider call. If the isolate
+ * dies during that call (deploy, eviction, CPU limit) nothing releases it, and
+ * a row stuck in `sending` was invisible to the alarm forever: the message sat
+ * in Scheduled with no error. The claim time is stamped into `send_at`, which a
+ * `sending` row does not otherwise use. Far longer than any provider call, so a
+ * live delivery is never touched.
+ *
+ * A stale claim is settled as `unconfirmed`, not retried: the provider may have
+ * accepted the message before the isolate died, and the policy for that case
+ * (see `isUnconfirmedProviderError`) is never to risk a second copy.
+ */
+const SENDING_STALE_MS = 10 * 60 * 1000;
+
 // ── Labels ─────────────────────────────────────────────────────────
 
 /**
@@ -692,6 +708,8 @@ export async function processDueScheduledSends(
 ): Promise<void> {
 	const now = options.now ?? new Date();
 
+	settleStaleSendingClaims(ctx, now);
+
 	const due = ctx.storage.sql
 		.exec(
 			`SELECT email_id, attempts FROM scheduled_sends
@@ -742,7 +760,42 @@ export async function processDueScheduledSends(
 	}
 
 	for (const item of due) {
-		await attemptScheduledSend(ctx, env, item);
+		await attemptScheduledSend(ctx, env, item, { now });
+	}
+}
+
+/**
+ * Settle `sending` claims older than SENDING_STALE_MS as unconfirmed.
+ *
+ * Same end state as an unconfirmed provider error in `attemptScheduledSend`:
+ * the row moves to Sent, still `queued`, with the reason visible, and provider
+ * events settle it from there.
+ */
+function settleStaleSendingClaims(ctx: DurableObjectState, now: Date): void {
+	const stale = ctx.storage.sql
+		.exec(
+			`SELECT email_id FROM scheduled_sends WHERE status = 'sending' AND send_at <= ?1`,
+			new Date(now.getTime() - SENDING_STALE_MS).toISOString(),
+		)
+		.toArray() as { email_id: string }[];
+	const message = "Delivery was interrupted; the message may or may not have been sent.";
+	for (const { email_id } of stale) {
+		ctx.storage.transactionSync(() => {
+			ctx.storage.sql.exec(
+				`UPDATE scheduled_sends SET status = 'unconfirmed', attempts = attempts + 1, last_error = ?1
+				  WHERE email_id = ?2 AND status = 'sending'`,
+				message,
+				email_id,
+			);
+			ctx.storage.sql.exec(
+				`UPDATE emails SET folder_id = ?1, read = 1, date = ?2 WHERE id = ?3`,
+				Folders.SENT,
+				now.toISOString(),
+				email_id,
+			);
+		});
+		recordDelivery(ctx, email_id, { error: message, unconfirmed: true });
+		console.error(`scheduled send ${email_id} was left mid-delivery; marked unconfirmed.`);
 	}
 }
 
@@ -766,6 +819,7 @@ async function attemptScheduledSend(
 	ctx: DurableObjectState,
 	env: Env,
 	item: { email_id: string; attempts: number },
+	options: { now?: Date } = {},
 ): Promise<
 	| { outcome: "sent" }
 	| { outcome: "vanished" }
@@ -792,11 +846,13 @@ async function attemptScheduledSend(
 	 * message in it — and the read-time staleness check in `processDueScheduledSends`
 	 * recovers one that an isolate died holding.
 	 */
+	const claimedAt = options.now ?? new Date();
 	const claimed = ctx.storage.sql.exec(
 		`UPDATE scheduled_sends
-		    SET status = 'sending'
-		  WHERE email_id = ? AND status = 'pending'`,
+		    SET status = 'sending', send_at = ?2
+		  WHERE email_id = ?1 AND status = 'pending'`,
 		item.email_id,
+		claimedAt.toISOString(),
 	);
 	if (claimed.rowsWritten === 0) return { outcome: "claimed-elsewhere" };
 
@@ -2765,6 +2821,10 @@ export function nextDeadline(ctx: DurableObjectState): number | null {
 				UNION ALL
 				SELECT MIN(send_at) AS next_at FROM scheduled_sends
 					WHERE status = 'pending'
+				UNION ALL
+				-- A claim nobody released; see SENDING_STALE_MS.
+				SELECT strftime('%Y-%m-%dT%H:%M:%fZ', MIN(send_at), '+${SENDING_STALE_MS / 1000} seconds') AS next_at
+					FROM scheduled_sends WHERE status = 'sending'
 				UNION ALL
 				SELECT MIN(followup_at) AS next_at FROM followups
 					WHERE status = 'pending'
