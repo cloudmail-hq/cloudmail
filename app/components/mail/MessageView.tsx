@@ -1122,15 +1122,20 @@ export default function MessageView({
 			  share the same column.
 			*/}
 			<div className="shrink-0 border-b border-border px-4 py-2.5">
-				<h2 className="break-words text-xl font-semibold leading-snug tracking-tight text-text-primary [overflow-wrap:anywhere]">
+				{/* Zero's header: a medium-weight subject with the thread size after
+				    it in quiet brackets, instead of a separate "4 messages" line. */}
+				<h2 className="break-words text-lg font-medium leading-snug tracking-tight text-text-primary [overflow-wrap:anywhere]">
 					{email.subject?.trim() || "(no subject)"}
-				</h2>
-				<div className="mt-1 flex flex-wrap items-center gap-2 empty:mt-0">
 					{hasThread && (
-						<span className="text-[11px] font-light text-text-tertiary">
-							{messages.length} messages
+						<span className="ml-1.5 font-normal tabular-nums text-text-tertiary">
+							<span aria-hidden>[</span>
+							{messages.length}
+							<span aria-hidden>]</span>
+							<span className="sr-only"> messages</span>
 						</span>
 					)}
+				</h2>
+				<div className="mt-1 flex flex-wrap items-center gap-2 empty:mt-0">
 					{email.snoozed_until && (
 						<span className="rounded-[4px] bg-accent-subtle px-1.5 py-0.5 text-[11px] font-semibold text-accent-subtle-fg">
 							{formatSnoozeReturn(email.snoozed_until)}

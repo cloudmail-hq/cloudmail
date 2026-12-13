@@ -8,13 +8,15 @@
 import {
 	ArchiveRestore,
 	FolderInput,
-	MailOpen,
-	Mail,
 	Star,
-	Tag,
-	Trash2,
-	X,
 } from "lucide-react";
+import {
+	Bin as Trash2,
+	Mail,
+	OpenMail as MailOpen,
+	Tag,
+	X,
+} from "~/components/icons/zero";
 import { canMoveInto } from "shared/folders";
 import {
 	DropdownMenu,

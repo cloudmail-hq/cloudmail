@@ -7,7 +7,8 @@
  */
 
 import { useParams } from "react-router";
-import { BellRing, MailQuestion, X } from "lucide-react";
+import { MailQuestion, X } from "lucide-react";
+import { MailEmpty } from "~/components/mail/MailEmpty";
 import MailWorkspace from "~/components/mail/MailWorkspace";
 import { useUIStore } from "~/hooks/useUIStore";
 import { formatDueLabel } from "shared/dates";
@@ -53,14 +54,10 @@ export default function MailAwaitingRoute() {
 							{errorMessage(error, "Could not load reminders.")}
 						</p>
 					) : followups.length === 0 ? (
-						<div className="flex flex-col items-center justify-center px-6 py-20 text-center">
-							<BellRing size={32} className="mb-3 text-text-tertiary" strokeWidth={1.25} aria-hidden />
-							<h2 className="mb-1 text-sm font-bold text-text-primary">Nothing awaiting a reply</h2>
-							<p className="max-w-[300px] text-xs text-text-secondary">
+						<MailEmpty title="Nothing awaiting a reply">
 								Use the bell beside Send to get a reminder if nobody answers. Replies cancel it
 								automatically.
-							</p>
-						</div>
+						</MailEmpty>
 					) : (
 						<ul className="divide-y divide-border">
 							{followups.map((f) => {

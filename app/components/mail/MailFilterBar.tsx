@@ -14,12 +14,14 @@
 import {
 	ArrowDown,
 	ArrowUp,
-	Check,
-	ChevronDown,
 	Paperclip,
 	Star,
-	X,
 } from "lucide-react";
+import {
+	Check,
+	ChevronDown,
+	X,
+} from "~/components/icons/zero";
 import {
 	DropdownMenu,
 	DropdownMenuContent,

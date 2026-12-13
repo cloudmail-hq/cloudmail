@@ -191,7 +191,7 @@ it("shows hover actions on the cursor row so a keyboard reaches them", () => {
 it("keeps main's density, preview and delivery behaviour", () => {
 	const html = render(null);
 	// cozy default geometry survived the a11y merge.
-	expect(html).toContain("gap-3 pl-5 pr-3 py-2.5");
+	expect(html).toContain("gap-3 pl-4 pr-1.5 py-2.5");
 	// previewText default true draws the snippet.
 	expect(html).toContain("Snippet body for a");
 	// #44's bounce cue, still labelled (React escapes the apostrophe).

@@ -9,6 +9,7 @@
 
 import { useParams, Link } from "react-router";
 import { Check, ChevronDown, Settings2, UserCheck, X } from "lucide-react";
+import { MailEmpty } from "~/components/mail/MailEmpty";
 import { VerdictIcon } from "~/components/ai-icons";
 import {
 	DropdownMenu,
@@ -93,14 +94,10 @@ export default function MailScreenerRoute() {
 							{errorMessage(error, "Could not load the Screener.")}
 						</p>
 					) : senders.length === 0 ? (
-						<div className="flex flex-col items-center justify-center px-6 py-20 text-center">
-							<UserCheck size={32} className="mb-3 text-text-tertiary" strokeWidth={1.25} aria-hidden />
-							<h2 className="mb-1 text-sm font-bold text-text-primary">Nobody waiting</h2>
-							<p className="max-w-[300px] text-xs text-text-secondary">
+						<MailEmpty title="Nobody waiting">
 								Mail from first-time senders waits here. People you have written to, replies in your
 								threads and allowlisted senders always reach the Inbox.
-							</p>
-						</div>
+						</MailEmpty>
 					) : (
 						<ul className="divide-y divide-border">
 							{senders.map((s) => {

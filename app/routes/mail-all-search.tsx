@@ -9,7 +9,8 @@
  */
 
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { AlertTriangle, Search, SearchX } from "lucide-react";
+import { AlertTriangle, Search } from "lucide-react";
+import { MailEmpty } from "~/components/mail/MailEmpty";
 import DashboardLayout from "~/components/DashboardLayout";
 import AskAnswerPanel from "~/components/mail/AskAnswerPanel";
 import MailAccountsPane from "~/components/mail/MailAccountsPane";
@@ -177,10 +178,6 @@ export default function AllInboxesSearchPage() {
 
 function Empty({ title, body }: { title: string; body: string }) {
 	return (
-		<div className="flex flex-col items-center px-6 py-16 text-center">
-			<SearchX size={32} className="mb-3 text-text-tertiary" strokeWidth={1.25} aria-hidden />
-			<h2 className="mb-1 text-sm font-semibold text-text-primary">{title}</h2>
-			<p className="max-w-[320px] text-xs text-text-secondary">{body}</p>
-		</div>
+		<MailEmpty title={title}>{body}</MailEmpty>
 	);
 }

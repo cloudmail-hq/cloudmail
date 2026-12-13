@@ -4,19 +4,8 @@ import { useMemo, useState } from "react";
 import { composerPreloadProps } from "~/components/lazy";
 import { useParams, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import {
-	Archive,
-	Clock,
-	FileText,
-	Filter,
-	Inbox,
-	Mail,
-	Send,
-	ShieldAlert,
-	Timer,
-	UserCheck,
-	Trash2,
-} from "lucide-react";
+import { PencilCompose } from "~/components/icons/zero";
+import { MailEmpty, MailEmptyButton } from "~/components/mail/MailEmpty";
 import { Folders, getFolderDisplayName } from "shared/folders";
 import MailList, { PAGE_SIZE } from "~/components/mail/MailList";
 import MailWorkspace from "~/components/mail/MailWorkspace";
@@ -41,53 +30,44 @@ import { queryKeys } from "~/queries/keys";
 
 const EMPTY_STATES: Record<
 	string,
-	{ Icon: React.ElementType; title: string; body: string; compose?: boolean }
+	{ title: string; body: string; compose?: boolean }
 > = {
 	[Folders.INBOX]: {
-		Icon: Inbox,
 		title: "Your inbox is empty",
 		body: "New mail lands here. Start a conversation to get things moving.",
 		compose: true,
 	},
 	[Folders.SENT]: {
-		Icon: Send,
 		title: "Nothing sent yet",
 		body: "Messages you send show up here.",
 		compose: true,
 	},
 	[Folders.DRAFT]: {
-		Icon: FileText,
 		title: "No drafts",
 		body: "Anything you start writing is saved here automatically.",
 		compose: true,
 	},
 	[Folders.ARCHIVE]: {
-		Icon: Archive,
 		title: "Archive is empty",
 		body: "Archive mail to clear the inbox without deleting anything.",
 	},
 	[Folders.TRASH]: {
-		Icon: Trash2,
 		title: "Trash is empty",
 		body: "Deleted messages collect here.",
 	},
 	[Folders.SPAM]: {
-		Icon: ShieldAlert,
 		title: "No spam",
 		body: "Mail from blocked senders is filed here instead of your inbox.",
 	},
 	[Folders.SNOOZED]: {
-		Icon: Clock,
 		title: "Nothing snoozed",
 		body: "Snooze a message to hide it until you're ready for it.",
 	},
 	[Folders.SCREENER]: {
-		Icon: UserCheck,
 		title: "Nobody waiting",
 		body: "Mail from first-time senders waits here when the Screener is on. Decide each sender with Yes or No.",
 	},
 	[Folders.SCHEDULED]: {
-		Icon: Timer,
 		title: "Nothing scheduled",
 		body: "Queued messages wait here. You can cancel any of them before they send.",
 		compose: true,
@@ -97,31 +77,24 @@ const EMPTY_STATES: Record<
 function FolderEmpty({ folder }: { folder?: string }) {
 	const { startCompose } = useUIStore();
 	const config = (folder && EMPTY_STATES[folder]) || {
-		Icon: Mail,
 		title: "No messages",
 		body: "This folder is empty.",
 	};
 
 	return (
-		<div className="flex flex-col items-center justify-center px-6 py-20 text-center">
-			<config.Icon size={34} className="mb-3 text-text-tertiary" strokeWidth={1.25} />
-			<h3 className="mb-1 text-sm font-bold text-text-primary">
-				{config.title}
-			</h3>
-			<p className="max-w-[260px] text-xs font-light text-text-secondary">
-				{config.body}
-			</p>
-			{"compose" in config && config.compose && (
-				<button
-					type="button"
-					onClick={() => startCompose()}
-					{...composerPreloadProps}
-					className="mt-4 rounded-[6px] bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground"
-				>
-					Compose
-				</button>
-			)}
-		</div>
+		<MailEmpty
+			title={config.title}
+			action={
+				"compose" in config && config.compose ? (
+					<MailEmptyButton onClick={() => startCompose()} {...composerPreloadProps}>
+						<PencilCompose aria-hidden />
+						Compose
+					</MailEmptyButton>
+				) : undefined
+			}
+		>
+			{config.body}
+		</MailEmpty>
 	);
 }
 
@@ -132,23 +105,12 @@ function FolderEmpty({ folder }: { folder?: string }) {
  */
 function FilteredEmpty({ onClear }: { onClear: () => void }) {
 	return (
-		<div className="flex flex-col items-center justify-center px-6 py-20 text-center">
-			<Filter size={34} className="mb-3 text-text-tertiary" strokeWidth={1.25} />
-			<h3 className="mb-1 text-sm font-bold text-text-primary">
-				No messages match
-			</h3>
-			<p className="max-w-[260px] text-xs font-light text-text-secondary">
-				There is mail in this folder, but none of it matches the filters you have
-				on.
-			</p>
-			<button
-				type="button"
-				onClick={onClear}
-				className="mt-4 rounded-[6px] bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground"
-			>
-				Clear filters
-			</button>
-		</div>
+		<MailEmpty
+			title="No messages match"
+			action={<MailEmptyButton onClick={onClear}>Clear filters</MailEmptyButton>}
+		>
+			There is mail in this folder, but none of it matches the filters you have on.
+		</MailEmpty>
 	);
 }
 

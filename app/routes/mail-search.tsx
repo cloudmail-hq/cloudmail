@@ -9,7 +9,8 @@ import { useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import AskAnswerPanel from "~/components/mail/AskAnswerPanel";
 import { useQueryClient } from "@tanstack/react-query";
-import { Info, SearchX } from "lucide-react";
+import { Info } from "lucide-react";
+import { MailEmpty } from "~/components/mail/MailEmpty";
 import { searchQueryWarnings } from "shared/search-query";
 import MailList from "~/components/mail/MailList";
 import MailWorkspace from "~/components/mail/MailWorkspace";
@@ -131,27 +132,25 @@ export default function MailSearchRoute() {
 					) : undefined
 				}
 				empty={
-					<div className="flex flex-col items-center justify-center px-6 py-20 text-center">
-						<SearchX size={32} className="mb-3 text-text-tertiary" strokeWidth={1.25} />
-						<h3 className="mb-1 text-sm font-bold text-text-primary">
-							{query ? "No matches" : "Search this mailbox"}
-						</h3>
-						<p className="max-w-[280px] text-xs font-light text-text-secondary">
-							{query
-								? `Nothing matched “${query}”. Try fewer words, or a different operator.`
-								: "Search by sender, subject or body text."}
-						</p>
-						<ul className="mt-3 flex flex-wrap justify-center gap-1.5">
-							{OPERATOR_HINTS.map((hint) => (
-								<li
-									key={hint}
-									className="rounded-[4px] bg-bg-subtle px-1.5 py-0.5 font-mono text-[10px] text-text-secondary"
-								>
-									{hint}
-								</li>
-							))}
-						</ul>
-					</div>
+					<MailEmpty
+						title={query ? "No matches" : "Search this mailbox"}
+						extra={
+							<ul className="mt-4 flex flex-wrap justify-center gap-1.5">
+								{OPERATOR_HINTS.map((hint) => (
+									<li
+										key={hint}
+										className="rounded-md bg-bg-muted px-1.5 py-0.5 font-mono text-[11px] text-text-secondary"
+									>
+										{hint}
+									</li>
+								))}
+							</ul>
+						}
+					>
+						{query
+							? `Nothing matched “${query}”. Try fewer words, or a different operator.`
+							: "Search by sender, subject or body text."}
+					</MailEmpty>
 				}
 			/>
 		</MailWorkspace>

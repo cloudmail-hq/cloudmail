@@ -1,5 +1,10 @@
 import { Link, useNavigate } from "react-router";
-import { Layers, Mail, PenSquare, Settings2 } from "lucide-react";
+import {
+	Inboxes as Layers,
+	Mail,
+	PencilCompose as PenSquare,
+	SettingsGear as Settings2,
+} from "~/components/icons/zero";
 import { composerPreloadProps } from "~/components/lazy";
 import { ModulePane } from "~/components/ModuleBar";
 import { useLastMailboxStore } from "~/hooks/useLastMailboxStore";

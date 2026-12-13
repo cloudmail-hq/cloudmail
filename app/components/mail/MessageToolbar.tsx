@@ -8,33 +8,35 @@
 import { Link } from "react-router";
 import { composerPreloadProps } from "~/components/lazy";
 import {
-	Archive,
 	ArchiveRestore,
-	ArrowLeft,
 	Ban,
 	BellOff,
 	BellRing,
+	FolderInput,
+	MailX,
+	UserPlus,
+	Star,
+} from "lucide-react";
+import {
+	Archive,
+	ArrowLeft,
+	Bin as Trash2,
 	Check,
 	ChevronDown,
 	Clock,
-	CornerUpLeft,
-	CornerUpRight,
-	FolderInput,
+	ExclamationCircle as ShieldAlert,
+	Forward as CornerUpRight,
 	Inbox,
 	Mail,
-	MailX,
-	MoreHorizontal,
-	UserPlus,
 	Pencil,
+	Plane2 as Send,
 	Printer,
+	Reply as CornerUpLeft,
 	ReplyAll,
-	Send,
-	ShieldAlert,
-	Star,
 	Tag,
-	Trash2,
+	ThreeDots as MoreHorizontal,
 	X,
-} from "lucide-react";
+} from "~/components/icons/zero";
 import { Folders } from "shared/folders";
 import { snoozePresets } from "shared/dates";
 import {

@@ -9,28 +9,30 @@ import { Fragment, useMemo, useState } from "react";
 import { composerPreloadProps } from "~/components/lazy";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import {
+	ShieldCheck,
+} from "lucide-react";
+import {
 	Archive,
+	Bin as Trash2,
+	Calendar as Timer,
 	ChevronDown,
 	Clock,
-	FileText,
+	ExclamationCircle as ShieldAlert,
 	Folder as FolderIcon,
 	Inbox,
-	Layers,
+	Inboxes as Layers,
 	Mail,
-	MailQuestion,
-	PenSquare,
+	MessageSquare as MailQuestion,
+	Paper as FileText,
+	PencilCompose as PenSquare,
+	Plane2 as Send,
 	Plus,
-	Send,
-	Settings2,
-	ShieldAlert,
-	Settings,
-	ShieldCheck,
+	SettingsGear as Settings,
+	SettingsGear as Settings2,
 	Tag,
-	Timer,
-	Trash2,
-	UserCheck,
+	User as UserCheck,
 	X,
-} from "lucide-react";
+} from "~/components/icons/zero";
 import {
 	folderCountKind,
 	Folders,

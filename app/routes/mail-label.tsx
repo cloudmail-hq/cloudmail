@@ -13,6 +13,7 @@ import { Tag } from "lucide-react";
 import MailList, { PAGE_SIZE } from "~/components/mail/MailList";
 import MailWorkspace from "~/components/mail/MailWorkspace";
 import { useUrlFilters } from "~/hooks/useMailUrlSync";
+import { MailEmpty, MailEmptyButton } from "~/components/mail/MailEmpty";
 import {
 	filtersKey,
 	filtersToParams,
@@ -148,34 +149,20 @@ export default function MailLabelRoute() {
 					onFiltersChange={setFilters}
 					empty={
 						hasActiveFilters(filters) ? (
-							<div className="flex flex-col items-center justify-center px-6 py-20 text-center">
-								<Tag size={32} className="mb-3 text-text-tertiary" strokeWidth={1.25} />
-								<h3 className="mb-1 text-sm font-bold text-text-primary">
-									No messages match
-								</h3>
-								<p className="max-w-[260px] text-xs font-light text-text-secondary">
-									This label has mail, but none of it matches the filters you have
-									on.
-								</p>
-								<button
-									type="button"
-									onClick={() => setFilters(withFiltersCleared(filters))}
-									className="mt-4 rounded-[6px] bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground"
-								>
-									Clear filters
-								</button>
-							</div>
+							<MailEmpty
+								title="No messages match"
+								action={
+									<MailEmptyButton onClick={() => setFilters(withFiltersCleared(filters))}>
+										Clear filters
+									</MailEmptyButton>
+								}
+							>
+								This label has mail, but none of it matches the filters you have on.
+							</MailEmpty>
 						) : (
-							<div className="flex flex-col items-center justify-center px-6 py-20 text-center">
-								<Tag size={32} className="mb-3 text-text-tertiary" strokeWidth={1.25} />
-								<h3 className="mb-1 text-sm font-bold text-text-primary">
-									Nothing labelled {name}
-								</h3>
-								<p className="max-w-[260px] text-xs font-light text-text-secondary">
-									Apply this label to a message to collect related mail here,
-									whatever folder it lives in.
-								</p>
-							</div>
+							<MailEmpty title={<>Nothing labelled {name}</>}>
+								Apply this label to a message to collect related mail here, whatever folder it lives in.
+							</MailEmpty>
 						)
 					}
 				/>

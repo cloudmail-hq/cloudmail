@@ -11,7 +11,8 @@
 import { useMemo } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Archive, Inbox, Layers, Mail, MailOpen, RefreshCw, Star } from "lucide-react";
+import { AlertTriangle, Archive, Layers, Mail, MailOpen, RefreshCw, Star } from "lucide-react";
+import { MailEmpty } from "~/components/mail/MailEmpty";
 import DashboardLayout from "~/components/DashboardLayout";
 import { ModuleBar } from "~/components/ModuleBar";
 import MailAccountsPane from "~/components/mail/MailAccountsPane";
@@ -229,17 +230,11 @@ export default function AllInboxesPage() {
 							</button>
 						</div>
 					) : rows.length === 0 ? (
-						<div className="flex flex-col items-center px-6 py-20 text-center">
-							<Inbox size={34} className="mb-3 text-text-tertiary" strokeWidth={1.25} aria-hidden />
-							<h2 className="mb-1 text-sm font-bold text-text-primary">
-								{selected.length || unreadOnly ? "No messages match" : "Nothing here"}
-							</h2>
-							<p className="max-w-[280px] text-xs font-light text-text-secondary">
+						<MailEmpty title={selected.length || unreadOnly ? "No messages match" : "Nothing here"}>
 								{selected.length || unreadOnly
 									? "Try another product, or clear the filters."
 									: "Mail to any of your mailboxes shows up here."}
-							</p>
-						</div>
+						</MailEmpty>
 					) : (
 						<ul aria-label={`${title}, ${rows.length} conversations shown`} className="divide-y divide-border/70">
 							{rows.map((row) => {

@@ -8,21 +8,23 @@
 import { composerPreloadProps } from "~/components/lazy";
 import { useMemo, useState } from "react";
 import {
-	ChevronDown,
-	ChevronRight,
-	CornerUpLeft,
-	CornerUpRight,
 	Download,
 	EyeOff,
 	Code2,
 	Image as ImageIcon,
 	ImageOff,
 	Paperclip,
-	Pencil,
-	ReplyAll,
-	Send,
-	Trash2,
 } from "lucide-react";
+import {
+	Bin as Trash2,
+	ChevronDown,
+	ChevronRight,
+	Forward as CornerUpRight,
+	Pencil,
+	Plane2 as Send,
+	Reply as CornerUpLeft,
+	ReplyAll,
+} from "~/components/icons/zero";
 import { formatDetailDate } from "shared/dates";
 import EmailIframe from "~/components/EmailIframe";
 import AttachmentList from "~/components/mail/AttachmentList";
@@ -62,6 +64,14 @@ import SenderAvatar from "~/components/mail/SenderAvatar";
 import { usePreferenceValues } from "~/queries/preferences";
 import type { Email } from "~/types";
 import { bodyAsHtml } from "shared/plain-text-html";
+
+/**
+ * Reply, Reply all and Forward under a message: Zero's quiet filled buttons
+ * (a muted fill, no outline, 8px corners) in place of outlined pills, so the
+ * actions sit back from the message they follow.
+ */
+const REPLY_BUTTON =
+	"inline-flex h-8 items-center gap-1.5 rounded-lg bg-bg-muted px-3 text-[13px] font-medium text-text-primary transition-colors hover:bg-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:text-text-secondary";
 
 /**
  * Where a saved "always show" rule lives, and how to undo it.
@@ -777,7 +787,7 @@ export default function MessageCard({
 										type="button"
 										onClick={onReply}
 										{...composerPreloadProps}
-										className="inline-flex h-9 items-center gap-2 rounded-full border border-border bg-card px-4 text-[13px] font-medium text-text-primary transition-colors hover:bg-bg-muted"
+										className={REPLY_BUTTON}
 									>
 										<CornerUpLeft size={15} />
 										Reply
@@ -787,7 +797,7 @@ export default function MessageCard({
 									<button
 										type="button"
 										onClick={onReplyAll}
-										className="inline-flex h-9 items-center gap-2 rounded-full border border-border bg-card px-4 text-[13px] font-medium text-text-primary transition-colors hover:bg-bg-muted"
+										className={REPLY_BUTTON}
 									>
 										<ReplyAll size={15} />
 										Reply all
@@ -797,7 +807,7 @@ export default function MessageCard({
 									<button
 										type="button"
 										onClick={onForward}
-										className="inline-flex h-9 items-center gap-2 rounded-full border border-border bg-card px-4 text-[13px] font-medium text-text-primary transition-colors hover:bg-bg-muted"
+										className={REPLY_BUTTON}
 									>
 										<CornerUpRight size={15} />
 										Forward
