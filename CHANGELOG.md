@@ -24,6 +24,26 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.17.0 - 2026-12-13
+
+### Added
+
+- **Conversations open faster.** Resting the pointer on a row for a moment,
+  or pressing it on a phone, loads that conversation in the background, so
+  it shows at once when you open it. Loading marks nothing read.
+- **Previous and next conversation in the reader.** Up and down arrows beside
+  Back step to the conversation above or below in the list, like `k` and `j`.
+- **Attachments from the whole conversation in one place.** When files came in
+  over several messages, an "Attachments" strip above the thread lists them
+  all, so you don't have to scroll to find the one sent three replies ago.
+- **Number keys switch inbox tabs.** In the Inbox, `1` opens the first split
+  tab, `2` the second, and so on.
+
+### Changed
+
+- **Print covers the whole conversation.** Print now prints every message,
+  oldest first, each with its own sender, recipients, date and attachment
+  names. Drafts are left out.
 ## 1.16.3 - 2026-12-13
 
 ### Fixed

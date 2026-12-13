@@ -45,6 +45,7 @@ import {
 	useUpdateEmail,
 } from "~/queries/emails";
 import { queryKeys } from "~/queries/keys";
+import { useInboxTabs } from "~/queries/triage";
 import api from "~/services/api";
 import type { Email } from "~/types";
 
@@ -115,6 +116,11 @@ export function useKeyboardShortcuts() {
 	}>();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
+	// The split-inbox tabs, for `1`–`9`. The Inbox list asks for the same query,
+	// so this reads the cache rather than fetching twice.
+	const { data: inboxTabs = [] } = useInboxTabs(
+		folder === Folders.INBOX ? mailboxId : undefined,
+	);
 
 	const {
 		selectedEmailId,
@@ -274,6 +280,17 @@ export function useKeyboardShortcuts() {
 						}),
 					);
 					return;
+
+				case "inbox-tab": {
+					const tab = inboxTabs[action.index];
+					if (!mailboxId || !tab) return;
+					closePanel();
+					const qs = tab.id === "primary" ? "" : `?tab=${encodeURIComponent(tab.id)}`;
+					navigate(`/mail/${encodeURIComponent(mailboxId)}/${Folders.INBOX}${qs}`, {
+						replace: true,
+					});
+					return;
+				}
 			}
 
 			// Everything below mutates mail, so it needs a mailbox.
@@ -423,6 +440,7 @@ export function useKeyboardShortcuts() {
 			closePanel,
 			composeFrom,
 			deleteEmail,
+			inboxTabs,
 			mailboxId,
 			moveEmail,
 			mutedThreads,
@@ -462,6 +480,7 @@ export function useKeyboardShortcuts() {
 		prefix: null,
 		folder,
 		hasMailbox: !!mailboxId,
+		inboxTabCount: inboxTabs.length,
 	};
 
 	const publishContext = useShortcutContextStore((state) => state.set);
@@ -475,6 +494,7 @@ export function useKeyboardShortcuts() {
 			prefix: null,
 			folder,
 			hasMailbox: !!mailboxId,
+			inboxTabCount: inboxTabs.length,
 		});
 	}, [
 		publishContext,
@@ -485,6 +505,7 @@ export function useKeyboardShortcuts() {
 		isHelpOpen,
 		folder,
 		mailboxId,
+		inboxTabs.length,
 	]);
 	useEffect(() => () => publishContext(null), [publishContext]);
 

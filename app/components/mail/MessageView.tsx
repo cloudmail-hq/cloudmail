@@ -13,6 +13,7 @@ import { canMoveMessageInto, Folders, getFolderDisplayName, isOutboundFrom } fro
 import { formatSnoozeReturn } from "shared/dates";
 import { parseSpamSignals } from "shared/spam";
 import { replyRecipients, replyToDiffersFromSender } from "shared/headers";
+import ThreadAttachments from "~/components/mail/ThreadAttachments";
 import MessageCard from "~/components/mail/MessageCard";
 import MessageToolbar from "~/components/mail/MessageToolbar";
 import DeliveryTimeline from "~/components/mail/DeliveryTimeline";
@@ -35,7 +36,13 @@ import {
 	prepareEmailHtml,
 	sanitizeInlineHtml,
 } from "~/lib/email-html";
-import { escapeHtml, splitEmailList, toEmailListValue } from "~/lib/utils";
+import {
+	escapeHtml,
+	formatBytes,
+	getNonInlineAttachments,
+	splitEmailList,
+	toEmailListValue,
+} from "~/lib/utils";
 import { useBlockSender } from "~/queries/blocked-senders";
 import {
 	useDeleteEmail,
@@ -136,6 +143,20 @@ export default function MessageView({
 	const sendWithUndo = useSendWithUndo();
 
 	const { closePanel, startCompose } = useUIStore();
+	// The list's rows, in order, for the reader's previous/next arrows. The
+	// same list `j` and `k` walk, so the arrows and the keys always agree.
+	const navigableRows = useUIStore((state) => state.navigableRows);
+	const selectEmail = useUIStore((state) => state.selectEmail);
+	const setCursorEmailId = useUIStore((state) => state.setCursorEmailId);
+	const rowIndex = navigableRows.findIndex((row) => row.id === emailId);
+	const stepTo = (delta: 1 | -1) => {
+		const target = rowIndex === -1 ? undefined : navigableRows[rowIndex + delta];
+		if (!target) return undefined;
+		return () => {
+			setCursorEmailId(target.id);
+			selectEmail(target.id);
+		};
+	};
 
 	const noteThread = useCommandPaletteStore((state) => state.noteThread);
 	useEffect(() => {
@@ -709,16 +730,17 @@ export default function MessageView({
 		);
 	};
 
+	/**
+	 * Print the whole conversation, oldest first, as Zero does: one header for
+	 * the subject, then each message with its own From/To/Date, its body and the
+	 * names of its attachments. A single message prints the same way.
+	 */
 	const handlePrint = () => {
-		const prepared = prepareEmailHtml(email.body, {
-			mailboxId,
-			emailId: email.id,
-			attachments: email.attachments,
-			// Printing is an explicit act, so remote images are fair game here,
-			// through the proxy like everywhere else.
-			allowRemoteImages: true,
-			imageProxy: email.image_proxy,
-		});
+		// Drafts are not part of what was said.
+		const printable = [...messages]
+			.filter((msg) => msg.folder_id !== Folders.DRAFT)
+			.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+		if (printable.length === 0) printable.push(email);
 
 		const frame = document.createElement("iframe");
 		frame.style.position = "fixed";
@@ -739,35 +761,62 @@ export default function MessageView({
 		 * This frame is a bare `about:blank`, so it inherits the app's origin —
 		 * anything that executes here has the session, the API and the DOM.
 		 *
-		 * Both halves of the document therefore need handling, and neither had it:
+		 * Both halves of the document therefore need handling:
 		 *
 		 * - Header fields are escaped. A subject of `</style><img src=x onerror=…>`
-		 *   previously broke out of the `<title>` and ran.
-		 * - The body is sanitised. `prepareEmailHtml` only rewrites `img src` for
+		 *   would otherwise break out of the `<title>` and run.
+		 * - Each body is sanitised. `prepareEmailHtml` only rewrites `img src` for
 		 *   `cid:` resolution and remote-image blocking; the DOMPurify pass lives in
-		 *   `EmailIframe`, which this path does not go through. So the stored body
-		 *   was reaching a same-origin document untouched.
+		 *   `EmailIframe`, which this path does not go through.
 		 */
 		const field = (value: string | null | undefined) =>
 			escapeHtml(value ?? "");
-		const safeBody = sanitizeInlineHtml(prepared.html);
+
+		const sections = printable.map((msg) => {
+			const prepared = prepareEmailHtml(msg.body, {
+				mailboxId,
+				emailId: msg.id,
+				attachments: msg.attachments,
+				// Printing is an explicit act, so remote images are fair game here,
+				// through the proxy like everywhere else.
+				allowRemoteImages: true,
+				imageProxy: msg.image_proxy,
+			});
+			const files = getNonInlineAttachments(msg.attachments);
+			return `<section class="msg">
+				<div class="meta">
+					<div><strong>From:</strong> ${field(msg.sender)}</div>
+					<div><strong>To:</strong> ${field(msg.recipient)}</div>
+					${msg.cc ? `<div><strong>Cc:</strong> ${field(msg.cc)}</div>` : ""}
+					<div><strong>Date:</strong> ${field(msg.date)}</div>
+				</div>
+				${sanitizeInlineHtml(prepared.html)}
+				${
+					files.length
+						? `<div class="files"><strong>Attachments:</strong> ${files
+								.map((f) => `${field(f.filename)} (${field(formatBytes(f.size))})`)
+								.join(", ")}</div>`
+						: ""
+				}
+			</section>`;
+		});
 
 		doc.open();
 		doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${
 			field(email.subject) || "Message"
 		}</title><style>
 			body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 12pt; padding: 24px; }
-			.meta { border-bottom: 1px solid #ccc; margin-bottom: 16px; padding-bottom: 8px; font-size: 10pt; color: #444; }
+			h1 { font-size: 14pt; margin: 0 0 4px; }
+			.count { font-size: 10pt; color: #666; margin: 0 0 16px; }
+			.msg { border-top: 1px solid #ccc; padding-top: 12px; margin-top: 16px; }
+			.msg + .msg { break-before: auto; }
+			.meta { margin-bottom: 12px; font-size: 10pt; color: #444; }
+			.files { margin-top: 12px; font-size: 10pt; color: #444; }
 			img { max-width: 100%; }
 		</style></head><body>
-			<h1 style="font-size:14pt;margin:0 0 8px">${field(email.subject) || "(no subject)"}</h1>
-			<div class="meta">
-				<div><strong>From:</strong> ${field(email.sender)}</div>
-				<div><strong>To:</strong> ${field(email.recipient)}</div>
-				${email.cc ? `<div><strong>Cc:</strong> ${field(email.cc)}</div>` : ""}
-				<div><strong>Date:</strong> ${field(email.date)}</div>
-			</div>
-			${safeBody}
+			<h1>${field(email.subject) || "(no subject)"}</h1>
+			${printable.length > 1 ? `<p class="count">${printable.length} messages</p>` : ""}
+			${sections.join("\n")}
 		</body></html>`);
 		doc.close();
 
@@ -1015,6 +1064,8 @@ export default function MessageView({
 				moveTargets={moveTargets}
 				isSending={isSending}
 				onClose={closePanel}
+				onPrevConversation={stepTo(-1)}
+				onNextConversation={stepTo(1)}
 				onReply={() => startCompose({ mode: "reply", originalEmail: lastInbound })}
 				onReplyAll={() =>
 					startCompose({ mode: "reply-all", originalEmail: lastInbound })
@@ -1294,6 +1345,11 @@ export default function MessageView({
 						email.folder_id === Folders.TRASH ||
 						folderId === Folders.DRAFT
 					}
+				/>
+				<ThreadAttachments
+					mailboxId={mailboxId}
+					messages={messages.filter((msg) => !draftIds.has(msg.id))}
+					onPreview={setPreview}
 				/>
 				{messages.map((msg) => {
 					const isDraft = draftIds.has(msg.id);

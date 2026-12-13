@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Cloudflare, Inc. Licensed under the Apache License 2.0 (LICENSES/Apache-2.0.txt).
 // This file has been modified. This file as a whole is licensed under the Fair Core License (LICENSE).
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api from "~/services/api";
 import type { DeliveryEvent, Email, EmailPriority } from "~/types";
 import { awaitingTerminalEvent } from "~/lib/delivery-timeline";
@@ -153,6 +153,53 @@ export function useDeliveryEvents(
 		refetchInterval: (query) =>
 			awaitingTerminalEvent(query.state.data ?? []) ? DELIVERY_POLL_MS : false,
 	});
+}
+
+/**
+ * Warm a conversation's caches before it is opened, as Zero does on hover.
+ *
+ * Fills the two queries the reader asks for first: the message detail
+ * (`useEmail`) and, for a thread, the whole conversation (`useThreadReplies`,
+ * same key and same per-message detail fan-out). Both GETs are read-only on
+ * the Worker, so warming them marks nothing read. `prefetchQuery` skips a key
+ * that is still fresh, so moving the pointer back and forth costs nothing.
+ */
+export function usePrefetchConversation() {
+	const qc = useQueryClient();
+	return (
+		mailboxId: string,
+		email: PrefetchTarget,
+		folder?: string,
+	) => prefetchConversation(qc, mailboxId, email, folder);
+}
+
+type PrefetchTarget = { id: string; thread_id?: string | null; thread_count?: number | null };
+
+/** The body of `usePrefetchConversation`, apart from React so a test can call it. */
+export function prefetchConversation(
+	qc: QueryClient,
+	mailboxId: string,
+	email: PrefetchTarget,
+	folder?: string,
+): void {
+		void qc.prefetchQuery({
+			queryKey: queryKeys.emails.detail(mailboxId, email.id),
+			queryFn: () => api.getEmail(mailboxId, email.id) as Promise<Email>,
+			staleTime: 30_000,
+		});
+		const threadId = email.thread_id;
+		if (!threadId || (email.thread_count ?? 1) < 2) return;
+		void qc.prefetchQuery({
+			queryKey: queryKeys.emails.thread(mailboxId, threadId, folder),
+			queryFn: async () => {
+				const emails = (await api.getThread(mailboxId, threadId, folder ? { folder } : {})) as Email[];
+				for (const e of emails) {
+					qc.setQueryData(queryKeys.emails.detail(mailboxId, e.id), e);
+				}
+				return emails;
+			},
+			staleTime: 30_000,
+		});
 }
 
 /**

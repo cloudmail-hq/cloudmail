@@ -36,6 +36,8 @@ const FULL: ShortcutContext = {
 	prefix: null,
 	folder: Folders.INBOX,
 	hasMailbox: true,
+	// Every number key has a tab behind it, so `1`–`9` resolve here.
+	inboxTabCount: 9,
 };
 
 /** Every printable ASCII key, plus the named keys the resolver might bind. */

@@ -1,0 +1,48 @@
+import { QueryClient } from "@tanstack/react-query";
+import { beforeEach, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({
+	getEmail: vi.fn(async (_mb: string, id: string) => ({ id, subject: `s-${id}` })),
+	getThread: vi.fn(async () => [
+		{ id: "a", subject: "first" },
+		{ id: "b", subject: "second" },
+	]),
+}));
+vi.mock("~/services/api", () => ({ default: api }));
+
+import { prefetchConversation } from "~/queries/emails";
+import { queryKeys } from "~/queries/keys";
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+beforeEach(() => {
+	api.getEmail.mockClear();
+	api.getThread.mockClear();
+});
+
+it("warms the message the reader opens first", async () => {
+	const qc = new QueryClient();
+	prefetchConversation(qc, "mb", { id: "x" }, "inbox");
+	await settle();
+	expect(api.getEmail).toHaveBeenCalledWith("mb", "x");
+	expect(api.getThread).not.toHaveBeenCalled();
+	expect(qc.getQueryData(queryKeys.emails.detail("mb", "x"))).toEqual({ id: "x", subject: "s-x" });
+});
+
+it("warms a thread under the reader's own key and fills each message's detail", async () => {
+	const qc = new QueryClient();
+	prefetchConversation(qc, "mb", { id: "a", thread_id: "t1", thread_count: 2 }, "inbox");
+	await settle();
+	expect(api.getThread).toHaveBeenCalledWith("mb", "t1", { folder: "inbox" });
+	expect(qc.getQueryData(queryKeys.emails.thread("mb", "t1", "inbox"))).toHaveLength(2);
+	expect(qc.getQueryData(queryKeys.emails.detail("mb", "b"))).toEqual({ id: "b", subject: "second" });
+});
+
+it("does not fetch again while the cache is fresh", async () => {
+	const qc = new QueryClient();
+	prefetchConversation(qc, "mb", { id: "x" });
+	await settle();
+	prefetchConversation(qc, "mb", { id: "x" });
+	await settle();
+	expect(api.getEmail).toHaveBeenCalledTimes(1);
+});

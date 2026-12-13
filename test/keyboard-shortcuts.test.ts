@@ -840,3 +840,28 @@ describe("SHORTCUT_HELP", () => {
 		}
 	});
 });
+
+describe("number keys switch inbox tabs", () => {
+	const inbox = (count: number) =>
+		context({ folder: Folders.INBOX, inboxTabCount: count });
+
+	it("opens the tab at that position, counting from 1", () => {
+		expect(resolveShortcut(press("1"), inbox(3)).action).toEqual({ type: "inbox-tab", index: 0 });
+		expect(resolveShortcut(press("3"), inbox(3)).action).toEqual({ type: "inbox-tab", index: 2 });
+	});
+
+	it("leaves a key free when no tab sits behind it", () => {
+		expect(resolveShortcut(press("4"), inbox(3)).action.type).toBe("none");
+		expect(resolveShortcut(press("1"), inbox(0)).action.type).toBe("none");
+	});
+
+	it("only acts in the Inbox", () => {
+		expect(
+			resolveShortcut(press("1"), context({ folder: Folders.ARCHIVE, inboxTabCount: 3 })).action.type,
+		).toBe("none");
+	});
+
+	it("never takes 0, which has no tab", () => {
+		expect(resolveShortcut(press("0"), inbox(9)).action.type).toBe("none");
+	});
+});

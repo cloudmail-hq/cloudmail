@@ -68,6 +68,7 @@ import {
 	useMoveEmail,
 	useRestoreEmail,
 	useUpdateEmail,
+	usePrefetchConversation,
 } from "~/queries/emails";
 import { useFolders } from "~/queries/folders";
 import { useMailbox } from "~/queries/mailboxes";
@@ -379,6 +380,26 @@ export default function MailList({
 
 	const updateEmail = useUpdateEmail();
 	const markThreadRead = useMarkThreadRead();
+	/**
+	 * Zero's hover prefetch: rest on a row for a beat and its conversation
+	 * loads, so opening it shows the message at once instead of a spinner.
+	 * The delay keeps a pointer sweeping down the list from fetching every
+	 * row it crosses; a touch press starts at once, since the tap follows.
+	 */
+	const prefetchConversation = usePrefetchConversation();
+	const prefetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const cancelPrefetch = () => {
+		if (prefetchTimer.current) clearTimeout(prefetchTimer.current);
+		prefetchTimer.current = null;
+	};
+	const schedulePrefetch = (email: Email, delay: number) => {
+		cancelPrefetch();
+		prefetchTimer.current = setTimeout(() => {
+			prefetchTimer.current = null;
+			prefetchConversation(mailboxId, email, folderId);
+		}, delay);
+	};
+	useEffect(() => cancelPrefetch, []);
 	const deleteEmail = useDeleteEmail();
 	const restoreEmail = useRestoreEmail();
 	const moveEmail = useMoveEmail();
@@ -1203,6 +1224,13 @@ export default function MailList({
 									// A click anywhere on the row opens it, and so does the
 									// row's button (Enter or Space), whose click arrives here.
 									// Shift-click extends from the anchor; a plain click opens.
+									onPointerEnter={(e) => {
+										if (e.pointerType === "mouse") schedulePrefetch(email, 150);
+									}}
+									onPointerLeave={cancelPrefetch}
+									onPointerDown={(e) => {
+										if (e.pointerType !== "mouse") schedulePrefetch(email, 0);
+									}}
 									onClick={(e) => {
 										if (e.shiftKey) {
 											e.preventDefault();
