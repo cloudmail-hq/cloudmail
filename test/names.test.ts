@@ -33,10 +33,8 @@ const isThisRepoCi = process.env.GITHUB_REPOSITORY === "cloudmail-hq/cloudmail" 
 
 describe("check-names on this repository", () => {
 	it.runIf(isThisRepoCi)("finds no old name, no fork wording, and no stale allow-list entry", () => {
-		const files = execFileSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 1 << 28 })
-			.split("\0")
-			.filter(Boolean);
-		expect(checkNames(root, files)).toEqual([]);
+		// The same file list as `node scripts/check-names.mjs`: tracked regular files only.
+		expect(checkNames(root, trackedFiles(root))).toEqual([]);
 	});
 
 	it("gives every allow-list entry a reason", () => {
