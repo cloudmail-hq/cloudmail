@@ -55,7 +55,7 @@ describe("scripts/update.mjs", () => {
 		write(up, { ...files, "package.json": pkg(version) });
 		git(up, "add", "-A");
 		git(up, "commit", "-q", "-m", `release ${version}`);
-		// Annotated, as the template sync makes them.
+		// Annotated, as release.yml makes them.
 		git(up, "tag", "-a", `v${version}`, "-m", `cloudmail ${version}`);
 	}
 
@@ -539,14 +539,6 @@ describe("wrangler.jsonc merge", () => {
 		expect(r.value.compatibility_date).toBe(parseJsonc(base).compatibility_date);
 		const paths = r.conflicts.map((c: { path: string; kept?: string }) => `${c.path}${c.kept ? `:${c.kept}` : ""}`);
 		expect(paths).toEqual(expect.arrayContaining(["$.triggers.crons", "$.compatibility_date:release"]));
-	});
-
-	// The template build script stays in the private repository (EXCLUDE in
-	// scripts/build-template.mjs), so the public copy skips this cross-check.
-	it.skipIf(!existsSync(join(ROOT, "scripts/build-template.mjs")))("parses the shipped wrangler.jsonc the same as the template build does", async () => {
-		// @ts-expect-error: plain JavaScript module
-		const { parseJsonc: buildParse } = await import("../scripts/build-template.mjs");
-		expect(parseJsonc(base)).toEqual(buildParse(base));
 	});
 });
 

@@ -1,0 +1,91 @@
+name: Release
+
+# A release is a version in package.json with its CHANGELOG.md entry
+# (`## X.Y.Z - YYYY-MM-DD`), merged to main. The first push to main that
+# carries a new version tags that commit `vX.Y.Z` and makes its GitHub
+# Release with the changelog notes. Customers' copies update to these tags
+# (scripts/update.mjs), and the licence server's release feed reads the same
+# CHANGELOG.md. A tag is never moved: a later push of the same version only
+# finishes a release that an earlier run left unfinished.
+#
+# The tag is pushed with this workflow's token, and GitHub does not start
+# other workflows for a push made with it, so this job runs release-cli.yml
+# itself once the tag exists.
+#
+# This only works in cloudmail-hq/cloudmail. In your own copy every job is
+# skipped, so the file does nothing there.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+      - CHANGELOG.md
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'cloudmail-hq/cloudmail'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          tag="v${version}"
+          title="cloudmail ${version}"
+          notes="$RUNNER_TEMP/release-notes.md"
+          if ! node scripts/release-notes.mjs "$version" > "$notes"; then
+            echo "::error::package.json says ${version}, but CHANGELOG.md has no '## ${version} - <date>' entry. Add it, or set the version back."
+            exit 1
+          fi
+
+          if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null; then
+            if [ "$(gh release view "$tag" --json name --jq .name 2>/dev/null || true)" = "$title" ]; then
+              echo "::notice::${tag} is already released."
+              exit 0
+            fi
+            echo "::notice::${tag} exists; finishing its release."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            # Annotated: the updater reads releases as annotated tags.
+            git tag -a "$tag" -m "cloudmail ${version}" "$SHA"
+            git push -q origin "refs/tags/${tag}"
+            echo "::notice::Tagged ${SHA} as ${tag}."
+          fi
+
+          # release-cli.yml may have made the release first to attach the CLI
+          # builds. Either way it ends up with this title and the notes.
+          # "legacy" lets GitHub mark the newest version as latest, so
+          # finishing an older release never takes "latest" from a newer one.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "$title" --notes-file "$notes"
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
+              -f tag_name="$tag" -f name="$title" -F body=@"$notes" -f make_latest=legacy >/dev/null
+          fi
+          echo "::notice::Released ${tag}."
+
+          # A tag pushed with this token starts no workflow, so build the CLI here.
+          gh workflow run release-cli.yml --ref "$tag"

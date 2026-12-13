@@ -111,6 +111,20 @@ client covers it. A new route needs:
 We don't merge changes that remove or weaken the licence check, because the
 [licence](LICENSE) doesn't allow it.
 
+## Releases
+
+All development happens in this repository: maintainers open pull requests
+here too, and `main` only takes squash-merged pull requests whose checks pass.
+
+A release is a pull request that bumps `version` in `package.json` (and the two
+matching lines in `package-lock.json`) and adds `## X.Y.Z - YYYY-MM-DD` to
+[CHANGELOG.md](CHANGELOG.md). When it merges, `release.yml` tags the commit
+`vX.Y.Z` and publishes the GitHub Release with the changelog notes, and the CLI
+builds are attached to it. Deployments' **cloudmail update** workflows pick the
+release up from the tag. Never move or delete a published tag. Patch: fixes
+only. Minor: new features, nothing a deployment must do. Major: something a
+deployment must do.
+
 ## Licence of your contribution
 
 cloudmail is fair source under the [Fair Core License](LICENSE), and each

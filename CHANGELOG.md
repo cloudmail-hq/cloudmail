@@ -18,7 +18,7 @@ A release heading can carry two flags:
 Format, read by scripts/release-notes.mjs and the licence server's release
 feed. Each release is "## X.Y.Z - YYYY-MM-DD", then optional " [security]" and
 " [manual]". A release is made by bumping "version" in package.json and adding
-its entry here in the same pull request; the template sync then tags the public
+its entry here in the same pull request; on merge, release.yml tags the
 repository and publishes the GitHub Release. Patch: fixes only. Minor: new
 features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.

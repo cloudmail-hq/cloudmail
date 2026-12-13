@@ -15,7 +15,7 @@
  * deploying (described under a "### Before you deploy" or "### After you
  * deploy" heading in its notes); automatic updates never merge it.
  *
- * Used by the template sync (tags), the release workflow (GitHub Release
+ * Used by the release workflow (release.yml: tag and GitHub Release
  * text), scripts/update.mjs (pull request text) and the licence server's
  * release feed, which parses the same format. Keep them in step.
  */
