@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api, { ApiError, type AssistantPrefs, type AssistantPrefsPatch, type BriefState } from "~/services/api";
-import { DEFAULT_ASSISTANT_PREFS } from "../../shared/ai-settings";
+import { DEFAULT_ASSISTANT_PREFS } from "../../shared/assistant-defaults";
 
 export const assistantKeys = {
 	prefs: ["assistant", "prefs"] as const,

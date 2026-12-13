@@ -351,16 +351,35 @@ export function unifiedListSql(filters: ListFilterOptions): string {
 			LIMIT ?2`;
 }
 
+/**
+ * Columns the threaded list's folder CTE carries: what grouping, the filter
+ * stats and every allowed sort column need (see ALLOWED_SORT_COLUMNS).
+ */
+const LIST_RANK_COLUMNS = "id, subject, sender, recipient, date, read, starred, thread_id";
+
 /** The threaded list without ORDER BY or LIMIT. Binds `?1` folder. */
 function threadedListBody(filters: ListFilterOptions): string {
-	return `WITH ${conversationCtes("*")},
-			all_emails_with_conversation AS (
-				SELECT
-					e.*,
-					COALESCE(tc.conversation_id, COALESCE(e.thread_id, e.id)) as conversation_id
-				FROM emails e
-				LEFT JOIN thread_to_conversation tc
-					ON COALESCE(e.thread_id, e.id) = tc.raw_thread_id
+	// Narrow projections on purpose. These CTEs are referenced more than once,
+	// so SQLite materialises them; with `*` every message body in the mailbox
+	// (and in the folder) was copied into temp tables on each list request. The
+	// display columns are read from `emails` by primary key for the rows that
+	// survive, in the final SELECT.
+	return `WITH ${conversationCtes(LIST_RANK_COLUMNS)},
+			-- Only messages of conversations with a row in this folder. Every
+			-- conversation_id the final SELECT can match is a raw thread id from
+			-- this folder, so a message whose own raw thread id is not in
+			-- thread_to_conversation never meets a listed row; scanning and
+			-- ranking the rest of the mailbox was pure cost. COALESCE(thread_id,
+			-- id) is split into its two disjoint halves so each half is an index
+			-- lookup (idx_emails_thread_id, then the primary key).
+			all_emails_with_conversation AS MATERIALIZED (
+				SELECT e.rowid AS rid, e.id, e.folder_id, e.read, e.sender, e.sender_name, e.date, tc.conversation_id
+				FROM thread_to_conversation tc
+				JOIN emails e ON e.thread_id = tc.raw_thread_id
+				UNION ALL
+				SELECT e.rowid AS rid, e.id, e.folder_id, e.read, e.sender, e.sender_name, e.date, tc.conversation_id
+				FROM thread_to_conversation tc
+				JOIN emails e ON e.id = tc.raw_thread_id AND e.thread_id IS NULL
 			),
 			-- Per-conversation aggregates, deliberately spanning folders so an
 			-- Inbox row reports the size of the whole conversation including the
@@ -395,12 +414,15 @@ function threadedListBody(filters: ListFilterOptions): string {
 						sender_name
 					) FILTER (WHERE sender_name IS NOT NULL AND sender_name != '') as participant_names,
 					SUM(CASE WHEN folder_id = ${folderIdLiteral(Folders.DRAFT)} THEN 1 ELSE 0 END) as has_draft
-				FROM all_emails_with_conversation
-				WHERE conversation_id IN (
-					SELECT DISTINCT conversation_id FROM all_emails_with_conversation
-					WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
-				)
-				AND ${conversationScopeSql("?1")}
+				-- No "has a row in this folder" check is needed: every conversation
+				-- in all_emails_with_conversation came from this folder's rows.
+				-- Fed in rowid order so GROUP_CONCAT lists participants in the
+				-- order the messages arrived, as the full-table scan used to.
+				FROM (
+					SELECT * FROM all_emails_with_conversation
+					WHERE ${conversationScopeSql("?1")}
+					ORDER BY rid
+				) all_emails_with_conversation
 				GROUP BY conversation_id
 			),
 			latest_message_per_conversation AS (
@@ -423,12 +445,12 @@ function threadedListBody(filters: ListFilterOptions): string {
 					ON fe.raw_thread_id = tc.raw_thread_id
 			)
 			SELECT
-				lif.id, lif.subject, lif.sender, lif.recipient, lif.date,
-				lif.read, lif.starred, lif.thread_id, lif.folder_id,
-				lif.in_reply_to, lif.email_references,
-				lif.delivery_status, lif.delivery_error,
-				${engagementColumnsSql("lif")},
-				COALESCE(lif.snippet, SUBSTR(lif.body, 1, 300)) as snippet, lif.sender_name, lif.security_warnings, lif.sender_auth,
+				lif.id, le.subject, le.sender, le.recipient, lif.date,
+				lif.read, lif.starred, le.thread_id, le.folder_id,
+				le.in_reply_to, le.email_references,
+				le.delivery_status, le.delivery_error,
+				${engagementColumnsSql("le")},
+				COALESCE(le.snippet, SUBSTR(le.body, 1, 300)) as snippet, le.sender_name, le.security_warnings, le.sender_auth,
 				cs.thread_count, cs.thread_unread_count, cs.participants,
 				cs.participant_names,
 				CASE WHEN lmc.folder_id != ${folderIdLiteral(Folders.SENT)}
@@ -438,6 +460,7 @@ function threadedListBody(filters: ListFilterOptions): string {
 				CASE WHEN cs.has_draft > 0 THEN 1 ELSE 0 END as has_draft,
 				CASE WHEN cs.thread_attachment_count > 0 THEN 1 ELSE 0 END as has_attachment
 			FROM latest_in_folder lif
+			JOIN emails le ON le.id = lif.id
 			JOIN conversation_stats cs ON lif.conversation_id = cs.conversation_id
 			JOIN conversation_filter_stats cfs ON lif.conversation_id = cfs.conversation_id
 			LEFT JOIN latest_message_per_conversation lmc

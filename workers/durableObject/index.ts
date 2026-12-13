@@ -1342,19 +1342,15 @@ export class MailboxDO extends DurableObject<Env> {
 	// ── Folders (Drizzle) ──────────────────────────────────────────
 
 	async getFolders() {
-		const result = this.db
-			.select({
-				id: schema.folders.id,
-				name: schema.folders.name,
-				unreadCount: sql<number>`COALESCE(SUM(CASE WHEN ${schema.emails.read} = 0 THEN 1 ELSE 0 END), 0)`.mapWith(Number),
-				// Drafts and Scheduled show how many there are, not "unread".
-				totalCount: sql<number>`COUNT(${schema.emails.id})`.mapWith(Number),
-			})
-			.from(schema.folders)
-			.leftJoin(schema.emails, eq(schema.emails.folder_id, schema.folders.id))
-			.groupBy(schema.folders.id, schema.folders.name)
-			.all();
-		return result;
+		return this.ctx.storage.sql
+			.exec(folders.FOLDER_COUNTS_SQL)
+			.toArray()
+			.map((row) => ({
+				id: row.id as string,
+				name: row.name as string,
+				unreadCount: Number(row.unreadCount),
+				totalCount: Number(row.totalCount),
+			}));
 	}
 
 	async createFolder(id: string, name: string, is_deletable: number = 1) {

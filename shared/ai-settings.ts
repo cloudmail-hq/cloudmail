@@ -12,7 +12,10 @@
  */
 
 import { z } from "zod";
+import { DEFAULT_ASSISTANT_PREFS } from "./assistant-defaults";
 import { DEFAULT_EMBED_DAILY_CAP, MAX_EMBED_DAILY_CAP } from "./semantic";
+
+export { DEFAULT_ASSISTANT_PREFS };
 
 export { DEFAULT_EMBED_DAILY_CAP, MAX_EMBED_DAILY_CAP };
 
@@ -143,8 +146,6 @@ export const AssistantPrefsPatchSchema = z
 	.partial();
 
 export type AssistantPrefsPatch = z.infer<typeof AssistantPrefsPatchSchema>;
-
-export const DEFAULT_ASSISTANT_PREFS: AssistantPrefs = AssistantPrefsSchema.parse({});
 
 export function normalizeAssistantPrefs(raw: unknown): AssistantPrefs {
 	const parsed = AssistantPrefsSchema.safeParse(raw ?? {});

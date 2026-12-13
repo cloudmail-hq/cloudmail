@@ -24,6 +24,24 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.16.2 - 2026-12-13
+
+### Changed
+
+- **Faster mail lists on big mailboxes.** The conversation list no longer scans
+  and copies every message in the mailbox on each page; it reads only the
+  folder's conversations. On a 50,000-message test mailbox a page went from
+  about 530 ms to 300 ms, with the same results.
+- **Faster folder counts.** The sidebar's unread and total counts come from an
+  index instead of a pass over every message (about 40 ms to 1 ms at 50,000
+  messages).
+- **One round trip less per list, search and label view.** The page and its
+  count are requested at the same time.
+- **Quicker mailbox start-up.** Applied migrations are read in one query
+  instead of one query per migration each time a mailbox wakes.
+- **Smaller pages.** The two-factor set-up screen and the validation library no
+  longer load on every signed-in page (about 28 KB gzip less on the inbox).
+
 ## 1.16.1 - 2026-12-13
 
 ### Changed

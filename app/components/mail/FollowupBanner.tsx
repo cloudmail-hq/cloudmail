@@ -7,7 +7,7 @@
  */
 
 import { BellRing, ChevronDown } from "lucide-react";
-import { FOLLOWUP_PRESETS } from "shared/followups";
+import { FOLLOWUP_PRESETS } from "shared/followup-presets";
 import { formatDueLabel } from "shared/dates";
 import {
 	DropdownMenu,

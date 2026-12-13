@@ -30,14 +30,16 @@ export function applyMigrations(
 		applied_at TEXT NOT NULL DEFAULT (datetime('now'))
 	)`);
 
+	// One read for every applied name rather than one probe per migration: this
+	// runs in the constructor, so it is paid on every Durable Object wake-up
+	// (cron fan-outs wake many objects), and the list only grows.
+	const applied = new Set<string>();
+	for (const row of sql.exec(`SELECT name FROM d1_migrations`)) {
+		applied.add(String((row as { name: unknown }).name));
+	}
+
 	for (const migration of migrations) {
-		const applied = [
-			...sql.exec(
-				`SELECT 1 FROM d1_migrations WHERE name = ?`,
-				migration.name,
-			),
-		];
-		if (applied.length > 0) continue;
+		if (applied.has(migration.name)) continue;
 
 		// Strip any existing BEGIN/COMMIT wrapper from the migration SQL.
 		// Cloudflare's DO runtime forbids SQL-level transactions -- must use

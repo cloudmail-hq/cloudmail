@@ -14,7 +14,7 @@
  * frame, and put page-specific controls in their own toolbar.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { AppTabBar } from "~/components/AppNav";
@@ -36,7 +36,13 @@ import { useInboxUnread } from "~/queries/products";
 import api from "~/services/api";
 import { useLicence } from "~/queries/licence";
 import LicenceLockScreen from "~/components/licence/LicenceLockScreen";
-import MfaEnrollmentScreen from "~/components/auth/MfaEnrollmentScreen";
+
+/*
+  Only shown when the deployment requires two-factor and this account has none,
+  so it loads on demand: it carries the passkey and authenticator settings and
+  the QR encoder (about 17 KB gzip) that no other signed-in page needs up front.
+*/
+const MfaEnrollmentScreen = lazy(() => import("~/components/auth/MfaEnrollmentScreen"));
 
 export default function AppShell() {
 	const user = useDashboardUser();
@@ -122,7 +128,11 @@ export default function AppShell() {
 	}
 	// Two-factor required and not set up: only the enrolment screen works.
 	if (user?.mfaEnrollmentRequired) {
-		return <MfaEnrollmentScreen onSignOut={onSignOut} />;
+		return (
+			<Suspense fallback={null}>
+				<MfaEnrollmentScreen onSignOut={onSignOut} />
+			</Suspense>
+		);
 	}
 
 	return (

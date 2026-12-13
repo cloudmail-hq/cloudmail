@@ -19,6 +19,7 @@ import {
 } from "../shared/daily-brief";
 import {
 	AssistantPrefsPatchSchema,
+	AssistantPrefsSchema,
 	DEFAULT_ASSISTANT_PREFS,
 	isValidTimeZone,
 	mergeAssistantPrefs,
@@ -316,6 +317,12 @@ describe("settings", () => {
 			listSummaries: true,
 			brief: { enabled: false, time: "07:00", timeZone: "UTC", email: false },
 		});
+	});
+
+	it("the zod-free defaults match the schema's defaults", () => {
+		// shared/assistant-defaults.ts is written by hand so the mail list can
+		// use it without loading zod; keep it in step with the schema.
+		expect(DEFAULT_ASSISTANT_PREFS).toEqual(AssistantPrefsSchema.parse({}));
 	});
 
 	it("validates time and zone", () => {

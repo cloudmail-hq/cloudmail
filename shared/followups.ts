@@ -15,6 +15,9 @@
  */
 
 import { z } from "zod";
+import { DAY_SECONDS, FOLLOWUP_PRESETS } from "./followup-presets";
+
+export { DAY_SECONDS, FOLLOWUP_PRESETS };
 
 export const FOLLOWUP_MODES = ["manual", "auto"] as const;
 export type FollowupMode = (typeof FOLLOWUP_MODES)[number];
@@ -29,7 +32,6 @@ export const FOLLOWUP_STATUSES = [
 ] as const;
 export type FollowupStatus = (typeof FOLLOWUP_STATUSES)[number];
 
-export const DAY_SECONDS = 24 * 60 * 60;
 
 /** How long auto mode waits before resurfacing a message that expects a reply. */
 export const AUTO_FOLLOWUP_DELAY_SECONDS = 3 * DAY_SECONDS;
@@ -40,13 +42,6 @@ export const MAX_FOLLOWUP_SECONDS = 90 * DAY_SECONDS;
 /** Name of the label applied to a thread a reminder brings back. */
 export const FOLLOWUP_LABEL_NAME = "Follow up";
 export const FOLLOWUP_LABEL_COLOR = "#f97316";
-
-/** The composer's choices, in menu order. */
-export const FOLLOWUP_PRESETS = [
-	{ id: "1d", label: "1 day", seconds: DAY_SECONDS },
-	{ id: "3d", label: "3 days", seconds: 3 * DAY_SECONDS },
-	{ id: "1w", label: "1 week", seconds: 7 * DAY_SECONDS },
-] as const;
 
 /** The per-mailbox default the composer starts from. */
 export const FOLLOWUP_DEFAULTS = ["off", "3d", "auto"] as const;
