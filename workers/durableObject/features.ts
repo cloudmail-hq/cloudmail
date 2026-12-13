@@ -788,10 +788,13 @@ function settleStaleSendingClaims(ctx: DurableObjectState, now: Date): void {
 				email_id,
 			);
 			ctx.storage.sql.exec(
-				`UPDATE emails SET folder_id = ?1, read = 1, date = ?2 WHERE id = ?3`,
+				// Only out of Scheduled: if the user has filed the message since
+				// (Trash, another folder), that choice stands.
+				`UPDATE emails SET folder_id = ?1, read = 1, date = ?2 WHERE id = ?3 AND folder_id = ?4`,
 				Folders.SENT,
 				now.toISOString(),
 				email_id,
+				Folders.SCHEDULED,
 			);
 		});
 		recordDelivery(ctx, email_id, { error: message, unconfirmed: true });
@@ -855,6 +858,10 @@ async function attemptScheduledSend(
 		claimedAt.toISOString(),
 	);
 	if (claimed.rowsWritten === 0) return { outcome: "claimed-elsewhere" };
+	// Arm the stale-claim deadline now: if the isolate ends during delivery,
+	// nothing after this point runs, and a Send now claim would otherwise wait
+	// until the message's original send time to be recovered.
+	await scheduleNextAlarm(ctx).catch(() => {});
 
 	const email = ctx.storage.sql
 		.exec(

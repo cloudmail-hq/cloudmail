@@ -156,6 +156,9 @@ export function binClockSql(targetParam: string): string {
 	return `trashed_from = CASE
 	            WHEN ${targetParam} != ${trash} THEN NULL
 	            WHEN folder_id = ${trash} THEN trashed_from
+	            -- The same move drops the snooze, so Restore must not put the
+	            -- message back in Snoozed with no wake time.
+	            WHEN folder_id = '${Folders.SNOOZED}' THEN COALESCE(snooze_return_folder, '${Folders.INBOX}')
 	            ELSE folder_id END,
 	        trashed_at = CASE
 	            WHEN ${targetParam} != ${trash} THEN NULL

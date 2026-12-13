@@ -96,4 +96,12 @@ describe("interrupted scheduled send", () => {
 	it("keeps an alarm armed for the stale claim", () => {
 		expect(nextDeadline(ctx)).not.toBeNull();
 	});
+
+	it("settles the claim but keeps a folder the user has filed the message into since", async () => {
+		db.exec(`INSERT INTO folders VALUES ('trash','Trash'); UPDATE emails SET folder_id='trash' WHERE id='m1'`);
+		await processDueScheduledSends(ctx, env, { now: new Date("2026-08-18T10:00:00.000Z"), licenceLocked: async () => false });
+		expect(sent).toHaveLength(0);
+		expect(row().status).toBe("unconfirmed");
+		expect(db.prepare(`SELECT folder_id FROM emails WHERE id='m1'`).get()).toEqual({ folder_id: "trash" });
+	});
 });

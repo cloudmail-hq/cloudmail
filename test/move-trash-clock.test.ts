@@ -63,4 +63,16 @@ describe("move out of and back into Trash", () => {
 		bulkMove(ctx, ["m1"], "trash");
 		expect(db.prepare(`SELECT trashed_at FROM emails WHERE id='m1'`).get()).toEqual({ trashed_at: "2026-06-01T12:00:00.000Z" });
 	});
+
+	it("restores a message binned from Snoozed to where the snooze would have returned it", () => {
+		db.exec(`INSERT INTO folders VALUES ('snoozed','Snoozed');
+			INSERT INTO emails (id, folder_id, snoozed_until, snooze_return_folder)
+			VALUES ('s1','snoozed','2026-07-05T09:00:00.000Z','archive'),('s2','snoozed','2026-07-05T09:00:00.000Z',NULL)`);
+		bulkMove(ctx, ["s1", "s2"], "trash");
+		const rows = db.prepare(`SELECT id, trashed_from, snoozed_until FROM emails WHERE id IN ('s1','s2') ORDER BY id`).all();
+		expect(rows).toEqual([
+			{ id: "s1", trashed_from: "archive", snoozed_until: null },
+			{ id: "s2", trashed_from: "inbox", snoozed_until: null },
+		]);
+	});
 });
