@@ -68,7 +68,10 @@ jobs:
             if [ "$(gh release view "$tag" --json name --jq .name 2>/dev/null || true)" = "$title" ]; then
               # Released. The CLI build may still be missing, if starting it
               # failed on an earlier run: start it again in that case.
-              if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx SHA256SUMS; then
+              # Read the asset list first: with pipefail, `gh ... | grep -q` can
+              # fail on SIGPIPE when grep stops early, and look like a miss.
+              assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+              if grep -qx SHA256SUMS <<<"$assets"; then
                 echo "::notice::${tag} is already released."
               else
                 echo "::notice::${tag} is released without its CLI builds; starting them."

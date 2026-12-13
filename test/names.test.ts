@@ -4,7 +4,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -134,5 +134,21 @@ describe("checkNames", () => {
 		expect(out).toContain("app/a.ts:1:");
 		expect(out).toContain("Wording this repository must not contain");
 		expect(out).toContain("signed licence-token fields");
+	});
+
+	it("leaves out symlinks and dependency folders when it walks a directory", () => {
+		const dir = mkdtempSync(join(tmpdir(), "tt-names-"));
+		try {
+			mkdirSync(join(dir, "shared"));
+			writeFileSync(join(dir, "shared/legacy-names.ts"), allowed["shared/legacy-names.ts"]);
+			writeFileSync(join(dir, "shared/licence-token.ts"), allowed["shared/licence-token.ts"]);
+			mkdirSync(join(dir, "node_modules/.bin"), { recursive: true });
+			writeFileSync(join(dir, "node_modules/x.js"), `// ${OLD}\n`);
+			symlinkSync("../x.js", join(dir, "node_modules/.bin/x"));
+			symlinkSync("shared", join(dir, "link"));
+			expect(checkNames(dir)).toEqual([]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

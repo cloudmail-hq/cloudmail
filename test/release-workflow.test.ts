@@ -31,7 +31,7 @@ describe("release.yml", () => {
 	it("starts the CLI build on the tag, since a tag pushed with the workflow token starts nothing", () => {
 		// Both on a new release and on a re-run that finds the CLI archives missing.
 		expect(wf.match(/gh workflow run release-cli\.yml --ref "\$tag"/g)).toHaveLength(2);
-		expect(wf).toContain("grep -qx SHA256SUMS");
+		expect(wf).toContain('grep -qx SHA256SUMS <<<"$assets"');
 		expect(wf).toMatch(/permissions:\n {2}contents: write\n {2}actions: write/);
 		const cli = read(".github/workflows/release-cli.yml");
 		expect(cli).toMatch(/\n {2}workflow_dispatch:\n/);

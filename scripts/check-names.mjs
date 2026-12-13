@@ -68,14 +68,21 @@ export const LEGACY_NAME_ALLOW = [
 
 const allowedBy = (entry, rel, line) => (!entry.path || entry.path.test(rel)) && (entry.line === undefined || entry.line === line.trim());
 
-/** Every file under dir, as paths relative to it, sorted. */
+/** Directories a scan of a working tree leaves out: dependencies, build output and git's own. */
+const SKIP_DIRS = new Set([".git", "node_modules", "build", "dist", ".react-router", ".wrangler"]);
+
+/**
+ * Every regular file under dir, as paths relative to it, sorted. Symlinks and
+ * SKIP_DIRS are left out, so a checkout with dependencies installed scans
+ * like the committed tree.
+ */
 export function listFiles(dir, prefix = "") {
 	const out = [];
 	for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true })) {
 		const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-		if (entry.isDirectory()) out.push(...listFiles(dir, rel));
-		else if (entry.isFile()) out.push(rel);
-		else throw new Error(`${rel}: only regular files are allowed`);
+		if (entry.isDirectory()) {
+			if (!SKIP_DIRS.has(entry.name)) out.push(...listFiles(dir, rel));
+		} else if (entry.isFile()) out.push(rel);
 	}
 	return out.sort();
 }
