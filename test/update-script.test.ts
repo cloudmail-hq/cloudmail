@@ -15,6 +15,12 @@ import { compareVersions, mergeWrangler, parseJsonc, runUpdate } from "../script
 const ROOT = join(__dirname, "..");
 const SCRIPT = join(ROOT, "scripts/update.mjs");
 const REAL_CONFIG = readFileSync(join(ROOT, "wrangler.jsonc"), "utf8");
+/**
+ * Where tests add a var: the opening of the vars block. Not after a given var,
+ * because a deployment's wrangler.jsonc that the updater rewrote may drop the
+ * comma after its last var, and these tests also run in deployments' copies.
+ */
+const VARS = '"vars": {';
 
 const ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: ENV }).trim();
@@ -79,7 +85,7 @@ describe("scripts/update.mjs", () => {
 		release("1.1.0", {
 			"app.ts": APP.replace("six", "SIX (release)"),
 			"new.ts": "export {};\n",
-			"wrangler.jsonc": config((t) => t.replace('"EMAIL_ADDRESSES": [],', '"EMAIL_ADDRESSES": [],\n\t\t"NEW_VAR": "on",')),
+			"wrangler.jsonc": config((t) => t.replace(VARS, `${VARS}\n\t\t"NEW_VAR": "on",`)),
 		});
 
 		const r = run();
@@ -132,7 +138,7 @@ describe("scripts/update.mjs", () => {
 		deployCopy(named);
 		// A merge to main that only changes wrangler.jsonc: ties with the copy's
 		// real starting point on every other file.
-		write(up, { "wrangler.jsonc": config((t) => t.replace('"EMAIL_ADDRESSES": [],', '"EMAIL_ADDRESSES": [],\n\t\t"SYNC_ONLY": "yes",')) });
+		write(up, { "wrangler.jsonc": config((t) => t.replace(VARS, `${VARS}\n\t\t"SYNC_ONLY": "yes",`)) });
 		git(up, "commit", "-q", "-am", "Sync from 2222");
 		release("1.1.0", { "app.ts": APP + "z\n" });
 		const r = run();
@@ -142,7 +148,7 @@ describe("scripts/update.mjs", () => {
 	});
 
 	it("a copy made from a sync that changed only wrangler.jsonc takes that sync as its base", () => {
-		const withVar = (value: string) => config((t) => t.replace('"EMAIL_ADDRESSES": [],', `"EMAIL_ADDRESSES": [],\n\t\t"SYNC_ONLY": "${value}",`));
+		const withVar = (value: string) => config((t) => t.replace(VARS, `${VARS}\n\t\t"SYNC_ONLY": "${value}",`));
 		write(up, { "wrangler.jsonc": withVar("yes") });
 		git(up, "commit", "-q", "-am", "Sync from 3333");
 		deployCopy(named);
@@ -504,7 +510,7 @@ describe("wrangler.jsonc merge", () => {
 
 	it("without a base keeps every customer value and adds the release's new ones", () => {
 		const ours = base.replace('"limit": 600', '"limit": 900');
-		const theirs = base.replace('"EMAIL_ADDRESSES": [],', '"EMAIL_ADDRESSES": [],\n\t\t"NEW_VAR": "x",');
+		const theirs = base.replace(VARS, `${VARS}\n\t\t"NEW_VAR": "x",`);
 		const r = mergeWrangler({ base: null, ours, theirs });
 		expect(r.value.ratelimits[0].simple.limit).toBe(900);
 		expect(r.value.vars.NEW_VAR).toBe("x");

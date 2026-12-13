@@ -24,6 +24,16 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.14.2 - 2026-12-13
+
+### Fixed
+
+- **The update pull request's tests pass again in your copy.** Four tests of
+  the updater added a setting to `wrangler.jsonc` by finding one line of the
+  shipped file, which an earlier update may have rewritten in your copy. They
+  failed there, so CI on the update pull request failed and automatic merging
+  waited. Nothing in the app changes.
+
 ## 1.14.1 - 2026-12-13
 
 ### Fixed
