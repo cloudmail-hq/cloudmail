@@ -47,23 +47,27 @@ const MfaEnrollmentScreen = lazy(() =>
 		// The chunk failed (offline, or a deploy replaced it). This screen is the
 		// only thing an account that must enrol can reach, so it must never end
 		// on a dead error page: offer a retry and keep Sign out working.
-		default: MfaEnrollmentLoadFailed,
+		default: MfaEnrollmentFallback,
 	})),
 );
 
-function MfaEnrollmentLoadFailed({ onSignOut }: { onSignOut?: () => void }) {
+function MfaEnrollmentFallback({ onSignOut, loading = false }: { onSignOut?: () => void; loading?: boolean }) {
 	const button = "inline-flex h-11 items-center rounded-[6px] px-4 text-sm font-medium sm:h-9";
 	return (
 		<main className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
-			<p className="text-sm text-text-secondary">The two-factor set-up screen could not load.</p>
+			<p className="text-sm text-text-secondary" aria-live="polite">
+				{loading ? "Loading two-factor set-up…" : "The two-factor set-up screen could not load."}
+			</p>
 			<div className="flex gap-2">
-				<button
-					type="button"
-					className={cn(button, "bg-accent text-accent-foreground hover:bg-accent-hover")}
-					onClick={() => window.location.reload()}
-				>
-					Try again
-				</button>
+				{loading ? null : (
+					<button
+						type="button"
+						className={cn(button, "bg-accent text-accent-foreground hover:bg-accent-hover")}
+						onClick={() => window.location.reload()}
+					>
+						Try again
+					</button>
+				)}
 				{onSignOut ? (
 					<button type="button" className={cn(button, "border border-border hover:bg-bg-muted")} onClick={onSignOut}>
 						Sign out
@@ -159,7 +163,7 @@ export default function AppShell() {
 	// Two-factor required and not set up: only the enrolment screen works.
 	if (user?.mfaEnrollmentRequired) {
 		return (
-			<Suspense fallback={null}>
+			<Suspense fallback={<MfaEnrollmentFallback onSignOut={onSignOut} loading />}>
 				<MfaEnrollmentScreen onSignOut={onSignOut} />
 			</Suspense>
 		);
