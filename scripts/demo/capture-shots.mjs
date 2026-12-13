@@ -115,7 +115,9 @@ export async function run(h) {
 	await shot("approvals", {}, async (page) => {
 		await goto(page, `/mail/${enc(SALES)}/approvals`, 1500);
 		await page.getByText("Your annual plan renews on December 1").first().click();
-		await page.waitForTimeout(1500);
+		// The body is a sandboxed iframe that draws after the click; wait for its text, not a timer.
+		await page.frameLocator("iframe").first().getByText("renews on December 1 for another year").waitFor({ timeout: 15000 });
+		await page.waitForTimeout(500);
 	});
 
 	// ── Sequences: the detail of the onboarding sequence
