@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script without type declarations
-import { checkNames, findForbiddenWording, LEGACY_NAME_ALLOW, scanLegacyName } from "../scripts/check-names.mjs";
+import { checkNames, findForbiddenWording, LEGACY_NAME_ALLOW, scanLegacyName, trackedFiles } from "../scripts/check-names.mjs";
 
 const root = join(__dirname, "..");
 
@@ -147,6 +147,25 @@ describe("checkNames", () => {
 			symlinkSync("../x.js", join(dir, "node_modules/.bin/x"));
 			symlinkSync("shared", join(dir, "link"));
 			expect(checkNames(dir)).toEqual([]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("leaves out tracked symlinks, so a link to a folder or to nothing doesn't stop the scan", () => {
+		const dir = mkdtempSync(join(tmpdir(), "tt-names-git-"));
+		try {
+			const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { stdio: "pipe" });
+			git("init", "-q");
+			mkdirSync(join(dir, "shared"));
+			writeFileSync(join(dir, "shared/legacy-names.ts"), allowed["shared/legacy-names.ts"]);
+			writeFileSync(join(dir, "shared/licence-token.ts"), allowed["shared/licence-token.ts"]);
+			symlinkSync("shared", join(dir, "to-folder"));
+			symlinkSync("missing.txt", join(dir, "to-nothing"));
+			git("add", "-A");
+			const files = trackedFiles(dir) as string[];
+			expect(files).toEqual(["shared/legacy-names.ts", "shared/licence-token.ts"]);
+			expect(checkNames(dir, files)).toEqual([]);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

@@ -18,7 +18,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -87,11 +87,24 @@ export function listFiles(dir, prefix = "") {
 	return out.sort();
 }
 
-/** The files git tracks in dir, so node_modules and build output are left out. */
+/** Whether rel is a regular file under dir: not a symlink, a submodule or missing. */
+function isRegularFile(dir, rel) {
+	try {
+		return lstatSync(join(dir, rel)).isFile();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The regular files git tracks in dir, so node_modules and build output are
+ * left out. Tracked symlinks and submodules are skipped: reading them would
+ * fail (a directory, or a link to nothing), and they hold no text of their own.
+ */
 export function trackedFiles(dir) {
 	return execFileSync("git", ["-C", dir, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 1 << 28 })
 		.split("\0")
-		.filter(Boolean)
+		.filter((rel) => rel && isRegularFile(dir, rel))
 		.sort();
 }
 
