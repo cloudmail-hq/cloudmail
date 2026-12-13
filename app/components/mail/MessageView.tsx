@@ -754,7 +754,9 @@ export default function MessageView({
 		// lands would silently leave the replies out, and a print can't update.
 		// `thread_count` lives only on list rows, so the thread query's own state
 		// is the test: it runs whenever the message has a thread id.
-		if (email.thread_id && (threadPending || threadFailed)) {
+		// Only when nothing has loaded yet: a refetch that fails after a good load
+		// keeps the earlier messages, and those are fine to print.
+		if (email.thread_id && threadRaw === undefined && (threadPending || threadFailed)) {
 			if (threadFailed) {
 				showToast({
 					kind: "error",

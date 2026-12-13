@@ -195,14 +195,18 @@ export const useUIStore = create<UIState>((set, get) => ({
 			// Field-compare first: the list view republishes on every render, and a
 			// fresh array each time would notify every subscriber. Read and starred
 			// state is compared too, or starring a row would leave the shortcut
-			// handler holding the pre-toggle value and `s` would stop inverting.
+			// handler holding the pre-toggle value and `s` would stop inverting;
+			// so is the thread id.
 			const same =
 				state.navigableRows.length === rows.length &&
 				state.navigableRows.every(
 					(row, i) =>
 						row.id === rows[i].id &&
 						row.read === rows[i].read &&
-						row.starred === rows[i].starred,
+						row.starred === rows[i].starred &&
+						// A single message that gains a reply becomes a thread; the
+						// reader's arrows need the new id to mark the whole thing read.
+						row.threadId === rows[i].threadId,
 				);
 			if (same) return state;
 			// Drop a cursor whose row has gone — archived, filtered out, or left
