@@ -176,17 +176,18 @@ export function usePrefetchConversation() {
 type PrefetchTarget = { id: string; thread_id?: string | null; thread_count?: number | null };
 
 /**
- * A count of mutation activity on this client: one for each mutation that
- * starts and one for each that settles. A prefetch reads it before and after
- * its GET; a change means mail may have changed while the request was out.
+ * A count of everything that can make a prefetched answer out of date: each
+ * mutation that starts or settles, and each invalidation of a mail query (the
+ * live-update poll and Refresh invalidate without any mutation). A prefetch
+ * reads it before and after its GET; a change means mail may have moved on.
  */
-const mutationActivity = new WeakMap<QueryClient, { n: number }>();
-function mutationTick(qc: QueryClient): number {
-	let counter = mutationActivity.get(qc);
+const changeCounters = new WeakMap<QueryClient, { n: number }>();
+function changeTick(qc: QueryClient): number {
+	let counter = changeCounters.get(qc);
 	if (!counter) {
 		const c = { n: 0 };
 		counter = c;
-		mutationActivity.set(qc, c);
+		changeCounters.set(qc, c);
 		qc.getMutationCache().subscribe((event) => {
 			if (event.type === "added") c.n += 1;
 			else if (
@@ -195,19 +196,28 @@ function mutationTick(qc: QueryClient): number {
 			)
 				c.n += 1;
 		});
+		qc.getQueryCache().subscribe((event) => {
+			if (
+				event.type === "updated" &&
+				event.action.type === "invalidate" &&
+				event.query.queryKey[0] === "emails"
+			)
+				c.n += 1;
+		});
 	}
 	return counter.n;
 }
 
 /**
- * Runs `fetch` and reports whether any mutation was running when it began, or
- * started or settled before it returned. Such an answer may predate the change.
+ * Runs `fetch` and reports whether it raced a change: a mutation running when
+ * it began, or one that started or settled, or a mail query invalidated,
+ * before it returned. Such an answer may predate the change.
  */
 async function guardedFetch<T>(qc: QueryClient, fetch: () => Promise<T>) {
-	const before = mutationTick(qc);
+	const before = changeTick(qc);
 	const busy = qc.isMutating() > 0;
 	const data = await fetch();
-	const raced = busy || qc.isMutating() > 0 || mutationTick(qc) !== before;
+	const raced = busy || qc.isMutating() > 0 || changeTick(qc) !== before;
 	return { data, raced };
 }
 

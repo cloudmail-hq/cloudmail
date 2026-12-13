@@ -105,3 +105,19 @@ it("skips the fan-out when a mutation was already pending as the GET began", asy
 	// And the raced thread answer is marked stale so the reader refetches it.
 	expect(qc.getQueryState(queryKeys.emails.thread("mb", "t3", "inbox"))?.isInvalidated).toBe(true);
 });
+
+it("re-invalidates a thread whose key was invalidated while the prefetch GET was out", async () => {
+	const qc = new QueryClient();
+	let release!: () => void;
+	api.getThread.mockImplementationOnce(
+		() => new Promise((resolve) => { release = () => resolve([{ id: "a", subject: "before reply" }]); }),
+	);
+	prefetchConversation(qc, "mb", { id: "a", thread_id: "t4", thread_count: 2 }, "inbox");
+	await settle();
+	// The live-update poll, with no mutation involved.
+	void qc.invalidateQueries({ queryKey: ["emails", "mb"] });
+	release();
+	await settle();
+	await settle();
+	expect(qc.getQueryState(queryKeys.emails.thread("mb", "t4", "inbox"))?.isInvalidated).toBe(true);
+});
