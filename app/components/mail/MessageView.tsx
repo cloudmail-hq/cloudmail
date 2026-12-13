@@ -155,7 +155,14 @@ export default function MessageView({
 	const navigableRows = useUIStore((state) => state.navigableRows);
 	const selectEmail = useUIStore((state) => state.selectEmail);
 	const setCursorEmailId = useUIStore((state) => state.setCursorEmailId);
-	const rowIndex = navigableRows.findIndex((row) => row.id === emailId);
+	// By message id first. A reply that arrives while this is open makes the
+	// newest message the conversation's row, so fall back to the thread id, or
+	// the arrows would vanish with neighbours still in the list.
+	const byId = navigableRows.findIndex((row) => row.id === emailId);
+	const rowIndex =
+		byId !== -1 || !email?.thread_id
+			? byId
+			: navigableRows.findIndex((row) => row.threadId === email.thread_id);
 	const stepTo = (delta: 1 | -1) => {
 		const target = rowIndex === -1 ? undefined : navigableRows[rowIndex + delta];
 		if (!target) return undefined;
