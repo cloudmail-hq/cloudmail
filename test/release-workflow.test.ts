@@ -14,8 +14,10 @@ describe("release.yml", () => {
 
 	it("runs on main when the version or changelog changes, only in this repository", () => {
 		expect(wf).toMatch(/push:\n {4}branches: \[main\]\n {4}paths:\n {6}- package\.json\n {6}- CHANGELOG\.md/);
-		expect(wf).toContain("if: github.repository == 'cloudmail-hq/cloudmail'");
-		expect(wf).toMatch(/concurrency:\n {2}group: release\n {2}cancel-in-progress: false/);
+		// main only, manual runs included: a release is merged code.
+		expect(wf).toContain("if: github.repository == 'cloudmail-hq/cloudmail' && github.ref == 'refs/heads/main'");
+		// Every pending release run is kept, not just the newest.
+		expect(wf).toMatch(/concurrency:\n {2}group: release\n {2}cancel-in-progress: false\n {2}queue: max/);
 	});
 
 	it("makes annotated tags, never moves one, and refuses a version without its changelog entry", () => {
@@ -27,7 +29,9 @@ describe("release.yml", () => {
 	});
 
 	it("starts the CLI build on the tag, since a tag pushed with the workflow token starts nothing", () => {
-		expect(wf).toContain('gh workflow run release-cli.yml --ref "$tag"');
+		// Both on a new release and on a re-run that finds the CLI archives missing.
+		expect(wf.match(/gh workflow run release-cli\.yml --ref "\$tag"/g)).toHaveLength(2);
+		expect(wf).toContain("grep -qx SHA256SUMS");
 		expect(wf).toMatch(/permissions:\n {2}contents: write\n {2}actions: write/);
 		const cli = read(".github/workflows/release-cli.yml");
 		expect(cli).toMatch(/\n {2}workflow_dispatch:\n/);

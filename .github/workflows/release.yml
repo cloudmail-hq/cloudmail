@@ -27,13 +27,17 @@ permissions:
   contents: write
   actions: write
 
+# One release at a time, in order: `queue: max` keeps every pending run
+# (the default keeps only the newest), so two quick merges both release.
 concurrency:
   group: release
   cancel-in-progress: false
+  queue: max
 
 jobs:
   release:
-    if: github.repository == 'cloudmail-hq/cloudmail'
+    # main only, also when started by hand: a release is merged code.
+    if: github.repository == 'cloudmail-hq/cloudmail' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -62,7 +66,14 @@ jobs:
 
           if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null; then
             if [ "$(gh release view "$tag" --json name --jq .name 2>/dev/null || true)" = "$title" ]; then
-              echo "::notice::${tag} is already released."
+              # Released. The CLI build may still be missing, if starting it
+              # failed on an earlier run: start it again in that case.
+              if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx SHA256SUMS; then
+                echo "::notice::${tag} is already released."
+              else
+                echo "::notice::${tag} is released without its CLI builds; starting them."
+                gh workflow run release-cli.yml --ref "$tag"
+              fi
               exit 0
             fi
             echo "::notice::${tag} exists; finishing its release."
