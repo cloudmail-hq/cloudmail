@@ -145,7 +145,7 @@
 		}
 	},
 	"devDependencies": {
-		"@cloudflare/vite-plugin": "^1.0.12",
+		"@cloudflare/vite-plugin": "^1.72.2",
 		"@cloudflare/workers-types": "^4.20251128.0",
 		"@react-router/dev": "^7.5.3",
 		"@tailwindcss/vite": "^4.1.4",
@@ -160,6 +160,6 @@
 		"vite": "^6.3.3",
 		"vite-tsconfig-paths": "^5.1.4",
 		"vitest": "3.2.4",
-		"wrangler": "^4.74.0"
+		"wrangler": "^4.173.1"
 	}
 }
