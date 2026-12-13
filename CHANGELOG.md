@@ -24,6 +24,16 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.16.0 - 2026-12-13
+
+### Changed
+
+- **Filters are filled tiles.** Unread, Starred, Attachments and the sort
+  control under the list are filled with 8px corners and no outline, after
+  Zero's category bar, and a filter that is on turns solid blue.
+- **Compose is calmer.** Send is a smaller button that shows its shortcut on
+  it, Attach is a labelled button, recipient chips show a larger avatar at
+  body text size, and the window has rounder corners.
 ## 1.15.1 - 2026-12-13
 
 ### Changed

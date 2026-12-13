@@ -49,7 +49,7 @@ interface ComposeWindowProps {
  */
 const GEOMETRY: Record<ComposeWindowState, string> = {
 	minimized:
-		"bottom-0 right-0 w-full rounded-t-[12px] pb-safe sm:right-6 sm:w-[340px] sm:pb-0",
+		"bottom-0 right-0 w-full rounded-t-2xl pb-safe sm:right-6 sm:w-[340px] sm:pb-0",
 	/*
 	  Full screen on a phone, as in every mobile mail app. The old 88vh sheet left
 	  a strip of list showing above it that did nothing but look tappable, and
@@ -60,12 +60,12 @@ const GEOMETRY: Record<ComposeWindowState, string> = {
 	  so it can cover the top bar, which sits in a higher stacking context.
 	*/
 	compact:
-		"inset-0 h-dvh w-full rounded-none border-0 pt-safe pb-safe sm:inset-auto sm:bottom-0 sm:right-6 sm:h-[600px] sm:max-h-[calc(100vh-4rem)] sm:w-[580px] sm:max-w-[calc(100vw-3rem)] sm:rounded-t-[12px] sm:border sm:pt-0 sm:pb-0",
+		"inset-0 h-dvh w-full rounded-none border-0 pt-safe pb-safe sm:inset-auto sm:bottom-0 sm:right-6 sm:h-[600px] sm:max-h-[calc(100vh-4rem)] sm:w-[580px] sm:max-w-[calc(100vw-3rem)] sm:rounded-t-2xl sm:border sm:pt-0 sm:pb-0",
 	// `top-14` clears the fixed top navigation (48px), which is also z-50: an
 	// inset-3 fullscreen sat on top of it and hid the app's own chrome.
 	// On a phone, the same as compact: there is no larger size to grow into.
 	fullscreen:
-		"inset-0 h-dvh w-full rounded-none border-0 pt-safe pb-safe sm:inset-x-8 sm:bottom-8 sm:top-16 sm:h-auto sm:w-auto sm:rounded-[12px] sm:border sm:pt-0 sm:pb-0",
+		"inset-0 h-dvh w-full rounded-none border-0 pt-safe pb-safe sm:inset-x-8 sm:bottom-8 sm:top-16 sm:h-auto sm:w-auto sm:rounded-2xl sm:border sm:pt-0 sm:pb-0",
 };
 
 function WindowButton({
@@ -239,7 +239,7 @@ export function ComposeMetaRow({
 			<label
 				htmlFor={htmlFor}
 				className={cn(
-					"w-14 shrink-0 text-sm text-text-tertiary",
+					"w-14 shrink-0 text-sm font-medium text-text-tertiary",
 					// On touch a recipient field is a 44px row, so its first line
 					// sits lower; the label follows it there.
 					align === "start" && "pt-2 touch:pt-4",

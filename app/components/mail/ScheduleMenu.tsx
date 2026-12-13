@@ -73,7 +73,7 @@ export default function ScheduleMenu({
 							? // Half of the Send button: when it can't open yet it stays the
 								// same indigo (a pale half read as a broken Send) and only the
 								// caret dims; the title says why.
-								"h-9 rounded-r-full bg-accent pl-1.5 pr-2.5 text-accent-foreground hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-100 disabled:hover:bg-accent disabled:[&>svg]:opacity-50"
+								"h-8 rounded-r-lg bg-accent pl-1.5 pr-2 text-accent-foreground hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-100 disabled:hover:bg-accent disabled:[&>svg]:opacity-50"
 							: "h-7 rounded-[6px] border border-border bg-card px-2 text-xs font-medium text-text-secondary hover:bg-bg-muted hover:text-text-primary",
 					)}
 				>

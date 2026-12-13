@@ -164,9 +164,11 @@ export default function AttachmentPicker({
 				onClick={() => inputRef.current?.click()}
 				title="Attach files"
 				aria-label="Attach files"
-				className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-text-tertiary transition-colors hover:bg-bg-muted hover:text-text-primary disabled:opacity-40"
+				// Zero's filled secondary button, labelled from `sm` up.
+				className="inline-flex h-8 min-w-8 touch:min-w-11 items-center justify-center gap-1.5 rounded-lg bg-bg-muted px-2 text-[13px] font-medium text-text-primary transition-colors hover:bg-border disabled:opacity-40 sm:px-2.5"
 			>
-				<Paperclip size={15} />
+				<Paperclip size={14} className="text-text-secondary" aria-hidden />
+				<span className="max-sm:hidden">Attach</span>
 			</button>
 			<input
 				ref={inputRef}

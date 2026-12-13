@@ -52,12 +52,19 @@ const DIRECTION_LABELS: Record<MailSortKey, Record<MailSortDirection, string>> =
 	sender: { ASC: "A to Z", DESC: "Z to A" },
 };
 
-/** The visual pill, shared by the filter chips and the sort chip. */
+/**
+ * The visual pill, shared by the filter chips and the sort chip. Zero's
+ * category bar (Mail-0/Zero, MIT): filled tiles with 8px corners and no
+ * outline, and the one that is on is solid accent.
+ */
 const PILL =
-	"inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors touch:h-8 touch:px-3 touch:text-[13px]";
+	"inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-colors touch:h-8 touch:px-3 touch:text-[13px]";
 const PILL_IDLE =
-	"border-border bg-card text-text-secondary group-hover/chip:bg-bg-muted group-hover/chip:text-text-primary";
-const PILL_ACTIVE = "border-violet/40 bg-violet/10 text-violet";
+	"bg-bg-muted text-text-secondary group-hover/chip:bg-border group-hover/chip:text-text-primary";
+// No lighter hover: dark mode's accent-hover (#1a75ff) under white text is
+// 4.17:1, below the 4.5:1 the contrast test asks for. A small dim reads as
+// hover and only darkens the fill.
+const PILL_ACTIVE = "bg-accent text-accent-foreground group-hover/chip:brightness-90";
 
 interface FilterChipProps {
 	active: boolean;
@@ -79,7 +86,7 @@ function FilterChip({ active, onClick, children, icon }: FilterChipProps) {
 			type="button"
 			onClick={onClick}
 			aria-pressed={active}
-			className="group/chip inline-flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 touch:min-w-0 touch:px-0.5"
+			className="group/chip inline-flex shrink-0 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 touch:min-w-0 touch:px-0.5"
 		>
 			<span className={cn(PILL, active ? PILL_ACTIVE : PILL_IDLE)}>
 				{icon}
@@ -164,7 +171,7 @@ export default function MailFilterBar({
 							<button
 								type="button"
 								aria-label={`Sort: ${SORT_LABELS[filters.sortKey]}, ${directionLabel}`}
-								className="group/chip inline-flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 touch:min-w-0 touch:px-0.5"
+								className="group/chip inline-flex shrink-0 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 touch:min-w-0 touch:px-0.5"
 							>
 								<span className={cn(PILL, PILL_IDLE)}>
 									{SORT_LABELS[filters.sortKey]}

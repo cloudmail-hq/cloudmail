@@ -18,7 +18,6 @@ import {
 	FileText,
 	PenLine,
 	Save,
-	Send,
 	Signature,
 	Trash2,
 	Upload,
@@ -573,7 +572,7 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 				)}
 
 				{/* Footer */}
-				<div className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-border bg-card px-4 py-2.5 touch:gap-0.5 touch:px-2 touch:py-1">
+				<div className="flex shrink-0 flex-wrap items-center gap-1.5 bg-card px-3 py-3 touch:gap-0.5 touch:px-2 touch:py-1">
 					{/* Split control: send now, or the caret for a scheduled send. */}
 					<div className="flex items-center">
 						{/*
@@ -586,16 +585,24 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 							disabled={isSending || isLoadingAttachments}
 							title={`Send (${sendShortcut})`}
 							aria-keyshortcuts="Meta+Enter Control+Enter"
-							className="inline-flex h-9 items-center gap-2 rounded-l-full bg-accent pl-5 pr-4 text-sm font-semibold text-accent-foreground transition-colors hover:bg-accent-hover disabled:opacity-50"
+							className="inline-flex h-8 items-center gap-2 rounded-l-lg bg-accent pl-3.5 pr-2.5 text-sm font-medium text-accent-foreground transition-colors hover:bg-accent-hover disabled:opacity-50"
 						>
-							<Send size={15} />
 							{isSending
 								? "Sending…"
 								: isLoadingAttachments
 									? "Loading…"
 									: "Send"}
+							{/* Zero's key chip: the shortcut on the button itself. */}
+							{!isSending && !isLoadingAttachments && (
+								<kbd
+									aria-hidden
+									className="hidden h-5 items-center rounded bg-white/20 px-1 font-sans text-[11px] font-medium sm:inline-flex"
+								>
+									{sendShortcut}
+								</kbd>
+							)}
 						</button>
-						<span className="h-9 w-px bg-accent-foreground/25 touch:h-11" aria-hidden />
+						<span className="h-8 w-px bg-accent-foreground/25 touch:h-11" aria-hidden />
 						<ScheduleMenu
 							disabled={!canSend}
 							disabledReason={

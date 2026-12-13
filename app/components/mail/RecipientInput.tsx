@@ -248,14 +248,15 @@ export default function RecipientInput({
 							key={address}
 							title={address}
 							className={cn(
-								"inline-flex max-w-full items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] font-medium leading-none",
+								// Zero's recipient chip: a 20px avatar and body-size text.
+								"inline-flex max-w-full items-center gap-1.5 rounded-full border py-0.5 pl-0.5 pr-1.5 text-[13px] leading-5",
 								internal
 									? "border-primary/30 bg-accent-subtle text-accent-subtle-fg"
 									: "border-border bg-bg-subtle text-text-secondary",
 							)}
 						>
 							<span
-								className="flex h-3.5 w-3.5 items-center justify-center rounded-full text-[8px] font-bold"
+								className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold"
 								style={{ backgroundColor: palette.bg, color: palette.fg }}
 								aria-hidden
 							>
@@ -274,7 +275,7 @@ export default function RecipientInput({
 								// 44px tall), held to the 24px WCAG 2.5.8 minimum instead.
 								className="touch-exempt inline-flex items-center justify-center rounded-full p-0.5 hover:bg-black/10 disabled:opacity-40 touch:min-h-6 touch:min-w-6"
 							>
-								<X size={9} />
+								<X size={10} />
 							</button>
 						</span>
 					);
