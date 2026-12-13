@@ -294,9 +294,19 @@ export function useUpdateEmail() {
 			// hover prefetch: one that resolved after this write would cache the
 			// old read/starred state as fresh. A cancelled query keeps what the
 			// cache held and drops the late answer.
-			await qc.cancelQueries({ queryKey: queryKeys.emails.detail(mailboxId, id), exact: true });
+			// Only queries nothing is watching, which is what a prefetch is: the
+			// reader's own detail and thread loads have an observer and keep going,
+			// so toggling a star never blanks the open conversation.
+			const unwatched = (query: { getObserversCount: () => number }) =>
+				query.getObserversCount() === 0;
+			await qc.cancelQueries({
+				queryKey: queryKeys.emails.detail(mailboxId, id),
+				exact: true,
+				predicate: unwatched,
+			});
 			await qc.cancelQueries({
 				queryKey: ["emails", mailboxId, "thread"],
+				predicate: unwatched,
 			});
 
 			// Snapshot current email list caches for rollback

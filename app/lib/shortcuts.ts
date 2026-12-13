@@ -132,6 +132,8 @@ export interface ShortcutRow {
 	id: string;
 	read: boolean;
 	starred: boolean;
+	/** Set for a row that stands for a conversation of two or more messages. */
+	threadId?: string;
 }
 
 export interface ShortcutContext {

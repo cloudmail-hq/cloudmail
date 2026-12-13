@@ -54,6 +54,7 @@ import {
 	useSnoozeEmail,
 	useThreadReplies,
 	useUnsnoozeEmail,
+	useMarkThreadRead,
 	useUpdateEmail,
 } from "~/queries/emails";
 import { useFolders } from "~/queries/folders";
@@ -133,6 +134,7 @@ export default function MessageView({
 	const { data: emailLabels = [] } = useEmailLabels(mailboxId, emailId);
 
 	const updateEmail = useUpdateEmail();
+	const markThreadRead = useMarkThreadRead();
 	const deleteEmail = useDeleteEmail();
 	const restoreEmail = useRestoreEmail();
 	const moveEmail = useMoveEmail();
@@ -160,6 +162,13 @@ export default function MessageView({
 		return () => {
 			setCursorEmailId(target.id);
 			selectEmail(target.id);
+			// Opening it this way reads it, as a click in the list does. The row
+			// reports unread for its whole conversation, so mark the thread.
+			if (!target.read) {
+				const threadId = target.threadId;
+				if (threadId) markThreadRead.mutate({ mailboxId, threadId });
+				else updateEmail.mutate({ mailboxId, id: target.id, data: { read: true } });
+			}
 		};
 	};
 
@@ -743,7 +752,9 @@ export default function MessageView({
 	const handlePrint = () => {
 		// A thread's other messages arrive in a second query. Printing before it
 		// lands would silently leave the replies out, and a print can't update.
-		if (email.thread_id && (email.thread_count ?? 1) > 1 && (threadPending || threadFailed)) {
+		// `thread_count` lives only on list rows, so the thread query's own state
+		// is the test: it runs whenever the message has a thread id.
+		if (email.thread_id && (threadPending || threadFailed)) {
 			if (threadFailed) {
 				showToast({
 					kind: "error",
@@ -792,7 +803,10 @@ export default function MessageView({
 			escapeHtml(value ?? "");
 
 		const sections = printable.map((msg) => {
-			const prepared = prepareEmailHtml(msg.body, {
+			// Mail this mailbox wrote may be plain text; the reader converts it the
+			// same way (MessageCard), so paragraphs and lists survive the print.
+			const ownMail = msg.folder_id === Folders.SENT || msg.folder_id === Folders.DRAFT;
+			const prepared = prepareEmailHtml(ownMail ? bodyAsHtml(msg.body) : msg.body, {
 				mailboxId,
 				emailId: msg.id,
 				attachments: msg.attachments,

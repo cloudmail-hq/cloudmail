@@ -464,6 +464,7 @@ export default function MailList({
 				id: e.id,
 				read: !hasUnread(e),
 				starred: !!e.starred,
+				...(e.thread_id && (e.thread_count ?? 1) > 1 ? { threadId: e.thread_id } : {}),
 			})),
 		);
 	}, [emails, setNavigableRows]);
