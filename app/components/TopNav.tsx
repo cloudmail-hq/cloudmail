@@ -167,7 +167,10 @@ export default function TopNav({
   return (
     <header
       data-app-topbar
-      className="pt-safe px-safe fixed inset-x-0 top-0 z-50 h-[var(--app-topbar-h)] border-b border-border bg-card"
+      // From `md` the bar is the page colour with no edge, so it reads as part
+      // of the page the panels float on (see the workspace frame in
+      // routes/mail.tsx). On a phone it stays a card with a hairline.
+      className="pt-safe px-safe fixed inset-x-0 top-0 z-50 h-[var(--app-topbar-h)] border-b border-border bg-card md:border-transparent md:bg-background"
     >
       {/* 16px phone gutter, the same as the page content's. */}
       <div className="flex h-full items-center gap-1 pl-4 pr-2 md:gap-2 md:pl-0 md:pr-3">

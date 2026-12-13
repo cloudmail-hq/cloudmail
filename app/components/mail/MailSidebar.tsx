@@ -332,7 +332,7 @@ export default function MailSidebar({
 					);
 
 	return (
-		<aside className="flex h-full w-full flex-col border-r border-border bg-card">
+		<aside className="flex h-full w-full flex-col bg-card">
 			{/* Mailbox switcher */}
 			{/*
 			  Gutters trimmed to 2.5 throughout, to buy back some of what the rail lost

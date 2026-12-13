@@ -1,3 +1,5 @@
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 @import "tailwindcss";
 
 /*
@@ -27,70 +29,72 @@
 
 @theme {
   /* ──────────────────────────────────────────────────────────────
-     Brand palette — one indigo accent on neutral surfaces.
+     Brand palette — one blue accent on neutral greys.
+
+     The surfaces and the accent follow Zero (Mail-0/Zero, MIT; see NOTICE):
+     pure neutral greys with no blue cast, panels a step lighter than the
+     page they float on, and a single bright blue for emphasis. Zero's own
+     blue, #006FFE, is 4.47:1 under a white label; #0066FF is the nearest
+     tone that clears 4.5:1 (4.83:1), so that is the fill here.
      ──────────────────────────────────────────────────────────── */
 
-  /* Surfaces */
-  --color-background: hsl(0 0% 99%);
-  --color-bg: hsl(0 0% 99%);
-  --color-bg-subtle: hsl(220 14% 96%);
-  --color-bg-muted: hsl(220 13% 91%);
-  --color-card: hsl(0 0% 100%);
-  --color-card-foreground: hsl(222 47% 11%);
+  /* Surfaces. The page is a grey step below the white panels on it. */
+  --color-background: #f4f4f5;
+  --color-bg: #f4f4f5;
+  --color-bg-subtle: #f5f5f5;
+  --color-bg-muted: #ebebeb;
+  --color-card: #ffffff;
+  --color-card-foreground: #0a0a0a;
 
   /* Borders */
-  --color-border: hsl(220 13% 91%);
-  --color-border-subtle: hsl(220 14% 96%);
-  --color-input: hsl(220 13% 91%);
-  /* Off-state switch track: 3:1 against white so the control is visible. */
-  --color-switch-off: hsl(220 9% 58%);
+  --color-border: #e7e7e7;
+  --color-border-subtle: #f0f0f0;
+  --color-input: #e7e7e7;
+  /* Off-state switch track: 3:1 against white so the control is visible (3.45:1). */
+  --color-switch-off: #8a8a8a;
 
   /* Text */
-  --color-foreground: hsl(222 47% 11%);
-  --color-text-primary: hsl(222 47% 11%);
+  --color-foreground: #0a0a0a;
+  --color-text-primary: #0a0a0a;
   /*
     AA for body text (4.5:1) on every surface text sits on, not just white.
-    Tertiary was 4.9:1 on white but 4.45:1 on `bg-subtle` (read rows, list
-    headers) and 3.95:1 on `bg-muted` (chips, hover). Measured against the
-    darkest light surface, `bg-muted`:
-      secondary 6.0:1 (7.4:1 on white), tertiary 4.7:1 (5.9:1 on white).
+    Measured against the darkest light surface, `bg-muted`:
+      secondary 7.4:1 (8.9:1 on white), tertiary 5.2:1 (6.2:1 on white).
   */
-  --color-text-secondary: hsl(215 19% 35%);
-  --color-text-tertiary: hsl(215 16% 41%);
-  --color-muted-foreground: hsl(215 19% 35%);
+  --color-text-secondary: #4a4a4a;
+  --color-text-tertiary: #616161;
+  --color-muted-foreground: #4a4a4a;
 
-  --color-text-primary-foreground: hsl(0 0% 100%);
+  --color-text-primary-foreground: #ffffff;
 
   /*
     One accent. Primary buttons, unread markers, selection, focus and links all
-    use it, so the interface has a single point of emphasis instead of lime CTAs,
-    violet markers and a rose badge competing. Indigo 600 on white is 6.3:1, so
-    white button labels clear AA with room to spare.
+    use it, so the interface has a single point of emphasis.
   */
-  --color-primary: hsl(243 75% 59%);
-  --color-primary-foreground: hsl(0 0% 100%);
+  --color-primary: #0066ff;
+  --color-primary-foreground: #ffffff;
 
-  --color-accent: hsl(243 75% 59%);
-  --color-accent-hover: hsl(244 62% 51%);
-  --color-accent-subtle: hsl(226 100% 97%);
-  --color-accent-subtle-fg: hsl(244 55% 41%);
-  --color-accent-foreground: hsl(0 0% 100%);
+  --color-accent: #0066ff;
+  --color-accent-hover: #0057db;
+  --color-accent-subtle: #e8f1ff;
+  --color-accent-subtle-fg: #0050c8;
+  --color-accent-foreground: #ffffff;
 
   /*
     Brand pure-tones. `violet` is kept as a name because ~30 call sites use it
-    for selection and focus; it now resolves to the accent so they all agree.
+    for selection and focus; it resolves to the accent so they all agree.
     Lime remains the logo colour and nothing else.
   */
   --color-lime: #bfff00;
-  --color-violet: hsl(243 75% 59%);
+  --color-violet: #0066ff;
 
-  --color-ring: hsl(243 75% 59%);
-  --color-unread: hsl(243 75% 59%);
+  --color-ring: #0066ff;
+  --color-unread: #0066ff;
 
   /* Semantic */
-  --color-secondary: hsl(220 14% 96%);
-  --color-secondary-foreground: hsl(222 47% 11%);
-  --color-muted: hsl(220 14% 96%);
+  --color-secondary: #f5f5f5;
+  --color-secondary-foreground: #0a0a0a;
+  --color-muted: #f5f5f5;
   /*
     Used as text as often as fills, so held to the same 4.5:1 on white:
     destructive 5.8:1 (was 4.8), success 4.8:1 (was 3.6), warning 5.8:1.
@@ -112,13 +116,16 @@
   --color-warning-text: hsl(35 91% 30%);
 
   /*
-    One family. Display text is Inter at a heavier weight; Cal Sans headings
-    beside Inter body text read as two products, and its tight default
-    spacing nearly closed the word gaps under `tracking-tight`.
+    One family: Geist (OFL 1.1, see LICENSES/OFL-1.1-Geist.txt), bundled from
+    @fontsource-variable and served from our own origin, so no page loads a
+    third-party font. Display text is the same family at a heavier weight.
   */
   --font-sans:
-    "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "Geist Variable", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono:
+    "Geist Mono Variable", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
   --font-display: var(--font-sans);
   --font-script: "Caveat", cursive;
 
@@ -134,58 +141,61 @@
    Dark theme.
    ────────────────────────────────────────────────────────────────────────── */
 .dark {
-  /* Surfaces */
-  --color-background: hsl(222 22% 7%);
-  --color-bg: hsl(222 22% 7%);
-  --color-bg-subtle: hsl(222 18% 11%);
-  --color-bg-muted: hsl(222 16% 17%);
-  --color-card: hsl(222 20% 10%);
-  --color-card-foreground: hsl(210 20% 96%);
+  /*
+    Surfaces: Zero's neutral greys. The page is near-black (#111) and the
+    panels on it (#1A1A1A) a step lighter, so the folder rail, list and reader
+    read as separate panels without a border. Hover and chips step up from
+    there (#202020, #2A2A2A).
+  */
+  --color-background: #111111;
+  --color-bg: #111111;
+  --color-bg-subtle: #202020;
+  --color-bg-muted: #2a2a2a;
+  --color-card: #1a1a1a;
+  --color-card-foreground: #fafafa;
 
   /*
-    Borders. 21% L on a 10% card was barely there (1.4:1), so cards and
-    dividers blurred into the page. 28% gives about 1.8:1 against the card:
-    visible as an edge without becoming a grid.
+    Borders: visible as an edge (1.65:1 against the card) without becoming a
+    grid. Dividers inside a panel use the quieter `border-subtle`.
   */
-  --color-border: hsl(222 14% 28%);
-  --color-border-subtle: hsl(222 15% 18%);
-  --color-input: hsl(222 14% 30%);
-  /* Off-state switch track: has to read as a control on the card (3:1). */
-  --color-switch-off: hsl(222 12% 45%);
+  --color-border: #3f3f3f;
+  --color-border-subtle: #252525;
+  --color-input: #3a3a3a;
+  /* Off-state switch track: has to read as a control on the card (3.27:1). */
+  --color-switch-off: #6b6b6b;
 
-  /* Text */
-  --color-foreground: hsl(210 20% 96%);
-  --color-text-primary: hsl(210 20% 96%);
-  /* Tertiary was 4.15:1 on `bg-muted`; 62% gives 5.3:1 there and 6.4:1 on card. */
-  --color-text-secondary: hsl(215 16% 68%);
-  --color-text-tertiary: hsl(215 14% 62%);
-  --color-muted-foreground: hsl(215 16% 68%);
-  --color-text-primary-foreground: hsl(222 47% 9%);
+  /* Text. Tertiary is 5.1:1 on `bg-muted`, 6.2:1 on the card. */
+  --color-foreground: #fafafa;
+  --color-text-primary: #fafafa;
+  --color-text-secondary: #b4b4b4;
+  --color-text-tertiary: #9a9a9a;
+  --color-muted-foreground: #b4b4b4;
+  --color-text-primary-foreground: #0a0a0a;
 
   /*
-    A slightly deeper indigo than the text tone for fills, so white labels clear 4.5:1. The lighter
-    `violet` is for text and markers on dark surfaces, where it needs to be
-    bright enough to read.
+    The fill keeps the light theme's blue, so white labels clear 4.5:1. The
+    lighter `violet` is for text and markers on dark surfaces, where it needs
+    to be bright enough to read (6.4:1 on the card).
   */
-  --color-primary: hsl(239 70% 60%);
-  --color-primary-foreground: hsl(0 0% 100%);
+  --color-primary: #0066ff;
+  --color-primary-foreground: #ffffff;
 
-  --color-accent: hsl(239 70% 60%);
-  --color-accent-hover: hsl(239 75% 66%);
-  --color-accent-subtle: hsl(240 30% 17%);
-  --color-accent-subtle-fg: hsl(230 94% 82%);
-  --color-accent-foreground: hsl(0 0% 100%);
+  --color-accent: #0066ff;
+  --color-accent-hover: #1a75ff;
+  --color-accent-subtle: #10233f;
+  --color-accent-subtle-fg: #9cc3ff;
+  --color-accent-foreground: #ffffff;
 
   --color-lime: #d4ff4d;
-  --color-violet: hsl(234 89% 74%);
+  --color-violet: #5c9dff;
 
-  --color-ring: hsl(234 89% 74%);
-  --color-unread: hsl(234 89% 74%);
+  --color-ring: #5c9dff;
+  --color-unread: #5c9dff;
 
   /* Semantic */
-  --color-secondary: hsl(222 16% 17%);
-  --color-secondary-foreground: hsl(210 20% 96%);
-  --color-muted: hsl(222 16% 17%);
+  --color-secondary: #2a2a2a;
+  --color-secondary-foreground: #fafafa;
+  --color-muted: #2a2a2a;
   --color-destructive: hsl(0 84% 68%);
   --color-destructive-subtle: hsl(0 45% 14%);
   --color-success: hsl(142 55% 52%);
@@ -250,7 +260,6 @@ body {
   background-color: var(--color-background);
   color: var(--color-foreground);
   font-family: var(--font-sans);
-  font-feature-settings: "cv11", "ss01";
   font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -915,11 +924,11 @@ button.bg-primary:disabled:not([data-keep-accent]) {
 /* Deep-link landing flash */
 @keyframes message-link-flash {
   0% {
-    box-shadow: 0 0 0 2px rgb(79 70 229 / 0.55);
-    background-color: rgb(79 70 229 / 0.12);
+    box-shadow: 0 0 0 2px rgb(0 102 255 / 0.55);
+    background-color: rgb(0 102 255 / 0.12);
   }
   100% {
-    box-shadow: 0 0 0 0 rgb(79 70 229 / 0);
+    box-shadow: 0 0 0 0 rgb(0 102 255 / 0);
     background-color: transparent;
   }
 }

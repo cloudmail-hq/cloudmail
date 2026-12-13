@@ -408,7 +408,7 @@ cloudmail is fair source, under the [Fair Core License](LICENSE):
 
 ### Licence and trademarks
 
-cloudmail is licensed under the Fair Core License, version 1.0, with Apache 2.0 as its future licence (FCL-1.0-ALv2); see [LICENSE](LICENSE). Third-party licence texts are in [LICENSES/](LICENSES/Apache-2.0.txt).
+cloudmail is licensed under the Fair Core License, version 1.0, with Apache 2.0 as its future licence (FCL-1.0-ALv2); see [LICENSE](LICENSE). Third-party licence texts are in [LICENSES/](LICENSES/Apache-2.0.txt): the interface's palette and layout are adapted from [Zero](https://github.com/Mail-0/Zero) (MIT, [LICENSES/MIT-Zero.txt](LICENSES/MIT-Zero.txt)), and the Geist typeface is under the SIL Open Font License ([LICENSES/OFL-1.1-Geist.txt](LICENSES/OFL-1.1-Geist.txt)).
 
 cloudmail is not affiliated with, endorsed by or sponsored by Cloudflare, Google or Microsoft. Cloudflare is a trademark of Cloudflare, Inc. Google Workspace is a trademark of Google LLC. Microsoft 365 and Outlook are trademarks of Microsoft Corporation.
 

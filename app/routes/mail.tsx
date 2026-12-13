@@ -190,11 +190,15 @@ export default function MailRoute() {
 				  arithmetic is the browser's problem.
 				*/}
 				{/*
-				  Flush with the bar, not an inset card. A floating rounded frame under
-				  an attached bar gave the page two edge systems; one surface divided
-				  by hairlines is how Gmail and Fastmail lay out the same three panes.
+				  Floating panels, from `md` (after Zero, see LICENSES/MIT-Zero.txt).
+
+				  The folder rail, the list and the reader are separate rounded panels
+				  on the page colour, with an 8px gap between them. The top bar is the
+				  page colour too (no bottom border), so there is one edge system: the
+				  panels' own. On a phone the workspace stays one flush surface, where
+				  8px gutters would only take width from the list.
 				*/}
-				<div className="flex min-h-0 flex-1 overflow-hidden bg-card">
+				<div className="flex min-h-0 flex-1 overflow-hidden bg-card md:gap-2 md:bg-background md:px-2 md:pb-2">
 					{/* Desktop rail */}
 					{/*
 					  208px, from 232. The rail holds one word and a count; the width was
@@ -202,7 +206,7 @@ export default function MailRoute() {
 					*/}
 					<div
 						className={cn(
-							"hidden w-[208px] shrink-0",
+							"hidden w-[208px] shrink-0 overflow-hidden rounded-xl",
 							paneOpen ? "lg:block" : "md:block",
 						)}
 					>
@@ -234,7 +238,11 @@ export default function MailRoute() {
 						</>
 					)}
 
-					<div className="min-w-0 flex-1">
+					{/*
+					  A panel of its own for pages without a list (settings, approvals).
+					  The list workspace splits it into two panels; see MailWorkspace.
+					*/}
+					<div className="min-w-0 flex-1 bg-card md:overflow-hidden md:rounded-xl lg:has-[[data-mail-split]]:rounded-none lg:has-[[data-mail-split]]:bg-transparent">
 						<Outlet />
 					</div>
 				</div>

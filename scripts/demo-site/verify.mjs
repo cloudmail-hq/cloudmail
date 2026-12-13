@@ -286,7 +286,9 @@ await context.close();
 
 // ── 9. the request log ──────────────────────────────────────────────
 const origin = new URL(BASE).origin;
-const FONTS = new Set(["https://fonts.googleapis.com", "https://fonts.gstatic.com"]);
+// The app's typeface (Geist) is bundled with its CSS, so the demo loads no
+// third-party origin at all, fonts included.
+const FONTS = new Set();
 // Only these schemes reach a network. blob: and data: are files made in the
 // page, and chrome: / chrome-extension: are the browser's own PDF viewer.
 const NETWORK = new Set(["http:", "https:", "ws:", "wss:"]);

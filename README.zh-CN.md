@@ -433,7 +433,7 @@ cloudmail 是 fair source（公平源码）软件，采用 [Fair Core License](L
 ### Licence and trademarks
 许可证与商标
 
-cloudmail 采用 Fair Core License 1.0 版许可，未来许可证为 Apache 2.0（FCL-1.0-ALv2）；参见 [LICENSE](LICENSE)。第三方许可证文本位于 [LICENSES/](LICENSES/Apache-2.0.txt)。
+cloudmail 采用 Fair Core License 1.0 版许可，未来许可证为 Apache 2.0（FCL-1.0-ALv2）；参见 [LICENSE](LICENSE)。第三方许可证文本位于 [LICENSES/](LICENSES/Apache-2.0.txt)：界面的配色和布局改编自 [Zero](https://github.com/Mail-0/Zero)（MIT，[LICENSES/MIT-Zero.txt](LICENSES/MIT-Zero.txt)），Geist 字体采用 SIL Open Font License（[LICENSES/OFL-1.1-Geist.txt](LICENSES/OFL-1.1-Geist.txt)）。
 
 cloudmail 与 Cloudflare、Google 或 Microsoft 无关联，也未获得其认可或赞助。Cloudflare 是 Cloudflare, Inc. 的商标。Google Workspace 是 Google LLC 的商标。Microsoft 365 和 Outlook 是 Microsoft Corporation 的商标。
 

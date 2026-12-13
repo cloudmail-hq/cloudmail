@@ -24,6 +24,17 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.14.0 - 2026-12-13
+
+### Changed
+
+- **A new look.** Neutral greys in place of the blue-tinted ones, a deeper dark
+  theme, a blue accent in place of indigo and the Geist typeface in place of
+  Inter. On a computer, the folder pane, the message list and the open message
+  are now separate rounded panels on the page colour, and the top bar is part
+  of the page. The colours and layout follow Zero (MIT). Geist is bundled with
+  the app, so the app no longer loads anything from Google Fonts.
+
 ## 1.13.0 - 2026-12-13
 
 ### Added

@@ -48,18 +48,21 @@ export default function MailWorkspace({
 	return (
 		<>
 			<div
+				// Tells the frame in routes/mail.tsx to stop being one panel: the
+				// list and the reader float as two, with the page colour between.
+				data-mail-split={split ? "" : undefined}
 				className={cn(
 					"flex h-full min-h-0",
 					// Column only when split at the bottom. The sub-`lg` case is always
 					// one full-width child, so its axis does not matter.
 					split && position === "bottom" ? "flex-col" : "flex-row",
+					split && "lg:gap-2",
 				)}
 			>
 				<div
 					className={cn(
 						"min-w-0",
-						split && position === "right" && "border-r border-border",
-						split && position === "bottom" && "border-b border-border",
+						split && "lg:overflow-hidden lg:rounded-xl",
 						paneOpen
 							? split
 								? position === "right"
@@ -97,7 +100,7 @@ export default function MailWorkspace({
 					{children}
 				</div>
 
-				<div className={cn("min-w-0 flex-1", paneOpen ? "block" : "hidden")}>
+				<div className={cn("min-w-0 flex-1", paneOpen ? "block" : "hidden", split && "lg:overflow-hidden lg:rounded-xl")}>
 					{selectedEmailId && (
 						<MessageView
 							mailboxId={mailboxId}

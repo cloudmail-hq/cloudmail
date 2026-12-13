@@ -125,20 +125,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 					href="/favicon.ico"
 					sizes="48x48 32x32 16x16"
 				/>
-				{/* Fonts: Inter from Google Fonts */}
-				<link
-					rel="preconnect"
-					href="https://fonts.googleapis.com"
-				/>
-				<link
-					rel="preconnect"
-					href="https://fonts.gstatic.com"
-					crossOrigin="anonymous"
-				/>
-				<link
-					rel="stylesheet"
-					href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300..700&display=swap"
-				/>
+				{/* Fonts: Geist is bundled with the app CSS (see app/index.css). */}
 				{/*
 					`use-credentials` is load-bearing, not decoration.
 
@@ -185,7 +172,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 				<meta
 					name="theme-color"
 					media="(prefers-color-scheme: dark)"
-					content="#14171f"
+					content="#1a1a1a"
 				/>
 				{/* iOS ignores manifest icons for the home screen and reads this instead. */}
 				<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
