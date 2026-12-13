@@ -62,7 +62,7 @@
 		"@ai-sdk/react": "4.0.158",
 		"@cloudflare/ai-chat": "0.12.2",
 		"@cloudflare/workers-oauth-provider": "1.2.3",
-		"@dicebear/core": "9.4.2",
+		"@dicebear/core": "9.4.3",
 		"@dicebear/lorelei": "9.4.2",
 		"@fontsource-variable/geist": "^5.3.1",
 		"@fontsource-variable/geist-mono": "^5.3.1",
