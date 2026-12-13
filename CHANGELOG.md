@@ -33,7 +33,8 @@ a change to what a licence covers.
   Inter. On a computer, the folder pane, the message list and the open message
   are now separate rounded panels on the page colour, and the top bar is part
   of the page. The colours and layout follow Zero (MIT). Geist is bundled with
-  the app, so the app no longer loads anything from Google Fonts.
+  the app, so the app's own pages no longer load anything from Google Fonts.
+  The /docs pages still load Inter from Google Fonts.
 
 ## 1.13.0 - 2026-12-13
 

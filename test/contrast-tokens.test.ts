@@ -127,6 +127,15 @@ describe.each([
 		expect(contrast(parse(t.success), parse(t["bg-subtle"]))).toBeGreaterThanOrEqual(4.5);
 	});
 
+	it("violet text on its own 10% and 15% tints over the card (active filter pills) is at least 4.5:1", () => {
+		const fg = parse(t.violet);
+		const card = parse(t.card);
+		for (const alpha of [0.1, 0.15]) {
+			const tint = fg.map((c, i) => c * alpha + card[i] * (1 - alpha)) as RGB;
+			expect(contrast(fg, tint), `violet/${alpha * 100}`).toBeGreaterThanOrEqual(4.5);
+		}
+	});
+
 	it("white button labels on the accent fill are at least 4.5:1", () => {
 		expect(contrast(parse(t["accent-foreground"]), parse(t.accent))).toBeGreaterThanOrEqual(4.5);
 	});

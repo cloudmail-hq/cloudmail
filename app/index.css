@@ -31,7 +31,7 @@
   /* ──────────────────────────────────────────────────────────────
      Brand palette — one blue accent on neutral greys.
 
-     The surfaces and the accent follow Zero (Mail-0/Zero, MIT; see NOTICE):
+     The surfaces and the accent follow Zero (Mail-0/Zero, MIT; see LICENSES/MIT-Zero.txt):
      pure neutral greys with no blue cast, panels a step lighter than the
      page they float on, and a single bright blue for emphasis. Zero's own
      blue, #006FFE, is 4.47:1 under a white label; #0066FF is the nearest
@@ -82,11 +82,13 @@
 
   /*
     Brand pure-tones. `violet` is kept as a name because ~30 call sites use it
-    for selection and focus; it resolves to the accent so they all agree.
+    for selection and focus. It is the accent's hover shade, not the accent:
+    it is often text on its own 10-15% tint (active filter pills, quoted
+    text toggles), where #0066ff is only 3.9:1 and #0057db is 4.9:1.
     Lime remains the logo colour and nothing else.
   */
   --color-lime: #bfff00;
-  --color-violet: #0066ff;
+  --color-violet: #0057db;
 
   --color-ring: #0066ff;
   --color-unread: #0066ff;

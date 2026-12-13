@@ -62,7 +62,7 @@ export default function MailWorkspace({
 				<div
 					className={cn(
 						"min-w-0",
-						split && "lg:overflow-hidden lg:rounded-xl",
+						split && "lg:overflow-hidden lg:rounded-xl lg:bg-card",
 						paneOpen
 							? split
 								? position === "right"
@@ -100,7 +100,7 @@ export default function MailWorkspace({
 					{children}
 				</div>
 
-				<div className={cn("min-w-0 flex-1", paneOpen ? "block" : "hidden", split && "lg:overflow-hidden lg:rounded-xl")}>
+				<div className={cn("min-w-0 flex-1", paneOpen ? "block" : "hidden", split && "lg:overflow-hidden lg:rounded-xl lg:bg-card")}>
 					{selectedEmailId && (
 						<MessageView
 							mailboxId={mailboxId}
