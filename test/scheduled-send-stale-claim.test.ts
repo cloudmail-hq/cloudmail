@@ -82,9 +82,14 @@ describe("interrupted scheduled send", () => {
 
 	it("stamps the claim time so staleness can be measured", async () => {
 		db.exec(`UPDATE scheduled_sends SET status='pending' WHERE email_id='m1'`);
-		await processDueScheduledSends(ctx, env, { now: new Date("2026-08-18T09:30:00.000Z"), licenceLocked: async () => false });
-		expect(sent).toHaveLength(1);
-		expect(row().status).toBe("sent");
+		// Hold the claim open: delivery never returns, as if the isolate died.
+		const hung = { ...env, EMAIL: { send: () => new Promise(() => {}) } } as unknown as Env;
+		void processDueScheduledSends(ctx, hung, { now: new Date("2026-08-18T09:30:00.000Z"), licenceLocked: async () => false });
+		await new Promise((r) => setTimeout(r, 20));
+		const claim = db.prepare(`SELECT status, send_at FROM scheduled_sends WHERE email_id='m1'`).get() as { status: string; send_at: string };
+		expect(claim.status).toBe("sending");
+		// The claim time replaces the original send time, so staleness counts from the claim.
+		expect(claim.send_at >= "2026-08-18T09:30:00.000Z").toBe(true);
 	});
 
 	it("is left alone while the claim is fresh (another caller may be mid-delivery)", async () => {

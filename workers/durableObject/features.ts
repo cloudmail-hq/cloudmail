@@ -857,7 +857,13 @@ async function attemptScheduledSend(
 	 * message in it — and the read-time staleness check in `processDueScheduledSends`
 	 * recovers one that an isolate died holding.
 	 */
-	const claimedAt = options.now ?? new Date();
+	// Wall-clock time of this claim, not the alarm's start: a batch of 25 slow
+	// deliveries can run for minutes, and a later claim stamped with the batch
+	// start would look stale to the next sweep while it is still in flight.
+	// `options.now` is honoured only when it is ahead of the clock (tests drive
+	// time forward with it).
+	const wall = new Date();
+	const claimedAt = options.now && options.now > wall ? options.now : wall;
 	const claimed = ctx.storage.sql.exec(
 		`UPDATE scheduled_sends
 		    SET status = 'sending', send_at = ?2
