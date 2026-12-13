@@ -15,7 +15,8 @@ import { ModuleBar } from "~/components/ModuleBar";
 import ContactForm, { type ContactSeed } from "~/components/calendar/ContactForm";
 import MailboxPicker, { usePageMailbox } from "~/components/calendar/MailboxPicker";
 import { PRIMARY_BUTTON_CLASS, SETTINGS_INPUT_CLASS } from "~/components/settings/settings-ui";
-import { avatarColor, cn, initials } from "~/lib/utils";
+import SenderAvatar from "~/components/mail/SenderAvatar";
+import { cn } from "~/lib/utils";
 import { useContacts } from "~/queries/calendar";
 import type { ContactView } from "../../shared/calendar-api";
 
@@ -30,14 +31,13 @@ export function meta() {
  */
 type Panel = { kind: "none" } | { kind: "view"; id: string; contact?: ContactView } | { kind: "edit"; id: string; contact?: ContactView } | { kind: "new"; seed?: ContactSeed };
 
+/**
+ * The same round picture the mail list shows for this address (SenderAvatar):
+ * a drawn face, with initials underneath while it loads or when pictures are
+ * off. A contact card is not an authenticated message, so no logo or photo.
+ */
 function Avatar({ c }: { c: ContactView }) {
-	const key = c.emails[0]?.value ?? c.fn;
-	const palette = avatarColor(key);
-	return (
-		<span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold" style={{ backgroundColor: palette.bg, color: palette.fg }} aria-hidden>
-			{initials(c.fn || null, key)}
-		</span>
-	);
+	return <SenderAvatar address={c.emails[0]?.value ?? ""} name={c.fn} verified={false} className="h-8 w-8 text-[11px]" />;
 }
 
 export default function ContactsPage() {
