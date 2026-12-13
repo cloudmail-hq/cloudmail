@@ -24,6 +24,16 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.15.1 - 2026-12-13
+
+### Changed
+
+- **Contacts show faces.** The Contacts page shows the same drawn face for
+  each address as the mail list does, instead of coloured initials. The
+  initials still show while a face loads, or when sender pictures are turned
+  off in Settings → Privacy. A contact card never gets a company logo or a
+  photo, because it is not a checked message.
+
 ## 1.15.0 - 2026-12-13
 
 ### Changed
