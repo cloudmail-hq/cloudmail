@@ -140,12 +140,6 @@ function fitScript(): string {
 	var lastKey = "";
 	var lastHeight = 0;
 	var scheduled = false;
-	// For the viewport-loop guard in report(): what the last measurement saw.
-	var lastInnerW = 0;
-	var lastInnerH = 0;
-	var lastContentH = 0;
-	var trackedViewport = 0;
-	var viewportBound = false;
 	/*
 	  \`zoom\` rather than \`transform: scale()\`, because zoom participates in layout
 	  and a transform does not.
@@ -189,26 +183,6 @@ function fitScript(): string {
 		var h = Math.ceil(
 			Math.max(rect, content.scrollHeight * z, content.offsetHeight * z),
 		);
-		/*
-		  Content that follows the frame's height. The frame is as tall as its
-		  content, so its viewport is the message: a height in viewport units (vh,
-		  vmax, through var() or calc()) grows every time the frame does, and the
-		  frame would grow without end. Ordinary content keeps its height when only
-		  the frame's height changes. So when the width held, the frame grew, and
-		  the content grew by as much, twice in a row, stop asking for more height.
-		*/
-		var iw = window.innerWidth;
-		var ih = window.innerHeight;
-		if (iw === lastInnerW && ih > lastInnerH && lastContentH > 0 && h - lastContentH >= ih - lastInnerH - 1) {
-			trackedViewport++;
-			if (trackedViewport >= 2) viewportBound = true;
-		} else if (ih !== lastInnerH || iw !== lastInnerW) {
-			trackedViewport = 0;
-		}
-		lastInnerW = iw;
-		lastInnerH = ih;
-		lastContentH = h;
-		if (viewportBound) return;
 		/*
 		  Plus the horizontal scrollbar, where there is one.
 
@@ -273,18 +247,22 @@ function fitScript(): string {
 	}
 
 	/*
-	  Heights in viewport units, read from the parsed styles. This frame is as
-	  tall as its content, so its viewport is the message: a height in vh would
-	  grow with every report. prepareEmailHtml removes the plain forms; this
-	  catches entities and CSS escapes, which only the browser decodes. The
-	  guard in report() covers what no unit check can see, such as var().
+	  Viewport units, read from the parsed styles. This frame is as tall as its
+	  content, so its viewport is the message: any length in vh, vmax or vmin
+	  (a height, a padding, a font size) grows with every report, and the frame
+	  with it. Every inline declaration whose value uses one goes, custom
+	  properties included, so a var() has nothing viewport-sized to point at.
+	  prepareEmailHtml removes the plain forms; this also catches entities and
+	  CSS escapes, which only the browser decodes. Email can't carry a <style>
+	  element (it is stripped), so inline styles are the only place to look.
 	*/
 	var VIEWPORT = /\\d\\s*(?:s|l|d)?(?:vh|vmax|vmin)\\b/i;
 	var styled = content ? content.querySelectorAll("[style]") : [];
 	for (var i = 0; i < styled.length; i++) {
 		var st = styled[i].style;
-		if (VIEWPORT.test(st.height)) st.removeProperty("height");
-		if (VIEWPORT.test(st.minHeight)) st.removeProperty("min-height");
+		for (var k = st.length - 1; k >= 0; k--) {
+			if (VIEWPORT.test(st.getPropertyValue(st[k]))) st.removeProperty(st[k]);
+		}
 	}
 
 	layout();

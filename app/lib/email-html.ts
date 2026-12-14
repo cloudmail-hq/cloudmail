@@ -98,11 +98,12 @@ const PLACEHOLDER_GIF =
 	"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
 /**
- * A `height` or `min-height` given in viewport units. The reader's frame is
- * as tall as its content, so its viewport is the message itself: such a height
- * grows with every height report. Only these declarations go.
+ * A declaration whose value is in viewport-height units (vh, vmax, vmin). The
+ * reader's frame is as tall as its content, so its viewport is the message
+ * itself: such a length grows with every height report. Custom properties
+ * holding one go too, so a var() cannot bring it back.
  */
-const STYLE_VIEWPORT_HEIGHT = /(^|;)\s*(?:min-)?height\s*:[^;]*\d\s*(?:s|l|d)?(?:vh|vmax|vmin)\b[^;]*/gi;
+const STYLE_VIEWPORT_HEIGHT = /(^|;)\s*[-\w]+\s*:[^;]*\d\s*(?:s|l|d)?(?:vh|vmax|vmin)\b[^;]*/gi;
 
 /** CSS comments, removed first so they cannot hide a declaration from the two rules below. */
 const STYLE_COMMENT = /\/\*[\s\S]*?\*\//g;

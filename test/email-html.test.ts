@@ -271,10 +271,16 @@ describe("prepareEmailHtml viewport heights", () => {
 		expect(html).not.toMatch(/vm(ax|in)/);
 	});
 
-	it("keeps a fixed height and other vh properties", () => {
+	it("keeps a fixed height when another declaration uses vh", () => {
 		const { html } = prepareEmailHtml('<div style="height:200px;max-height:40vh">x</div>', options);
 		expect(html).toContain("height:200px");
-		expect(html).toContain("max-height:40vh");
+		expect(html).not.toContain("40vh");
+	});
+
+	it("drops a custom property in vh, so var() can't bring it back", () => {
+		const { html } = prepareEmailHtml('<div style="--h:100vh;height:var(--h);color:red">x</div>', options);
+		expect(html).not.toMatch(/vh/);
+		expect(html).toContain("color:red");
 	});
 });
 
@@ -282,9 +288,7 @@ describe("buildEmailDocument viewport heights", () => {
 	it("removes vh heights from parsed styles in a frame that sizes itself", async () => {
 		const { buildEmailDocument } = await import("../app/lib/email-document");
 		const auto = buildEmailDocument({ cleanBody: "<p>x</p>", autoSize: true, theme: "light" });
-		expect(auto).toContain('st.removeProperty("min-height")');
-		// The general guard: stops reporting once content follows the frame's height (var(), calc(), vmax).
-		expect(auto).toContain("viewportBound");
+		expect(auto).toContain("st.removeProperty(st[k])");
 		expect(buildEmailDocument({ cleanBody: "<p>x</p>", theme: "light" })).not.toContain("removeProperty");
 	});
 });
