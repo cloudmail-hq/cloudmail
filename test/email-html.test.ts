@@ -266,6 +266,11 @@ describe("prepareEmailHtml viewport heights", () => {
 		}
 	});
 
+	it("drops heights in vmax and vmin too", () => {
+		const { html } = prepareEmailHtml('<div style="min-height:100vmax;height:50svmin">x</div>', options);
+		expect(html).not.toMatch(/vm(ax|in)/);
+	});
+
 	it("keeps a fixed height and other vh properties", () => {
 		const { html } = prepareEmailHtml('<div style="height:200px;max-height:40vh">x</div>', options);
 		expect(html).toContain("height:200px");
@@ -278,6 +283,8 @@ describe("buildEmailDocument viewport heights", () => {
 		const { buildEmailDocument } = await import("../app/lib/email-document");
 		const auto = buildEmailDocument({ cleanBody: "<p>x</p>", autoSize: true, theme: "light" });
 		expect(auto).toContain('st.removeProperty("min-height")');
+		// The general guard: stops reporting once content follows the frame's height (var(), calc(), vmax).
+		expect(auto).toContain("viewportBound");
 		expect(buildEmailDocument({ cleanBody: "<p>x</p>", theme: "light" })).not.toContain("removeProperty");
 	});
 });

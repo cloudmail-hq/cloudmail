@@ -102,7 +102,7 @@ const PLACEHOLDER_GIF =
  * as tall as its content, so its viewport is the message itself: such a height
  * grows with every height report. Only these declarations go.
  */
-const STYLE_VIEWPORT_HEIGHT = /(^|;)\s*(?:min-)?height\s*:[^;]*\d\s*(?:s|l|d)?vh\b[^;]*/gi;
+const STYLE_VIEWPORT_HEIGHT = /(^|;)\s*(?:min-)?height\s*:[^;]*\d\s*(?:s|l|d)?(?:vh|vmax|vmin)\b[^;]*/gi;
 
 /** CSS comments, removed first so they cannot hide a declaration from the two rules below. */
 const STYLE_COMMENT = /\/\*[\s\S]*?\*\//g;
