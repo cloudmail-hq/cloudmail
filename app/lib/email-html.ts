@@ -104,6 +104,9 @@ const PLACEHOLDER_GIF =
  */
 const STYLE_VIEWPORT_HEIGHT = /(^|;)\s*(?:min-)?height\s*:[^;]*\d\s*(?:s|l|d)?vh\b[^;]*/gi;
 
+/** CSS comments, removed first so they cannot hide a declaration from the two rules below. */
+const STYLE_COMMENT = /\/\*[\s\S]*?\*\//g;
+
 /** Remote `url(...)` in an inline style: the CSS route to the same fetch. */
 const STYLE_REMOTE_URL = /url\(\s*(["']?)\s*(?:https?:)?\/\/[^)]*?\1\s*\)/gi;
 
@@ -198,7 +201,7 @@ export function prepareEmailHtml(
 	// Neither goes through the proxy, so neither may reach the network.
 	out = out.replace(/\ssrcset=(["']).*?\1/gi, "");
 	out = out.replace(/(\sstyle=)(["'])(.*?)\2/gi, (_m, attr: string, quote: string, css: string) =>
-		`${attr}${quote}${css.replace(STYLE_REMOTE_URL, "none").replace(STYLE_VIEWPORT_HEIGHT, "$1")}${quote}`,
+		`${attr}${quote}${css.replace(STYLE_COMMENT, "").replace(STYLE_REMOTE_URL, "none").replace(STYLE_VIEWPORT_HEIGHT, "$1")}${quote}`,
 	);
 
 	let cleanedLinkCount = 0;

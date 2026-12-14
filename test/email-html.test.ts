@@ -259,6 +259,13 @@ describe("prepareEmailHtml viewport heights", () => {
 		expect(html).toContain("color:red");
 	});
 
+	it("is not fooled by CSS comments around the declaration", () => {
+		for (const style of ["color:red;/*x*/height:100vh", "/*x*/min-height:100dvh", "height/*x*/:100svh"]) {
+			const { html } = prepareEmailHtml(`<div style="${style}">x</div>`, options);
+			expect(html).not.toMatch(/vh/);
+		}
+	});
+
 	it("keeps a fixed height and other vh properties", () => {
 		const { html } = prepareEmailHtml('<div style="height:200px;max-height:40vh">x</div>', options);
 		expect(html).toContain("height:200px");
