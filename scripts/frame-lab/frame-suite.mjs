@@ -1,0 +1,188 @@
+#!/usr/bin/env node
+/**
+ * Headless Chromium suite for the auto-sized message frame.
+ *
+ *   node scripts/frame-lab/frame-suite.mjs [out-dir] [--only a,b] [--baseline dir]
+ *
+ * Bundles `entry.tsx` (the real `prepareEmailHtml`, the real `EmailIframe`
+ * with its DOMPurify options, the real `buildEmailDocument`), serves it with a
+ * slow image endpoint, and renders every case in `cases.mjs` into an
+ * auto-sized frame. `--baseline dir` swaps in another `email-document.ts` and
+ * `EmailIframe.tsx` from `dir`, which is how the same cases run against main:
+ *
+ *   mkdir -p /tmp/base && git show main:app/lib/email-document.ts > /tmp/base/email-document.ts \
+ *     && git show main:app/components/EmailIframe.tsx > /tmp/base/EmailIframe.tsx
+ *
+ * Needs `playwright-core` (`npm i --no-save playwright-core`) and a Chromium
+ * at CHROMIUM_PATH or /usr/bin/chromium. Run it on a Linux box, not a laptop.
+ *
+ * A case passes when, at a 640px column and again after narrowing to 420px:
+ * - the frame's height stops changing and is under MAX_FRAME_HEIGHT;
+ * - the end of the message can be scrolled into view;
+ * - ordinary mail keeps its full height: the frame is exactly as tall as the
+ *   message and nothing scrolls inside it.
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { FOLLOWS, ORDINARY } from "./cases.mjs";
+
+const require = createRequire(import.meta.url);
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = resolve(here, "../..");
+const args = process.argv.slice(2);
+const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const OUT = resolve(args.find((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--")) ?? "frame-lab-out");
+const ONLY = (flag("--only") ?? "").split(",").filter(Boolean);
+const BASELINE = flag("--baseline");
+mkdirSync(OUT, { recursive: true });
+
+const MAX_FRAME_HEIGHT = 20000;
+
+// ── bundle ─────────────────────────────────────────────────────────────
+
+const esbuild = require("esbuild");
+const swapDoc = {
+	name: "swap-frame-files",
+	setup(build) {
+		if (!BASELINE) return;
+		build.onResolve({ filter: /^~\/lib\/email-document$/ }, () => ({ path: resolve(BASELINE, "email-document.ts") }));
+		build.onResolve({ filter: /^~\/components\/EmailIframe$/ }, () => ({ path: resolve(BASELINE, "EmailIframe.tsx") }));
+	},
+};
+const bundle = await esbuild.build({
+	entryPoints: [join(here, "entry.tsx")],
+	bundle: true,
+	write: false,
+	format: "iife",
+	jsx: "automatic",
+	tsconfig: join(repo, "tsconfig.cloudflare.json"),
+	define: {
+		"process.env.NODE_ENV": '"production"',
+		"import.meta.env.MODE": '"production"',
+		"import.meta.env": "{}",
+	},
+	// Baseline files live outside the repo; their imports still resolve here.
+	nodePaths: [join(repo, "node_modules")],
+	plugins: [swapDoc],
+	logLevel: "error",
+});
+const js = bundle.outputFiles[0].text;
+
+// ── server ─────────────────────────────────────────────────────────────
+
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font-family:sans-serif}#host{border:1px solid #ccc}iframe.block{display:block}iframe.w-full{width:100%}iframe.border-0{border:0}</style></head><body><div id="host"></div><script src="/bundle.js"></script></body></html>`;
+
+/** `/img/N?d=delay&w=W&h=H`: an image with no size in the markup, sent late. */
+function image(url, res) {
+	const d = Number(url.searchParams.get("d") ?? 0);
+	const w = Number(url.searchParams.get("w") ?? 600);
+	const h = Number(url.searchParams.get("h") ?? 300);
+	setTimeout(() => {
+		res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "no-store" });
+		res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="#8ab"/></svg>`);
+	}, d);
+}
+
+const server = createServer((req, res) => {
+	const url = new URL(req.url, "http://x");
+	if (url.pathname === "/") return res.writeHead(200, { "content-type": "text/html" }), res.end(PAGE);
+	if (url.pathname === "/bundle.js") return res.writeHead(200, { "content-type": "text/javascript" }), res.end(js);
+	if (url.pathname.startsWith("/img/")) return image(url, res);
+	res.writeHead(404).end();
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const BASE = `http://127.0.0.1:${server.address().port}`;
+
+// ── browser ────────────────────────────────────────────────────────────
+
+const { chromium } = require("playwright-core");
+const browser = await chromium.launch({
+	executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium",
+	args: ["--no-sandbox", "--disable-dev-shm-usage"],
+});
+const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+await page.goto(BASE);
+
+const frameHeight = () => page.evaluate(() => parseFloat(document.querySelector("iframe")?.style.height || "0"));
+
+/** Sample the frame height until it has not changed for `quiet` ms. */
+async function settle({ quiet = 1500, limit = 9000 } = {}) {
+	const seen = [];
+	let last = -1;
+	let since = Date.now();
+	const start = Date.now();
+	while (Date.now() - start < limit) {
+		const h = await frameHeight();
+		if (h !== last) {
+			seen.push(h);
+			last = h;
+			since = Date.now();
+		} else if (Date.now() - since >= quiet) {
+			return { settled: true, height: h, changes: seen.length, ms: since - start };
+		}
+		await page.waitForTimeout(25);
+	}
+	return { settled: false, height: last, changes: seen.length, ms: limit };
+}
+
+/** Inside the frame: does it scroll, and can the end be brought into view? */
+async function inspect() {
+	const frame = page.frames().find((f) => f !== page.mainFrame());
+	return frame.evaluate(() => {
+		const se = document.scrollingElement;
+		const scrolls = se.scrollHeight > innerHeight + 1;
+		se.scrollTop = 1e9;
+		const end = document.getElementById("end");
+		const r = end ? end.getBoundingClientRect() : null;
+		const reachable = !!r && r.height > 0 && r.top >= -1 && r.bottom <= innerHeight + 1;
+		se.scrollTop = 0;
+		return { scrolls, reachable, scrollHeight: se.scrollHeight, viewport: innerHeight };
+	});
+}
+
+async function runCase(kind, name, html) {
+	const out = { kind, name, steps: [] };
+	for (const width of [640, 420]) {
+		if (width === 640) await page.evaluate(([h, w]) => window.renderCase(h, w), [html, width]);
+		else await page.evaluate((w) => { document.getElementById("host").style.width = `${w}px`; }, width);
+		const s = await settle();
+		const inside = await inspect();
+		const problems = [];
+		if (!s.settled) problems.push("frame height never settled");
+		if (s.height > MAX_FRAME_HEIGHT) problems.push(`frame ${s.height}px is over the cap`);
+		if (!inside.reachable) problems.push("end of message not reachable");
+		if (kind === "ordinary") {
+			if (inside.scrolls) problems.push(`scrolls inside the frame (${inside.scrollHeight} > ${inside.viewport})`);
+		}
+		out.steps.push({ width, ...s, ...inside, problems });
+	}
+	out.pass = out.steps.every((s) => s.problems.length === 0);
+	// Viewport only: a runaway page is too tall to capture whole.
+	if (!out.pass) await page.screenshot({ path: join(OUT, `${name}.png`) }).catch(() => {});
+	return out;
+}
+
+const all = [
+	...FOLLOWS.map(([n, h]) => ["follows", n, h]),
+	...ORDINARY.map(([n, h]) => ["ordinary", n, h]),
+].filter(([, n]) => ONLY.length === 0 || ONLY.includes(n));
+
+const results = [];
+for (const [kind, name, html] of all) {
+	const r = await runCase(kind, name, html);
+	results.push(r);
+	const steps = r.steps
+		.map((s) => `${s.width}px: ${s.settled ? "settled" : "RUNAWAY"} at ${s.height}px after ${s.changes} changes${s.scrolls ? ", scrolls" : ""}${s.reachable ? "" : ", END HIDDEN"}`)
+		.join("; ");
+	console.log(`${r.pass ? "PASS" : "FAIL"} ${kind.padEnd(8)} ${name.padEnd(18)} ${steps}`);
+}
+
+writeFileSync(join(OUT, "results.json"), JSON.stringify(results, null, "\t"));
+const failed = results.filter((r) => !r.pass);
+console.log(`\n${results.length - failed.length}/${results.length} passed${BASELINE ? ` (baseline: ${BASELINE})` : ""}`);
+await browser.close();
+server.close();
+process.exit(failed.length ? 1 : 0);

@@ -41,6 +41,152 @@ import {
  */
 export const MIN_FIT_SCALE = 0.65;
 
+/**
+ * The tallest an auto-sized frame gets. A message that needs more scrolls inside
+ * the frame for the rest.
+ *
+ * A backstop, not the fix: `HEIGHT_CONTROLLER_SOURCE` is what stops a message
+ * that follows the frame's height. This bounds what is left, including a height
+ * posted by script that got past the sanitiser, and the parent clamps to it too.
+ * A zoomed newsletter is a few thousand pixels; this is several times the
+ * longest ordinary mail.
+ */
+export const MAX_FRAME_HEIGHT = 20000;
+
+/** The least height a held frame keeps, when the message needs that much. */
+export const HOLD_FLOOR = 640;
+
+/**
+ * Decides what height an auto-sized frame reports, as plain ES5 source so the
+ * fit script can embed it and a test can run it.
+ *
+ * ## The loop it breaks
+ *
+ * With `autoSize` the frame is set to the height the content reports, so the
+ * frame's viewport *is* the message. Anything in the message whose size follows
+ * the viewport's height then follows the frame: `height: 100vh`, `min-height:
+ * 100dvh`, `vmax`, `calc()` and `var()` over any of those, the same spelled with
+ * CSS escapes or HTML entities. The frame grows, the content grows with it, the
+ * next report is taller again, and the message has no end.
+ *
+ * Earlier attempts recognised the units and removed them. Every version missed a
+ * spelling, or removed text that only looked like a unit inside a URL. This
+ * looks at what the content does instead, so the spelling does not matter.
+ *
+ * ## How
+ *
+ * Each report is a question with an answer: the frame is resized to the height
+ * reported, and the next measurement at the new viewport says how the content
+ * responded. Content that does not depend on the viewport stays where it was.
+ * Content that grows by at least `SLOPE` of what the frame grew is following the
+ * frame. At a slope of 1 or more no height ever fits, and below it the fixed
+ * point is at most twice the rest of the message, so following stops there.
+ *
+ * The frame then holds its height, or `holdFloor` if that is taller and the
+ * message needs it, and the rest of the message scrolls inside it. The floor is
+ * there because detection happens early, often while the frame still has the
+ * 100px it starts at, and a message read through a 200px slot is no better than
+ * one that never stops growing. Nothing is cropped, and nothing is removed from
+ * the message.
+ *
+ * ## Why images do not trip it
+ *
+ * An image arriving between a report and the resize that answers it also makes
+ * the content grow while the frame grows. The caller passes a `sig`: the width,
+ * and each image's size and state. Growth is only judged while it stays the
+ * same, so an image that arrived in that gap is followed like any other.
+ *
+ * ## Why a hold is not permanent
+ *
+ * Holding is a judgement about one moment. When `sig` changes while the frame
+ * holds (an image arrived, the pane changed width), the controller probes: it
+ * reports the full height again and judges the answer the same way. Ordinary
+ * mail that was held by a coincidence goes back to following. Mail that really
+ * follows the viewport fails the probe and is put back at the held height, one
+ * step and back per change.
+ *
+ * Tiny growth (under `MIN_GROWTH` pixels, which rounding can produce) has to
+ * repeat `SMALL_STEPS` times in a row before it counts.
+ *
+ * `step(v, h, sig)` takes the frame's viewport height, the height the content
+ * needs, and `sig`; it returns the height to post, or `null` to post nothing.
+ * `holding()` says whether the rest of the message should scroll.
+ */
+export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeight, holdFloor) {
+	var SLOPE = 0.5;
+	var MIN_GROWTH = 4;
+	var SMALL_STEPS = 3;
+	var posted = 0;
+	var pending = null;
+	var holdAt = 0;
+	var holdSig = null;
+	var small = 0;
+
+	function post(height, v, h, sig, probe) {
+		if (height === posted) return null;
+		posted = height;
+		pending = { v: v, h: h, sig: sig, probe: probe };
+		return height;
+	}
+
+	function follow(v, h, sig) {
+		if (h > maxHeight) {
+			holdAt = maxHeight;
+			holdSig = sig;
+			pending = null;
+			if (posted === maxHeight) return null;
+			posted = maxHeight;
+			return maxHeight;
+		}
+		return post(h, v, h, sig, false);
+	}
+
+	return {
+		holding: function () { return holdAt > 0; },
+		step: function (v, h, sig) {
+			if (pending && v !== pending.v) {
+				var p = pending;
+				pending = null;
+				var dv = v - p.v;
+				var dh = h - p.h;
+				var tracked = dv > 0 && dh > 0 && sig === p.sig && dh >= SLOPE * dv;
+				if (!tracked) small = 0;
+				else if (dh < MIN_GROWTH) tracked = ++small >= SMALL_STEPS;
+				if (tracked) {
+					small = 0;
+					holdSig = sig;
+					if (p.probe) {
+						posted = holdAt;
+						return holdAt;
+					}
+					// Content that follows the frame needs more than any height, so the
+					// floor is not limited by what it asked for this time.
+					var floor = Math.min(maxHeight, holdFloor);
+					if (h > v && floor > v) {
+						holdAt = floor;
+						posted = floor;
+						return floor;
+					}
+					holdAt = v;
+					return null;
+				}
+				if (p.probe) holdAt = 0;
+			}
+			if (holdAt > 0) {
+				if (pending || v !== holdAt || sig === holdSig) return null;
+				holdSig = sig;
+				if (h <= v) {
+					holdAt = 0;
+					return follow(v, h, sig);
+				}
+				if (holdAt >= maxHeight) return null;
+				return post(Math.min(h, maxHeight), v, h, sig, true);
+			}
+			return follow(v, h, sig);
+		}
+	};
+}`;
+
 export interface EmailDocumentOptions {
 	/** Message HTML, already sanitised by the caller. */
 	cleanBody: string;
@@ -129,16 +275,24 @@ const DARK = {
  * that produced them, so a settled message stops doing either. That is also what
  * stops the observer feeding itself: re-fitting writes the wrapper's width, which
  * would otherwise retrigger it forever.
+ *
+ * ## Why the reported height is not always followed
+ *
+ * See `HEIGHT_CONTROLLER_SOURCE`: with `autoSize` the frame's viewport is the
+ * message, so a message whose height depends on the viewport would otherwise
+ * grow the frame on every report.
  */
 function fitScript(): string {
 	return `<script>
+${HEIGHT_CONTROLLER_SOURCE}
 (function () {
 	var MIN_SCALE = ${MIN_FIT_SCALE};
 	var scroller = document.getElementById("tt-mail-scroll");
 	var fit = document.getElementById("tt-mail-fit");
 	var content = document.getElementById("tt-mail-body");
 	var lastKey = "";
-	var lastHeight = 0;
+	var controller = createHeightController(${MAX_FRAME_HEIGHT}, ${HOLD_FLOOR});
+	var scrolling = false;
 	var scheduled = false;
 	/*
 	  \`zoom\` rather than \`transform: scale()\`, because zoom participates in layout
@@ -207,10 +361,41 @@ function fitScript(): string {
 		// Padding is on the body, so the wrapper alone is short by it.
 		var cs = document.body ? getComputedStyle(document.body) : null;
 		if (cs) h += parseFloat(cs.paddingTop || 0) + parseFloat(cs.paddingBottom || 0);
-		if (h > 0 && h !== lastHeight) {
-			lastHeight = h;
-			parent.postMessage({ __emailIframeHeight: true, height: h }, "*");
+		if (!(h > 0)) return;
+		var next = controller.step(window.innerHeight, h, signature());
+		/*
+		  While the controller holds the frame below what the content asks for, the
+		  rest of the message scrolls inside the frame. It is never cropped: the
+		  body's \`overflow: hidden\` exists only because a frame exactly as tall as
+		  its content has nothing to scroll.
+		*/
+		var hold = controller.holding();
+		if (hold !== scrolling && document.body) {
+			scrolling = hold;
+			document.body.style.overflowY = hold ? "auto" : "";
 		}
+		if (next !== null) {
+			parent.postMessage({ __emailIframeHeight: true, height: next }, "*");
+		}
+	}
+
+	/*
+	  Everything other than the frame's own height that can change how tall the
+	  message is: the width, an image learning its size or finishing, a details
+	  element opening. The controller only judges growth that happened while this
+	  stayed the same, which is what keeps a run of images arriving between a
+	  report and the resize that answers it from looking like a feedback loop.
+	*/
+	function signature() {
+		// The scroller's width rather than the window's, so a scrollbar appearing
+		// while the frame holds counts as the width change it is.
+		var s = String(scroller ? scroller.clientWidth : window.innerWidth);
+		var imgs = content.getElementsByTagName("img");
+		for (var i = 0; i < imgs.length; i++) {
+			var img = imgs[i];
+			s += "|" + img.naturalWidth + "x" + img.naturalHeight + (img.complete ? "c" : "");
+		}
+		return s + "|" + content.querySelectorAll("details[open]").length;
 	}
 
 	function layout() {

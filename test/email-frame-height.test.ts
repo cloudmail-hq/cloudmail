@@ -1,0 +1,116 @@
+/**
+ * The auto-sized frame's height controller (`HEIGHT_CONTROLLER_SOURCE`).
+ *
+ * The frame is sized to what the message reports, so a message whose height
+ * follows the frame's viewport used to grow the frame without end. These drive
+ * the controller with a simulated frame: each posted height becomes the next
+ * viewport, and the content's height is a function of that viewport. That is
+ * the loop in the browser, minus the browser. `scripts/frame-lab` runs the same
+ * cases through the real pipeline in headless Chromium.
+ */
+import { describe, expect, it } from "vitest";
+import {
+	buildEmailDocument,
+	HEIGHT_CONTROLLER_SOURCE,
+	HOLD_FLOOR,
+	MAX_FRAME_HEIGHT,
+} from "~/lib/email-document";
+
+interface Controller {
+	step(v: number, h: number, sig: string): number | null;
+	holding(): boolean;
+}
+
+const create = new Function(`${HEIGHT_CONTROLLER_SOURCE}; return createHeightController;`)() as (
+	max: number,
+	floor: number,
+) => Controller;
+
+/**
+ * Run the loop: the frame starts at 100px, every posted height is applied, and
+ * the content is measured again at the new viewport.
+ */
+function simulate(content: (v: number, round: number) => number, { rounds = 200, sig = (_r: number) => "s" } = {}) {
+	const c = create(MAX_FRAME_HEIGHT, HOLD_FLOOR);
+	let v = 100;
+	let posts = 0;
+	for (let r = 0; r < rounds; r++) {
+		const next = c.step(v, content(v, r), sig(r));
+		if (next !== null) {
+			posts++;
+			v = next;
+		}
+	}
+	return { frame: v, holding: c.holding(), posts, need: content(v, rounds) };
+}
+
+describe("frame height controller", () => {
+	it("follows ordinary mail to its full height", () => {
+		const r = simulate(() => 480);
+		expect(r).toMatchObject({ frame: 480, holding: false, posts: 1 });
+	});
+
+	it("follows a message that changes height on its own", () => {
+		// A details element opening, a font arriving: content changes, viewport
+		// did not cause it.
+		const r = simulate((_v, round) => (round < 5 ? 300 : 900));
+		expect(r).toMatchObject({ frame: 900, holding: false });
+	});
+
+	it.each([
+		["100vh", (v: number) => 200 + v],
+		["200vh", (v: number) => 200 + 2 * v],
+		["60vh", (v: number) => 200 + 0.6 * v],
+		["vmax at a 640px column", (v: number) => 200 + Math.max(v, 640)],
+	])("stops a message that follows the frame (%s)", (_name, content) => {
+		const r = simulate(content);
+		expect(r.holding).toBe(true);
+		expect(r.frame).toBeLessThanOrEqual(MAX_FRAME_HEIGHT);
+		expect(r.posts).toBeLessThan(10);
+	});
+
+	it("leaves min-height: 100vh over taller content alone, since it converges", () => {
+		// The viewport only matters while the frame is shorter than the text, so
+		// the first report already fits and nothing grows after it.
+		const r = simulate((v) => Math.max(v, 300));
+		expect(r).toMatchObject({ frame: 300, holding: false });
+	});
+
+	it("keeps a held frame at least HOLD_FLOOR tall when the message needs it", () => {
+		const r = simulate((v) => 200 + v);
+		expect(r.frame).toBeGreaterThanOrEqual(HOLD_FLOOR);
+	});
+
+	it("does not mistake images arriving during a resize for following", () => {
+		// Each round an image lands and the content grows by more than the frame
+		// just did. The signature changes with it, so the growth is not judged.
+		const r = simulate((_v, round) => 300 + 250 * Math.min(round, 6), { sig: (round) => `img${Math.min(round, 6)}` });
+		expect(r).toMatchObject({ frame: 1800, holding: false });
+	});
+
+	it("lets a held message go back to following once it stops tracking", () => {
+		// Follows the viewport until round 20, then an image changes the
+		// signature and the content is a fixed 1500px.
+		const r = simulate((v, round) => (round < 20 ? 200 + v : 1500), { sig: (round) => (round < 20 ? "a" : "b") });
+		expect(r).toMatchObject({ frame: 1500, holding: false });
+	});
+
+	it("re-checks a held message on every change and holds again if it still follows", () => {
+		const r = simulate((v) => 200 + v, { sig: (round) => `s${Math.floor(round / 10)}` });
+		expect(r.holding).toBe(true);
+		expect(r.frame).toBeLessThanOrEqual(MAX_FRAME_HEIGHT);
+	});
+
+	it("caps a message taller than MAX_FRAME_HEIGHT", () => {
+		const r = simulate(() => 50000);
+		expect(r).toMatchObject({ frame: MAX_FRAME_HEIGHT, holding: true });
+	});
+
+	it("is embedded in the auto-sized document and not in the fixed one", () => {
+		const auto = buildEmailDocument({ cleanBody: "<p>Hi</p>", autoSize: true, theme: "light" });
+		const fixed = buildEmailDocument({ cleanBody: "<p>Hi</p>", theme: "light" });
+		expect(auto).toContain("function createHeightController(");
+		expect(auto).toContain(`createHeightController(${MAX_FRAME_HEIGHT}, ${HOLD_FLOOR})`);
+		expect(fixed).not.toContain("createHeightController");
+	});
+});
