@@ -346,8 +346,8 @@ function UserList({
 										{user.disabled ? <Pill tone="warning">Disabled</Pill> : null}
 									</>
 								}
+								note={user.name ? <span className="break-all">{user.email}</span> : null}
 								details={[
-									user.name ? user.email : null,
 									user.lastLoginAt ? `signed in ${formatRelativeTime(user.lastLoginAt)}` : "never signed in",
 								]}
 								actions={

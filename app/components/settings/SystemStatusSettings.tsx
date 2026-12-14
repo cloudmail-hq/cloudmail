@@ -26,7 +26,7 @@ export default function SystemStatusSettings() {
 			<SettingsPageHeader
 				title="System status"
 				description={
-					status.data ? (
+					status.data && !status.isError ? (
 						<>
 							Version <span className="font-mono font-medium text-text-primary">{status.data.version}</span>
 							{" · "}

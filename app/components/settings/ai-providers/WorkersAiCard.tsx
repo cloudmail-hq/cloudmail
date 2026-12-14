@@ -178,7 +178,7 @@ function RoleRow({
 							{shortId(row.modelId)}
 						</span>
 					) : (
-						<div className="flex items-center gap-2">
+						<div className="flex flex-col gap-2 sm:flex-row sm:items-center">
 							<select
 								aria-label={`${label} model`}
 								value={custom !== null ? CUSTOM : row.modelId}
@@ -215,7 +215,7 @@ function RoleRow({
 									className={cn(SECONDARY_BUTTON_CLASS, "h-8 px-2.5", TOUCH)}
 								>
 									{test.isPending ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Play size={13} aria-hidden />}
-									{candidate ? <span>Test {shortId(candidate).split("/").pop()}</span> : "Test"}
+									{candidate ? <span className="max-w-[12rem] truncate">Test {shortId(candidate).split("/").pop()}</span> : "Test"}
 								</button>
 								{row.source === "admin" ? (
 									<button

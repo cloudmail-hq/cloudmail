@@ -128,10 +128,15 @@ export default function WebhooksSettings({ isAdmin }: { isAdmin: boolean }) {
 				</Link>
 				{hooks.isLoading ? (
 					<div className="h-24 animate-pulse rounded-[8px] bg-bg-muted" aria-busy="true" aria-label="Loading webhook" />
+				) : hooks.isError && !current ? (
+					<div className="flex items-center gap-3 text-sm text-text-secondary">
+						Couldn't load webhooks.
+						<button type="button" onClick={() => hooks.refetch()} className={SECONDARY_BUTTON_CLASS}>
+							Retry
+						</button>
+					</div>
 				) : !current ? (
-					<p className="text-sm text-text-secondary">
-						{hooks.isError ? "Couldn't load webhooks." : "This webhook no longer exists."}
-					</p>
+					<p className="text-sm text-text-secondary">This webhook no longer exists.</p>
 				) : (
 					<>
 						<SettingsPageHeader title={current.name} description={<span className="break-all font-mono text-xs">{current.url}</span>} />

@@ -231,6 +231,15 @@ export default function MailSettingsRoute() {
 		: (TABS.find((t) => t.id === tabParam)?.id ?? null);
 	const hash = location.hash.slice(1);
 
+	// Tabs stay mounted once opened (hidden when not current), so work in
+	// progress on one tab, such as a file upload on General, survives a switch.
+	const [visited, setVisited] = useState<{ mailboxId?: string; tabs: TabId[] }>({ tabs: [] });
+	if (tab && (visited.mailboxId !== mailboxId || !visited.tabs.includes(tab))) {
+		setVisited((v) =>
+			v.mailboxId === mailboxId ? { mailboxId, tabs: [...v.tabs, tab] } : { mailboxId, tabs: [tab] },
+		);
+	}
+
 	// A hash naming a section on another tab: go to that tab, keeping the hash.
 	// Then scroll to the section once it has rendered.
 	useEffect(() => {
@@ -823,8 +832,12 @@ export default function MailSettingsRoute() {
 					</ul>
 				</nav>
 			</div>
-			<div className="mx-auto max-w-[880px] space-y-5 px-4 py-6 sm:px-6 [&_section]:scroll-mt-32">
-				{content[tab]}
+			<div className="mx-auto max-w-[880px] px-4 py-6 sm:px-6 [&_section]:scroll-mt-32">
+				{TABS.filter((t) => t.id === tab || (visited.mailboxId === mailboxId && visited.tabs.includes(t.id))).map((t) => (
+					<div key={t.id} hidden={t.id !== tab} className="space-y-5">
+						{content[t.id]}
+					</div>
+				))}
 			</div>
 		</div>
 	);
