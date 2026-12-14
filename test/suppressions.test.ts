@@ -543,3 +543,25 @@ describe("delivery reconciler hard bounces", () => {
 		expect(result.hardBounces).toBe(1);
 	});
 });
+
+describe("recordSuppression strict mode", () => {
+	it("swallows a storage failure by default and rethrows it when strict", async () => {
+		const { recordSuppression } = await import("../workers/lib/suppressions");
+		const failing = {
+			addSuppressions: async () => {
+				throw new Error("AuthDO busy");
+			},
+			escalateSuppression: async () => false,
+		};
+		const entry = { address: "a@example.com", reason: "hard_bounce" as const, source: "t" };
+		await expect(recordSuppression(failing as never, entry)).resolves.toBe(false);
+		await expect(recordSuppression(failing as never, entry, Date.now(), { strict: true })).rejects.toThrow("AuthDO busy");
+	});
+
+	it("still reports an already-listed entry as false, not an error, when strict", async () => {
+		const { recordSuppression } = await import("../workers/lib/suppressions");
+		const listed = { addSuppressions: async () => ({ added: 0 }), escalateSuppression: async () => false };
+		const entry = { address: "a@example.com", reason: "hard_bounce" as const, source: "t" };
+		await expect(recordSuppression(listed as never, entry, Date.now(), { strict: true })).resolves.toBe(false);
+	});
+});

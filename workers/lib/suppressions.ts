@@ -89,6 +89,12 @@ export async function recordSuppression(
 	store: Pick<SuppressionStoreApi, "addSuppressions" | "escalateSuppression">,
 	entry: SuppressionInput,
 	now = Date.now(),
+	/**
+	 * Rethrow a storage failure instead of logging it. For callers that retry
+	 * (the delivery reconciler holds its cursor), which must tell "already
+	 * listed" (false) from "the write failed".
+	 */
+	options: { strict?: boolean } = {},
 ): Promise<boolean> {
 	try {
 		const full = { ...entry, scope: entry.scope ?? GLOBAL_SCOPE };
@@ -105,6 +111,7 @@ export async function recordSuppression(
 			`Could not record suppression for ${entry.address}:`,
 			(e as Error).message,
 		);
+		if (options.strict) throw e;
 		return false;
 	}
 }
@@ -271,7 +278,7 @@ export async function stopSequencesOnReply(
  */
 export async function handleHardBounce(
 	env: Env,
-	args: { address: string; source: string },
+	args: { address: string; source: string; strict?: boolean },
 ): Promise<void> {
 	const address = args.address.trim().toLowerCase();
 	if (!address.includes("@")) return;
@@ -280,7 +287,7 @@ export async function handleHardBounce(
 		scope: GLOBAL_SCOPE,
 		reason: "hard_bounce",
 		source: args.source,
-	});
+	}, undefined, { strict: args.strict });
 	try {
 		await cancelEnrollmentsFor(env.BUCKET, address);
 	} catch (e) {
@@ -300,7 +307,7 @@ export async function handleHardBounce(
  */
 export async function handleComplaint(
 	env: Env,
-	args: { address: string; fromAddress: string; source: string },
+	args: { address: string; fromAddress: string; source: string; strict?: boolean },
 ): Promise<boolean> {
 	const address = args.address.trim().toLowerCase();
 	if (!address.includes("@")) return false;
@@ -310,7 +317,7 @@ export async function handleComplaint(
 		scope: domain || GLOBAL_SCOPE,
 		reason: "complaint",
 		source: args.source,
-	});
+	}, undefined, { strict: args.strict });
 	// Only when the entry is new (or newly escalated): an existing complaint has
 	// already stopped its sequences, and the hourly provider mirror would
 	// otherwise re-list every enrollment for every known complainer.
