@@ -415,7 +415,8 @@ export default function MailSidebar({
 				</button>
 			</div>
 
-			<nav aria-label="Folders and labels" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-4">
+			{/* 10px in, the same as the switcher card and Compose above it. */}
+			<nav aria-label="Folders and labels" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 pb-4">
 				{/*
 				  Every mailbox at once, above this one's folders. Outlook keeps
 				  cross-account views at the top of the folder pane, not in the app-level nav.
@@ -554,7 +555,7 @@ export default function MailSidebar({
 			</nav>
 
 			{/* This mailbox's settings: a page of the mailbox, not of the app. */}
-			<div className="shrink-0 border-t border-border px-2 py-1.5">
+			<div className="shrink-0 border-t border-border px-2.5 py-1.5">
 				<RailLink
 					to={`/mail/${encodeURIComponent(mailboxId)}/settings`}
 					label="Mailbox settings"

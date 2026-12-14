@@ -24,6 +24,15 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.19.3 - 2026-12-14
+
+### Fixed
+
+- **Mail's side panel lines up.** The mailbox list on All inboxes and the
+  folder list in a mailbox now start 10px in, the same as the mailbox card
+  and Compose above them. The mailbox list had sat 4px further out, so its
+  highlighted row was wider than the button above it.
+
 ## 1.19.2 - 2026-12-14
 
 ### Changed
