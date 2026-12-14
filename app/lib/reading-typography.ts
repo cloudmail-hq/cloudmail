@@ -80,6 +80,16 @@ function* scanTags(html: string): Generator<Tag> {
 		const lt = html.indexOf("<", i);
 		if (lt === -1) return;
 		if (html.startsWith("<!--", lt)) {
+			// `<!-->` and `<!--->` are empty comments that close at once, as the
+			// browser reads them.
+			if (html.startsWith(">", lt + 4)) {
+				i = lt + 5;
+				continue;
+			}
+			if (html.startsWith("->", lt + 4)) {
+				i = lt + 6;
+				continue;
+			}
 			const end = html.indexOf("-->", lt + 4);
 			if (end === -1) return;
 			i = end + 3;
@@ -235,7 +245,9 @@ export function bringsOwnLayout(html: string): boolean {
 		const parent = open[open.length - 1];
 		if (name === "table") {
 			if (hasWidth(attrs, style) || isPositiveLength(style.get("min-width"))) return true;
-			const grid = Number.parseFloat(attrs.get("border") ?? "") > 0;
+			// A bare `border` draws a border too.
+			const border = attrs.get("border")?.trim();
+			const grid = border !== undefined && (border === "" || Number.parseFloat(border) > 0);
 			const dressed =
 				(parent?.dressed ?? false) ||
 				dressedAsLayout(attrs) ||

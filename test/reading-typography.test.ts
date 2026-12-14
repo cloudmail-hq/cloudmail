@@ -198,6 +198,19 @@ describe("bringsOwnLayout", () => {
 		expect(bringsOwnLayout('<table style="width:0px"><tr><td>x</td></tr></table>')).toBe(false);
 	});
 
+	it("reads past an empty comment that closes at once", () => {
+		expect(bringsOwnLayout('<!--><div style="max-width:600px">x</div>')).toBe(true);
+		expect(bringsOwnLayout('<!---><div style="max-width:600px">x</div>')).toBe(true);
+	});
+
+	it("treats a bare border attribute as a bordered grid", () => {
+		expect(
+			bringsOwnLayout(
+				'<p>Hi</p><table border cellpadding="2"><tr><td>A</td><td>B</td></tr></table>',
+			),
+		).toBe(false);
+	});
+
 	it("does not count max-width: none", () => {
 		expect(bringsOwnLayout('<div style="max-width:none">x</div>')).toBe(false);
 	});
