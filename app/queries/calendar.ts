@@ -151,6 +151,25 @@ export function useDeleteContact() {
 	});
 }
 
+/**
+ * Delete several contacts, one request each (there is no bulk route). Settles
+ * every request before reporting, so a failure part way still refreshes the
+ * list; resolves to how many failed.
+ */
+export function useDeleteContacts() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async ({ mailboxId, ids }: { mailboxId: string; ids: string[] }) => {
+			const results = await Promise.allSettled(ids.map((id) => api.deleteContact(mailboxId, id)));
+			return results.filter((r) => r.status === "rejected").length;
+		},
+		onSettled: (_d, _e, v) => {
+			qc.invalidateQueries({ queryKey: calendarKeys.contactsAll(v.mailboxId) });
+			qc.invalidateQueries({ queryKey: ["recipient-suggestions", v.mailboxId] });
+		},
+	});
+}
+
 /** Contacts and directory entries matching what is typed, for address fields. */
 export function useRecipientSuggestions(mailboxId: string | undefined, q: string | undefined) {
 	return useQuery({

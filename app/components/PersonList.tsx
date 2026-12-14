@@ -8,6 +8,8 @@ import {
   CheckCheck,
   RefreshCw,
   Loader2,
+  Mail,
+  X,
 } from "lucide-react";
 import SenderAvatar from "~/components/mail/SenderAvatar";
 import { cn, formatTime } from "~/lib/utils";
@@ -37,6 +39,10 @@ interface PersonListProps {
   isAdmin?: boolean;
   selectedIds?: Set<string>;
   onToggleSelected?: (id: string) => void;
+  /** Replace the selection with these ids; `[]` clears it. */
+  onSetSelected?: (ids: string[]) => void;
+  /** New message to everyone ticked. */
+  onEmailSelected?: (people: GroupedPerson[]) => void;
   onMarkPersonRead?: (id: string) => void;
   onRefresh?: () => Promise<unknown> | void;
   /**
@@ -44,6 +50,32 @@ interface PersonListProps {
    * infinite-scroll sentinel, with a button as the fallback.
    */
   loadMore?: LoadMoreProps;
+}
+
+/** An icon button in the selection bar. */
+function SelectionButton({
+  label,
+  onClick,
+  disabled,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={label}
+      aria-label={label}
+      className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-text-secondary transition-colors hover:bg-bg-muted hover:text-text-primary disabled:opacity-40 touch:h-11 touch:w-11"
+    >
+      {children}
+    </button>
+  );
 }
 
 /** Loads the next page when it scrolls into view; the button is the fallback. */
@@ -94,6 +126,8 @@ export default function PersonList({
   isAdmin,
   selectedIds,
   onToggleSelected,
+  onSetSelected,
+  onEmailSelected,
   onMarkPersonRead,
   onRefresh,
   loadMore,
@@ -120,8 +154,56 @@ export default function PersonList({
     return `${start}-${end} of ${total}`;
   }, [total, page, pageSize]);
 
+  // Ticked people on this page, in list order.
+  const checked = useMemo(
+    () => (selectedIds && selectedIds.size > 0 ? items.filter((p) => selectedIds.has(p.id)) : []),
+    [items, selectedIds],
+  );
+  const allChecked = items.length > 0 && checked.length === items.length;
+  const checkedUnread = checked.filter((p) => p.unreadCount > 0);
+
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {/*
+        The selection bar, as in the mail list: once anyone is ticked the
+        list says how many and offers what can be done to all of them.
+      */}
+      {checked.length > 0 && (
+        <div className="flex shrink-0 items-center gap-1 border-b border-border bg-bg-subtle/80 px-3 py-1.5 touch:py-0">
+          <label className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center touch:h-11 touch:w-11">
+            <input
+              type="checkbox"
+              checked={allChecked}
+              onChange={() => onSetSelected?.(allChecked ? [] : items.map((p) => p.id))}
+              aria-label={allChecked ? "Deselect everyone" : "Select everyone on this page"}
+              className="h-4 w-4 cursor-pointer accent-violet"
+            />
+          </label>
+          <span className="mr-auto text-xs font-semibold text-text-primary" aria-live="polite">
+            {checked.length} selected
+          </span>
+          {onEmailSelected && (
+            <SelectionButton label="Email selected" onClick={() => onEmailSelected(checked)}>
+              <Mail size={14} aria-hidden />
+            </SelectionButton>
+          )}
+          {onMarkPersonRead && (
+            <SelectionButton
+              label="Mark selected as read"
+              disabled={checkedUnread.length === 0}
+              onClick={() => {
+                for (const p of checkedUnread) onMarkPersonRead(p.id);
+              }}
+            >
+              <CheckCheck size={14} aria-hidden />
+            </SelectionButton>
+          )}
+          <SelectionButton label="Clear selection" onClick={() => onSetSelected?.([])}>
+            <X size={14} aria-hidden />
+          </SelectionButton>
+        </div>
+      )}
+
       {/* Header strip, only when the list owns its own refresh. */}
       {onRefresh && (
         <div className="flex shrink-0 items-center justify-between border-b border-border bg-card px-4 py-2.5">
@@ -172,7 +254,12 @@ export default function PersonList({
               const isSelected = selectedPersonId === person.id;
               const isChecked = selectedIds?.has(person.id) ?? false;
               const selectionMode = selectedIds !== undefined;
-              const anySelected = (selectedIds?.size ?? 0) > 0;
+              // Only ticks on this page count: a selection left on another
+              // page must not turn every avatar here into a checkbox.
+              const anySelected = checked.length > 0;
+              // Checkboxes replace every avatar once anything is ticked.
+              const selecting = isChecked || anySelected;
+              const checkboxId = `person-check-${person.id}`;
               const display = person.name || person.email;
               const showMenu = Boolean(isAdmin && onPersonDeleted);
 
@@ -199,36 +286,49 @@ export default function PersonList({
                     <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-accent" aria-hidden />
                   )}
 
-                  {selectionMode && (
-                    // A real checkbox with the label as its hit area: 28px on
-                    // desktop, 44px on touch. Native boxes ignore padding.
-                    <label
+                  {/*
+                    Avatar and checkbox share one slot, as in the mail list and
+                    Outlook: the avatar at rest, the checkbox on hover or focus,
+                    and on every row once anything is ticked. A separate
+                    checkbox column left a blank 40px strip before every
+                    avatar. The label covers the slot (44px on touch), so a
+                    tap on the avatar starts a selection.
+                  */}
+                  <div className="group/slot relative z-10 flex h-8 w-8 shrink-0 items-center justify-center">
+                    <SenderAvatar
+                      address={person.email}
+                      name={person.name}
+                      verified={person.senderAuth}
                       className={cn(
-                        "relative z-10 -my-1 -ml-1 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[6px] touch:-my-2.5 touch:-ml-2.5 touch:h-11 touch:w-11",
-                        isChecked || anySelected
-                          ? "opacity-100"
-                          : "opacity-0 focus-within:opacity-100 group-hover:opacity-100 touch:opacity-100",
+                        "h-8 w-8 text-[11px] tracking-tight transition-opacity",
+                        selectionMode &&
+                          (selecting
+                            ? "opacity-0"
+                            : "group-hover:opacity-0 group-focus-within/slot:opacity-0"),
                       )}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={isChecked}
-                        onChange={() => onToggleSelected?.(person.id)}
-                        aria-label={`Select ${display}`}
-                        className="h-4 w-4 cursor-pointer accent-accent"
-                      />
-                    </label>
-                  )}
-
-                  <SenderAvatar
-                    address={person.email}
-                    name={person.name}
-                    verified={person.senderAuth}
-                    className={cn(
-                      "h-8 w-8 text-[11px] tracking-tight",
-                      selectionMode && (anySelected || isChecked) && "hidden sm:flex",
+                    />
+                    {selectionMode && (
+                      <>
+                        <input
+                          id={checkboxId}
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => onToggleSelected?.(person.id)}
+                          aria-label={`Select ${display}`}
+                          className={cn(
+                            "absolute h-4 w-4 cursor-pointer accent-violet",
+                            !selecting &&
+                              "opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100",
+                          )}
+                        />
+                        <label
+                          htmlFor={checkboxId}
+                          aria-hidden
+                          className="absolute inset-0 block cursor-pointer touch:-inset-1.5"
+                        />
+                      </>
                     )}
-                  />
+                  </div>
 
                   <div className={cn("min-w-0 flex-1", showMenu && "pr-8 touch:pr-11")}>
                     <div className="flex items-baseline justify-between gap-3">

@@ -24,6 +24,25 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.19.0 - 2026-12-14
+
+### Added
+
+- **Select people and contacts from their picture.** On People and Contacts,
+  the checkbox now sits where the avatar is, as in the mail list: hover a row
+  (or tap its picture on a phone) to tick it, and once anything is ticked
+  every row shows its checkbox. A bar above the list shows how many are
+  selected, with select all, **Email selected** (one new message to all of
+  them) and clear. People adds **Mark selected as read**; Contacts adds
+  **Delete selected**, which asks first.
+
+### Changed
+
+- **No empty strip before the avatars.** People kept a hidden checkbox column
+  in front of every avatar, which left a blank gap on the left of each row.
+  The mail list's rows also start closer to the edge, and the select-all box
+  now lines up with the row checkboxes below it.
+
 ## 1.18.0 - 2026-12-14
 
 ### Added

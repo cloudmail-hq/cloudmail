@@ -118,7 +118,7 @@ const DENSITY: Record<
 	}
 > = {
 	comfortable: {
-		row: "gap-3 pl-4 pr-2 py-3.5",
+		row: "gap-3 pl-3 pr-2 py-3.5",
 		heading: "leading-6",
 		subject: "mt-1 leading-6",
 		action: "h-7 w-7",
@@ -126,7 +126,7 @@ const DENSITY: Record<
 		star: "mt-1",
 	},
 	cozy: {
-		row: "gap-3 pl-4 pr-1.5 py-2.5",
+		row: "gap-3 pl-3 pr-1.5 py-2.5",
 		heading: "leading-5",
 		subject: "mt-0.5 leading-5",
 		action: "h-6 w-6",
@@ -1152,7 +1152,12 @@ export default function MailList({
 							onChange={() => setCheckedEmailIds(emails.map((e) => e.id))}
 							aria-label="Select every conversation on this page"
 							title="Select all"
-							className="box-content h-4 w-4 shrink-0 cursor-pointer p-1 accent-violet max-md:hidden"
+							className={cn(
+								"box-content h-4 w-4 shrink-0 cursor-pointer p-1 accent-violet max-md:hidden",
+								// Centred over the rows' checkbox (the list's 6px inset plus
+								// the row's 12px padding, then half the 36px or 24px slot).
+								display.density === "compact" ? "ml-2.5" : "ml-4",
+							)}
 						/>
 					)}
 					{titleAdornment}

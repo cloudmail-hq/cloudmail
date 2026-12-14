@@ -137,6 +137,7 @@ export default function EnhancedInboxPage() {
   }, []);
 
   const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
+  const setSelected = useCallback((ids: string[]) => setSelectedIds(new Set(ids)), []);
 
   const handleMarkPersonRead = useCallback(
     (id: string) => {
@@ -201,6 +202,17 @@ export default function EnhancedInboxPage() {
     });
   }, [selectedPerson, startCompose]);
 
+  // One message to everyone ticked, from the first configured mailbox.
+  const emailSelected = useCallback(
+    (picked: GroupedPerson[]) => {
+      startCompose({
+        mode: "new",
+        prefill: { to: picked.map((p) => p.email).join(", ") },
+      });
+    },
+    [startCompose],
+  );
+
   const banner = error ? (
     <div className="mx-3 mt-2 rounded-[8px] border border-destructive/50 bg-destructive/10 px-3 py-2 md:mx-4">
       <p className="text-xs text-destructive">
@@ -233,6 +245,8 @@ export default function EnhancedInboxPage() {
       isAdmin={currentUser?.role === "admin"}
       selectedIds={selectedIds}
       onToggleSelected={toggleSelected}
+      onSetSelected={setSelected}
+      onEmailSelected={emailSelected}
       onMarkPersonRead={handleMarkPersonRead}
       loadMore={loadMore}
       // No list-level refresh: the toolbar above has one, and two buttons

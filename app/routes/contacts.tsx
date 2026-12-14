@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { useUIStore } from "~/hooks/useUIStore";
 import { mailHref } from "~/lib/app-nav";
-import { BookUser, Mail, Phone, Plus, Search } from "lucide-react";
+import { BookUser, Mail, Phone, Plus, Search, Trash2, X } from "lucide-react";
 import DashboardLayout from "~/components/DashboardLayout";
 import { ModuleBar } from "~/components/ModuleBar";
 import ContactForm, { type ContactSeed } from "~/components/calendar/ContactForm";
@@ -17,7 +17,9 @@ import MailboxPicker, { usePageMailbox } from "~/components/calendar/MailboxPick
 import { PRIMARY_BUTTON_CLASS, SETTINGS_INPUT_CLASS } from "~/components/settings/settings-ui";
 import SenderAvatar from "~/components/mail/SenderAvatar";
 import { cn } from "~/lib/utils";
-import { useContacts } from "~/queries/calendar";
+import { confirmAction } from "~/lib/confirm";
+import { toast } from "~/lib/toast";
+import { useContacts, useDeleteContacts } from "~/queries/calendar";
 import type { ContactView } from "../../shared/calendar-api";
 
 export function meta() {
@@ -40,17 +42,40 @@ function Avatar({ c }: { c: ContactView }) {
 	return <SenderAvatar address={c.emails[0]?.value ?? ""} name={c.fn} verified={false} className="h-8 w-8 text-[11px]" />;
 }
 
+/** An icon button in the selection bar. */
+function BarButton({ label, onClick, disabled, danger, children }: { label: string; onClick: () => void; disabled?: boolean; danger?: boolean; children: React.ReactNode }) {
+	return (
+		<button
+			type="button"
+			onClick={onClick}
+			disabled={disabled}
+			title={label}
+			aria-label={label}
+			className={cn(
+				"inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-text-secondary transition-colors disabled:opacity-40 touch:h-11 touch:w-11",
+				danger ? "hover:bg-destructive/10 hover:text-destructive" : "hover:bg-bg-muted hover:text-text-primary",
+			)}
+		>
+			{children}
+		</button>
+	);
+}
+
 export default function ContactsPage() {
 	const { mailboxId, mailboxes, setMailbox, loading } = usePageMailbox();
 	const [params, setParams] = useSearchParams();
 	const [query, setQuery] = useState("");
 	const [debounced, setDebounced] = useState("");
 	const [panel, setPanel] = useState<Panel>({ kind: "none" });
+	// Ticked contacts, for the selection bar; another mailbox's book drops them.
+	const [checked, setChecked] = useState<Set<string>>(new Set());
+	const deleteMany = useDeleteContacts();
 	// Another mailbox's book: the open contact is not in it.
 	const [panelMailbox, setPanelMailbox] = useState(mailboxId);
 	if (panelMailbox !== mailboxId) {
 		setPanelMailbox(mailboxId);
 		if (panel.kind === "view" || panel.kind === "edit") setPanel({ kind: "none" });
+		if (checked.size > 0) setChecked(new Set());
 	}
 	const navigate = useNavigate();
 	const startCompose = useUIStore((s) => s.startCompose);
@@ -156,6 +181,33 @@ export default function ContactsPage() {
 
 	const showDetail = panel.kind !== "none";
 
+	// Only ticks on loaded rows count; a search can hide ticked ones.
+	const ticked = contacts.filter((c) => checked.has(c.id));
+	const allTicked = contacts.length > 0 && ticked.length === contacts.length;
+	const toggle = (id: string) =>
+		setChecked((prev) => {
+			const next = new Set(prev);
+			if (next.has(id)) next.delete(id);
+			else next.add(id);
+			return next;
+		});
+	const tickedAddresses = ticked.map((c) => c.emails[0]?.value).filter((v): v is string => !!v);
+	const deleteTicked = async () => {
+		if (!mailboxId || ticked.length === 0) return;
+		const n = ticked.length;
+		const ok = await confirmAction({
+			title: n === 1 ? `Delete ${ticked[0].fn || ticked[0].emails[0]?.value || "this contact"}?` : `Delete ${n} contacts?`,
+			description: "They are removed from this address book and from every app that syncs it. Mail from them is kept.",
+			confirmLabel: n === 1 ? "Delete contact" : `Delete ${n} contacts`,
+		});
+		if (!ok) return;
+		const ids = ticked.map((c) => c.id);
+		const failed = await deleteMany.mutateAsync({ mailboxId, ids }).catch(() => ids.length);
+		setChecked(new Set());
+		if (selectedId && ids.includes(selectedId)) setPanel({ kind: "none" });
+		if (failed > 0) toast.error(failed === ids.length ? "Could not delete the contacts." : `Could not delete ${failed} of ${ids.length} contacts.`);
+	};
+
 	return (
 		<DashboardLayout fillViewport>
 			<div className="flex min-h-0 w-full flex-1 flex-col bg-card">
@@ -183,24 +235,86 @@ export default function ContactsPage() {
 							) : contacts.length === 0 ? (
 								<p className="p-4 text-sm text-text-secondary">{debounced ? "No contact matches." : "No contacts yet."}</p>
 							) : (
-								<ul aria-label="Contacts">
-									{contacts.map((c) => (
-										<li key={c.id}>
-											<button
-												type="button"
-												onClick={() => setPanel({ kind: "view", id: c.id })}
-												aria-current={selectedId === c.id || undefined}
-												className={cn("flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-bg-subtle", selectedId === c.id && "bg-bg-muted")}
+								<>
+									{ticked.length > 0 && (
+										<div className="sticky top-0 z-20 flex items-center gap-1 border-b border-border bg-bg-subtle px-3 py-1.5 touch:py-0">
+											<label className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center touch:h-11 touch:w-11">
+												<input
+													type="checkbox"
+													checked={allTicked}
+													onChange={() => setChecked(allTicked ? new Set() : new Set(contacts.map((c) => c.id)))}
+													aria-label={allTicked ? "Deselect every contact" : "Select every contact shown"}
+													className="h-4 w-4 cursor-pointer accent-violet"
+												/>
+											</label>
+											<span className="mr-auto text-xs font-semibold text-text-primary" aria-live="polite">
+												{ticked.length} selected
+											</span>
+											<BarButton
+												label="Email selected"
+												disabled={tickedAddresses.length === 0}
+												onClick={() => {
+													navigate(mailHref(mailboxId));
+													startCompose({ mode: "new", originalEmail: null, prefill: { to: tickedAddresses.join(", ") } });
+												}}
 											>
-												<Avatar c={c} />
-												<span className="min-w-0 flex-1">
-													<span className="block truncate text-sm font-medium text-text-primary">{c.fn || c.emails[0]?.value || "Unnamed"}</span>
-													<span className="block truncate text-xs text-text-tertiary">{c.emails[0]?.value ?? c.org}</span>
-												</span>
-											</button>
-										</li>
-									))}
-								</ul>
+												<Mail size={14} aria-hidden />
+											</BarButton>
+											<BarButton label="Delete selected" danger disabled={deleteMany.isPending} onClick={() => void deleteTicked()}>
+												<Trash2 size={14} aria-hidden />
+											</BarButton>
+											<BarButton label="Clear selection" onClick={() => setChecked(new Set())}>
+												<X size={14} aria-hidden />
+											</BarButton>
+										</div>
+									)}
+									<ul aria-label="Contacts">
+										{contacts.map((c) => {
+											const isChecked = checked.has(c.id);
+											const selecting = ticked.length > 0;
+											const name = c.fn || c.emails[0]?.value || "Unnamed";
+											return (
+												<li
+													key={c.id}
+													className={cn(
+														"group relative flex items-center gap-2.5 px-3 py-2 hover:bg-bg-subtle",
+														selectedId === c.id ? "bg-bg-muted" : isChecked && "bg-accent-subtle/60",
+													)}
+												>
+													{/*
+													  Avatar and checkbox share one slot, as in the mail list:
+													  the avatar at rest, the checkbox on hover or focus, and on
+													  every row once anything is ticked.
+													*/}
+													<div className="group/slot relative z-10 flex h-8 w-8 shrink-0 items-center justify-center">
+														<span className={cn("transition-opacity", selecting ? "opacity-0" : "group-hover:opacity-0 group-focus-within/slot:opacity-0")}>
+															<Avatar c={c} />
+														</span>
+														<input
+															id={`contact-check-${c.id}`}
+															type="checkbox"
+															checked={isChecked}
+															onChange={() => toggle(c.id)}
+															aria-label={`Select ${name}`}
+															className={cn("absolute h-4 w-4 cursor-pointer accent-violet", !selecting && "opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100")}
+														/>
+														<label htmlFor={`contact-check-${c.id}`} aria-hidden className="absolute inset-0 block cursor-pointer touch:-inset-1.5" />
+													</div>
+													<button
+														type="button"
+														onClick={() => setPanel({ kind: "view", id: c.id })}
+														aria-current={selectedId === c.id || undefined}
+														// The hit area covers the row; the slot sits above it.
+														className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-violet/60"
+													>
+														<span className="block truncate text-sm font-medium text-text-primary">{name}</span>
+														<span className="block truncate text-xs text-text-tertiary">{c.emails[0]?.value ?? c.org}</span>
+													</button>
+												</li>
+											);
+										})}
+									</ul>
+								</>
 							)}
 							{hasNextPage && (
 								<div className="flex items-center justify-between gap-2 px-3 py-2 text-[11px] text-text-tertiary">
