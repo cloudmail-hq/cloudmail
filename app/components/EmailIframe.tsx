@@ -87,6 +87,12 @@ export default function EmailIframe({
 	// Reached the cap: from here the frame is fixed at it and scrolls inside.
 	const capped = !!autoSize && maxHeight !== undefined && height >= maxHeight;
 	const sizing = autoSize && !capped;
+	// A new body starts measuring again: a short revision of a capped message sizes to its content.
+	const [sizedBody, setSizedBody] = useState(body);
+	if (sizedBody !== body) {
+		setSizedBody(body);
+		if (capped) setHeight(100);
+	}
 	// The frame is a separate document, so it inherits nothing from the host page
 	// and has to be told which theme to render.
 	const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
