@@ -90,6 +90,8 @@ describe("noteOf", () => {
 		expect(noteOf(make(`<p>See <a href="https://x.example/deck">the deck</a></p>${SIG}`)).rich).toBe(true);
 		editor?.destroy();
 		expect(noteOf(make(`<p>Plain <strong>bold</strong> text</p>${SIG}`)).rich).toBe(false);
+		editor?.destroy();
+		expect(noteOf(make(`<p>Run this:</p><pre><code>if x:\n    go()</code></pre>${SIG}`)).rich).toBe(true);
 	});
 
 	it("keeps typing before the suggestion out of its undo step", () => {

@@ -24,6 +24,17 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.19.1 - 2026-12-14
+
+### Fixed
+
+- **Write with AI leaves code blocks alone.** Write and Rewrite now refuse a
+  message with a code block, as they do for images, links and tables, because
+  a plain-text suggestion would lose its indentation.
+- **Cleaner subject and body suggestions.** A reply that starts with "Sure!"
+  or "Of course." no longer becomes the subject, and a "Subject:" line the
+  model leaves at the end of a written message is removed.
+
 ## 1.19.0 - 2026-12-14
 
 ### Added

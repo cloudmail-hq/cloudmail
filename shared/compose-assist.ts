@@ -141,8 +141,8 @@ const LEAD_IN =
 	/^(?:sure[,!.]?\s*)?here(?:'s| is)\s+(?:(?:a|an|the|your|my)\s+)?(?:(?:revised|rewritten|reworded|updated|shorter|longer|friendlier|more formal|formal|friendly|polished|suggested)\s+)*(?:email|e-mail|message|reply|response|draft|version|rewrite)(?:\s+(?:of|for)\s+(?:the|your|you)(?:\s+(?:email|e-mail|message|reply|draft))?)?\s*:\s*\n+/i;
 
 /**
- * Tidy what the model returned: drop a wrapping code fence, a leading
- * "Subject:" line and a lead-in like "Here's the email:". Nothing else is
+ * Tidy what the model returned: drop a wrapping code fence, a "Subject:"
+ * line at the start or end, and a lead-in like "Here's the email:". Nothing else is
  * cut: a stray closing remark costs the writer one delete, while cutting a
  * real line would lose what they meant to say. Returns null when nothing usable is left.
  */
@@ -153,6 +153,8 @@ export function cleanComposeBody(raw: string | null | undefined): string | null 
 	if (fence) text = fence[1]!.trim();
 	text = text.replace(LEAD_IN, "");
 	text = text.replace(/^subject:[^\n]*\n+/i, "");
+	// A subject line the model put last, after a blank line, is not body text.
+	text = text.replace(/\n\s*\nsubject:[^\n]*$/i, "");
 	text = text.trim();
 	return text ? text : null;
 }
@@ -160,6 +162,9 @@ export function cleanComposeBody(raw: string | null | undefined): string | null 
 /** A whole line that only introduces the subject. */
 const SUBJECT_LEAD_IN =
 	/^(?:sure[,!.]?\s*)?(?:here(?:'s| is| are)\s+(?:a|an|the|your|my|some)?\s*(?:suggested\s+|possible\s+)?subject(?:\s+lines?)?|(?:suggested\s+)?subject(?:\s+line)?)\s*:$/i;
+
+/** A line that only answers the request ("Sure!", "Of course."), never a subject. */
+const ACKNOWLEDGEMENT = /^(?:sure|certainly|of course|okay|ok|absolutely|got it|happy to help|no problem)[\s,!.]*$/i;
 
 const PAIRS: Record<string, string> = { '"': '"', "'": "'", "“": "”", "‘": "’" };
 
@@ -172,7 +177,7 @@ export function cleanSubject(raw: string | null | undefined): string | null {
 		.replace(/\r/g, "")
 		.split("\n")
 		.map((l) => l.trim())
-		.find((l) => l.length > 0 && !/^```/.test(l) && !SUBJECT_LEAD_IN.test(l));
+		.find((l) => l.length > 0 && !/^```/.test(l) && !SUBJECT_LEAD_IN.test(l) && !ACKNOWLEDGEMENT.test(l));
 	if (!line) return null;
 	const cleaned = line
 		.replace(/^(?:sure[,!.]?\s*)?here(?:'s| is)\s+(?:a|an|the|your|my)?\s*(?:suggested\s+)?subject(?:\s+line)?\s*:\s*/i, "")

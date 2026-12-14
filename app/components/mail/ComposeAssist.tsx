@@ -34,7 +34,7 @@ import { cn } from "~/lib/utils";
 
 const STALE = "You changed the message while AI was writing, so nothing was replaced. Try again.";
 const TOO_LONG = "Your message is too long for AI to work on in one go. Shorten it first.";
-const RICH_NOTE = "AI writes plain text, and your message has images, links or a table it would remove. Write the text first, then add them.";
+const RICH_NOTE = "AI writes plain text, and your message has images, links, a table or code it would remove. Write the text first, then add them.";
 const SIGNATURE_IN_QUOTE = "Your signature is inside a quote, so AI can't write here without removing it. Move it out first.";
 
 const TONE_LABELS: Record<ComposeTone, string> = { neutral: "Neutral", friendly: "Friendly", formal: "Formal" };
@@ -49,10 +49,11 @@ const LENGTH_LABELS: Record<ComposeLength, string> = { short: "Short", medium: "
  * with it (a signature nested inside a blockquote, say): replacing it would
  * delete them, so the strip refuses to write over it. `rich` is true when
  * the note holds what plain text can't carry back (an image, a link, a
- * table), which a rewrite would silently drop.
+ * table, a code block), which a rewrite would silently drop.
  */
 /** Content a plain-text suggestion cannot carry back into the note. */
-const RICH_NODES = new Set(["image", "table", "horizontalRule"]);
+// A code block counts too: plain text loses its indentation and line layout.
+const RICH_NODES = new Set(["image", "table", "horizontalRule", "codeBlock"]);
 
 /** The line a reply quote opens with, in the forms the composer and common clients write. */
 const ATTRIBUTION = /(?:wrote|a écrit|schrieb|escribió|scrisse|schreef):$|^-{2,}\s*original message\s*-{2,}$/i;

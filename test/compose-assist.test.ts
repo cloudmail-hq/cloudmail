@@ -66,6 +66,9 @@ describe("output cleanup", () => {
 			"Please review both items.\n\n---\nReturn the signed contract by Friday.",
 		);
 		expect(cleanComposeBody("Here is a rewritten version of your draft:\n\nHi Ana,")).toBe("Hi Ana,");
+		// A subject line left at the end goes; one inside the body stays.
+		expect(cleanComposeBody("Hi Ana,\n\nThursday works.\n\nSubject: Thursday at 3")).toBe("Hi Ana,\n\nThursday works.");
+		expect(cleanComposeBody("The subject: budgets.\nSubject: Q3 is on the agenda.")).toBe("The subject: budgets.\nSubject: Q3 is on the agenda.");
 		expect(cleanComposeBody("   ")).toBeNull();
 	});
 
@@ -84,5 +87,8 @@ describe("output cleanup", () => {
 		expect(cleanSubject("Subject:\nBoard deck for Thursday")).toBe("Board deck for Thursday");
 		expect(cleanSubject("Subject line:\nBoard deck for Thursday")).toBe("Board deck for Thursday");
 		expect(cleanSubject("Subject: Board deck for Thursday")).toBe("Board deck for Thursday");
+		expect(cleanSubject("Sure!\nBoard deck for Thursday")).toBe("Board deck for Thursday");
+		expect(cleanSubject("Of course.\n\nBoard deck for Thursday")).toBe("Board deck for Thursday");
+		expect(cleanSubject("Sure")).toBeNull();
 	});
 });
