@@ -84,15 +84,18 @@ const REMOTE_IMAGE_SAVE_HINT =
 	"Saved in this browser. Manage the list under Settings → Remote images.";
 
 /**
- * The part of a body shown open and the quote folded under it. `wholeBody`
- * shows everything as stored: a held message is reviewed before it is sent,
- * so no reading preference may hide part of it.
+ * The part of a body shown open and the quote folded under it. Our own
+ * plain-text drafts render as paragraphs, the way the editor opens them.
+ * `wholeBody` shows the body exactly as stored, with no reformat, signature
+ * hiding or quote folding: a held message is reviewed before it is sent, so
+ * nothing may make it look different from what goes out.
  */
 export function splitCardBody(
-	raw: string | null | undefined,
-	{ hideSignatures, wholeBody }: { hideSignatures: boolean; wholeBody: boolean },
+	body: string | null | undefined,
+	{ ownMail, hideSignatures, wholeBody }: { ownMail: boolean; hideSignatures: boolean; wholeBody: boolean },
 ): { visible: string; quoted: string; hasQuote: boolean } {
-	if (wholeBody) return { visible: raw ?? "", quoted: "", hasQuote: false };
+	if (wholeBody) return { visible: body ?? "", quoted: "", hasQuote: false };
+	const raw = ownMail ? bodyAsHtml(body) : body;
 	return splitQuotedBody(hideSignatures ? stripSignatureBlocks(raw) : raw);
 }
 
@@ -219,8 +222,8 @@ export default function MessageCard({
 		// last thing above a quote, so stripping it first is what stops the split
 		// from being decided by markup that is about to be removed anyway.
 		// Our own plain-text drafts render as paragraphs, the way the editor opens them.
-		const raw = ownMail ? bodyAsHtml(email.body) : email.body;
-		const { visible, quoted, hasQuote } = splitCardBody(raw, {
+		const { visible, quoted, hasQuote } = splitCardBody(email.body, {
+			ownMail,
 			hideSignatures: !!display.hideSignaturesInChat,
 			wholeBody,
 		});

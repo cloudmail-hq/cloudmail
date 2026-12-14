@@ -10,7 +10,7 @@
  * remote images withheld until asked for).
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronUp } from "lucide-react";
 import MessageCard from "~/components/mail/MessageCard";
 import type { ConversationLayout } from "~/lib/approval-thread";
@@ -30,15 +30,17 @@ export default function ApprovalConversation({ mailboxId, threadId, layout, isLo
 	const [showAll, setShowAll] = useState(false);
 
 	// The answered message and the newest open; the rest stay as one-line
-	// snippets. Reset only when the conversation or its target changes. A new
-	// reply that arrives on a refetch opens without closing what the reader opened.
+	// snippets. Set once per conversation, when its messages first arrive. After
+	// that a refetch only opens a new newest message and never closes what the
+	// reader opened, even when the fallback target moves with it.
 	const newestId = layout.messages.at(-1)?.id ?? null;
-	const startOpen = () => new Set([layout.targetId, newestId].filter((id): id is string => !!id));
+	const seeded = useRef<string | null>(null);
 	useEffect(() => {
-		setExpanded(startOpen());
+		if (layout.messages.length === 0 || seeded.current === threadId) return;
+		seeded.current = threadId;
+		setExpanded(new Set([layout.targetId, newestId].filter((id): id is string => !!id)));
 		setShowAll(false);
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- a new newest message is handled below
-	}, [threadId, layout.targetId]);
+	}, [threadId, layout.messages.length, layout.targetId, newestId]);
 	useEffect(() => {
 		if (newestId) setExpanded((prev) => (prev.has(newestId) ? prev : new Set(prev).add(newestId)));
 	}, [newestId]);
@@ -65,8 +67,9 @@ export default function ApprovalConversation({ mailboxId, threadId, layout, isLo
 		return <p className="border-b border-border px-4 py-3 text-xs text-text-secondary">The conversation isn't in this mailbox.</p>;
 	}
 
-	const visible = showAll ? layout.messages : layout.messages.slice(layout.hiddenCount);
-	const hidden = showAll ? 0 : layout.hiddenCount;
+	// A card the reader opened stays on screen when the fold moves down.
+	const visible = showAll ? layout.messages : layout.messages.filter((m, i) => i >= layout.hiddenCount || expanded.has(m.id));
+	const hidden = layout.messages.length - visible.length;
 	const toggle = (id: string) =>
 		setExpanded((prev) => {
 			const next = new Set(prev);
@@ -87,7 +90,8 @@ export default function ApprovalConversation({ mailboxId, threadId, layout, isLo
 						aria-expanded={allOpen}
 						onClick={() => {
 							setShowAll(!allOpen);
-							setExpanded(allOpen ? startOpen() : new Set(layout.messages.map((m) => m.id)));
+							// Collapse leaves only the answered message open, so it always closes something.
+							setExpanded(allOpen ? new Set(layout.targetId ? [layout.targetId] : []) : new Set(layout.messages.map((m) => m.id)));
 						}}
 						className="h-7 text-xs text-text-secondary hover:text-text-primary max-sm:h-11"
 					>
@@ -113,7 +117,8 @@ export default function ApprovalConversation({ mailboxId, threadId, layout, isLo
 					mailboxEmail={mailboxId}
 					expanded={expanded.has(msg.id)}
 					onToggle={() => toggle(msg.id)}
-					collapsible
+					// A lone message stays open: the header is not a keyboard control.
+					collapsible={layout.messages.length > 1}
 					isDraft={msg.folder_id === Folders.DRAFT}
 					// Read-only: no Reply or Forward, and no Download row under each card.
 					actions={null}

@@ -251,3 +251,11 @@ describe("buildEmailDocument blocked images", () => {
 		expect(doc).toContain("img[data-blocked-src]:not([height]) { height: 0 !important; }");
 	});
 });
+
+describe("buildEmailDocument viewport heights", () => {
+	it("ignores vh heights in a frame that sizes itself, so it cannot grow on every report", async () => {
+		const { buildEmailDocument } = await import("../app/lib/email-document");
+		expect(buildEmailDocument({ cleanBody: "<p>x</p>", autoSize: true, theme: "light" })).toContain('#tt-mail-body [style*="vh"]');
+		expect(buildEmailDocument({ cleanBody: "<p>x</p>", theme: "light" })).not.toContain('[style*="vh"]');
+	});
+});

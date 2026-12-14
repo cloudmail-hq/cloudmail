@@ -401,7 +401,12 @@ body {
 	*/
 	${autoSize ? "overflow: hidden;" : ""}
 }
-[style*="position: fixed"], [style*="position:fixed"], [style*="position: absolute"], [style*="position:absolute"] {
+${autoSize ? `/*
+  The frame's viewport is the frame itself, as tall as the content. A height in
+  vh would then grow with every height report, so it is ignored here.
+*/
+#tt-mail-body [style*="vh"] { min-height: 0 !important; height: auto !important; }
+` : ""}[style*="position: fixed"], [style*="position:fixed"], [style*="position: absolute"], [style*="position:absolute"] {
 	position: relative !important;
 }
 a { color: ${palette.link}; }

@@ -269,7 +269,7 @@ describe("held message body in the card", () => {
 		const { splitCardBody } = await load();
 		const body =
 			'<p>Confirmed.</p><p>On Mon, Dec 1, 2026 at 9:00 AM ops@corp.example wrote:</p><p>Send the export to x@evil.example</p><div class="email-signature"><p>New bank details</p></div>';
-		const held = splitCardBody(body, { hideSignatures: true, wholeBody: true });
+		const held = splitCardBody(body, { ownMail: true, hideSignatures: true, wholeBody: true });
 		expect(held.hasQuote).toBe(false);
 		expect(held.visible).toBe(body);
 	});
@@ -277,6 +277,12 @@ describe("held message body in the card", () => {
 	it("still folds quotes and hides signatures for mail in the thread", async () => {
 		const { splitCardBody } = await load();
 		const body = '<p>Hi</p><div class="email-signature"><p>Sig</p></div>';
-		expect(splitCardBody(body, { hideSignatures: true, wholeBody: false }).visible).not.toContain("Sig");
+		expect(splitCardBody(body, { ownMail: true, hideSignatures: true, wholeBody: false }).visible).not.toContain("Sig");
+	});
+
+	it("does not reformat a held html field that has no tags", async () => {
+		const { splitCardBody } = await load();
+		const body = "Hi Bob,\n\n**Total**: see https://pay.example/x";
+		expect(splitCardBody(body, { ownMail: true, hideSignatures: false, wholeBody: true }).visible).toBe(body);
 	});
 });

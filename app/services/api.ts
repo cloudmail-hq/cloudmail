@@ -661,6 +661,8 @@ export interface SendApproval {
 		oauthClientName?: string | null;
 	};
 	result: Record<string, unknown> | null;
+	/** The stored copies of what was sent, once approved. */
+	sent_messages?: { email_id: string | null; provider_message_id: string | null; scheduled: boolean }[];
 	error: string | null;
 	decided_by: string | null;
 	created_at: string;

@@ -312,7 +312,12 @@ function Detail({
 
 
 	const thread = useThreadReplies(mailboxId, conversation?.threadId ?? null);
-	const layout = useMemo(() => conversationLayout(conversation ? (thread.data ?? []) : [], conversation?.inReplyTo), [conversation, thread.data]);
+	// Once sent, the reply is in the thread as its own Sent copy; the held card already shows it.
+	const sentIds = useMemo(() => new Set((approval.sent_messages ?? []).map((m) => m.email_id).filter(Boolean)), [approval.sent_messages]);
+	const layout = useMemo(
+		() => conversationLayout(conversation ? (thread.data ?? []).filter((m) => !sentIds.has(m.id)) : [], conversation?.inReplyTo),
+		[conversation, thread.data, sentIds],
+	);
 	const target = layout.messages.find((m) => m.id === layout.targetId) ?? null;
 	const openHref = target
 		? `/mail/${encodeURIComponent(mailboxId)}/${encodeURIComponent(target.folder_id || Folders.INBOX)}?m=${encodeURIComponent(target.id)}`
@@ -712,8 +717,9 @@ export default function MailApprovalsRoute() {
 
 			{/* Reading pane. */}
 			<div className={cn("min-h-0 min-w-0 flex-1", !selected && "max-lg:hidden")}>
+				{/* Detail is keyed so another approval opens at the top of its conversation. */}
 				{selected ? (
-					<Detail mailboxId={mailboxId} approval={selected} onDone={() => select(null)} onBack={() => select(null)} />
+					<Detail key={selected.id} mailboxId={mailboxId} approval={selected} onDone={() => select(null)} onBack={() => select(null)} />
 				) : (
 					<div className="flex h-full items-center justify-center px-4 text-sm text-text-secondary">Select a message to review it.</div>
 				)}
