@@ -25,20 +25,24 @@ function r2() {
 	const store = new Map<string, { value: string; uploaded: Date }>();
 	const calls = { get: 0, put: 0, list: 0, delete: 0, head: 0 };
 	const listed: string[] = [];
+	const got: string[] = [];
 	return {
 		store,
 		calls,
 		listed,
+		got,
 		total: () => calls.get + calls.put + calls.list + calls.delete + calls.head,
 		reset() {
 			for (const k of Object.keys(calls) as (keyof typeof calls)[]) calls[k] = 0;
 			listed.length = 0;
+			got.length = 0;
 		},
 		set(key: string, value: string, uploaded = new Date()) {
 			store.set(key, { value, uploaded });
 		},
 		async get(key: string) {
 			calls.get += 1;
+			got.push(key);
 			const entry = store.get(key);
 			if (!entry) return null;
 			return { json: async <T>() => JSON.parse(entry.value) as T, text: async () => entry.value };
@@ -285,6 +289,12 @@ describe("dispatch reads only due steps", () => {
 		// The future step's row is never read.
 		expect(h.bucket.listed).toEqual(expect.arrayContaining(["sequence-due/"]));
 		expect(h.bucket.listed).not.toContain("sequence-emails/");
+		// The due lookup reads only due rows. (Marking step 1 sent then reads the
+		// enrollment's other pending step to decide completion, which is right.)
+		h.bucket.reset();
+		h.bucket.set(`sequence-emails/${scheduledEmails[0].id}.json`, JSON.stringify({ ...scheduledEmails[0], status: "pending" }));
+		await sequences.getPendingEmails(h.r2);
+		expect(h.bucket.got).not.toContain(`sequence-emails/${scheduledEmails[1].id}.json`);
 	});
 
 	it("tick cost does not grow with sent history", async () => {
@@ -778,5 +788,17 @@ describe("legacy detection on later backfill ticks", () => {
 		let r = { ready: false } as { ready: boolean };
 		for (let i = 0; i < 20 && !r.ready; i++) r = await sequences.ensureDueIndex(h.r2, { budget: 40 });
 		expect(r.ready).toBe(true);
+	});
+});
+
+describe("legacy detection: cancels by this version", () => {
+	it("a cancel before the first tick does not push a new install into the day wait", async () => {
+		const h = harness();
+		putTemplate(h.bucket);
+		putSequence(h.bucket, "seq-1", [24]);
+		const { enrollment } = await enroll(h, "p1");
+		await sequences.cancelEnrollment(h.r2, enrollment.id);
+		const first = await sequences.ensureDueIndex(h.r2);
+		expect(first.ready).toBe(true);
 	});
 });

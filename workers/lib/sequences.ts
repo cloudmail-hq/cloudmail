@@ -342,12 +342,14 @@ export async function ensureDueIndex(
         (row): row is SequenceEmail => indexable(row) && row.status === "pending",
       );
       if (state.pass === 1 && !sawLegacy) {
-        // A row that is not pending can only have been made terminal by an
-        // older version on pass 1's first tick (this version's dispatch runs
-        // after the scan, and has not run yet). On later ticks it may be one
+        // A sent row can only have been sent by an older version on pass 1's
+        // first tick (this version's dispatch runs after the scan, and has not
+        // run yet). On later ticks it may be one
         // of this version's own sends, so only a pending row without a marker
         // (which this version never writes) counts then.
-        if (firstTick && pending.length < rows.filter(indexable).length) sawLegacy = true;
+        // Only `sent`: this version also writes `cancelled` rows outside the
+        // cron (a user's cancel, a suppression, an enrolment rollback).
+        if (firstTick && rows.some((row) => indexable(row) && row.status === "sent")) sawLegacy = true;
         else {
           const marked = await Promise.all(pending.map((row) => bucket.head(pendingKey(row))));
           budget -= pending.length;
