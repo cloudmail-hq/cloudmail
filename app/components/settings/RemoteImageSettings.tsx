@@ -12,7 +12,7 @@
  */
 
 import { useState } from "react";
-import { Check, Image as ImageIcon, Pencil, Trash2, X } from "lucide-react";
+import { Check, Pencil, Trash2, X } from "lucide-react";
 import { useRemoteImageStore } from "~/hooks/useRemoteImageStore";
 import {
 	describePattern,
@@ -20,6 +20,7 @@ import {
 } from "~/lib/remote-images";
 import { showToast } from "~/lib/toast";
 import { confirmAction } from "~/lib/confirm";
+import { ROW_ACTION_CLASS, SettingsCard } from "./settings-ui";
 
 export default function RemoteImageSettings() {
 	const trustedSenders = useRemoteImageStore((s) => s.trustedSenders);
@@ -69,21 +70,12 @@ export default function RemoteImageSettings() {
 	};
 
 	return (
-		<section className="rounded-[10px] border border-border bg-card p-4">
-			<div className="mb-3 flex items-start justify-between gap-3">
-				<div className="min-w-0">
-					<h2 className="flex items-center gap-1.5 text-sm font-bold text-text-primary">
-						<ImageIcon size={14} className="text-text-tertiary" />
-						Remote images
-					</h2>
-					<p className="mt-1 text-sm text-text-secondary">
-						Remote images are blocked by default so senders can’t use them to
-						track when you open a message. Images load without asking for the
-						senders listed here. Use <code>@example.com</code> to trust a whole
-						domain.
-					</p>
-				</div>
-				{trustedSenders.length > 0 && (
+		<SettingsCard
+			id="remote-images"
+			title="Remote images"
+			description="Senders whose images load without asking. Saved in this browser only."
+			action={
+				trustedSenders.length > 0 ? (
 					<button
 						type="button"
 						onClick={async () => {
@@ -95,13 +87,13 @@ export default function RemoteImageSettings() {
 							});
 							if (ok) clear();
 						}}
-						className="shrink-0 rounded-[6px] border border-border px-2 py-1 text-[11px] font-medium text-text-secondary hover:bg-bg-muted"
+						className={ROW_ACTION_CLASS}
 					>
 						Clear all
 					</button>
-				)}
-			</div>
-
+				) : null
+			}
+		>
 			<form className="mb-3 flex items-center gap-1.5" onSubmit={submitNew}>
 				<input
 					value={draft}
@@ -119,12 +111,9 @@ export default function RemoteImageSettings() {
 				</button>
 			</form>
 
-			<ul className="space-y-1.5">
+			<ul className="divide-y divide-border">
 				{trustedSenders.map((pattern) => (
-					<li
-						key={pattern}
-						className="flex items-center gap-2 rounded-[6px] border border-border bg-bg-subtle/50 px-2.5 py-1.5"
-					>
+					<li key={pattern} className="flex min-h-10 items-center gap-2 py-1.5">
 						{editing === pattern ? (
 							<>
 								<input
@@ -163,7 +152,7 @@ export default function RemoteImageSettings() {
 							</>
 						) : (
 							<>
-								<span className="min-w-0 flex-1 truncate font-mono text-[11px] text-text-secondary">
+								<span className="min-w-0 flex-1 truncate text-sm text-text-primary" title={pattern}>
 									{pattern}
 								</span>
 								{pattern.startsWith("@") && (
@@ -195,23 +184,9 @@ export default function RemoteImageSettings() {
 					</li>
 				))}
 				{trustedSenders.length === 0 && (
-					<li className="text-sm text-text-tertiary">
-						No senders trusted yet. Open a message with blocked images and choose
-						“Always show images from…”.
-					</li>
+					<li className="py-1.5 text-sm text-text-tertiary">No trusted senders yet.</li>
 				)}
 			</ul>
-
-			{/*
-			  Said plainly rather than left to be discovered: loading a remote image
-			  discloses this device's IP and the fact the message was opened here, so
-			  the list is per-browser on purpose. A reader who expects it to sync
-			  would otherwise read the empty list on their laptop as data loss.
-			*/}
-			<p className="mt-3 text-xs text-text-tertiary">
-				This list is stored in this browser and applies to every mailbox you
-				read here. It doesn’t sync to other devices.
-			</p>
-		</section>
+		</SettingsCard>
 	);
 }

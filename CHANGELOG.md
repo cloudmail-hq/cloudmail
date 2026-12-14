@@ -24,6 +24,29 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.21.0 - 2026-12-14
+
+### Changed
+
+- **Settings are shorter and easier to read.** Every settings page has a
+  short title and one plain line of description, and the long explanations
+  are gone. The pages sit in a wider column centred on the screen. On a phone,
+  settings groups are no longer boxes inside boxes.
+- **Mailbox settings has tabs.** The one long page is now General, Filtering,
+  AI, Privacy, Sharing and Limits, each with its own link. Save still covers
+  every tab. Old links such as `settings#triage` open the right tab.
+- **Long lists have their own pages.** The mailbox access log, a webhook's
+  delivery history, and the full lists of API tokens and signed-in browsers
+  each open on a page of their own instead of filling the settings page.
+- **The access logs are easier to scan.** Each entry reads "who did what",
+  with the details on a second line and a short time on the right.
+- **One switch everywhere.** The mailbox settings pages had their own on/off
+  switches in a lighter blue. They now use the app's switch.
+- **Clearer section names.** "Sending & notifications" is now "Undo send &
+  alerts" and "Notifications" is "Push notifications", so the two pages no
+  longer look like the same thing. Other names are shorter: "Appearance",
+  "Auto drafts", "Users", "Cloudflare", "Privacy".
+
 ## 1.22.2 - 2026-12-15
 
 ### Fixed
@@ -92,6 +115,7 @@ a change to what a licence covers.
 - The update workflow file changed. Its own token can't update it, so the
   pull request for this release says so: copy the file from the release into
   the branch, or run `npm run update` on your computer after merging.
+
 ## 1.19.4 - 2026-12-14
 
 ### Fixed

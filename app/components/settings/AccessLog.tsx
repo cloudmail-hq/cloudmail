@@ -5,37 +5,135 @@
  * the owner can send from a mailbox, the message itself carries the mailbox's
  * address, so "who sent that as us" is not answerable from the mail. The log is.
  *
- * The actor's *relationship* to the mailbox leads each row rather than being a
- * detail, because that is the thing worth scanning for. An owner acting in their
- * own mailbox is unremarkable; a delegate or an administrator acting in someone
- * else's is the entry an operator is looking for, and it should not require
- * reading an address and remembering whose mailbox it is.
+ * The actor's *relationship* to the mailbox is marked on each row, because that
+ * is the thing worth scanning for. An owner acting in their own mailbox is
+ * unremarkable; a delegate or an administrator acting in someone else's is the
+ * entry an operator is looking for, and it should not require reading an
+ * address and remembering whose mailbox it is.
  */
 
 import { useState } from "react";
-import { History, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import AuditFilterBar from "~/components/settings/AuditFilterBar";
+import { Pill, SECONDARY_BUTTON_CLASS, SettingsCard, SettingsPageHeader } from "~/components/settings/settings-ui";
 import { AUDIT_ACTION_LABELS, describeAuditDetail } from "~/lib/audit-display";
 import { useAccessAudit } from "~/queries/access";
-import type { AuditFilter } from "~/services/api";
+import type { AuditEntry, AuditFilter } from "~/services/api";
 
 /**
- * How the actor stood to the mailbox.
- *
- * `owner` is deliberately unstyled: it is the ordinary case, and colouring every
- * row would leave nothing standing out. The other three are the ones that mean
- * somebody reached into a mailbox that was not theirs.
+ * Only the roles that mean somebody reached into a mailbox that was not theirs
+ * get a marker. `owner` and `system` are the ordinary case, and marking every
+ * row would leave nothing standing out.
  */
-const ACTOR_ROLE_STYLES: Record<string, string> = {
-	owner: "bg-bg-muted text-text-tertiary",
-	delegate: "bg-warning-bg text-warning-text",
-	admin: "bg-destructive-subtle text-destructive",
-	system: "bg-bg-muted text-text-tertiary",
+const ROLE_PILLS: Partial<Record<AuditEntry["actorRole"], { label: string; tone: "warning" | "violet" }>> = {
+	delegate: { label: "Delegate", tone: "warning" },
+	admin: { label: "Admin", tone: "violet" },
 };
 
-function formatWhen(at: number): string {
-	// Local time, since the reader is an operator looking at their own deployment.
-	return new Date(at * 1000).toLocaleString();
+/** "now", "5m", "3h", "2d", then a short date. Unix seconds. */
+function formatShortWhen(at: number, nowMs = Date.now()): string {
+	const ms = at * 1000;
+	const diff = Math.max(0, nowMs - ms);
+	if (diff < 60_000) return "now";
+	if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m`;
+	if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h`;
+	if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d`;
+	const date = new Date(ms);
+	const sameYear = date.getFullYear() === new Date(nowMs).getFullYear();
+	return date.toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { dateStyle: "medium" });
+}
+
+/**
+ * One log entry: who and what on the first line, the time on the right, and
+ * the details (target, mailbox, credential, IP) on a muted second line. Shared
+ * by the deployment log and each mailbox's log.
+ */
+export function AuditEntryRow({ entry, showMailbox = true }: { entry: AuditEntry; showMailbox?: boolean }) {
+	const detail = describeAuditDetail(entry);
+	const role = ROLE_PILLS[entry.actorRole];
+	const facts = [
+		entry.target ?? null,
+		showMailbox && entry.mailboxId ? `in ${entry.mailboxId}` : null,
+		detail,
+	].filter(Boolean);
+	const when = new Date(entry.at * 1000);
+	return (
+		<li className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+			<div className="min-w-0 flex-1">
+				<p className="text-sm text-text-secondary [overflow-wrap:anywhere]">
+					<span className="font-medium text-text-primary">{entry.actor ?? "System"}</span>
+					{role ? (
+						<>
+							{" "}
+							<span className="inline-block align-[1px]">
+								<Pill tone={role.tone}>{role.label}</Pill>
+							</span>
+						</>
+					) : null}{" "}
+					{AUDIT_ACTION_LABELS[entry.action] ?? entry.action}
+				</p>
+				{facts.length > 0 ? (
+					<p className="mt-0.5 text-xs text-text-tertiary [overflow-wrap:anywhere]">{facts.join(" · ")}</p>
+				) : null}
+			</div>
+			<time
+				dateTime={when.toISOString()}
+				title={when.toLocaleString()}
+				className="shrink-0 pt-0.5 text-xs tabular-nums text-text-tertiary"
+			>
+				{formatShortWhen(entry.at)}
+			</time>
+		</li>
+	);
+}
+
+/** The filter bar, then the entries, a loading line, an error or an empty line. */
+export function AuditEntryList({
+	entries,
+	isLoading,
+	error,
+	onRetry,
+	showMailbox,
+}: {
+	entries: AuditEntry[] | undefined;
+	isLoading: boolean;
+	error: boolean;
+	onRetry?: () => void;
+	showMailbox?: boolean;
+}) {
+	return (
+		<>
+			{isLoading ? (
+				<div className="flex items-center gap-2 text-sm text-text-secondary">
+					<Loader2 size={13} className="animate-spin" aria-hidden />
+					Loading…
+				</div>
+			) : null}
+
+			{error ? (
+				<div className="flex flex-wrap items-center gap-3">
+					<p className="text-sm text-destructive">Couldn't load the log.</p>
+					{onRetry ? (
+						<button type="button" onClick={onRetry} className={`${SECONDARY_BUTTON_CLASS} h-8`}>
+							Try again
+						</button>
+					) : null}
+				</div>
+			) : null}
+
+			{entries && entries.length === 0 ? (
+				<p className="text-sm text-text-secondary">Nothing recorded yet.</p>
+			) : null}
+
+			{entries && entries.length > 0 ? (
+				<ul className="divide-y divide-border">
+					{entries.map((entry) => (
+						<AuditEntryRow key={entry.id} entry={entry} showMailbox={showMailbox} />
+					))}
+				</ul>
+			) : null}
+		</>
+	);
 }
 
 export default function AccessLog({ enabled = true }: { enabled?: boolean }) {
@@ -43,94 +141,14 @@ export default function AccessLog({ enabled = true }: { enabled?: boolean }) {
 	const { data, isLoading, isError, refetch } = useAccessAudit({ enabled, filter });
 
 	return (
-		<section className="space-y-3">
-			<div className="flex items-center gap-2">
-				<History size={14} className="text-text-tertiary" />
-				<h2 className="text-base font-semibold text-text-primary">Access log</h2>
-			</div>
-
-			<div className="space-y-4 rounded-[8px] bg-card p-5 ring-1 ring-border">
-				<p className="text-sm text-text-secondary">
-					Sign-ins, security changes, tokens and connected apps, grants, and mailboxes created or
-					deleted. Each mailbox's own activity (sends, agent actions, approvals) is on its settings page.
-				</p>
-				<AuditFilterBar value={filter} onChange={setFilter} />
-
-				{isLoading ? (
-					<div className="flex items-center gap-2 text-sm text-text-secondary">
-						<Loader2 size={13} className="animate-spin" aria-hidden />
-						Loading the log…
-					</div>
-				) : null}
-
-				{isError ? (
-					<div className="space-y-2">
-						<p className="text-xs text-destructive">Couldn't load the access log.</p>
-						<button
-							type="button"
-							onClick={() => refetch()}
-							className="rounded-[6px] bg-bg-muted px-2.5 py-1.5 text-xs font-medium text-text-primary hover:bg-bg-subtle"
-						>
-							Try again
-						</button>
-					</div>
-				) : null}
-
-				{data && data.length === 0 ? (
-					<p className="rounded-[6px] bg-bg-subtle px-3 py-2.5 text-sm text-text-secondary">
-						Nothing recorded yet.
-					</p>
-				) : null}
-
-				{data && data.length > 0 ? (
-					<ul className="space-y-1.5">
-						{data.map((entry) => {
-							const detail = describeAuditDetail(entry);
-							return (
-								<li
-									key={entry.id}
-									className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 rounded-[6px] bg-bg-subtle px-3 py-2"
-								>
-									<span
-										className={`shrink-0 rounded-[4px] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider ${
-											ACTOR_ROLE_STYLES[entry.actorRole] ?? ACTOR_ROLE_STYLES.system
-										}`}
-									>
-										{entry.actorRole}
-									</span>
-									<span className="truncate font-mono text-xs text-text-primary">
-										{entry.actor ?? "system"}
-									</span>
-									<span className="text-sm text-text-secondary">
-										{AUDIT_ACTION_LABELS[entry.action] ?? entry.action}
-									</span>
-									{entry.target ? (
-										<span className="truncate font-mono text-[11px] text-text-secondary">
-											{entry.target}
-										</span>
-									) : null}
-									{entry.mailboxId ? (
-										<span className="truncate font-mono text-[11px] text-text-tertiary">
-											in {entry.mailboxId}
-										</span>
-									) : null}
-									{detail ? (
-										<span className="text-xs text-text-tertiary">
-											{detail}
-										</span>
-									) : null}
-									<time
-										dateTime={new Date(entry.at * 1000).toISOString()}
-										className="ml-auto shrink-0 text-xs text-text-tertiary"
-									>
-										{formatWhen(entry.at)}
-									</time>
-								</li>
-							);
-						})}
-					</ul>
-				) : null}
-			</div>
-		</section>
+		<div>
+			<SettingsPageHeader title="Access log" description="Sign-ins, security, tokens, apps and access changes." />
+			<SettingsCard>
+				<div className="mb-5">
+					<AuditFilterBar value={filter} onChange={setFilter} />
+				</div>
+				<AuditEntryList entries={data} isLoading={isLoading} error={isError} onRetry={() => refetch()} />
+			</SettingsCard>
+		</div>
 	);
 }

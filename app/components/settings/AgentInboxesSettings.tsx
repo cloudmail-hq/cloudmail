@@ -13,7 +13,7 @@ import { toast } from "~/lib/toast";
 import { useAgentInboxes, useEndAgentInbox } from "~/queries/agent-inboxes";
 import { ApiError } from "~/services/api";
 import { AGENT_SEND_MODE_LABELS, formatCountdown, type AgentInboxView } from "shared/agent-inboxes";
-import { ConfirmDialog, ListRow, Pill, ROW_ICON_ACTION_CLASS, SECONDARY_BUTTON_CLASS, SectionHeading } from "./settings-ui";
+import { ConfirmDialog, ListRow, Pill, ROW_ICON_ACTION_CLASS, SECONDARY_BUTTON_CLASS, SettingsCard, SettingsPageHeader } from "./settings-ui";
 
 /** Re-render every 30 s so the countdown moves without refetching. */
 function useNow(intervalMs = 30_000): number {
@@ -47,16 +47,25 @@ export default function AgentInboxesSettings() {
 	const list = inboxes.data ?? [];
 
 	return (
-		<section className="space-y-3">
-			<SectionHeading icon={Bot} title="Agent inboxes" busy={inboxes.isFetching && !inboxes.isLoading} />
+		<div className="space-y-6">
+			<SettingsPageHeader
+				title="Agent inboxes"
+				description="Mailboxes for automated agents, each with its own token."
+				status={
+					inboxes.isFetching && !inboxes.isLoading ? (
+						<Loader2 size={14} className="animate-spin text-text-tertiary" aria-label="Working" />
+					) : null
+				}
+			/>
 
-			<div className="space-y-4 rounded-[8px] bg-card p-4 ring-1 ring-border sm:p-5">
-				<p className="text-sm text-text-secondary">
-					Mailboxes created for automated agents, each with its own API token limited to that mailbox. When one
-					expires or is revoked, its token stops working, its mail is archived to storage as an mbox file and
-					the mailbox is deleted. Create them with <code className="font-mono text-xs">cloudmail agent-inbox create</code>,
-					the API or the MCP <code className="font-mono text-xs">create_agent_inbox</code> tool.
-				</p>
+			<SettingsCard
+				title="Inboxes"
+				description={
+					<>
+						Create with <code className="font-mono text-xs">cloudmail agent-inbox create</code>, the API or MCP.
+					</>
+				}
+			>
 
 				{inboxes.isLoading ? (
 					<div className="space-y-2" aria-busy="true" aria-label="Loading agent inboxes">
@@ -122,13 +131,13 @@ export default function AgentInboxesSettings() {
 						})}
 					</ul>
 				)}
-			</div>
+			</SettingsCard>
 
 			<ConfirmDialog
 				open={confirm !== null}
 				onOpenChange={(o) => !o && setConfirm(null)}
 				title={confirm ? `Revoke ${confirm.address}?` : "Revoke agent inbox?"}
-				description="Its token stops working now, its webhook is removed, its mail is archived as an mbox file in storage, and the mailbox is deleted."
+				description="Its token and webhook stop now. Its mail is archived as an mbox file and the mailbox is deleted."
 				confirmLabel="Revoke and delete"
 				pending={end.isPending}
 				onConfirm={async () => {
@@ -146,6 +155,6 @@ export default function AgentInboxesSettings() {
 					}
 				}}
 			/>
-		</section>
+		</div>
 	);
 }

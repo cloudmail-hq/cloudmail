@@ -292,16 +292,16 @@ export function DomainSendingCard({ domainId, hostname }: { domainId: string; ho
 				<div className="flex flex-col gap-2 sm:flex-row">
 					{(
 						[
-							["cloudflare", "Cloudflare Email Service", "Default. Nothing to set up here."],
-							["ses", "Amazon SES", "Your own AWS account and IAM key."],
-							["resend", "Resend", "Your own Resend account and API key."],
+							["cloudflare", "Cloudflare Email Service", "Default. No setup."],
+							["ses", "Amazon SES", "Your AWS account and IAM key."],
+							["resend", "Resend", "Your Resend account and API key."],
 						] as const
 					).map(([value, label, hint]) => (
 						<label
 							key={value}
 							className={cn(
-								"flex min-h-11 flex-1 cursor-pointer items-start gap-2 rounded-[6px] px-3 py-2 ring-1 ring-border",
-								draft.provider === value && "ring-2 ring-violet/60",
+								"flex min-h-11 flex-1 cursor-pointer items-start gap-2 rounded-[6px] py-2 sm:px-3 sm:ring-1 sm:ring-border",
+								draft.provider === value && "sm:ring-2 sm:ring-violet/60",
 							)}
 						>
 							<input
@@ -320,16 +320,14 @@ export function DomainSendingCard({ domainId, hostname }: { domainId: string; ho
 					))}
 				</div>
 				<p className="text-xs text-text-tertiary">
-					Currently sending through <strong className="font-medium text-text-secondary">{PROVIDER_NAME[view.provider]}</strong>.
-					Changes apply to new mail within 10 seconds.
+					Now sending through <strong className="font-medium text-text-secondary">{PROVIDER_NAME[view.provider]}</strong>.
 				</p>
 			</fieldset>
 
 			{ses || resend ? (
 				<p id={ids.warn} className="rounded-[6px] bg-warning-bg px-3 py-2 text-xs text-warning-text">
-					There is no fallback: if {PROVIDER_NAME[draft.provider]} can't send (bad key, unverified domain
-					{ses ? ", sandbox" : ", quota"}), mail from {hostname} fails with a reason instead of going out through Cloudflare.
-					Sending switches over only after Test connection passes for the saved settings.
+					No fallback: if {PROVIDER_NAME[draft.provider]} can't send, mail from {hostname} fails. It switches
+					over once Test connection passes.
 				</p>
 			) : null}
 
@@ -371,8 +369,8 @@ export function DomainSendingCard({ domainId, hostname }: { domainId: string; ho
 							<p id={ids.keyHint} className={cn("text-xs", errs.accessKeyId ? "text-destructive" : "text-text-tertiary")}>
 								{errs.accessKeyId ??
 									(view.ses?.accessKeyIdLast4
-										? `Stored key ends in ${view.ses.accessKeyIdLast4}. Enter it in full to save changes.`
-										: "From the IAM user that has the policy below.")}
+										? `Stored key ends in ${view.ses.accessKeyIdLast4}. Enter it in full to change settings.`
+										: "From the IAM user with the policy below.")}
 							</p>
 						</div>
 					</div>
@@ -387,7 +385,7 @@ export function DomainSendingCard({ domainId, hostname }: { domainId: string; ho
 						value={draft.secret}
 						onChange={(v) => set("secret", v)}
 						error={errs.secret}
-						hint="Stored encrypted and never shown again. Leave it to keep the stored one (same access key ID only)."
+						hint="Never shown again. Leave empty to keep the stored one."
 					/>
 
 					<div className="grid gap-3 sm:grid-cols-2">
@@ -404,7 +402,7 @@ export function DomainSendingCard({ domainId, hostname }: { domainId: string; ho
 								className={cn(SETTINGS_INPUT_CLASS, TOUCH)}
 							/>
 							<p className={cn("text-xs", errs.configurationSet ? "text-destructive" : "text-text-tertiary")}>
-								{errs.configurationSet ?? "Needed for bounces and complaints. Every send uses it."}
+								{errs.configurationSet ?? "Needed for bounces and complaints."}
 							</p>
 						</div>
 						<div className="space-y-1.5">
@@ -448,8 +446,7 @@ export function DomainSendingCard({ domainId, hostname }: { domainId: string; ho
 							className={cn(SETTINGS_INPUT_CLASS, TOUCH, "font-mono")}
 						/>
 						<p className={cn("text-xs", errs.apiKey ? "text-destructive" : "text-text-tertiary")}>
-							{errs.apiKey ??
-								"A sending-only key restricted to this domain is enough; a full-access key also lets the test check the domain's DNS and tracking."}
+							{errs.apiKey ?? "A sending-only key for this domain is enough."}
 						</p>
 					</div>
 					<div className="space-y-1.5">
@@ -469,7 +466,7 @@ export function DomainSendingCard({ domainId, hostname }: { domainId: string; ho
 							className={cn(SETTINGS_INPUT_CLASS, TOUCH, "font-mono")}
 						/>
 						<p className={cn("text-xs", errs.webhookSecret ? "text-destructive" : "text-text-tertiary")}>
-							{errs.webhookSecret ?? "From the webhook you create in Resend (below). Stored encrypted, never shown again."}
+							{errs.webhookSecret ?? "From the Resend webhook below. Never shown again."}
 						</p>
 					</div>
 				</div>
@@ -479,7 +476,7 @@ export function DomainSendingCard({ domainId, hostname }: { domainId: string; ho
 				<p className="text-xs text-text-tertiary">
 					{view.ses ? `SES settings are kept (key ending ${view.ses.accessKeyIdLast4 ?? "?"}). ` : ""}
 					{view.resend ? `Resend settings are kept (key ending ${view.resend.apiKeyLast4 ?? "?"}). ` : ""}
-					You can switch back without re-entering them. Delete them with Reset.
+					Reset deletes them.
 				</p>
 			) : null}
 
@@ -532,20 +529,19 @@ export function DomainSendingCard({ domainId, hostname }: { domainId: string; ho
 			{(ses || resend) && view.webhook && view.webhook.provider === draft.provider ? (
 				<WebhookSetup view={view} provider={draft.provider} hostname={hostname} region={draft.region} configurationSet={draft.configurationSet.trim() || "cloudmail"} />
 			) : (ses || resend) ? (
-				<p className="text-xs text-text-tertiary">Save the settings once to get the webhook URL for bounces and complaints.</p>
+				<p className="text-xs text-text-tertiary">Save once to get the webhook URL.</p>
 			) : null}
 
 			{ses ? (
-				<details className="rounded-[6px] bg-bg-subtle/60 px-3 py-2 ring-1 ring-border">
+				<details className="border-t border-border pt-3">
 					<summary className="flex min-h-11 cursor-pointer items-center text-xs font-semibold text-text-primary sm:min-h-0">
-						Least-privilege IAM policy for {hostname}
+						IAM policy for {hostname}
 					</summary>
 					<p className="mt-2 text-xs text-text-secondary">
-						Attach this to the IAM user whose key you enter above. It can only send as {hostname} in {draft.region}
-						through the configuration set, over TLS, and read the account, this identity and the configuration set.
+						Attach it to the IAM user above. It can only send as {hostname} in {draft.region}.
 						{accountIdOfTopicArn(draft.snsTopicArn.trim()) ? "" : " Replace ACCOUNT_ID with your 12-digit AWS account ID."}
 					</p>
-					<pre className="mt-2 max-h-72 overflow-auto rounded bg-card p-3 font-mono text-[11px] text-text-primary ring-1 ring-border">
+					<pre className="mt-2 max-h-72 overflow-auto rounded bg-bg-subtle p-3 font-mono text-[11px] text-text-primary">
 						{policy}
 					</pre>
 					<CopyButton text={policy} label="Copy policy" what="IAM policy" className={TOUCH} />
@@ -556,7 +552,7 @@ export function DomainSendingCard({ domainId, hostname }: { domainId: string; ho
 				open={confirmReset}
 				onOpenChange={setConfirmReset}
 				title={`Reset ${hostname} to Cloudflare?`}
-				description="Mail from this domain goes out through Cloudflare Email Service again, and the stored SES and Resend keys and secrets are deleted."
+				description="Mail goes out through Cloudflare again. Stored SES and Resend keys are deleted."
 				confirmLabel="Reset and delete"
 				onConfirm={doReset}
 				pending={reset.isPending}
@@ -630,7 +626,7 @@ function LastEvent({ view }: { view: DomainSendingView }) {
 		e.subscription === "confirmed"
 			? "SNS subscription confirmed"
 			: e.subscription === "unsubscribed"
-				? "SNS subscription removed: events have stopped. Subscribe the URL again."
+				? "SNS subscription removed. Subscribe the URL again."
 				: e.subscription === "confirm_failed"
 					? "SNS subscription confirmation was refused (unexpected host)."
 					: null;
@@ -657,13 +653,13 @@ function WebhookSetup({
 }) {
 	const url = view.webhook?.url ?? view.webhook?.path ?? "";
 	return (
-		<details className="rounded-[6px] bg-bg-subtle/60 px-3 py-2 ring-1 ring-border" open={!view.lastEvent}>
+		<details className="border-t border-border pt-3" open={!view.lastEvent}>
 			<summary className="flex min-h-11 cursor-pointer items-center text-xs font-semibold text-text-primary sm:min-h-0">
-				Bounces and complaints: event webhook
+				Event webhook
 			</summary>
 			<div className="mt-2 space-y-2">
 				<div className="flex flex-wrap items-center gap-2">
-					<code className="min-w-0 flex-1 break-all rounded bg-card px-2 py-1.5 font-mono text-xs text-text-primary ring-1 ring-border">
+					<code className="min-w-0 flex-1 break-all rounded bg-bg-subtle px-2 py-1.5 font-mono text-xs text-text-primary">
 						{url}
 					</code>
 					<CopyButton text={url} label="Copy URL" what="Webhook URL" className={TOUCH} />
@@ -674,13 +670,13 @@ function WebhookSetup({
 							In SES ({region}), create the configuration set <code className="font-mono">{configurationSet}</code>.
 						</li>
 						<li>
-							In SNS ({region}), create a Standard topic. Set its <code className="font-mono">SignatureVersion</code> to 2
-							(Edit → Message signing), and paste the topic ARN above.
+							In SNS ({region}), create a Standard topic with <code className="font-mono">SignatureVersion</code> 2. Paste
+							its ARN above.
 						</li>
-						<li>Add an HTTPS subscription to the topic with the URL above. cloudmail confirms it automatically.</li>
+						<li>Subscribe the URL above to the topic over HTTPS.</li>
 						<li>
-							In the configuration set, add an SNS event destination for Bounce, Complaint, Delivery and Reject (and Send)
-							to that topic. Leave Open and Click off: cloudmail tracks those itself.
+							In the configuration set, send Bounce, Complaint, Delivery, Reject and Send events to that topic. Leave
+							Open and Click off.
 						</li>
 						<li>Run Test connection, then Save.</li>
 					</ol>
@@ -692,7 +688,7 @@ function WebhookSetup({
 							email.suppressed.
 						</li>
 						<li>Copy its signing secret (whsec_…) into the field above and Save.</li>
-						<li>In Resend → Domains → {hostname}, turn off open and click tracking: cloudmail tracks those itself.</li>
+						<li>In Resend → Domains → {hostname}, turn off open and click tracking.</li>
 					</ol>
 				)}
 			</div>
@@ -749,7 +745,7 @@ function SesTestView({ result }: { result: SesTestResult }) {
 	const { account, identity } = result;
 	const records: SesDnsRecord[] = [...(identity.ok ? identity.dkim.records : []), ...(result.mailFrom?.records ?? [])];
 	return (
-		<div className="space-y-3 rounded-[6px] px-3 py-3 ring-1 ring-border" aria-live="polite">
+		<div className="space-y-3 border-t border-border pt-3" aria-live="polite">
 			<p className="text-xs text-text-tertiary">
 				Tested {new Date(result.testedAt).toLocaleString()} in {result.region}
 			</p>
@@ -813,7 +809,7 @@ function SesTestView({ result }: { result: SesTestResult }) {
 function ResendTestView({ result }: { result: ResendTestResult }) {
 	const d = result.domain;
 	return (
-		<div className="space-y-3 rounded-[6px] px-3 py-3 ring-1 ring-border" aria-live="polite">
+		<div className="space-y-3 border-t border-border pt-3" aria-live="polite">
 			<p className="text-xs text-text-tertiary">Tested {new Date(result.testedAt).toLocaleString()}</p>
 			<ul className="space-y-1.5">
 				<GateLine result={result} />
@@ -847,12 +843,12 @@ function DnsRecords({ records, unverified }: { records: SesDnsRecord[]; unverifi
 		<div className="space-y-1.5">
 			<h5 className="text-xs font-semibold text-text-primary">DNS records</h5>
 			<p className="text-xs text-text-tertiary">
-				DKIM CNAMEs must be DNS only (not proxied). The apex MX and SPF stay as they are.
-				{unverified ? " AWS doesn't list a feedback endpoint for this region; the MX follows the usual pattern." : ""}
+				DKIM CNAMEs must be DNS only. Leave the apex MX and SPF as they are.
+				{unverified ? " The MX for this region is unverified." : ""}
 			</p>
-			<ul className="space-y-1.5">
+			<ul>
 				{records.map((r) => (
-					<li key={`${r.type}:${r.name}:${r.value}`} className="flex flex-wrap items-center gap-2 rounded-[6px] px-2 py-1.5 ring-1 ring-border">
+					<li key={`${r.type}:${r.name}:${r.value}`} className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border py-1.5 first:border-t-0">
 						<span className="text-[11px] font-medium text-text-tertiary">
 							{r.type}
 							{r.priority !== undefined ? ` ${r.priority}` : ""}

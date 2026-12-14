@@ -26,7 +26,6 @@ import {
 	CircleDashed,
 	Cloud,
 	Copy,
-	Globe,
 	Info,
 	Loader2,
 	Plus,
@@ -80,9 +79,10 @@ import {
 	SaveStatus,
 	SECONDARY_BUTTON_CLASS,
 	DANGER_BUTTON_CLASS,
-	SectionHeading,
 	SETTINGS_INPUT_CLASS,
+	SettingsCard,
 	SettingsField,
+	SettingsPageHeader,
 } from "./settings-ui";
 
 /** 44px tall on phones, the settings-standard 36px from `sm` up. */
@@ -130,24 +130,23 @@ export default function DomainsSettings() {
 	const cloudflare = data?.cloudflare;
 
 	return (
-		<section className="space-y-3">
-			<SectionHeading icon={Globe} title="Domains" busy={isLoading}>
-				<button
-					type="button"
-					onClick={() => setAdding(true)}
-					className={cn(PRIMARY_BUTTON_CLASS, TOUCH)}
-				>
-					<Plus size={14} aria-hidden />
-					Add domain
-				</button>
-			</SectionHeading>
-			<p className="text-sm text-text-secondary">
-				Every hostname this deployment receives and sends mail for. Mailboxes and
-				aliases can only use these domains.{" "}
-				<Link to="/onboarding" className="font-medium text-accent underline-offset-2 hover:underline">
-					Run guided setup
-				</Link>
-			</p>
+		<div className="space-y-6">
+			<SettingsPageHeader
+				title="Domains"
+				description="Mailboxes and aliases can only use these domains."
+				status={isLoading ? <Loader2 size={14} className="animate-spin text-text-tertiary" aria-label="Working" /> : null}
+				actions={
+					<>
+						<Link to="/onboarding" className={cn(SECONDARY_BUTTON_CLASS, TOUCH, "max-sm:hidden")}>
+							Guided setup
+						</Link>
+						<button type="button" onClick={() => setAdding(true)} className={cn(PRIMARY_BUTTON_CLASS, TOUCH)}>
+							<Plus size={14} aria-hidden />
+							Add domain
+						</button>
+					</>
+				}
+			/>
 
 			{cloudflare && !cloudflare.configured ? <ManualModeNotice workerScriptName={cloudflare.workerScriptName} /> : null}
 
@@ -156,16 +155,14 @@ export default function DomainsSettings() {
 			) : null}
 
 			{!isLoading && !error && domains.length === 0 ? (
-				<div className="rounded-[8px] bg-card px-5 py-10 text-center ring-1 ring-border">
-					<p className="text-sm font-medium text-text-primary">No domains yet</p>
-					<p className="mt-1 text-sm text-text-secondary">
-						Add a domain to create mailboxes on it.
-					</p>
-				</div>
+				<SettingsCard>
+					<p className="text-sm text-text-secondary">No domains yet.</p>
+				</SettingsCard>
 			) : null}
 
 			{domains.length > 0 ? (
-				<ul className="divide-y divide-border/60 overflow-hidden rounded-[8px] bg-card ring-1 ring-border">
+				<SettingsCard className="sm:p-2 sm:first:p-2">
+				<ul className="divide-y divide-border">
 					{domains.map((domain) => (
 						<li key={domain.id}>
 							<DomainRow
@@ -179,32 +176,31 @@ export default function DomainsSettings() {
 									)
 								}
 							/>
-						</li>
+					</li>
 					))}
 				</ul>
+				</SettingsCard>
 			) : null}
 
 			{selected ? <DomainDetail id={selected} onClose={() => select(null)} /> : null}
 
 			{/* Spam-rate circuit breaker: complaint rate per sending domain, and Resume. */}
-			<div className="space-y-2 pt-4">
-				<h3 className="text-sm font-medium text-text-primary">Sending health</h3>
-				<p className="text-sm text-text-secondary">
-					Spam complaints over the last 7 days. Above 0.1% you are warned; above 0.3% (the Gmail and Yahoo limit)
-					sequences and template sends from the domain pause until you resume them here.
-				</p>
-				<div className="overflow-hidden rounded-[8px] bg-card ring-1 ring-border">
+			<SettingsCard
+				title="Sending health"
+				description="Spam complaints, last 7 days. Bulk sends pause above 0.3%."
+			>
+				<div className="-mx-4 border-t border-border sm:-mx-6 sm:-mb-6 sm:px-2">
 					{/* This page is admin-only, so Resume is always offered. */}
 					<SendingHealthPanel isAdmin />
 				</div>
-			</div>
+			</SettingsCard>
 
 			<AddDomainDialog
 				open={adding}
 				onOpenChange={setAdding}
 				onCreated={(domain) => select(domain.id)}
 			/>
-		</section>
+		</div>
 	);
 }
 
@@ -223,7 +219,7 @@ function DomainRow({
 			onClick={onSelect}
 			aria-expanded={active}
 			className={cn(
-				"flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet/50",
+				"flex w-full items-start gap-3 py-3 text-left transition-colors hover:bg-bg-subtle sm:rounded-[8px] sm:px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet/50",
 				active && "bg-accent-subtle/50",
 			)}
 		>
@@ -338,7 +334,7 @@ function AddDomainDialog({
 						value={displayName}
 						onChange={(e) => setDisplayName(e.target.value)}
 						placeholder="Example Inc."
-						hint="Optional. Shown in the domain list."
+						hint="Optional."
 						inputClassName={TOUCH}
 					/>
 					<SettingsField
@@ -348,7 +344,7 @@ function AddDomainDialog({
 						placeholder="Looked up automatically"
 						autoComplete="off"
 						spellCheck={false}
-						hint="Optional. Only needed if the zone can't be found by name."
+						hint="Optional. Only if it isn't found by name."
 						inputClassName={cn("font-mono text-xs", TOUCH)}
 					/>
 					<InlineError message={error} />
@@ -387,18 +383,9 @@ function DetailBlock({
 	children?: React.ReactNode;
 }) {
 	return (
-		<div className="space-y-3 p-4 sm:p-5">
-			<div className="flex flex-wrap items-start justify-between gap-3">
-				<div className="min-w-0">
-					<h4 className="text-sm font-semibold text-text-primary">{title}</h4>
-					{description ? (
-						<p className="mt-0.5 text-xs text-text-secondary">{description}</p>
-					) : null}
-				</div>
-				{action}
-			</div>
-			{children}
-		</div>
+		<SettingsCard title={title} description={description} action={action}>
+			{children ? <div className="space-y-3">{children}</div> : null}
+		</SettingsCard>
 	);
 }
 
@@ -415,29 +402,23 @@ function ManualModeNotice({ workerScriptName }: { workerScriptName: string }) {
 			<summary className="flex min-h-11 cursor-pointer list-none items-start gap-2 font-medium sm:min-h-0 [&::-webkit-details-marker]:hidden">
 				<Info size={14} aria-hidden className="mt-[3px] shrink-0" />
 				<span className="min-w-0 flex-1">
-					Cloudflare isn't connected, so DNS changes are up to you. Open a domain to see the records it needs and check them.
+					Cloudflare isn't connected. Publish DNS records yourself.
 				</span>
 				<ChevronRight size={14} aria-hidden className="shrink-0 transition-transform group-open:rotate-90" />
 			</summary>
 			<div className="mt-2 space-y-2 text-text-secondary">
 				<p>
-					Open a domain below to see each record it needs, copy the values into your DNS
-					provider, then press <span className="font-medium text-text-primary">Verify now</span>.
+					Open a domain, copy its records to your DNS provider, then press{" "}
+					<span className="font-medium text-text-primary">Verify now</span>.
 				</p>
-				<p>To let this app set domains up for you instead:</p>
-				<ol className="list-decimal space-y-1 pl-5">
-					<li>
-						Open{" "}
-						<Link to="/settings/cloudflare" className="font-medium text-text-primary underline-offset-2 hover:underline">
-							Settings → Cloudflare connection
-						</Link>
-						, create a token from the template and paste it. (A <code>CF_API_TOKEN</code> Worker secret works too.)
-					</li>
-					<li>
-						Come back and press <span className="font-medium text-text-primary">Provision on Cloudflare</span>. The
-						catch-all rule will point at the <code>{workerScriptName}</code> Worker.
-					</li>
-				</ol>
+				<p>
+					Or{" "}
+					<Link to="/settings/cloudflare" className="font-medium text-text-primary underline-offset-2 hover:underline">
+						connect Cloudflare
+					</Link>{" "}
+					and press <span className="font-medium text-text-primary">Provision on Cloudflare</span>. The catch-all
+					rule will point at the <code className="break-all">{workerScriptName}</code> Worker.
+				</p>
 			</div>
 		</details>
 	);
@@ -615,9 +596,9 @@ function DnsStatusTable({ rows }: { rows: DnsStatusRow[] }) {
 				</tbody>
 			</table>
 
-			<ul className="space-y-2 md:hidden" aria-label="DNS records">
+			<ul className="divide-y divide-border border-t border-border md:hidden" aria-label="DNS records">
 				{rows.map((row) => (
-					<li key={row.id} className="rounded-[6px] p-3 ring-1 ring-border">
+					<li key={row.id} className="min-w-0 py-3">
 						<div className="flex flex-wrap items-center gap-2">
 							<span className="rounded-[4px] bg-bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-text-primary">
 								{row.type}
@@ -690,7 +671,7 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 			<div
 				aria-busy="true"
 				aria-label="Loading domain"
-				className="space-y-3 rounded-[8px] bg-card p-5 ring-1 ring-border"
+				className="space-y-3 sm:rounded-[10px] sm:bg-card sm:p-6 sm:ring-1 sm:ring-border"
 			>
 				<div className="h-5 w-48 animate-pulse rounded bg-bg-muted" />
 				<div className="h-3 w-72 animate-pulse rounded bg-bg-muted/70" />
@@ -702,9 +683,9 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 	}
 	if (error || !data) {
 		return (
-			<div className="rounded-[8px] bg-card p-5 ring-1 ring-border">
+			<SettingsCard>
 				<InlineError message={errorMessage(error, "Couldn't load that domain.")} />
-			</div>
+			</SettingsCard>
 		);
 	}
 
@@ -808,12 +789,13 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 
 	return (
 		<div
-			className="divide-y divide-border/60 rounded-[8px] bg-card ring-1 ring-border"
+			className="space-y-6"
 			aria-label={`${domain.hostname} details`}
 			role="region"
 		>
 			{/* Header */}
-			<div className="flex items-start gap-3 p-4 sm:p-5">
+			<SettingsCard>
+			<div className="flex items-start gap-3">
 				<div className="min-w-0 flex-1">
 					<h3 className="break-all text-base font-semibold text-text-primary">{domain.hostname}</h3>
 					<div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -842,6 +824,7 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 					<X size={16} aria-hidden />
 				</button>
 			</div>
+			</SettingsCard>
 
 			{/* DNS status */}
 			<DetailBlock
@@ -851,11 +834,10 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 						<span aria-live="polite">
 							{counts.pass} passing
 							{counts.warn ? `, ${counts.warn} warning` : ""}
-							{counts.fail ? `, ${counts.fail} failing` : ""}. Checked {formatRelativeTime(audit.checkedAt)}{" "}
-							over DNS-over-HTTPS.
+							{counts.fail ? `, ${counts.fail} failing` : ""}. Checked {formatRelativeTime(audit.checkedAt)}.
 						</span>
 					) : (
-						"Not checked yet. Verify compares what DNS answers with what each record should be."
+						"Not checked yet."
 					)
 				}
 				action={verifyButton}
@@ -866,10 +848,10 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 					<DnsStatusTable rows={rows} />
 				)}
 				{!cloudflare.configured && manualSteps.length > 0 ? (
-					<details className="rounded-[6px] bg-bg-subtle/60 px-3 py-2 ring-1 ring-border">
+					<details className="border-t border-border pt-3">
 						<summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-xs font-semibold text-text-primary sm:min-h-0 [&::-webkit-details-marker]:hidden">
 							<ChevronRight size={14} aria-hidden className="shrink-0 transition-transform [details[open]_&]:rotate-90" />
-							Step-by-step in the Cloudflare dashboard
+							Steps in the Cloudflare dashboard
 						</summary>
 						<ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-text-secondary">
 							{manualSteps.map((step, i) => (
@@ -885,7 +867,7 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 			{/* Catch-all */}
 			<DetailBlock
 				title="Catch-all mailbox"
-				description="Where mail to an address with no mailbox or alias on this domain goes. Saves as you choose."
+				description="Where mail to unknown addresses on this domain goes."
 				action={<SaveStatus status={update.status} />}
 			>
 				<div className="space-y-1.5">
@@ -913,10 +895,10 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 					</select>
 					<p id={catchAllHintId} className="text-xs text-text-tertiary">
 						{onDomain.length === 0
-							? `Create a mailbox on ${domain.hostname} to use it as the catch-all.`
+							? `Create a mailbox on ${domain.hostname} first.`
 							: cloudflare.configured
-								? "Cloudflare's catch-all rule must send to this Worker for this to take effect. Provisioning sets that up."
-								: "Cloudflare's catch-all rule must send to this Worker (step 3 of the dashboard steps above)."}
+								? "Needs Cloudflare's catch-all rule to point here. Provisioning sets it."
+								: "Needs Cloudflare's catch-all rule to point here (dashboard step 3)."}
 					</p>
 				</div>
 			</DetailBlock>
@@ -924,7 +906,7 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 			{/* Sending provider */}
 			<DetailBlock
 				title="Sending"
-				description="Which service sends this domain's outgoing mail. Cloudflare Email Service unless you switch to Amazon SES."
+				description="The service that sends this domain's mail."
 			>
 				<DomainSendingCard domainId={domain.id} hostname={domain.hostname} />
 			</DetailBlock>
@@ -934,8 +916,8 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 				title="Cloudflare"
 				description={
 					cloudflare.configured
-						? "Enables Email Routing, routes addresses to this Worker, sets up sending and creates the DNS records."
-						: "Manual mode. Connect Cloudflare in Settings → Cloudflare connection to let this app do it."
+						? "Sets up routing, sending and DNS records for this domain."
+						: "Manual mode. Connect Cloudflare to automate this."
 				}
 				action={
 					cloudflare.configured ? (
@@ -962,7 +944,7 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 							{provisionResult.steps.map((step, i) => (
 								<li
 									key={`${step.step}-${i}`}
-									className="flex flex-wrap items-start gap-2 rounded-[6px] px-3 py-2 ring-1 ring-border"
+									className="flex flex-wrap items-start gap-2 border-t border-border pt-2 first:border-t-0 first:pt-0"
 								>
 									<StatusBadge status={step.status} />
 									<span className="font-mono text-xs text-text-primary">{step.step}</span>
@@ -981,8 +963,8 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 				title="Remove domain"
 				description={
 					canDelete
-						? "Stops treating this as one of your domains. Mailboxes on it have to be deleted first."
-						: "This domain comes from the Worker's DOMAINS/ZONES configuration. Remove it there to remove it here."
+						? "Delete its mailboxes first."
+						: "Set in the Worker's DOMAINS/ZONES. Remove it there."
 				}
 				action={
 					<button
@@ -1006,8 +988,8 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 				title={`Provision ${domain.hostname} on Cloudflare?`}
 				description={
 					domain.source === "env"
-						? `${domain.hostname} comes from DOMAINS/ZONES and is probably already receiving mail. Provisioning only adds what is missing, but it does change live Cloudflare settings for this zone.`
-						: "Enables Email Routing, sets up sending and adds the DNS records. Steps already done are skipped."
+						? `${domain.hostname} is likely live already. Only missing pieces are added, but this changes live Cloudflare settings.`
+						: "Sets up routing, sending and DNS records. Done steps are skipped."
 				}
 				confirmLabel="Provision"
 				onConfirm={runProvision}
@@ -1029,8 +1011,8 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 						{overwriteCatchAll
 							? domain.catchAllMailbox
 								? `Every unknown address on ${domain.hostname} will be delivered to ${domain.catchAllMailbox}.`
-								: `Every unknown address on ${domain.hostname} will reach this Worker and be dropped, instead of bouncing. Pick a catch-all mailbox first if you want to keep that mail.`
-							: "Left unchecked, an existing catch-all rule (even a disabled one) is not changed and Cloudflare keeps bouncing unknown addresses."}
+								: `Unknown addresses on ${domain.hostname} will be dropped instead of bounced. Pick a catch-all mailbox to keep that mail.`
+							: "Unchecked, an existing catch-all rule is left alone and unknown addresses keep bouncing."}
 					</p>
 				</div>
 			</ConfirmDialog>
@@ -1039,7 +1021,7 @@ function DomainDetail({ id, onClose }: { id: string; onClose: () => void }) {
 				open={confirmDelete}
 				onOpenChange={setConfirmDelete}
 				title={`Remove ${domain.hostname}?`}
-				description="DNS records and Cloudflare settings are left as they are. You can add the domain again later."
+				description="DNS records and Cloudflare settings are left as they are."
 				confirmLabel="Remove domain"
 				onConfirm={doDelete}
 				pending={remove.isPending}

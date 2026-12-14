@@ -4,7 +4,8 @@
  */
 
 import { useId, useState } from "react";
-import { ShieldCheck, X } from "lucide-react";
+import { X } from "lucide-react";
+import { SettingsCard } from "./settings-ui";
 import {
 	AGENT_SEND_MODE_DESCRIPTIONS,
 	AGENT_SEND_MODE_LABELS,
@@ -41,17 +42,13 @@ export default function AgentSendSettings({
 	};
 
 	return (
-		<section id="agent-sends" className="scroll-mt-20 rounded-[8px] border border-border bg-card p-5">
-			<h2 className="flex items-center gap-2 text-base font-semibold text-text-primary">
-				<ShieldCheck size={16} className="text-accent" aria-hidden />
-				Agent and MCP sends
-			</h2>
-			<p className="mt-1 text-sm text-text-secondary">
-				Whether the assistant and MCP clients (Claude, Cursor, your own bots) can send mail from this mailbox. Mail you send
-				yourself is never affected.
-			</p>
-
-			<fieldset className="mt-4 space-y-2">
+		<SettingsCard
+			id="agent-sends"
+			className="scroll-mt-28"
+			title="Agent and MCP sends"
+			description="Whether the assistant and MCP clients can send from this mailbox."
+		>
+			<fieldset className="space-y-1">
 				<legend className="sr-only">Send mode</legend>
 				{AGENT_SEND_MODES.map((mode) => (
 					<label
@@ -83,8 +80,7 @@ export default function AgentSendSettings({
 						Send without approval to
 					</label>
 					<p className="text-xs text-text-secondary">
-						Agent sends where every recipient is on this list go straight out. Use full addresses, or a domain for anyone
-						there. Subdomains are not included.
+						Sends where every recipient is listed skip approval. Subdomains not included.
 					</p>
 					<div className="flex gap-2">
 						<input
@@ -137,6 +133,6 @@ export default function AgentSendSettings({
 					) : null}
 				</div>
 			) : null}
-		</section>
+		</SettingsCard>
 	);
 }

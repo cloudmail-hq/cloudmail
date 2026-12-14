@@ -55,7 +55,7 @@ export default function MailRoute() {
 	useMailbox(mailboxId);
 	useSignatures(mailboxId);
 	const { data: folders = [] } = useFolders(mailboxId);
-	const { pathname, search } = useLocation();
+	const { pathname, search, hash } = useLocation();
 
 	const {
 		isSidebarOpen,
@@ -125,7 +125,7 @@ export default function MailRoute() {
 	// mailbox, but every link the app renders is encoded, so nothing matched it:
 	// no folder was highlighted and the phone toolbar lost its title.
 	const canonical = canonicalMailPath(pathname, mailboxId);
-	if (canonical) return <Navigate to={`${canonical}${search}`} replace />;
+	if (canonical) return <Navigate to={`${canonical}${search}${hash}`} replace />;
 
 	// The current folder (or view) for the phone toolbar's folder button.
 	const here = currentViewName(pathname, mailboxId, folders);

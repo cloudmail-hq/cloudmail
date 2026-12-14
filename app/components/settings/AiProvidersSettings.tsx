@@ -12,7 +12,7 @@
  * `./ai-providers/logic.ts` and shared/workers-ai.ts.
  */
 
-import { AlertTriangle, Cloud, Cpu, Plus } from "lucide-react";
+import { AlertTriangle, Cloud, Loader2, Plus } from "lucide-react";
 import { Fragment, useState } from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "~/components/ui/dropdown-menu";
 import { toast } from "~/lib/toast";
@@ -26,7 +26,7 @@ import {
 	type ProviderView,
 } from "~/queries/ai-providers";
 import { ApiError } from "~/services/api";
-import { ConfirmDialog, Pill, SECONDARY_BUTTON_CLASS, SectionHeading } from "./settings-ui";
+import { ConfirmDialog, Pill, SECONDARY_BUTTON_CLASS, SettingsCard, SettingsPageHeader } from "./settings-ui";
 import {
 	catalogueSummary,
 	hostOf,
@@ -76,8 +76,16 @@ export default function AiProvidersSettings() {
 	const calls = new Map((data?.usage.byProvider ?? []).map((u) => [u.providerId, u.calls] as const));
 
 	return (
-		<section className="space-y-3">
-			<SectionHeading icon={Cpu} title="AI providers" busy={query.isFetching && !query.isLoading} />
+		<div className="space-y-6">
+			<SettingsPageHeader
+				title="AI providers"
+				description={data ? <StatusLine data={data} /> : undefined}
+				status={
+					query.isFetching && !query.isLoading ? (
+						<Loader2 size={14} className="animate-spin text-text-tertiary" aria-label="Working" />
+					) : null
+				}
+			/>
 
 			{query.isLoading ? (
 				<div className="space-y-2" aria-busy="true" aria-label="Loading AI providers">
@@ -96,9 +104,8 @@ export default function AiProvidersSettings() {
 				</div>
 			) : (
 				<>
-					<StatusLine data={data} />
-
-					<div className="space-y-2 rounded-[8px] bg-card p-4 ring-1 ring-border sm:p-5">
+					<SettingsCard title="Providers">
+					<div className="space-y-2">
 						<ul className="space-y-2">
 							<BuiltInRow
 								active={!gateway}
@@ -126,20 +133,23 @@ export default function AiProvidersSettings() {
 						>
 							<Plus size={14} aria-hidden />
 							Add provider
-							<span className="font-normal text-text-secondary">· bring your own key</span>
+						<span className="font-normal text-text-secondary">· bring your own key</span>
 						</button>
 					</div>
-
 					<Notices data={data} gateway={gateway} />
+					</SettingsCard>
 
-					{selectedGateway ? (
+				{selectedGateway ? (
 						<>
-							<div className="space-y-3 rounded-[8px] bg-card p-4 ring-1 ring-border sm:p-5">
-								<h3 className="text-sm font-semibold text-text-primary">
-									Models <span className="font-normal text-text-tertiary">· {selectedGateway.label}</span>
-								</h3>
+						<SettingsCard
+								title={
+									<>
+										Models <span className="font-normal text-text-tertiary">· {selectedGateway.label}</span>
+									</>
+								}
+							>
 								<ModelsPanel key={selectedGateway.id} provider={selectedGateway} />
-							</div>
+							</SettingsCard>
 							<RoutingCard key={selectedGateway.id} provider={selectedGateway} data={data} />
 						</>
 					) : (
@@ -149,23 +159,25 @@ export default function AiProvidersSettings() {
 			)}
 
 			{editing ? <ProviderForm provider={editing === "new" ? null : editing} onClose={() => setEditing(null)} /> : null}
-		</section>
+		</div>
 	);
 }
 
 /** "All AI runs on …", and the exceptions. A plain line, not another card. */
 function StatusLine({ data }: { data: ProvidersResponse }) {
 	return (
-		<div role="status">
-			<p className="text-sm font-medium text-text-primary">{data.status.line}</p>
+		<span role="status" className="block">
+			<span className="block">{data.status.line}</span>
 			{data.status.exceptions.length ? (
-				<ul className="mt-0.5 space-y-0.5 text-xs text-text-secondary">
+				<span className="mt-0.5 block space-y-0.5 text-xs">
 					{data.status.exceptions.map((e, i) => (
-						<li key={i}>{e.text}</li>
+						<span key={i} className="block">
+							{e.text}
+						</span>
 					))}
-				</ul>
+				</span>
 			) : null}
-		</div>
+		</span>
 	);
 }
 
@@ -237,7 +249,7 @@ function BuiltInRow({
 
 function Notices({ data, gateway }: { data: ProvidersResponse; gateway: ProviderView | null }) {
 	return (
-		<div className="space-y-2">
+		<div className="mt-3 space-y-2 empty:hidden">
 			{gateway ? (
 				<p className="text-xs text-text-secondary">
 					Mail content is sent to <span className="font-mono">{hostOf(gateway.baseUrl)}</span>.

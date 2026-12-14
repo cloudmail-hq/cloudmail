@@ -5,7 +5,7 @@
  */
 
 import { type FormEvent, useEffect, useId, useState } from "react";
-import { Gauge } from "lucide-react";
+import { SettingsCard } from "./settings-ui";
 import { errorMessage, showToast } from "~/lib/toast";
 import { useSendLimits, useUpdateSendLimits } from "~/queries/sending-health";
 
@@ -65,18 +65,12 @@ export default function SendLimitsSettings({ mailboxId }: { mailboxId: string })
 		"h-11 w-full rounded-[6px] border border-border bg-card px-2.5 text-sm tabular-nums text-text-primary outline-none focus:ring-2 focus:ring-ring/30 sm:h-9";
 
 	return (
-		<section id="send-limits" className="scroll-mt-20 rounded-[8px] border border-border bg-card p-5">
-			<div className="mb-4">
-				<h2 className="flex items-center gap-2 text-base font-semibold text-text-primary">
-					<Gauge size={15} className="text-text-tertiary" aria-hidden />
-					Send caps
-				</h2>
-				<p className="mt-1 text-sm text-text-secondary">
-					How many messages this mailbox may send, over a rolling hour and a rolling day. Every send counts:
-					replies, the agent, sequences, template sends, auto-replies and forwarding.
-				</p>
-			</div>
-
+		<SettingsCard
+			id="send-limits"
+			className="scroll-mt-28"
+			title="Send caps"
+			description="Most messages this mailbox may send per hour and per day."
+		>
 			{isLoading ? <p className="text-sm text-text-secondary">Loading…</p> : null}
 			{error ? <p className="text-sm text-destructive">{errorMessage(error, "Couldn't load send caps.")}</p> : null}
 
@@ -89,9 +83,8 @@ export default function SendLimitsSettings({ mailboxId }: { mailboxId: string })
 
 					{data.account_quota ? (
 						<p className="text-xs text-text-secondary">
-							Cloudflare account quota: {data.account_quota.used.toLocaleString()} of{" "}
-							{data.account_quota.limit.toLocaleString()} per {data.account_quota.unit} used across every sender on
-							the account.
+							Account quota: {data.account_quota.used.toLocaleString()} of{" "}
+							{data.account_quota.limit.toLocaleString()} per {data.account_quota.unit} used.
 						</p>
 					) : null}
 
@@ -139,11 +132,11 @@ export default function SendLimitsSettings({ mailboxId }: { mailboxId: string })
 						</form>
 					) : (
 						<p className="text-xs text-text-tertiary">
-							{data.default ? "Default caps. " : ""}An administrator can change these.
+							{data.default ? "Default caps. " : ""}Only an administrator can change these.
 						</p>
 					)}
 				</div>
 			) : null}
-		</section>
+		</SettingsCard>
 	);
 }

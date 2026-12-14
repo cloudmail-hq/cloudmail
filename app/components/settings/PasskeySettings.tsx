@@ -14,7 +14,7 @@ import { Fingerprint, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatRelativeTime } from "~/lib/auth-helpers";
 import RecoveryCodesBox from "./RecoveryCodesBox";
-import StepUpPrompt, { type StepUpInput } from "./StepUpPrompt";
+import StepUpPrompt, { INSET_CLASS, type StepUpInput } from "./StepUpPrompt";
 import { describePasskeyError, isPasskeyCancel, passkeysSupported } from "~/lib/passkeys";
 import { toast } from "~/lib/toast";
 import {
@@ -209,32 +209,31 @@ export default function PasskeySettings({ totpEnabled, canManage }: { totpEnable
 	const busy = register.isPending || reauth.isPending || remove.isPending;
 
 	return (
-		<div id="passkeys" className="scroll-mt-24 space-y-4 p-5">
+		<div id="passkeys" className="flex scroll-mt-24 flex-col gap-4 py-4 first:pt-0 last:pb-0 [&>div:empty]:hidden">
 			<div className="flex flex-wrap items-start justify-between gap-3">
 				<div className="min-w-0">
-					<h3 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+					<p className="flex items-center gap-2 text-sm font-medium text-text-primary">
 						Passkeys
 						{list.length > 0 ? <Pill tone="success">{list.length}</Pill> : null}
-					</h3>
-					<p className="mt-1 text-sm text-text-secondary">
-						Sign in with your fingerprint, face or device PIN instead of a password. Having a
-						passkey also turns on two-factor: signing in with your password then asks for one.
+					</p>
+					<p className="mt-0.5 text-[13px] text-text-secondary">
+						Sign in with your fingerprint, face or device PIN.
 					</p>
 				</div>
 				{mode.kind === "idle" && canManage && supported ? (
 					<button type="button" onClick={add} disabled={busy} className={SECONDARY_BUTTON_CLASS}>
 						{busy ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Plus size={13} aria-hidden />}
-						Add a passkey
+						Add
 					</button>
 				) : null}
 			</div>
 
 			{!supported ? (
-				<p className="text-xs text-text-tertiary">This browser doesn't support passkeys.</p>
+				<p className="text-[13px] text-text-secondary">This browser doesn't support passkeys.</p>
 			) : null}
 			{!canManage ? (
-				<p className="text-xs text-text-tertiary">
-					Passkeys can only be managed from a signed-in browser session.
+				<p className="text-[13px] text-text-secondary">
+					Manage passkeys from a signed-in browser session.
 				</p>
 			) : null}
 
@@ -258,7 +257,7 @@ export default function PasskeySettings({ totpEnabled, canManage }: { totpEnable
 			) : null}
 
 			{mode.kind === "rename" ? (
-				<form onSubmit={onRename} className="flex flex-wrap items-end gap-2 rounded-[6px] bg-bg-subtle/60 p-4 ring-1 ring-border">
+				<form onSubmit={onRename} className={cn(INSET_CLASS, "flex flex-wrap items-end gap-2 space-y-0")}>
 					<SettingsField
 						label="Passkey name"
 						placeholder="MacBook Touch ID"
@@ -281,10 +280,10 @@ export default function PasskeySettings({ totpEnabled, canManage }: { totpEnable
 			) : null}
 
 			{mode.kind === "codes" ? (
-				<div className="rounded-[6px] bg-bg-subtle/60 p-4 ring-1 ring-border">
+				<div className={INSET_CLASS}>
 					<RecoveryCodesBox
 						codes={mode.codes}
-						intro="Two-factor sign-in is now on: signing in with your password also asks for a passkey. If you lose your passkeys, each of these codes signs you in once."
+						intro="Two-factor sign-in is now on. Each code signs you in once if you lose your passkeys."
 						onDone={() => {
 							const { passkey } = mode;
 							reset();

@@ -8,7 +8,7 @@
  * 80% (`shared/mailbox-storage.ts`).
  */
 
-import { HardDrive } from "lucide-react";
+import { SettingsCard } from "./settings-ui";
 import { mailboxStorageLevel } from "shared/mailbox-storage";
 import { errorMessage } from "~/lib/toast";
 import { useMailboxStorage } from "~/queries/mailboxes";
@@ -28,18 +28,12 @@ export default function StorageSettings({ mailboxId }: { mailboxId: string }) {
 	const tone = level === "urgent" ? "bg-destructive" : level === "warn" ? "bg-warning-text" : "bg-accent";
 
 	return (
-		<section id="storage" className="scroll-mt-20 rounded-[8px] border border-border bg-card p-5">
-			<div className="mb-4">
-				<h2 className="flex items-center gap-2 text-base font-semibold text-text-primary">
-					<HardDrive size={15} className="text-text-tertiary" aria-hidden />
-					Storage
-				</h2>
-				<p className="mt-1 text-sm text-text-secondary">
-					Message text, headers and the search index are kept in this mailbox's database, which holds up to 10 GB.
-					Attachments and original messages are kept in R2 and don't count toward it.
-				</p>
-			</div>
-
+		<SettingsCard
+			id="storage"
+			className="scroll-mt-28"
+			title="Storage"
+			description="The mailbox database holds up to 10 GB. Attachments don't count."
+		>
 			{isLoading ? <p className="text-sm text-text-secondary">Loading…</p> : null}
 			{error ? <p className="text-sm text-destructive">{errorMessage(error, "Couldn't load storage.")}</p> : null}
 
@@ -67,8 +61,8 @@ export default function StorageSettings({ mailboxId }: { mailboxId: string }) {
 					{level !== "ok" ? (
 						<p role={level === "urgent" ? "alert" : "status"} className="text-sm text-destructive">
 							{level === "urgent"
-								? "This mailbox is almost full. When the database reaches 10 GB, new mail can't be stored. Empty Trash and Spam, or delete old mail you don't need."
-								: "This mailbox is over 80% full. Empty Trash and Spam, or set a retention rule, before it reaches 10 GB."}
+								? "Almost full. At 10 GB new mail can't be stored. Empty Trash and Spam or delete old mail."
+								: "Over 80% full. Empty Trash and Spam, or set a retention rule."}
 						</p>
 					) : null}
 
@@ -92,6 +86,6 @@ export default function StorageSettings({ mailboxId }: { mailboxId: string }) {
 					</dl>
 				</div>
 			) : null}
-		</section>
+		</SettingsCard>
 	);
 }

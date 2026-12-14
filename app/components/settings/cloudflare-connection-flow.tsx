@@ -111,7 +111,7 @@ export function ReauthPrompt({
 }) {
 	const [password, setPassword] = useState("");
 	return (
-		<div className="space-y-3 rounded-[6px] bg-bg-subtle/60 p-4 ring-1 ring-border">
+		<div className="space-y-3 border-t border-border pt-4 sm:rounded-[6px] sm:border-t-0 sm:bg-bg-subtle/60 sm:p-4 sm:ring-1 sm:ring-border">
 			<div>
 				<h4 className="text-sm font-medium text-text-primary">Confirm it's you</h4>
 				<p className="mt-1 text-sm text-text-secondary">{message}</p>

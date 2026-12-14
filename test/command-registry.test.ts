@@ -245,7 +245,7 @@ describe("screener and triage in the palette", () => {
 		expect(screener?.run).toEqual({ kind: "navigate", to: "/mail/me%40example.com/screener" });
 		expect(screener?.shortcut).toEqual(["g", "s"]);
 		const settings = items.find((i) => i.id === "go:mailbox-settings:triage");
-		expect(settings?.run).toEqual({ kind: "navigate", to: "/mail/me%40example.com/settings#triage" });
+		expect(settings?.run).toEqual({ kind: "navigate", to: "/mail/me%40example.com/settings/filtering#triage" });
 		expect(settings?.keywords).toContain("split inbox");
 	});
 

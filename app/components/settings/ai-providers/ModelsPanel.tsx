@@ -110,7 +110,7 @@ export function ModelsPanel({ provider }: { provider: ProviderView }) {
 					{shown.length === 0 ? (
 						<p className="text-sm text-text-secondary">No models match.</p>
 					) : (
-						<ul className="divide-y divide-border/60 rounded-[6px] ring-1 ring-border">
+						<ul className="divide-y divide-border sm:rounded-[6px] sm:ring-1 sm:ring-border">
 							{shown.slice(0, limit).map((m) => (
 								<ModelRow
 									key={m.id}
@@ -238,7 +238,7 @@ function ModelRow({
 	}
 
 	return (
-		<li className="space-y-2 p-3">
+		<li className="space-y-2 py-3 sm:px-3">
 			<div className="flex items-start gap-2">
 				<div className="min-w-0 flex-1">
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1">

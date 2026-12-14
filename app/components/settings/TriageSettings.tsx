@@ -8,8 +8,9 @@
  */
 
 import { useEffect, useState } from "react";
-import { Inbox as InboxIcon, UserCheck } from "lucide-react";
-import { TriageIcon } from "~/components/ai-icons";
+import { Inbox as InboxIcon } from "lucide-react";
+import { Switch } from "~/components/ui/switch";
+import { SECONDARY_BUTTON_CLASS, SettingRow, SettingRows, SettingsCard } from "./settings-ui";
 import {
 	LABEL_PROMPT_MAX_LENGTH,
 	MAX_DAILY_AI_CAP,
@@ -28,40 +29,6 @@ import {
 	useSetTriagePreset,
 } from "~/queries/triage";
 import type { LabelPrompt } from "~/types";
-
-function Switch({
-	checked,
-	onChange,
-	label,
-	disabled,
-}: {
-	checked: boolean;
-	onChange: (next: boolean) => void;
-	label: string;
-	disabled?: boolean;
-}) {
-	return (
-		<button
-			type="button"
-			role="switch"
-			aria-checked={checked}
-			aria-label={label}
-			disabled={disabled}
-			onClick={() => onChange(!checked)}
-			className={cn(
-				"relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-50 touch:before:absolute touch:before:-inset-3 touch:before:content-['']",
-				checked ? "bg-violet" : "bg-bg-muted",
-			)}
-		>
-			<span
-				className={cn(
-					"absolute left-0 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform",
-					checked ? "translate-x-[18px]" : "translate-x-0.5",
-				)}
-			/>
-		</button>
-	);
-}
 
 function Check({
 	checked,
@@ -137,19 +104,19 @@ function PromptRow({ mailboxId, label }: { mailboxId: string; label: LabelPrompt
 			{ onError: (err) => showToast({ kind: "error", message: errorMessage(err, "Could not save the label.") }) },
 		);
 	return (
-		<li className="flex flex-col gap-2 py-3">
-			<div className="flex items-center gap-2">
+		<li className="flex flex-col gap-2 py-2.5 lg:flex-row lg:items-center lg:gap-3">
+			<div className="flex min-w-0 items-center gap-2 lg:w-32 lg:shrink-0">
 				<span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: label.color }} />
 				<span className="min-w-0 truncate text-sm font-medium text-text-primary">{label.name}</span>
 			</div>
-			<div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+			<div className="flex min-w-0 flex-1 gap-2">
 				<input
 					value={draft}
 					onChange={(e) => setDraft(e.target.value)}
 					maxLength={LABEL_PROMPT_MAX_LENGTH}
-					placeholder="Describe the mail for this label, e.g. Customer bug reports"
+					placeholder="Describe its mail, or leave empty"
 					aria-label={`Prompt for ${label.name}`}
-					className="h-9 min-w-0 flex-1 rounded-[6px] border border-border bg-card px-3 text-sm text-text-primary outline-none placeholder:text-text-tertiary focus:ring-2 focus:ring-ring/30"
+					className="h-9 min-w-0 flex-1 rounded-[6px] border border-border bg-card px-3 text-sm text-text-primary outline-none placeholder:text-text-tertiary focus:ring-2 focus:ring-ring/30 touch:h-11"
 				/>
 				<button
 					type="button"
@@ -157,12 +124,12 @@ function PromptRow({ mailboxId, label }: { mailboxId: string; label: LabelPrompt
 					onClick={() => save({ prompt: draft.trim() ? draft.trim() : null })}
 					className="inline-flex h-9 shrink-0 items-center justify-center rounded-[6px] border border-border px-3 text-xs font-semibold text-text-primary hover:bg-bg-muted disabled:opacity-40 touch:h-11"
 				>
-					Save prompt
+					Save
 				</button>
 			</div>
-			<div className="flex flex-wrap gap-x-4">
-				<Check checked={label.show_tab} onChange={(v) => save({ show_tab: v })} label="Inbox tab" disabled={setPrompt.isPending} />
-				<Check checked={label.auto_archive} onChange={(v) => save({ auto_archive: v })} label="Skip the Inbox" disabled={setPrompt.isPending} />
+			<div className="flex flex-wrap items-center gap-x-4">
+				<Check checked={label.show_tab} onChange={(v) => save({ show_tab: v })} label="Tab" disabled={setPrompt.isPending} />
+				<Check checked={label.auto_archive} onChange={(v) => save({ auto_archive: v })} label="Skip Inbox" disabled={setPrompt.isPending} />
 				<MoveSelect
 					mailboxId={mailboxId}
 					value={label.move_to_folder}
@@ -221,36 +188,43 @@ export default function TriageSettings({ mailboxId }: { mailboxId: string }) {
 	const customLabels = (view?.labels ?? []).filter((l) => !presetLabelIds.has(l.id));
 
 	return (
-		<section id="triage" className="scroll-mt-20 rounded-[8px] border border-border bg-card p-5">
-			<div className="mb-4 flex items-start justify-between gap-3">
-				<div className="min-w-0">
-					<h2 className="flex items-center gap-2 text-base font-semibold text-text-primary">
-						<TriageIcon size={15} className="text-text-tertiary" aria-hidden />
-						AI triage
-					</h2>
-					<p className="mt-1 text-sm text-text-secondary">
-						New mail gets the labels whose description fits, in one AI call per message. Rules always win,
-						and Spam and Trash are never touched. Newsletters, notifications and billing mail are recognised
-						from their headers without a model call. A label with a folder moves its mail there only when the
-						AI is sure, and never mail from people you have written to or replies in your conversations.
-					</p>
-				</div>
-				<Switch checked={triage.enabled} onChange={(v) => patch({ triage: { enabled: v } })} label="AI triage" />
-			</div>
-
-			<div className={cn("space-y-5", !triage.enabled && "opacity-60")}>
-				<fieldset>
-					<legend className="mb-1 text-xs font-medium text-text-secondary">Presets</legend>
-					<ul className="divide-y divide-border rounded-[6px] border border-border">
-						{(view?.presets ?? []).map((p) => (
-							<li key={p.key} className="flex flex-col gap-1.5 px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3">
-								<div className="min-w-0 flex-1">
-									<p className="text-sm font-medium text-text-primary">{p.name}</p>
-									<p className="text-[11px] text-text-secondary">{p.prompt}</p>
-								</div>
-								<div className="flex shrink-0 items-center justify-end gap-3">
+		<>
+			<SettingsCard
+				id="triage"
+				className="scroll-mt-28"
+				title="AI triage"
+				description="Labels new mail by your descriptions. Rules run first."
+				action={
+					<Switch
+						checked={triage.enabled}
+						onCheckedChange={(v) => patch({ triage: { enabled: v } })}
+						aria-label="AI triage"
+					/>
+				}
+			>
+				<div className={cn("space-y-5", !triage.enabled && "opacity-60")}>
+					{/* min-w-0: a fieldset is min-content wide by default, which defeated the truncation. */}
+					<fieldset className="min-w-0">
+						<legend className="mb-1 text-xs font-medium text-text-secondary">Presets</legend>
+						<ul className="divide-y divide-border">
+							{(view?.presets ?? []).map((p) => (
+								<li key={p.key} className="flex flex-col gap-1.5 py-2.5">
+									<div className="flex min-w-0 items-center justify-between gap-3">
+										<div className="min-w-0">
+											<p className="text-sm font-medium text-text-primary">{p.name}</p>
+											<p className="truncate text-xs text-text-secondary" title={p.prompt}>
+												{p.prompt}
+											</p>
+										</div>
+										<Switch
+											checked={p.enabled}
+											onCheckedChange={(v) => togglePreset(p.key, { enabled: v })}
+											aria-label={`${p.name} preset`}
+											disabled={setPreset.isPending}
+										/>
+									</div>
 									{p.enabled && (
-										<>
+										<div className="flex flex-wrap items-center gap-x-4">
 											<Check
 												checked={p.show_tab}
 												onChange={(v) => togglePreset(p.key, { enabled: true, show_tab: v })}
@@ -268,102 +242,92 @@ export default function TriageSettings({ mailboxId }: { mailboxId: string }) {
 												label={`Folder for ${p.name}`}
 												disabled={setPreset.isPending}
 											/>
-										</>
+										</div>
 									)}
-									<Switch
-										checked={p.enabled}
-										onChange={(v) => togglePreset(p.key, { enabled: v })}
-										label={`${p.name} preset`}
-										disabled={setPreset.isPending}
-									/>
-								</div>
-							</li>
-						))}
-					</ul>
-				</fieldset>
-
-				{customLabels.length > 0 && (
-					<div>
-						<p className="text-xs font-medium text-text-secondary">Your labels</p>
-						<p className="text-[11px] text-text-tertiary">
-							Give a label a short description to have AI apply it. Leave it empty to keep it manual.
-						</p>
-						<ul className="divide-y divide-border">
-							{customLabels.map((l) => (
-								<PromptRow key={l.id} mailboxId={mailboxId} label={l} />
+								</li>
 							))}
 						</ul>
-					</div>
-				)}
+					</fieldset>
 
-				<div className="flex flex-col gap-3 rounded-[6px] bg-bg-subtle p-3 sm:flex-row sm:items-end">
-					<label className="flex flex-col gap-1 text-xs text-text-secondary">
-						Daily AI limit
-						<input
-							type="number"
-							inputMode="numeric"
-							min={0}
-							max={MAX_DAILY_AI_CAP}
-							value={cap}
-							onChange={(e) => setCap(e.target.value)}
-							onBlur={() => {
-								const n = Math.max(0, Math.min(MAX_DAILY_AI_CAP, Math.floor(Number(cap) || 0)));
-								if (n !== triage.dailyAiCap) patch({ triage: { dailyAiCap: n } });
-							}}
-							className="h-9 w-28 rounded-[6px] border border-border bg-card px-3 text-sm text-text-primary outline-none focus:ring-2 focus:ring-ring/30"
-						/>
-					</label>
-					<p className="min-w-0 flex-1 text-[11px] text-text-secondary">
-						{view ? `${view.ai_calls_today} of ${view.daily_ai_cap} calls used today (UTC). ` : ""}
-						Each message costs 2: a safety scan and the classifier. Past the limit, mail is still
-						delivered, just not labelled.
-					</p>
-					<button
-						type="button"
-						onClick={runBackfill}
-						disabled={!triage.enabled || backfill.isPending}
-						className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[6px] border border-border bg-card px-3 text-xs font-semibold text-text-primary hover:bg-bg-muted disabled:opacity-40 touch:h-11"
-					>
-						<InboxIcon size={13} aria-hidden />
-						{backfill.isPending ? "Labelling…" : "Label recent mail"}
-					</button>
-				</div>
-				{view && view.backfill_remaining > 0 && triage.enabled && (
-					<p className="-mt-3 text-[11px] text-text-tertiary">
-						{view.backfill_remaining} message{view.backfill_remaining === 1 ? "" : "s"} from the last 14 days not
-						yet labelled.
-					</p>
-				)}
-			</div>
+					{customLabels.length > 0 && (
+						<div>
+							<p className="text-xs font-medium text-text-secondary">Your labels</p>
+							<ul className="divide-y divide-border">
+								{customLabels.map((l) => (
+									<PromptRow key={l.id} mailboxId={mailboxId} label={l} />
+								))}
+							</ul>
+						</div>
+					)}
 
-			<div className="mt-6 border-t border-border pt-5">
-				<div className="flex items-start justify-between gap-3">
-					<div className="min-w-0">
-						<h3 className="flex items-center gap-2 text-sm font-semibold text-text-primary">
-							<UserCheck size={14} className="text-text-tertiary" aria-hidden />
-							Screener
-						</h3>
-						<p className="mt-1 text-sm text-text-secondary">
-							First-time senders wait in the Screener until you say Yes or No. People you have written to,
-							replies in your threads, allowlisted senders and this domain's own mailboxes always reach the
-							Inbox.
+					<div className="flex flex-col gap-3 border-t border-border pt-4 sm:flex-row sm:items-end">
+						<label className="flex flex-col gap-1 text-xs text-text-secondary">
+							Daily AI limit
+							<input
+								type="number"
+								inputMode="numeric"
+								min={0}
+								max={MAX_DAILY_AI_CAP}
+								value={cap}
+								onChange={(e) => setCap(e.target.value)}
+								onBlur={() => {
+									const n = Math.max(0, Math.min(MAX_DAILY_AI_CAP, Math.floor(Number(cap) || 0)));
+									if (n !== triage.dailyAiCap) patch({ triage: { dailyAiCap: n } });
+								}}
+								className="h-9 w-28 rounded-[6px] border border-border bg-card px-3 text-sm text-text-primary outline-none focus:ring-2 focus:ring-ring/30"
+							/>
+						</label>
+						<p className="min-w-0 flex-1 text-xs text-text-secondary">
+							{view ? `${view.ai_calls_today} of ${view.daily_ai_cap} used today. ` : ""}
+							Each message uses 2.
 						</p>
+						<button
+							type="button"
+							onClick={runBackfill}
+							disabled={!triage.enabled || backfill.isPending}
+							className={cn(SECONDARY_BUTTON_CLASS, "justify-center touch:h-11")}
+						>
+							<InboxIcon size={13} aria-hidden />
+							{backfill.isPending ? "Labelling…" : "Label recent mail"}
+						</button>
 					</div>
-					<Switch
-						checked={screener === "unknown_only"}
-						onChange={(v) => patch({ screener: v ? "unknown_only" : "off" })}
-						label="Screener"
-					/>
+					{view && view.backfill_remaining > 0 && triage.enabled && (
+						<p className="-mt-3 text-xs text-text-tertiary">
+							{view.backfill_remaining} recent message{view.backfill_remaining === 1 ? "" : "s"} not labelled yet.
+						</p>
+					)}
 				</div>
-				<div className="mt-3">
-					<Check
-						checked={triage.screenerVerdict}
-						onChange={(v) => patch({ triage: { screenerVerdict: v } })}
-						label="Show an AI guess for each sender, e.g. Looks like cold sales"
-						disabled={screener !== "unknown_only"}
+			</SettingsCard>
+
+			<SettingsCard id="screener" className="scroll-mt-28">
+				<SettingRows>
+					<SettingRow
+						id="screener-label"
+						title="Screener"
+						description="Holds first-time senders until you say Yes or No."
+						control={
+							<Switch
+								checked={screener === "unknown_only"}
+								onCheckedChange={(v) => patch({ screener: v ? "unknown_only" : "off" })}
+								aria-labelledby="screener-label"
+							/>
+						}
 					/>
-				</div>
-			</div>
-		</section>
+					<SettingRow
+						id="screener-verdict-label"
+						title="AI guess per sender"
+						description="For example, Looks like cold sales."
+						control={
+							<Switch
+								checked={triage.screenerVerdict}
+								onCheckedChange={(v) => patch({ triage: { screenerVerdict: v } })}
+								aria-labelledby="screener-verdict-label"
+								disabled={screener !== "unknown_only"}
+							/>
+						}
+					/>
+				</SettingRows>
+			</SettingsCard>
+		</>
 	);
 }

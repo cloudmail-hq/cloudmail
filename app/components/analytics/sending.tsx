@@ -72,7 +72,7 @@ export function SetupCard({ isAdmin }: { isAdmin: boolean }) {
 							to="/settings/cloudflare"
 							className="inline-flex min-h-8 items-center font-medium text-accent-subtle-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch:min-h-11"
 						>
-							Connect in Settings → Cloudflare connection
+							Connect in Settings → Cloudflare
 						</Link>{" "}
 						or set a read-only <code>CF_ANALYTICS_TOKEN</code> Worker secret. Data is cached for 5 minutes.
 					</p>

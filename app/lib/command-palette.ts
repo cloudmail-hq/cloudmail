@@ -207,7 +207,7 @@ function navigation(source: PaletteSource): PaletteItem[] {
 			title: "AI labels and Screener",
 			subtitle: "Mailbox settings",
 			keywords: ["triage", "auto label", "split inbox", "tabs", "presets", "newsletters", "screener", "ai"],
-			run: { kind: "navigate", to: `${base}/settings#triage` },
+			run: { kind: "navigate", to: `${base}/settings/filtering#triage` },
 		});
 		for (const folder of source.folders) {
 			if ((SYSTEM_FOLDER_IDS as readonly string[]).includes(folder.id)) continue;

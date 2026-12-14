@@ -11,7 +11,7 @@
  * and "added" was easy to leave unsaved.
  */
 
-import { AtSign, Loader2, Plus, X } from "lucide-react";
+import { Loader2, Plus, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { errorMessage, showToast } from "~/lib/toast";
@@ -23,8 +23,10 @@ import api from "~/services/api";
 import { checkAlias } from "../../../shared/domains-ui";
 import {
 	InlineError,
+	Pill,
 	SECONDARY_BUTTON_CLASS,
 	SETTINGS_INPUT_CLASS,
+	SettingsCard,
 } from "./settings-ui";
 
 const TOUCH = "min-h-11 sm:min-h-9";
@@ -92,32 +94,24 @@ export default function MailboxAliases({
 	};
 
 	return (
-		<section className="rounded-[8px] border border-border bg-card p-5">
-			<div className="mb-4 min-w-0">
-				<h2 className="flex items-center gap-2 text-base font-semibold text-text-primary">
-					<AtSign size={15} className="text-text-tertiary" aria-hidden />
-					Addresses
-				</h2>
-				<p className="mt-1 text-sm text-text-secondary">
-					Mail to any of these aliases lands in this mailbox, and you can send from
-					them. {isAdmin ? "" : "Only an administrator can change them."}
-				</p>
-			</div>
-
-			<ul className="space-y-1.5">
-				<li className="flex min-h-9 items-center gap-2 rounded-[6px] border border-border bg-bg-subtle/50 px-2.5 py-1.5">
+		<SettingsCard
+			id="addresses"
+			title="Addresses"
+			description={
+				isAdmin
+					? "Mail to these aliases lands here, and you can send from them."
+					: "Mail to these aliases lands here. Only an administrator can change them."
+			}
+		>
+			<ul className="divide-y divide-border">
+				<li className="flex min-h-10 items-center gap-2 py-1.5 first:pt-0">
 					<span className="min-w-0 flex-1 break-all text-sm text-text-primary">
 						{mailboxEmail}
 					</span>
-					<span className="shrink-0 rounded-full bg-bg-muted px-2 py-0.5 text-[11px] font-medium text-text-secondary">
-						Primary
-					</span>
+					<Pill>Primary</Pill>
 				</li>
 				{draft.map((alias) => (
-					<li
-						key={alias}
-						className="flex min-h-9 items-center gap-2 rounded-[6px] border border-border bg-bg-subtle/50 px-2.5 py-1"
-					>
+					<li key={alias} className="flex min-h-10 items-center gap-2 py-1">
 						<span className="min-w-0 flex-1 break-all text-sm text-text-primary">
 							{alias}
 						</span>
@@ -135,12 +129,12 @@ export default function MailboxAliases({
 					</li>
 				))}
 				{isLoading ? (
-					<li className="flex items-center gap-2 text-sm text-text-tertiary">
+					<li className="flex items-center gap-2 py-2 text-sm text-text-tertiary">
 						<Loader2 size={13} className="animate-spin" aria-hidden />
 						Loading aliases…
 					</li>
 				) : draft.length === 0 && !loadError ? (
-					<li className="text-sm text-text-tertiary">No other addresses yet.</li>
+					<li className="py-2 text-sm text-text-tertiary">No aliases yet.</li>
 				) : null}
 			</ul>
 
@@ -187,6 +181,6 @@ export default function MailboxAliases({
 					{errorMessage(loadError, "Couldn't load aliases.")}
 				</p>
 			) : null}
-		</section>
+		</SettingsCard>
 	);
 }

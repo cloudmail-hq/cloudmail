@@ -15,6 +15,13 @@ import { InlineError, PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS, SettingsFiel
 
 export type StepUpInput = { password: string } | { code: string } | { passkey: true };
 
+
+/**
+ * A step that opens inside a settings card (change password, set up an app,
+ * confirm it's you). Flat on a phone, where the card itself is flat, so it is
+ * never a box inside a box; a light panel from `sm` up.
+ */
+export const INSET_CLASS = "space-y-3 sm:rounded-[8px] sm:bg-bg-subtle sm:p-4";
 export default function StepUpPrompt({
 	message,
 	passkeys,
@@ -50,7 +57,7 @@ export default function StepUpPrompt({
 	const usePassword = !secondFactorRequired && !passkeys && !totp;
 
 	return (
-		<div className="space-y-3 rounded-[6px] bg-bg-subtle/60 p-4 ring-1 ring-border">
+		<div className={INSET_CLASS}>
 			<div>
 				<h4 className="text-sm font-medium text-text-primary">Confirm it's you</h4>
 				<p className="mt-1 text-sm text-text-secondary">{message}</p>
@@ -128,8 +135,7 @@ export default function StepUpPrompt({
 				</form>
 			) : (
 				<p className="text-xs text-text-tertiary">
-					Lost your passkeys or phone? Sign out and sign in with a recovery code. For 5 minutes after that you can
-					change these settings.
+					Lost your passkeys or phone? Sign in with a recovery code, then change this within 5 minutes.
 				</p>
 			)}
 			<InlineError message={localError ?? error} />

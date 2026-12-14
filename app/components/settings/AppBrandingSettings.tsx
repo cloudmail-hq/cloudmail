@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { ImageIcon, Loader2, Paintbrush, Trash2, Upload } from "lucide-react";
+import { ImageIcon, Loader2, Trash2, Upload } from "lucide-react";
 import {
 	APP_NAME_MAX_LENGTH,
 	MAX_LOGO_BYTES,
@@ -24,6 +24,7 @@ import {
 import { fileToBase64, formatBytes } from "~/lib/utils";
 import { toast } from "~/lib/toast";
 import { ApiError } from "~/services/api";
+import { SECONDARY_BUTTON_CLASS, SettingsCard, SettingsPageHeader } from "./settings-ui";
 import { contrastRatio, INDIGO_ACCENT, MIN_UI_CONTRAST } from "../../../shared/color-contrast";
 
 // Indigo first: it is the app's own accent. Every preset clears 3:1 on white.
@@ -161,23 +162,15 @@ export default function AppBrandingSettings() {
 	}
 
 	return (
-		<section className="space-y-3">
-			<div className="flex items-center gap-2">
-				<Paintbrush size={14} className="text-text-tertiary" />
-				<h2 className="text-base font-semibold text-text-primary">
-					App branding
-				</h2>
-			</div>
+		<div>
+			<SettingsPageHeader title="App branding" description="Name, logo and colour for everyone on this deployment." />
 
-			<div className="space-y-5 rounded-[8px] bg-card p-5 ring-1 ring-border">
-				<p className="text-sm text-text-secondary">
-					The name and logo appear in the top-nav wordmark, the browser tab title
-					and the favicon. This applies to everyone using this deployment.
-				</p>
+			<SettingsCard>
+			<div className="space-y-6">
 
 				{isError ? (
-					<div className="flex items-center justify-between gap-3 rounded-[6px] bg-bg-subtle px-3 py-2">
-						<p className="text-xs text-text-secondary">
+					<div className="flex items-center justify-between gap-3">
+						<p className="text-sm text-destructive">
 							Couldn't load the current branding.
 						</p>
 						<button
@@ -192,7 +185,7 @@ export default function AppBrandingSettings() {
 
 				{/* Live preview of the wordmark, so the effect of a change is visible
 				    before committing to it. */}
-				<div className="flex items-center gap-2 rounded-[6px] bg-[#0a0a0a] px-3 py-2.5">
+				<div className="flex min-w-0 items-center gap-2 rounded-[6px] bg-[#0a0a0a] px-3 py-2.5">
 					{logoUrl ? (
 						<img
 							src={logoUrl}
@@ -206,11 +199,11 @@ export default function AppBrandingSettings() {
 							aria-hidden
 						/>
 					)}
-					<span className="text-base font-semibold tracking-tight text-white">
+					<span className="min-w-0 truncate text-base font-semibold tracking-tight text-white">
 						{trimmedName || "Untitled"}
 					</span>
 					{tagline.trim() ? (
-						<span className="truncate text-xs font-light text-white/50">
+						<span className="min-w-0 truncate text-xs text-white/70">
 							{tagline.trim()}
 						</span>
 					) : null}
@@ -220,7 +213,7 @@ export default function AppBrandingSettings() {
 				<div className="space-y-2">
 					<label
 						htmlFor="branding-app-name"
-						className="block text-xs font-medium uppercase tracking-wider text-text-tertiary"
+						className="block text-[13px] font-medium text-text-primary"
 					>
 						App name
 					</label>
@@ -234,18 +227,15 @@ export default function AppBrandingSettings() {
 						placeholder="cloudmail"
 						className="h-10 w-full max-w-sm rounded-[6px] border border-border bg-card px-3 text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-text-primary/30 disabled:opacity-60"
 					/>
-					<p className="text-xs text-text-tertiary">
-						{appName.length}/{APP_NAME_MAX_LENGTH}
-					</p>
 				</div>
 
 				{/* ------------------------------- Tagline ---------------------------- */}
 				<div className="space-y-2">
 					<label
 						htmlFor="branding-tagline"
-						className="block text-xs font-medium uppercase tracking-wider text-text-tertiary"
+						className="block text-[13px] font-medium text-text-primary"
 					>
-						Tagline <span className="normal-case">(optional)</span>
+						Tagline <span className="font-normal text-text-secondary">(optional)</span>
 					</label>
 					<input
 						id="branding-tagline"
@@ -263,7 +253,7 @@ export default function AppBrandingSettings() {
 				<div className="space-y-2">
 					<label
 						htmlFor="branding-accent"
-						className="block text-xs font-medium uppercase tracking-wider text-text-tertiary"
+						className="block text-[13px] font-medium text-text-primary"
 					>
 						Accent colour
 					</label>
@@ -302,10 +292,7 @@ export default function AppBrandingSettings() {
 							/>
 						))}
 					</div>
-					<p className="text-xs text-text-tertiary">
-						Used for the wordmark glyph when no logo is uploaded, and as the installed
-						app's title-bar colour.
-					</p>
+					<p className="text-xs text-text-secondary">For the glyph when there's no logo, and the app title bar.</p>
 					{accentContrast !== null && accentContrast < MIN_UI_CONTRAST ? (
 						<p
 							role="status"
@@ -327,9 +314,7 @@ export default function AppBrandingSettings() {
 
 				{/* -------------------------------- Logo ------------------------------ */}
 				<div className="space-y-2">
-					<span className="block text-xs font-medium uppercase tracking-wider text-text-tertiary">
-						Company logo
-					</span>
+					<span className="block text-[13px] font-medium text-text-primary">Logo</span>
 					<div className="flex flex-wrap items-center gap-3">
 						<div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-border bg-bg-subtle">
 							{logoUrl ? (
@@ -373,14 +358,14 @@ export default function AppBrandingSettings() {
 								type="button"
 								onClick={() => fileInput.current?.click()}
 								disabled={busy}
-								className="inline-flex items-center gap-1.5 rounded-[6px] border border-border px-3 py-1.5 text-xs font-medium text-text-primary hover:bg-bg-subtle disabled:cursor-not-allowed disabled:opacity-60"
+								className={`${SECONDARY_BUTTON_CLASS} h-8`}
 							>
 								{uploadLogo.isPending ? (
 									<Loader2 size={13} className="animate-spin" aria-hidden />
 								) : (
 									<Upload size={13} aria-hidden />
 								)}
-								{logoUrl ? "Replace logo" : "Upload logo"}
+								{logoUrl ? "Replace" : "Upload"}
 							</button>
 
 							{logoUrl ? (
@@ -388,7 +373,7 @@ export default function AppBrandingSettings() {
 									type="button"
 									onClick={onRemoveLogo}
 									disabled={busy}
-									className="inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1.5 text-sm text-text-secondary hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+									className="inline-flex h-8 items-center gap-1.5 rounded-[6px] px-2.5 text-[13px] text-text-secondary hover:text-destructive disabled:cursor-not-allowed disabled:opacity-60"
 								>
 									<Trash2 size={13} aria-hidden />
 									Remove
@@ -396,24 +381,19 @@ export default function AppBrandingSettings() {
 							) : null}
 						</div>
 					</div>
-					<p className="text-xs text-text-tertiary">
-						PNG, JPEG, WebP or GIF up to {formatBytes(MAX_LOGO_BYTES)}. A wide
-						transparent PNG around 120×40 works best.
+					<p className="text-xs text-text-secondary [overflow-wrap:anywhere]">
+						PNG, JPEG, WebP or GIF, up to {formatBytes(MAX_LOGO_BYTES)}. No SVG.
 						{branding?.logoFilename ? ` Current: ${branding.logoFilename}.` : ""}
-					</p>
-					<p className="text-xs text-text-tertiary">
-						SVG isn't accepted: it can carry script, and the logo is served from
-						this app's own origin.
 					</p>
 				</div>
 
 				{error ? (
-					<p className="text-xs text-red-600 dark:text-red-400" role="alert">
+					<p className="text-xs text-destructive" role="alert">
 						{error}
 					</p>
 				) : null}
 
-				<div className="flex flex-wrap items-center gap-3 border-t border-border/60 pt-4">
+				<div className="flex flex-wrap items-center gap-3 border-t border-border pt-5">
 					<button
 						type="button"
 						onClick={onSave}
@@ -431,7 +411,7 @@ export default function AppBrandingSettings() {
 						disabled={busy || isLoading}
 						className="text-sm text-text-secondary hover:text-text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-60"
 					>
-						Reset to default
+						Reset
 					</button>
 					{dirty ? (
 						<span className="text-xs text-text-tertiary">
@@ -440,6 +420,7 @@ export default function AppBrandingSettings() {
 					) : null}
 				</div>
 			</div>
-		</section>
+			</SettingsCard>
+		</div>
 	);
 }
