@@ -24,27 +24,34 @@
  */
 
 /**
- * `bytes=a-b`, `bytes=a-` or `bytes=-n`; anything else is not a single range.
- * Matched after removing whitespace, so the pattern has no adjacent optional
- * runs to backtrack over on a crafted header (a long run of spaces).
+ * `bytes=a-b`, `bytes=a-` or `bytes=-n`, with optional whitespace around the
+ * tokens but not inside a number; anything else is not a single range. The
+ * pattern has no adjacent optional runs, so it cannot backtrack on a crafted
+ * header, and over-long headers are refused before matching.
  */
-const SINGLE_RANGE = /^bytes=(\d*)-(\d*)$/i;
+const SINGLE_RANGE = /^bytes[ \t]*=[ \t]*(\d*)[ \t]*-[ \t]*(\d*)[ \t]*$/i;
 /** Range headers longer than this are not a single range anyone sends. */
 const MAX_RANGE_HEADER = 200;
+
+/** The parsed single range, or null. `bytes=5-2` (last before first) is invalid. */
+function parseSingleRange(value: string | null): { first: number | null; last: number | null } | null {
+	if (!value || value.length > MAX_RANGE_HEADER) return null;
+	const m = SINGLE_RANGE.exec(value);
+	if (!m) return null;
+	const [, a, b] = m;
+	if (a === "" && b === "") return null;
+	const first = a === "" ? null : Number(a);
+	const last = b === "" ? null : Number(b);
+	if (first !== null && last !== null && last < first) return null;
+	return { first, last };
+}
 
 /**
  * Whether `value` is one syntactically valid byte range. A malformed or
  * multi-range header is ignored (whole object, 200), as RFC 9110 §14.2 allows.
- * `bytes=5-2` (last before first) is invalid syntax, so also ignored.
  */
 export function isSingleByteRange(value: string | null): value is string {
-	if (!value || value.length > MAX_RANGE_HEADER) return false;
-	const m = SINGLE_RANGE.exec(value.replace(/[ \t]/g, ""));
-	if (!m) return false;
-	const [, first, last] = m;
-	if (first === "" && last === "") return false;
-	if (first !== "" && last !== "" && Number(last) < Number(first)) return false;
-	return true;
+	return parseSingleRange(value) !== null;
 }
 
 /** R2 reports an unsatisfiable range by throwing with code 10039. */
@@ -95,7 +102,11 @@ export async function serveR2Object(
 	 * client sending both is revalidating, and a 304 or a full 200 both answer
 	 * it correctly.
 	 */
-	let range: string | null = isSingleByteRange(rangeHeader) ? rangeHeader.replace(/[ \t]/g, "") : null;
+	const parsed = parseSingleRange(rangeHeader);
+	// Normalised for R2: `bytes=a-b` with no whitespace.
+	let range: string | null = parsed
+		? `bytes=${parsed.first ?? ""}-${parsed.last ?? ""}`
+		: null;
 	let onlyIf: R2Conditional | Headers | undefined;
 	let ifRangeTag: string | null = null;
 	if (ifNoneMatch) {
@@ -144,6 +155,17 @@ export async function serveR2Object(
 	}
 
 	const body = obj as Body;
+	// R2 in production throws 10039 for a start past the end; local R2
+	// (Miniflare) instead serves the whole object. Check the start against the
+	// size here so both give the 416 HTTP asks for.
+	if (range && parsed?.first !== null && parsed?.first !== undefined && parsed.first >= body.size) {
+		headers.set("Content-Range", `bytes */${body.size}`);
+		headers.set("Accept-Ranges", "bytes");
+		headers.set("ETag", body.httpEtag);
+		// Nothing of the body is sent; release the stream.
+		void body.body?.cancel().catch(() => undefined);
+		return new Response(null, { status: 416, headers });
+	}
 	if (range && body.range) {
 		const { offset, length } = resolvedRange(body.range, body.size);
 		headers.set("ETag", body.httpEtag);

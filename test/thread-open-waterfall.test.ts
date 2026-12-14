@@ -7,7 +7,7 @@
  * is what `useMarkThreadRead` does on success: patch the open conversation's
  * cached read flags and refetch only lists, tabs, triage and counts.
  */
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
@@ -196,4 +196,30 @@ it("keeps a stale mark on a patched entry", () => {
 	markThreadReadInCache(qc, "mb", "t1");
 	expect(qc.getQueryData<Email[]>(threadKey)!.every((e) => e.read)).toBe(true);
 	expect(invalidated(qc, threadKey)).toBe(true);
+});
+
+it("repairs a held GET when the patch runs inside a real mutation's onSuccess", async () => {
+	// Production order: the helper runs in onSuccess, and the mutation's own
+	// success event is published after it. That event must not cancel the
+	// repair of a GET answered before the write.
+	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const key = queryKeys.emails.thread("mb", "t1", "inbox");
+	let release: () => void = () => {};
+	const gate = new Promise<void>((r) => (release = r));
+	const queryFn = vi.fn(async () => {
+		await gate;
+		return [row("a", "t1", false)];
+	});
+	const observer = new QueryObserver(qc, { queryKey: key, queryFn });
+	const unsubscribe = observer.subscribe(() => undefined);
+	await Promise.resolve();
+	const mutation = new MutationObserver(qc, {
+		mutationFn: async () => ({ ok: true }),
+		onSuccess: () => markThreadReadInCache(qc, "mb", "t1"),
+	});
+	await mutation.mutate();
+	release();
+	await vi.waitFor(() => expect(qc.getQueryData<Email[]>(key)?.[0]?.read).toBe(true));
+	expect(queryFn).toHaveBeenCalledTimes(1);
+	unsubscribe();
 });

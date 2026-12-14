@@ -210,6 +210,35 @@ function changeTick(qc: QueryClient): number {
 }
 
 /**
+ * Like `changeTick`, but counting only what can make a mark-read's in-flight
+ * answers newer than the write: an invalidation of a mail query (the live
+ * poll, Refresh), or another mutation starting. The mark-read's own
+ * lifecycle events (it settles after its `onSuccess` runs) are not counted,
+ * so the deferred repair is not cancelled by the write it repairs for.
+ */
+const laterChangeCounters = new WeakMap<QueryClient, { n: number }>();
+function laterChangeTick(qc: QueryClient): number {
+	let counter = laterChangeCounters.get(qc);
+	if (!counter) {
+		const c = { n: 0 };
+		counter = c;
+		laterChangeCounters.set(qc, c);
+		qc.getMutationCache().subscribe((event) => {
+			if (event.type === "added") c.n += 1;
+		});
+		qc.getQueryCache().subscribe((event) => {
+			if (
+				event.type === "updated" &&
+				event.action.type === "invalidate" &&
+				event.query.queryKey[0] === "emails"
+			)
+				c.n += 1;
+		});
+	}
+	return counter.n;
+}
+
+/**
  * Runs `fetch` and reports whether it raced a change: a mutation running when
  * it began, or one that started or settled, or a mail query invalidated,
  * before it returned. Such an answer may predate the change.
@@ -601,16 +630,15 @@ export function markThreadReadInCache(qc: QueryClient, mailboxId: string, thread
 
 	// The deferred pass runs only while nothing has changed since this write
 	// (the tick is read after the invalidation above, which is this write's
-	// own): a later mutation (Mark unread, a move) or any mail-query
+	// own): a later mutation starting (Mark unread, a move) or any mail-query
 	// invalidation (the live poll seeing a new reply, Refresh) means those
 	// loads may carry state newer than the write, and patching them would
-	// overwrite it. They are then left as they land.
+	// overwrite it. They are then left as they land. This mutation settling
+	// after its onSuccess is not counted (see `laterChangeTick`).
 	if (pending.length > 0) {
-		const tick = changeTick(qc);
+		const tick = laterChangeTick(qc);
 		void Promise.allSettled(pending).then(() => {
-			// The counter also moves when a mutation starts or settles, this one's
-			// own success included; it was read after that.
-			if (changeTick(qc) === tick) apply();
+			if (laterChangeTick(qc) === tick) apply();
 		});
 	}
 }

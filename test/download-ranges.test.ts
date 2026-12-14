@@ -30,10 +30,17 @@ function parseRange(h: Headers, size: number): { offset: number; length: number 
 		return { offset: size - n, length: n };
 	}
 	const offset = Number(a);
-	if (offset >= size) throw new Error("get: The requested range is not satisfiable (10039)");
+	// Production R2 throws 10039; Miniflare (local dev) instead serves the
+	// whole object, which `LOCAL_R2` switches to.
+	if (offset >= size) {
+		if (LOCAL_R2.on) return { offset: 0, length: size };
+		throw new Error("get: The requested range is not satisfiable (10039)");
+	}
 	const end = b === "" ? size - 1 : Math.min(Number(b), size - 1);
 	return { offset, length: end - offset + 1 };
 }
+
+const LOCAL_R2 = { on: false };
 
 function fakeBucket(blobs: Record<string, string>) {
 	const calls: { key: string; options?: R2GetOptions }[] = [];
@@ -154,6 +161,18 @@ describe("attachment download", () => {
 		expect(res.status).toBe(416);
 		expect(res.headers.get("Content-Range")).toBe("bytes */10");
 		expect(await res.text()).toBe("");
+	});
+
+	it("answers 416 too when local R2 serves the whole object instead of throwing", async () => {
+		LOCAL_R2.on = true;
+		try {
+			const { get } = build();
+			const res = await get(ATT_PATH, { Range: "bytes=10-20" });
+			expect([res.status, res.headers.get("Content-Range")]).toEqual([416, "bytes */10"]);
+			expect(await res.text()).toBe("");
+		} finally {
+			LOCAL_R2.on = false;
+		}
 	});
 
 	it("serves a multi-range request whole, with 200", async () => {
@@ -277,5 +296,7 @@ describe("isSingleByteRange on hostile input", () => {
 		expect(isSingleByteRange(header)).toBe(false);
 		expect(performance.now() - t).toBeLessThan(50);
 		expect(isSingleByteRange("bytes= 0 - 9 ")).toBe(true);
+		// Whitespace inside a number is not a range: ignored, whole object.
+		expect(isSingleByteRange("bytes=1 0-1 1")).toBe(false);
 	});
 });
