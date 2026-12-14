@@ -26,7 +26,7 @@ export default function UpdatesSettings() {
 			</SectionHeading>
 
 			<div className="space-y-4 rounded-[8px] bg-card p-5 ring-1 ring-border">
-				{(updates.isError || check.isError) && data && <InlineError message="Refresh failed. Showing the last result. Try again." />}
+				{(updates.isError || (check.isError && check.submittedAt >= updates.dataUpdatedAt)) && data && <InlineError message="Refresh failed. Showing the last result. Try again." />}
 				{updates.isError && !data ? (
 					<InlineError message="Couldn't load the update status." />
 				) : !data ? (

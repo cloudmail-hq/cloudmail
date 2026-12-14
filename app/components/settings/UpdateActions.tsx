@@ -97,8 +97,9 @@ export function VerifyUpdate({ data }: { data: UpdateStatus }) {
 	useEffect(() => {
 		if (health.data?.version && health.data.version !== version) void qc.invalidateQueries({ queryKey: updatesKey });
 	}, [health.data, version, qc]);
+	// A newer release replaces the target, including one already installed.
 	useEffect(() => {
-		if (!target && data.updateAvailable && data.latest) setTarget(data.latest);
+		if (data.updateAvailable && data.latest && (!target || compareVersions(data.latest, target) > 0)) setTarget(data.latest);
 	}, [target, data.latest, data.updateAvailable]);
 	useEffect(() => {
 		if (!supported || (!installed && !attempt)) return;

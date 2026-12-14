@@ -43,8 +43,8 @@ a change to what a licence covers.
   checks that the accounts database and every mailbox ran their migrations and
   names any mailbox that didn't. **Verify migrations** runs it again on demand.
 - **Open tabs notice the new version.** A tab left open during an update shows
-  a **Reload** notice instead of running old code against the new Worker, and
-  reloads by itself once if a page part it needs is gone.
+  a **Reload** notice instead of running old code against the new Worker. It
+  never reloads by itself, so a draft that hasn't saved yet stays.
 
 ### Changed
 

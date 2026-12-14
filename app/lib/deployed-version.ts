@@ -5,19 +5,18 @@
  * set in workers/index.ts). When it differs from the version this page was
  * built from, the tab is running old JavaScript against a new Worker: show
  * one toast offering a reload. Nobody is reloaded without asking, because a
- * reload would drop an open draft.
+ * reload would drop a draft that has not saved yet.
  *
- * A lazy chunk that fails to load (`vite:preloadError`) after a deploy means
- * the old file is gone. Reload once to pick up the new build; a second
- * failure within a minute is left to the error screen, so a broken deploy
- * never loops.
+ * A lazy chunk that fails to load (`vite:preloadError`) may mean a deploy
+ * removed the old file, or only that the network dropped. Ask the Worker
+ * which version it runs and offer the same reload when it changed; otherwise
+ * leave the error to the code that asked for the chunk.
  */
 
 import { APP_VERSION } from "../../shared/app-version";
 import { APP_VERSION_HEADER, isVersion } from "../../shared/updates";
 import { showToast } from "~/lib/toast";
 
-const RELOAD_KEY = "cloudmail-chunk-reload";
 let announced: string | null = null;
 
 /** Called with each API response's header value. Cheap: one string compare. */
@@ -40,20 +39,15 @@ export function resetDeployedVersion(): void {
 	announced = null;
 }
 
-export function installChunkRecovery(): void {
-	if (typeof window === "undefined") return;
-	window.addEventListener("vite:preloadError", (event) => {
-		let last = 0;
-		try {
-			last = Number(sessionStorage.getItem(RELOAD_KEY)) || 0;
-		} catch { /* private mode: still try once per page */ }
-		if (Date.now() - last < 60_000) return;
-		try {
-			sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
-		} catch { /* see above */ }
-		event.preventDefault();
-		window.location.reload();
-	});
+export function installChunkRecovery(fetcher: typeof fetch = (...args) => fetch(...args)): () => void {
+	if (typeof window === "undefined") return () => {};
+	const onError = () => {
+		void fetcher("/api/v1/health", { cache: "no-store" })
+			.then((res) => noticeDeployedVersion(res.headers.get(APP_VERSION_HEADER)))
+			.catch(() => { /* offline: nothing changed that a reload would fix */ });
+	};
+	window.addEventListener("vite:preloadError", onError);
+	return () => window.removeEventListener("vite:preloadError", onError);
 }
 
 export { APP_VERSION_HEADER };

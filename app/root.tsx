@@ -214,7 +214,7 @@ export default function App() {
 	// Keeps the "System" preference live: without this, the OS flipping to dark
 	// while the tab is open would not be picked up until a reload.
 	useEffect(() => initThemeSync(), []);
-	// After a deploy, an open tab's lazy chunks may be gone: reload once.
+	// After a deploy, an open tab's lazy chunks may be gone: offer a reload.
 	useEffect(() => installChunkRecovery(), []);
 	// Production only: a service worker in dev would cache Vite's modules and
 	// serve stale code across HMR reloads.

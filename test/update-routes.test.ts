@@ -76,7 +76,7 @@ describe("guided upgrades", () => {
 		expect(sent).toHaveLength(1);
 		expect(sent[0][0]).toBe("https://api.github.com/repos/org/mail/actions/workflows/cloudmail-update.yml/dispatches");
 		expect(sent[0][1].redirect).toBe("error");
-		expect(JSON.parse(String(sent[0][1].body))).toEqual({ ref: "production", inputs: { version: latest } });
+		expect(JSON.parse(String(sent[0][1].body))).toEqual({ ref: "production", inputs: { version: latest }, return_run_details: true });
 	});
 
 	it("requires confirmation, active configuration, a fresh matching target and working bindings", async () => {

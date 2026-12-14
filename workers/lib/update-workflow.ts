@@ -16,7 +16,8 @@ export async function dispatchUpdate(repository: string, token: string, version:
 	const res = await send(base + "/actions/workflows/cloudmail-update.yml/dispatches", {
 		...options,
 		method: "POST",
-		body: JSON.stringify({ ref: default_branch, inputs: { version } }),
+		// Without return_run_details GitHub answers 204 and no run id.
+		body: JSON.stringify({ ref: default_branch, inputs: { version }, return_run_details: true }),
 	});
 	if (res.status === 204) return null;
 	if (res.status !== 200) throw new Error("Workflow unavailable");

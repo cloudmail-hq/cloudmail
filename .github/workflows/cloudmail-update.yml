@@ -159,6 +159,8 @@ jobs:
           # the branch's "cloudmail-update-made" ref, which nobody else writes.
           # Anything else on the branch, amended commits included, is someone's.
           foreign() {
+            # A branch that is gone holds nothing of anyone's.
+            [ -n "$(git ls-remote origin "refs/heads/$1" | cut -f1)" ] || return 1
             git fetch -q origin "refs/heads/$1" 2>/dev/null || { echo "Could not verify the branch"; return 0; }
             local tip made
             tip="$(git rev-parse FETCH_HEAD)"

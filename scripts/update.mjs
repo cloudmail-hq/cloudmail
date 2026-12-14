@@ -847,13 +847,14 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 	if (check) return { ...result, status: "available" };
 
 	// Fetch the releases we need.
+	// A tag that moved between listing and fetching is a stop, reported like any other.
 	const fetchRef = ({ tag, sha }) => {
 		const ref = `refs/cloudmail-releases/${tag}`;
 		g(["fetch", "--quiet", "--no-tags", upstream, `+refs/tags/${tag}:${ref}`]);
-		if (g(["rev-parse", ref]) !== sha) throw new Error(`Tag ${tag} changed while updating. Check the release before retrying.`);
+		return g(["rev-parse", ref]) === sha ? null : `Tag ${tag} changed while updating. Check the release before retrying.`;
 	};
-	fetchRef(target);
-	if (base) fetchRef(base);
+	const moved = [fetchRef(target), base ? fetchRef(base) : null].filter(Boolean);
+	if (moved.length) return { ...result, status: "unsafe", problems: moved };
 	// Release tags are annotated: work with the commits they point at.
 	const targetRev = g(["rev-parse", `refs/cloudmail-releases/${target.tag}^{commit}`]);
 	// The base is the public commit this copy last took: what the customer
