@@ -10,10 +10,9 @@
  * A page body: the route around it gives the heading and the back link. Rows
  * are the same `AuditEntryRow` as the deployment log.
  *
- * Renders nothing at all for a caller who lacks `manageSettings` here. The Worker
- * refuses them with a 403 regardless — the gate is the boundary, this is only
- * courtesy — but an error panel on a page they can otherwise use would read as a
- * fault rather than as "not your business".
+ * A caller who lacks `manageSettings` here gets one plain line instead of the
+ * log. The Worker refuses them with a 403 regardless (the gate is the boundary,
+ * this is only courtesy); an error panel would read as a fault.
  */
 
 import { useState } from "react";
@@ -27,8 +26,10 @@ export default function MailboxAccessLog({ mailboxId }: { mailboxId: string }) {
 	const [filter, setFilter] = useState<AuditFilter>({});
 	const { data, isLoading, error, refetch } = useMailboxAudit(mailboxId, { filter });
 
-	// Not permitted to see it: say nothing rather than showing a failure.
-	if (error instanceof ApiError && error.status === 403) return null;
+	// Not permitted to see it: a plain line, not a failure panel.
+	if (error instanceof ApiError && error.status === 403) {
+		return <p className="text-sm text-text-secondary">Only people who manage this mailbox can see its access log.</p>;
+	}
 
 	return (
 		<SettingsCard>

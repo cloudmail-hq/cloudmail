@@ -75,14 +75,12 @@ export default function AssistantSettings({ isAdmin }: { isAdmin: boolean }) {
 	const browserZone = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "UTC";
 	const brief = prefs?.brief;
 
-	const statuses = [update.status, updateAi.status];
-	const status = statuses.includes("pending")
-		? "pending"
-		: statuses.includes("error")
-			? "error"
-			: statuses.includes("success")
-				? "success"
-				: "idle";
+	// The newest settled save decides: an old failure on one mutation must not
+	// hide a later success on the other.
+	const latest = [update, updateAi]
+		.filter((m) => m.status !== "idle")
+		.sort((a, b) => b.submittedAt - a.submittedAt)[0];
+	const status = [update.status, updateAi.status].includes("pending") ? "pending" : (latest?.status ?? "idle");
 	const adminOnly = !isAdmin || !ai;
 
 	return (

@@ -453,7 +453,7 @@ export default function NotificationSettings() {
 					/>
 					<SettingRow
 						title="Quiet hours"
-						description={`Hold notifications between these times, in ${prefs.quietHours.timeZone || "your AI assistant time zone"}.`}
+						description={`Hold notifications between these times, in ${prefs.quietHours.timeZone || "the daily brief's time zone (UTC until you set one)"}.`}
 						control={
 							<Switch
 								checked={prefs.quietHours.enabled}
