@@ -60,7 +60,7 @@ A send answers `202` in two different ways. Branch on `status`.
   "approval_url": "{{BASE_URL}}/mail/support%40example.com/approvals?id=apr_0123456789abcdef0123",
   "expires_at": "2026-12-01T12:00:00.000Z",
   "reason": "approval_required",
-  "message": "Not sent yet. This mailbox requires the user to approve agent sends. Tell the user it is waiting in Pending approval; do not retry or send it another way."
+  "message": "Not sent yet. This mailbox requires the user to approve agent sends. Give the user approval_url: it opens this message in its conversation, where they approve or reject it. Do not retry or send it another way."
 }
 ```
 

@@ -35,7 +35,7 @@ import {
 	type HoldPayload,
 } from "../workers/lib/agent-send-gate";
 import { classifySendFailure, type ComposedDraft, type HeldEnrollment } from "../workers/lib/held-send";
-import { preSend, refusalBody, type SendActor } from "../workers/lib/pre-send";
+import { preSend, refusalBody, requestActor, type SendActor } from "../workers/lib/pre-send";
 import type { CredentialInfo, Principal } from "../workers/lib/authz";
 import { credentialFor } from "../workers/lib/mailbox";
 import { toolSendEmail } from "../workers/lib/tools";
@@ -309,6 +309,20 @@ describe("actorNeedsGate (per credential, not per transport)", () => {
 });
 
 describe("agentApprovalRule in preSend", () => {
+	it("builds approval_url on the caller's origin, so the link is absolute and clickable", async () => {
+		const { env } = makeEnv({});
+		const result = await gate(env, tokenActor(hermesToken, "mcp", { origin: "https://mail.example.net" }));
+		const body = refusalBody(result as never);
+		expect(body.approval_url).toBe(`https://mail.example.net/mail/${encodeURIComponent(MB)}/approvals?id=${body.approval_id}`);
+		expect(String(body.message)).toContain("approval_url");
+	});
+
+	it("takes the origin of a REST request through requestActor", () => {
+		const actor = requestActor({ var: { authMethod: "token" }, req: { url: "https://mail.example.net/api/v1/mailboxes/x/emails" } });
+		expect(actor.origin).toBe("https://mail.example.net");
+		expect(requestActor({ var: {} }).origin).toBeNull();
+	});
+
 	it("holds a token's send in approve mode, storing the composed message, and does not clear it", async () => {
 		const { env, bucket: b } = makeEnv({});
 		const result = await gate(env, tokenActor());

@@ -1480,7 +1480,7 @@ const schemas: Record<string, SchemaObject> = {
 		{
 			status: str({ const: "pending_approval" }),
 			approval_id: str(),
-			approval_url: str({ format: "uri" }),
+			approval_url: str({ format: "uri", description: "Full link on the host the request used. It opens the held message inside its conversation, where a person approves, edits or rejects it." }),
 			expires_at: str({ format: "date-time" }),
 			reason: strEnum(["approval_required", "injection_suspected"]),
 			message: str(),

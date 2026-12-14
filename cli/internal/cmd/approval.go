@@ -66,6 +66,7 @@ when a default mailbox is configured.`),
 			if listAll || !a.mailboxExplicit {
 				res, err := a.Client.ListAllApprovals(a.Ctx(c), status, a.pageLimit(0))
 				if err == nil {
+					a.absoluteApprovalLinks(res.Approvals)
 					where := fmt.Sprintf("%d mailbox(es)", len(res.MailboxesChecked))
 					if len(res.MailboxesChecked) == 1 {
 						where = res.MailboxesChecked[0]
@@ -95,6 +96,7 @@ when a default mailbox is configured.`),
 			if err != nil {
 				return err
 			}
+			a.absoluteApprovalLinks(items)
 			return a.emit(output.Result{
 				Data:      items,
 				Columns:   approvalColumns(),
@@ -113,7 +115,7 @@ when a default mailbox is configured.`),
 		Args:  cobra.ExactArgs(1),
 		Long: strings.TrimSpace(`
 Show one held send: the message exactly as approving sends it, its approval_url
-(the page that opens it directly), its status and, once sent, each message's id
+(the link that opens it in its conversation, to approve, edit or reject), its status and, once sent, each message's id
 and delivery status. Without --mailbox the id is looked up in every mailbox you
 can read.`),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -524,6 +526,14 @@ func (a *App) staleRevisionError(c *cobra.Command, err error, mb, id string, sen
 // from whichever readable mailbox holds it (falling back to the default
 // mailbox on a deployment without the lookup route).
 func (a *App) getApproval(c *cobra.Command, id string) (*api.Approval, error) {
+	item, err := a.findApproval(c, id)
+	if err == nil && item != nil {
+		item.ApprovalURL = a.absoluteLink(item.ApprovalURL)
+	}
+	return item, err
+}
+
+func (a *App) findApproval(c *cobra.Command, id string) (*api.Approval, error) {
 	if !a.mailboxExplicit {
 		item, err := a.Client.FindApproval(a.Ctx(c), id)
 		if err == nil {
@@ -558,6 +568,10 @@ func (a *App) emitDecision(item *api.Approval, expired bool) error {
 			WithRemediation("ask the user whether to send it again")
 	case item.Status == "pending" || item.Status == "sending":
 		_ = a.emit(res)
+		if item.Status == "pending" && item.ApprovalURL != "" {
+			a.Out.Info("a person approves it here:")
+			a.Out.Info("%s", item.ApprovalURL)
+		}
 		e := fail.New(fail.Network, "APPROVAL_PENDING", "still waiting for a person to decide").
 			WithRemediation("give the user the approval_url, then run `cloudmail approval wait %s` again", item.ID)
 		e.Retryable = true
