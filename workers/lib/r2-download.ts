@@ -23,8 +23,14 @@
  * served Content-Type from a safety allowlist, not from what was written to R2.
  */
 
-/** `bytes=a-b`, `bytes=a-` or `bytes=-n`; anything else is not a single range. */
-const SINGLE_RANGE = /^bytes=\s*(\d*)\s*-\s*(\d*)\s*$/i;
+/**
+ * `bytes=a-b`, `bytes=a-` or `bytes=-n`; anything else is not a single range.
+ * Matched after removing whitespace, so the pattern has no adjacent optional
+ * runs to backtrack over on a crafted header (a long run of spaces).
+ */
+const SINGLE_RANGE = /^bytes=(\d*)-(\d*)$/i;
+/** Range headers longer than this are not a single range anyone sends. */
+const MAX_RANGE_HEADER = 200;
 
 /**
  * Whether `value` is one syntactically valid byte range. A malformed or
@@ -32,8 +38,8 @@ const SINGLE_RANGE = /^bytes=\s*(\d*)\s*-\s*(\d*)\s*$/i;
  * `bytes=5-2` (last before first) is invalid syntax, so also ignored.
  */
 export function isSingleByteRange(value: string | null): value is string {
-	if (!value) return false;
-	const m = SINGLE_RANGE.exec(value);
+	if (!value || value.length > MAX_RANGE_HEADER) return false;
+	const m = SINGLE_RANGE.exec(value.replace(/[ \t]/g, ""));
 	if (!m) return false;
 	const [, first, last] = m;
 	if (first === "" && last === "") return false;
@@ -89,7 +95,7 @@ export async function serveR2Object(
 	 * client sending both is revalidating, and a 304 or a full 200 both answer
 	 * it correctly.
 	 */
-	let range: string | null = isSingleByteRange(rangeHeader) ? rangeHeader : null;
+	let range: string | null = isSingleByteRange(rangeHeader) ? rangeHeader.replace(/[ \t]/g, "") : null;
 	let onlyIf: R2Conditional | Headers | undefined;
 	let ifRangeTag: string | null = null;
 	if (ifNoneMatch) {

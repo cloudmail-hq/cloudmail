@@ -583,7 +583,6 @@ export function markThreadReadInCache(qc: QueryClient, mailboxId: string, thread
 	 * too. `markRead` is idempotent, so a second pass is harmless.
 	 */
 	const pending = apply();
-	if (pending.length > 0) void Promise.allSettled(pending).then(() => apply());
 
 	// Everything else under the prefix except per-message and per-thread
 	// entries, which a read flag on this thread cannot change.
@@ -599,6 +598,21 @@ export function markThreadReadInCache(qc: QueryClient, mailboxId: string, thread
 			return true;
 		},
 	});
+
+	// The deferred pass runs only while nothing has changed since this write
+	// (the tick is read after the invalidation above, which is this write's
+	// own): a later mutation (Mark unread, a move) or any mail-query
+	// invalidation (the live poll seeing a new reply, Refresh) means those
+	// loads may carry state newer than the write, and patching them would
+	// overwrite it. They are then left as they land.
+	if (pending.length > 0) {
+		const tick = changeTick(qc);
+		void Promise.allSettled(pending).then(() => {
+			// The counter also moves when a mutation starts or settles, this one's
+			// own success included; it was read after that.
+			if (changeTick(qc) === tick) apply();
+		});
+	}
 }
 
 /** `["emails", mailboxId, emailId]`: one message's detail. */

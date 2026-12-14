@@ -268,3 +268,14 @@ describe("isSingleByteRange", () => {
 		for (const no of [null, "", "bytes=1-0", "bytes=0-1,3-4", "bytes=-", "bytes=x-"]) expect(isSingleByteRange(no), String(no)).toBe(false);
 	});
 });
+
+describe("isSingleByteRange on hostile input", () => {
+	it("rejects a long run of spaces quickly instead of backtracking", async () => {
+		const { isSingleByteRange } = await import("../workers/lib/r2-download");
+		const header = "bytes=" + " ".repeat(50_000) + "x";
+		const t = performance.now();
+		expect(isSingleByteRange(header)).toBe(false);
+		expect(performance.now() - t).toBeLessThan(50);
+		expect(isSingleByteRange("bytes= 0 - 9 ")).toBe(true);
+	});
+});

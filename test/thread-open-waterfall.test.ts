@@ -146,6 +146,30 @@ it("patches a thread GET that was in flight when the write landed, once it lands
 	unsubscribe();
 });
 
+it("skips the deferred patch when mail changed after the write (live poll, Mark unread)", async () => {
+	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const key = queryKeys.emails.thread("mb", "t1", "inbox");
+	// The GET resolves after a newer change: a reply "c" that is genuinely unread.
+	let release: () => void = () => {};
+	const gate = new Promise<void>((r) => (release = r));
+	const queryFn = vi.fn(async () => {
+		await gate;
+		return [row("a", "t1", true), row("c", "t1", false)];
+	});
+	const observer = new QueryObserver(qc, { queryKey: key, queryFn });
+	const unsubscribe = observer.subscribe(() => undefined);
+	await Promise.resolve();
+	markThreadReadInCache(qc, "mb", "t1");
+	// The live poll sees the new reply and invalidates the mailbox's mail
+	// queries (`useMailboxLiveUpdates`), without refetching this one yet.
+	void qc.invalidateQueries({ queryKey: ["emails", "mb"] }, { cancelRefetch: false });
+	release();
+	await vi.waitFor(() => expect(qc.getQueryData<Email[]>(key)).toBeDefined());
+	await settle();
+	expect(qc.getQueryData<Email[]>(key)!.find((e) => e.id === "c")!.read).toBe(false);
+	unsubscribe();
+});
+
 it("does not let a raced hover prefetch keep its pre-write answer as fresh", async () => {
 	const qc = new QueryClient();
 	let release!: () => void;
