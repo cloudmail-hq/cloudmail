@@ -157,19 +157,26 @@ export function cleanComposeBody(raw: string | null | undefined): string | null 
 	return text ? text : null;
 }
 
+/** A whole line that only introduces the subject. */
+const SUBJECT_LEAD_IN =
+	/^(?:sure[,!.]?\s*)?(?:here(?:'s| is| are)\s+(?:a|an|the|your|my|some)?\s*(?:suggested\s+|possible\s+)?subject(?:\s+lines?)?|suggested subject(?:\s+line)?)\s*:$/i;
+
 const PAIRS: Record<string, string> = { '"': '"', "'": "'", "“": "”", "‘": "’" };
 
 /** One line, unquoted, bounded. Null when the model gave nothing usable. */
 export function cleanSubject(raw: string | null | undefined): string | null {
 	if (!raw) return null;
+	// Skip code fences and the model's lead-in ("Sure! Here is the subject
+	// line:"), and take the first line that is left.
 	const line = raw
 		.replace(/\r/g, "")
 		.split("\n")
 		.map((l) => l.trim())
-		.find((l) => l.length > 0);
+		.find((l) => l.length > 0 && !/^```/.test(l) && !SUBJECT_LEAD_IN.test(l));
 	if (!line) return null;
 	const cleaned = line
-		.replace(/^subject:\s*/i, "")
+		.replace(/^(?:sure[,!.]?\s*)?here(?:'s| is)\s+(?:a|an|the|your|my)?\s*(?:suggested\s+)?subject(?:\s+line)?\s*:\s*/i, "")
+		.replace(/^(?:suggested\s+)?subject(?:\s+line)?:\s*/i, "")
 		.replace(/^(["'“‘])(.*)(["'”’])$/, (all, open: string, inner: string, close: string) =>
 			PAIRS[open] === close ? inner.trim() : all,
 		)

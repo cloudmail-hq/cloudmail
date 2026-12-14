@@ -77,5 +77,9 @@ describe("output cleanup", () => {
 		expect(cleanSubject("'Thursday at Sam's house'")).toBe("Thursday at Sam's house");
 		expect(cleanSubject("Sam's notes from Thursday's call")).toBe("Sam's notes from Thursday's call");
 		expect(cleanSubject("“Board deck”")).toBe("Board deck");
+		// Lead-ins and fences are skipped, on their own line or inline.
+		expect(cleanSubject("Sure! Here is the subject line:\nThursday at 3 works")).toBe("Thursday at 3 works");
+		expect(cleanSubject("```\nThursday at 3\n```")).toBe("Thursday at 3");
+		expect(cleanSubject("Here's a subject line: Board deck for Thursday")).toBe("Board deck for Thursday");
 	});
 });

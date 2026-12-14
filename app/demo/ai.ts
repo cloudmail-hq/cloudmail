@@ -796,7 +796,13 @@ export function composeAssist(body: { action?: unknown; instructions?: unknown; 
 	};
 	if (action === "subject") {
 		if (!text) return null;
-		const first = text.replace(/^(?:hi|hello|dear)\b[^\n.!?]{0,40},\s*\n+/i, "").split(/(?<=[.!?])\s|\n/)[0] ?? "";
+		// Skip a greeting that is a line of its own ("Hi Dr. Smith,", "Hi Sam."),
+		// short and with more text below it; a greeting line that carries the
+		// message ("Hi team, the release is delayed.") is the message.
+		const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+		const greeting = (l: string) => /^(?:hi|hello|dear|hey)\b/i.test(l) && l.length <= 30 && /[,.!]$/.test(l);
+		const body = lines.length > 1 && greeting(lines[0]!) ? lines.slice(1).join("\n") : lines.join("\n");
+		const first = body.split(/(?<=[!?])\s|(?<=[^A-Z][a-z]\.)\s|\n/).find((l) => l.trim()) ?? "";
 		const subject = first.replace(/[.!?]+$/, "").trim().slice(0, 80);
 		return subject ? { action, subject } : null;
 	}
