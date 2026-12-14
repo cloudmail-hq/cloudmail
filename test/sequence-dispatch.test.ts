@@ -246,9 +246,16 @@ describe("dispatching due steps", () => {
 
 	it("completes the enrollment once every step has gone out", async () => {
 		const h = harness();
+		// On an upgraded deployment whose due-time index is complete. During the
+		// backfill the check is deferred (see sequence-due-index.test.ts).
+		h.bucket.store.set("sequence-index/backfill.json", JSON.stringify({ pass: 2, after: null, done: true }));
 		putTemplate(h, "welcome");
 		putEnrollment(h, "enr-1");
 		putStep(h, "step-1");
+		// The markers `enrollPerson` would have written with the row.
+		const at = String(readStep(h, "step-1").scheduledAt).padStart(12, "0");
+		h.bucket.store.set(`sequence-due/${at}-step-1`, "");
+		h.bucket.store.set("sequence-pending/enr-1/step-1", "");
 
 		await dispatchDueSequenceEmails(h.env);
 

@@ -99,12 +99,27 @@ export async function dispatchDueSequenceEmails(
 	// deployment's cron does no work here.
 	if (await backgroundLocked(env)) return result;
 
-	const due = await sequences.getPendingEmails(env.BUCKET);
+	// Index rows written before the due-time index existed. One R2 read per
+	// tick (none once this isolate has seen it finish) after the backfill is
+	// done; a bounded slice of the old full scan per tick until then. A failure
+	// here must not stop sends that are already indexed.
+	await sequences.ensureDueIndex(env.BUCKET).catch((e) =>
+		console.error("sequence index backfill failed:", (e as Error).message),
+	);
+
+	// Reads only due markers, at most `limit` steps, sorted by scheduledAt
+	// ascending so the most overdue go first.
+	const due = await sequences.getPendingEmails(env.BUCKET, { limit });
+
+	// Completion checks put off while the backfill ran. Costs one list call per
+	// tick once the backfill is done, nothing before.
+	await sequences.completeDeferredEnrollments(env.BUCKET).catch((e) =>
+		console.error("sequence completion recheck failed:", (e as Error).message),
+	);
+
 	if (due.length === 0) return result;
 
-	// `getPendingEmails` already sorts by scheduledAt ascending, so slicing takes
-	// the most overdue first.
-	for (const pending of due.slice(0, limit)) {
+	for (const pending of due) {
 		try {
 			const outcome = await dispatchOne(env, pending);
 			if (outcome === "sent") result.sent += 1;

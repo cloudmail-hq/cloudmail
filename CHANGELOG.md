@@ -24,6 +24,24 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.19.2 - 2026-12-14
+
+### Changed
+
+- **Sequence sends no longer slow down as history grows.** The five-minute
+  sequence check used to read every sequence step ever scheduled to find the
+  few that were due, so it got slower with every send and could hit
+  Cloudflare's per-run request limit at about 1,000 steps. It now keeps a small
+  index of pending steps and reads only the due ones (3 storage calls on a quiet
+  run instead of one per step ever written). Existing steps are indexed
+  automatically in small batches over the first runs after updating; nothing
+  to do.
+  If you ever roll back to a version before 1.19.2 and then update again,
+  delete the `sequence-index/backfill.json` object from your R2 bucket
+  before you update, so the update indexes the steps enrolled during the
+  rollback. Deleting it after the update can leave those steps unsent until
+  the Worker restarts.
+
 ## 1.19.1 - 2026-12-14
 
 ### Fixed
