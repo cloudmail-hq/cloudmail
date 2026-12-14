@@ -97,10 +97,13 @@ export function VerifyUpdate({ data }: { data: UpdateStatus }) {
 	useEffect(() => {
 		if (health.data?.version && health.data.version !== version) void qc.invalidateQueries({ queryKey: updatesKey });
 	}, [health.data, version, qc]);
-	// A newer release replaces the target, including one already installed.
+	// A pending target stays until it is installed and its check has finished;
+	// only then does a newer release take its place.
+	const checking = progress.endsWith("…");
 	useEffect(() => {
-		if (data.updateAvailable && data.latest && (!target || compareVersions(data.latest, target) > 0)) setTarget(data.latest);
-	}, [target, data.latest, data.updateAvailable]);
+		if (!data.updateAvailable || !data.latest) return;
+		if (!target || (installed && !checking && compareVersions(data.latest, target) > 0)) setTarget(data.latest);
+	}, [target, installed, checking, data.latest, data.updateAvailable]);
 	useEffect(() => {
 		// An aborted earlier run must not leave "Checking…" behind.
 		if (!supported || (!installed && !attempt)) { setProgress(""); return; }
@@ -136,7 +139,11 @@ export function VerifyUpdate({ data }: { data: UpdateStatus }) {
 			setProgress("");
 			setError(err instanceof ApiError ? err.message : "Verification stopped. Check the deployment and retry.");
 		});
-		return () => controller.abort();
+		return () => {
+			controller.abort();
+			// An aborted run must not leave "Checking…" behind.
+			setProgress((p) => (p.endsWith("…") ? "" : p));
+		};
 	}, [version, attempt, installed, supported]);
 	if (!supported) return null;
 	return <div className="space-y-2 text-sm text-text-secondary">
@@ -144,7 +151,7 @@ export function VerifyUpdate({ data }: { data: UpdateStatus }) {
 		{progress && <p role="status">{progress}</p>}
 		{error && <InlineError message={error} />}
 		<div className="flex flex-wrap items-center gap-3">
-			<button type="button" className={SECONDARY_BUTTON_CLASS} disabled={progress.endsWith("…")} onClick={() => setAttempt((v) => v + 1)}>Verify migrations on {version}</button>
+			<button type="button" className={SECONDARY_BUTTON_CLASS} disabled={checking} onClick={() => setAttempt((v) => v + 1)}>Verify migrations on {version}</button>
 			<Link className={LINK} to="/settings/status">System status</Link>
 			{installed && <button type="button" className={LINK} onClick={() => window.location.reload()}>Reload app</button>}
 		</div>

@@ -273,15 +273,29 @@ export function ErrorBoundary({ error }: { error: unknown }) {
 				<p className="mb-5 text-sm font-light text-text-secondary">
 					{description}
 				</p>
-				<button
-					type="button"
-					onClick={() => {
-						window.location.href = "/";
-					}}
-					className="rounded-[6px] bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground"
-				>
-					Go to mail
-				</button>
+				{status === null ? (
+					<p className="mb-4 text-xs text-text-tertiary">If cloudmail was just updated, reloading picks up the new version.</p>
+				) : null}
+				<div className="flex gap-2">
+					{status === null ? (
+						<button
+							type="button"
+							onClick={() => window.location.reload()}
+							className="rounded-[6px] border border-border px-3 py-1.5 text-xs font-semibold text-text-primary"
+						>
+							Reload
+						</button>
+					) : null}
+					<button
+						type="button"
+						onClick={() => {
+							window.location.href = "/";
+						}}
+						className="rounded-[6px] bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground"
+					>
+						Go to mail
+					</button>
+				</div>
 			</div>
 		</div>
 	);
