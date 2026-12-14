@@ -108,6 +108,12 @@ const DUE_TIME_DIGITS = 12;
  */
 const ORPHAN_MARKER_GRACE_MS = 15 * 60 * 1000;
 
+/**
+ * Due-index keys one dispatch tick may look at while paging past stale
+ * markers. Each due key costs one row read, so this also bounds those reads.
+ */
+const MAX_DUE_KEYS_PER_TICK = 250;
+
 function dueKey(email: Pick<SequenceEmail, "id" | "scheduledAt">): string {
   // Floored: `delayHours` may be fractional. A floored key sorts no later than
   // the real time, and the row's own `scheduledAt` still decides whether it is due.
@@ -193,9 +199,12 @@ interface IndexState {
 
 /**
  * Wait between the end of pass 1 and the start of pass 2: long enough for
- * requests on old-version isolates to have finished.
+ * requests on old-version isolates to have finished, and for a gradual
+ * deployment of the update to have reached 100%. Until pass 2 is done, cancel
+ * and completion keep the old full-scan behaviour, so the only cost of a long
+ * wait is that finished enrollments flip to `completed` later.
  */
-const VERIFY_PASS_DELAY_SECONDS = 3600;
+export const VERIFY_PASS_DELAY_SECONDS = 24 * 3600;
 
 /**
  * R2 calls one cron tick may spend on the backfill.
@@ -739,29 +748,48 @@ export async function getPendingEmails(
   const nowMs = options.now !== undefined ? options.now * 1000 : Date.now();
   const now = Math.floor(nowMs / 1000);
 
-  // Twice the batch, so a few stale or not-quite-due markers at the head of the
-  // index don't shrink the batch. Each is cleaned up below, so they do not
-  // build up from tick to tick.
-  const page = await bucket.list({ prefix: DUE_PREFIX, limit: Math.min(1000, limit * 2) });
-
+  // Pages of twice the batch, so a few stale or not-quite-due markers at the
+  // head of the index don't shrink the batch. Stale markers sort ahead of newer
+  // due steps (a rollback to an older version can leave many: it sends rows
+  // without deleting their markers), so keep paging past them within one tick,
+  // up to MAX_DUE_KEYS_PER_TICK keys, rather than spending whole ticks only
+  // cleaning. Each page read is one list call plus one read per due key.
+  const pageSize = Math.min(1000, limit * 2);
   const candidates: { key: string; emailId: string; uploaded?: Date }[] = [];
   const malformed: string[] = [];
-  for (const object of page.objects) {
-    const parsed = parseDueKey(object.key);
-    if (!parsed) {
-      malformed.push(object.key);
-      continue;
+  let after: string | undefined;
+  let examined = 0;
+  const rows: { key: string; emailId: string; uploaded?: Date; row: SequenceEmail | null }[] = [];
+  for (;;) {
+    const page = await bucket.list({ prefix: DUE_PREFIX, limit: pageSize, ...(after ? { startAfter: after } : {}) });
+    let reachedFuture = false;
+    const pageCandidates: typeof candidates = [];
+    for (const object of page.objects) {
+      const parsed = parseDueKey(object.key);
+      if (!parsed) {
+        malformed.push(object.key);
+        continue;
+      }
+      // Keys sort by time, so on real R2 everything after the first future key
+      // is also in the future. Filtering instead of breaking keeps that true
+      // for callers that don't sort.
+      if (parsed.at > now) {
+        reachedFuture = true;
+        continue;
+      }
+      pageCandidates.push({ key: object.key, emailId: parsed.emailId, uploaded: object.uploaded });
     }
-    // Keys sort by time, so on real R2 everything after the first future key is
-    // also in the future. Filtering instead of breaking keeps that true for
-    // callers that don't sort.
-    if (parsed.at > now) continue;
-    candidates.push({ key: object.key, emailId: parsed.emailId, uploaded: object.uploaded });
+    candidates.push(...pageCandidates);
+    rows.push(
+      ...(await Promise.all(
+        pageCandidates.map(async (c) => ({ ...c, row: await readScheduledEmail(bucket, c.emailId) })),
+      )),
+    );
+    examined += page.objects.length;
+    after = page.objects[page.objects.length - 1]?.key;
+    const usable = rows.filter((r) => r.row && r.row.status === "pending").length;
+    if (!page.truncated || reachedFuture || usable >= limit || examined >= MAX_DUE_KEYS_PER_TICK || !after) break;
   }
-
-  const rows = await Promise.all(
-    candidates.map(async (c) => ({ ...c, row: await readScheduledEmail(bucket, c.emailId) })),
-  );
 
   const due: SequenceEmail[] = [];
   const staleKeys: string[] = [...malformed];

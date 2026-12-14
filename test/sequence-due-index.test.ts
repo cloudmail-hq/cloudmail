@@ -462,7 +462,7 @@ describe("backfill of rows written before the index", () => {
 		expect(h.bucket.listed).not.toContain("sequence-emails/");
 	});
 
-	it("runs a single verification pass an hour later, then stops for good", async () => {
+	it("runs a single verification pass a day later, then stops for good", async () => {
 		const h = harness();
 		putLegacyStep(h.bucket, "a", { scheduledAt: now() + 72 * HOUR });
 		await sequences.ensureDueIndex(h.r2);
@@ -470,7 +470,7 @@ describe("backfill of rows written before the index", () => {
 		// A row an old-version isolate wrote without markers during the rollout.
 		putLegacyStep(h.bucket, "b", { scheduledAt: now() + 72 * HOUR });
 
-		const tomorrow = now() + 2 * HOUR;
+		const tomorrow = now() + sequences.VERIFY_PASS_DELAY_SECONDS + HOUR;
 		const second = await sequences.ensureDueIndex(h.r2, { now: tomorrow });
 		expect(second.indexed).toBe(2);
 		expect(keys(h.bucket, "sequence-due/").some((k) => k.endsWith("-b"))).toBe(true);
@@ -528,7 +528,7 @@ describe("backfill of rows written before the index", () => {
 		expect(h.bucket.listed.filter((p) => p === "sequence-emails/")).toHaveLength(1);
 
 		// Pass 2 runs an hour later and completes the index; the check then runs.
-		await sequences.ensureDueIndex(h.r2, { now: now() + 2 * HOUR });
+		await sequences.ensureDueIndex(h.r2, { now: now() + sequences.VERIFY_PASS_DELAY_SECONDS + HOUR });
 		await dispatchDueSequenceEmails(h.env);
 		expect(enrollmentStatus()).toBe("completed");
 		expect(keys(h.bucket, "sequence-index/recheck/")).toEqual([]);
@@ -607,23 +607,48 @@ describe("enrolment that fails part way", () => {
 });
 
 describe("deferred completion marker during the backfill", () => {
-	it("writes it once per enrollment and never blocks marking a step sent", async () => {
+	it("never blocks marking a step sent when the marker write fails", async () => {
 		const h = harness();
 		putTemplate(h.bucket);
 		putSequence(h.bucket, "seq-1", [0, 0]);
 		const { scheduledEmails } = await enroll(h, "p1");
-		// Backfill not done. Any second write to the recheck key fails, as a
-		// rate-limited R2 would answer it.
+		// Backfill not done. Every write to the recheck key fails, as a
+		// rate-limited or erroring R2 would answer it.
 		const put = h.bucket.put.bind(h.bucket);
 		let recheckWrites = 0;
 		h.bucket.put = async (key: string, value: string) => {
-			if (key.startsWith("sequence-index/recheck/") && ++recheckWrites > 1) throw new Error("429");
+			if (key.startsWith("sequence-index/recheck/")) {
+				recheckWrites += 1;
+				throw new Error("429");
+			}
 			return put(key, value);
 		};
-		for (const step of scheduledEmails) await sequences.markEmailSent(h.r2, step.id, `msg-${step.id}`);
-		expect(recheckWrites).toBe(1);
+		for (const step of scheduledEmails) {
+			await expect(sequences.markEmailSent(h.r2, step.id, `msg-${step.id}`)).resolves.toBeTruthy();
+		}
+		// Tried for each send (the key never got written), never fatal.
+		expect(recheckWrites).toBe(2);
 		for (const step of scheduledEmails) {
 			expect(JSON.parse(h.bucket.store.get(`sequence-emails/${step.id}.json`)!.value).status).toBe("sent");
 		}
+	});
+});
+
+describe("a backlog of stale markers at the head of the index", () => {
+	it("pages past them in one tick instead of spending ticks only cleaning", async () => {
+		const h = harness();
+		markBackfillDone(h.bucket);
+		putTemplate(h.bucket);
+		putSequence(h.bucket, "seq-1", [0]);
+		// 120 old markers for rows already sent, as a rollback leaves them.
+		const old = String(Math.floor(Date.now() / 1000) - 7 * 86400).padStart(12, "0");
+		for (let i = 0; i < 120; i++) {
+			const id = `old-${String(i).padStart(3, "0")}`;
+			h.bucket.set(`sequence-emails/${id}.json`, JSON.stringify({ id, enrollmentId: "gone", stepOrder: 1, templateSlug: "welcome", scheduledAt: Number(old), status: "sent", sentAt: 1, sentEmailId: "x" }));
+			h.bucket.set(`sequence-due/${old}-${id}`, "");
+		}
+		await enroll(h, "p1");
+		const result = await dispatchDueSequenceEmails(h.env, { limit: 5 });
+		expect(result.sent).toBe(1);
 	});
 });
