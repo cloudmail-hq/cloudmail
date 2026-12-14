@@ -24,6 +24,23 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.19.4 - 2026-12-14
+
+### Fixed
+
+- **People and Contacts have room at the edges.** On a computer the list and
+  the open person or contact are now two rounded panels 8px in from the window
+  and 8px apart, like Mail's list and reader, instead of one surface running
+  edge to edge. Rows are inset rounded tiles as in the mail list, so an avatar
+  sits 26px from the window (it was 12px) and the highlight no longer touches
+  the panel edge. A contact's address, phone and note line up under the name.
+- **People and Contacts on a phone.** Rows sit 6px in from the screen edge, as
+  in the mail list. An opened person's Back is an arrow, not the word, so at
+  320px the name starts 104px in instead of 120px. Their messages are flush
+  rows split by a rule rather than cards 16px in, so an opened message's text
+  gets the full width. "All contacts" is a 44px row whose arrow lines up with
+  the contact below it.
+
 ## 1.19.3 - 2026-12-14
 
 ### Fixed

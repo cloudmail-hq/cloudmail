@@ -145,15 +145,15 @@ function TimelineMessage({
   return (
     <li
       className={cn(
-        "rounded-[8px] border border-border bg-card transition-colors",
-        !email.read && !outbound && "border-l-2 border-l-violet"
+        "border-b border-border bg-card transition-colors md:rounded-[8px] md:border",
+        !email.read && !outbound && "border-l-2 border-l-violet md:border-l-2"
       )}
     >
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
-        className="flex w-full items-start gap-3 px-3 py-2.5 text-left hover:bg-bg-muted/50"
+        className="flex w-full items-start gap-3 px-4 py-2.5 text-left hover:bg-bg-muted/50 md:px-3"
       >
         <span className="mt-0.5 shrink-0 text-text-tertiary">
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -207,7 +207,7 @@ function TimelineMessage({
       </button>
 
       {expanded && (
-        <div className="border-t border-border px-3 py-3">
+        <div className="border-t border-border px-4 py-3 md:px-3">
           {!email.thread_id ? (
             <p className="text-xs text-text-tertiary">
               This message has no conversation history.
@@ -250,13 +250,19 @@ export default function PersonDetail({ person, onBack }: PersonDetailProps) {
     <div className="flex h-full flex-col">
       {/* Person header */}
       <div className="shrink-0 border-b border-border bg-card px-4 pb-2.5 pt-3">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 max-md:gap-2">
+          {/*
+            An icon, as in the mail reader. The word "Back" beside it took 70px
+            of a 320px header and pushed the name onto a column of its own.
+          */}
           <button
+            type="button"
             onClick={onBack}
-            className="flex items-center gap-1.5 rounded-[6px] px-2 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-muted hover:text-text-primary md:hidden"
+            aria-label="Back to people"
+            title="Back to people"
+            className="-ml-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[6px] text-text-secondary transition-colors hover:bg-bg-muted hover:text-text-primary md:hidden"
           >
-            <ArrowLeft size={13} />
-            Back
+            <ArrowLeft size={18} aria-hidden />
           </button>
 
           <SenderAvatar
@@ -291,15 +297,19 @@ export default function PersonDetail({ person, onBack }: PersonDetailProps) {
         </div>
       </div>
 
-      {/* Timeline */}
-      <div className="smooth-scroll flex-1 overflow-y-auto p-4">
+      {/*
+        Timeline. On a phone the messages are flush rows split by a rule, not
+        cards 16px in: an opened one holds the message in a frame of its own,
+        and a card around that frame is two frames on a 320px screen.
+      */}
+      <div className="smooth-scroll flex-1 overflow-y-auto md:p-4">
         {isLoading ? (
           <div className="flex items-center justify-center gap-2 py-16">
             <Loader2 className="h-4 w-4 animate-spin text-text-tertiary" />
             <span className="text-sm text-text-tertiary">Loading messages…</span>
           </div>
         ) : error ? (
-          <div className="rounded-[8px] border border-destructive/50 bg-destructive/10 px-4 py-3">
+          <div className="rounded-[8px] border border-destructive/50 bg-destructive/10 px-4 py-3 max-md:m-4">
             <p className="text-sm text-destructive">
               {error instanceof Error
                 ? error.message
@@ -317,7 +327,7 @@ export default function PersonDetail({ person, onBack }: PersonDetailProps) {
             </p>
           </div>
         ) : (
-          <ol className="space-y-2">
+          <ol className="md:space-y-2">
             {emails.map((email) => (
               <TimelineMessage
                 key={`${email.mailboxId}:${email.id}`}

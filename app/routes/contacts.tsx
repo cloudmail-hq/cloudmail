@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { useUIStore } from "~/hooks/useUIStore";
 import { mailHref } from "~/lib/app-nav";
-import { BookUser, Mail, Phone, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowLeft, BookUser, Mail, Phone, Plus, Search, Trash2, X } from "lucide-react";
 import DashboardLayout from "~/components/DashboardLayout";
 import { ModuleBar } from "~/components/ModuleBar";
 import ContactForm, { type ContactSeed } from "~/components/calendar/ContactForm";
@@ -108,7 +108,7 @@ export default function ContactsPage() {
 		if (!mailboxId) return null;
 		if (panel.kind === "new") {
 			return (
-				<div className="p-4 md:p-6">
+				<div className="px-4 py-3 md:py-4">
 					<h2 className="mb-3 text-[15px] font-semibold text-text-primary">New contact</h2>
 					<ContactForm mailboxId={mailboxId} contact={null} seed={panel.seed} onDone={(saved) => setPanel(saved ? { kind: "view", id: saved.id, contact: saved } : { kind: "none" })} />
 				</div>
@@ -116,7 +116,7 @@ export default function ContactsPage() {
 		}
 		if (panel.kind === "edit" && selected) {
 			return (
-				<div className="p-4 md:p-6">
+				<div className="px-4 py-3 md:py-4">
 					<h2 className="mb-3 text-[15px] font-semibold text-text-primary">Edit contact</h2>
 					<ContactForm mailboxId={mailboxId} contact={selected} onDone={(saved) => setPanel(saved ? { kind: "view", id: saved.id, contact: saved } : { kind: "none" })} />
 				</div>
@@ -124,7 +124,7 @@ export default function ContactsPage() {
 		}
 		if (panel.kind === "view" && selected) {
 			return (
-				<div className="space-y-4 p-4 md:p-6">
+				<div className="space-y-4 px-4 py-3 md:py-4">
 					<div className="flex items-center gap-3">
 						<Avatar c={selected} />
 						<div className="min-w-0 flex-1">
@@ -135,7 +135,7 @@ export default function ContactsPage() {
 							Edit
 						</button>
 					</div>
-					<ul className="space-y-1.5 text-sm">
+					<ul className="space-y-1.5 text-sm md:pl-11">
 						{selected.emails.map((e) => (
 							<li key={e.value} className="flex items-center gap-2">
 								<Mail size={13} className="text-text-tertiary" aria-hidden />
@@ -162,7 +162,7 @@ export default function ContactsPage() {
 							</li>
 						))}
 					</ul>
-					{selected.note && <p className="whitespace-pre-wrap text-sm text-text-secondary">{selected.note}</p>}
+					{selected.note && <p className="whitespace-pre-wrap text-sm text-text-secondary md:pl-11">{selected.note}</p>}
 				</div>
 			);
 		}
@@ -222,10 +222,15 @@ export default function ContactsPage() {
 
 	return (
 		<DashboardLayout fillViewport>
-			<div className="flex min-h-0 w-full flex-1 flex-col bg-card">
+			{/*
+			  From `md`, the list and the contact are two rounded panels on the
+			  page colour, 8px in from the window and 8px apart, like Mail and
+			  People. A phone keeps one flush surface.
+			*/}
+			<div className="flex min-h-0 w-full flex-1 flex-col bg-card md:bg-background">
 				<ModuleBar label="Contacts" navLabel="Contacts" icon={BookUser} />
 				<h1 className="sr-only">Contacts</h1>
-				<div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 md:px-4">
+				<div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 md:border-b-0 md:px-2 md:pb-2 md:pt-0">
 					<label className="relative order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1">
 						<Search size={14} className="pointer-events-none absolute left-2.5 top-2.5 text-text-tertiary" aria-hidden />
 						<span className="sr-only">Search contacts</span>
@@ -236,16 +241,16 @@ export default function ContactsPage() {
 						<Plus size={14} aria-hidden /> New contact
 					</button>
 				</div>
-				{isError && <p className="mx-3 mt-2 text-xs text-destructive">{(error as Error)?.message || "Could not load contacts."}</p>}
+				{isError && <p className="mx-3 mt-2 text-xs text-destructive md:mx-2 md:mb-2 md:mt-0">{(error as Error)?.message || "Could not load contacts."}</p>}
 				{!loading && !mailboxId ? (
-					<p className="p-6 text-sm text-text-secondary">You have no mailbox to keep contacts in yet.</p>
+					<p className="p-4 text-sm text-text-secondary md:mx-2 md:mb-2 md:rounded-xl md:bg-card">You have no mailbox to keep contacts in yet.</p>
 				) : (
-					<div className="flex min-h-0 flex-1">
-						<div className={cn("min-h-0 w-full shrink-0 overflow-y-auto border-r border-border md:w-[340px]", showDetail ? "hidden md:block" : "block")}>
+					<div className="flex min-h-0 flex-1 md:gap-2 md:px-2 md:pb-2">
+						<div className={cn("min-h-0 w-full shrink-0 overflow-y-auto bg-card md:w-[340px] md:rounded-xl", showDetail ? "hidden md:block" : "block")}>
 							{isLoading ? (
-								<p className="p-4 text-sm text-text-secondary">Loading…</p>
+								<p className="px-4 py-3 text-sm text-text-secondary">Loading…</p>
 							) : contacts.length === 0 ? (
-								<p className="p-4 text-sm text-text-secondary">{debounced ? "No contact matches." : "No contacts yet."}</p>
+								<p className="px-4 py-3 text-sm text-text-secondary">{debounced ? "No contact matches." : "No contacts yet."}</p>
 							) : (
 								<>
 									{ticked.length > 0 && (
@@ -280,7 +285,7 @@ export default function ContactsPage() {
 											</BarButton>
 										</div>
 									)}
-									<ul aria-label="Contacts">
+									<ul aria-label="Contacts" className="space-y-px px-1.5 py-1">
 										{contacts.map((c) => {
 											const isChecked = checked.has(c.id);
 											const selecting = ticked.length > 0;
@@ -289,8 +294,8 @@ export default function ContactsPage() {
 												<li
 													key={c.id}
 													className={cn(
-														"group relative flex items-center gap-2.5 px-3 py-2 hover:bg-bg-subtle",
-														selectedId === c.id ? "bg-bg-muted" : isChecked && "bg-accent-subtle/60",
+														"group relative flex items-center gap-2.5 rounded-lg px-3 py-2 hover:bg-bg-muted",
+														selectedId === c.id ? "bg-accent-subtle" : isChecked && "bg-accent-subtle/60",
 													)}
 												>
 													{/*
@@ -329,7 +334,7 @@ export default function ContactsPage() {
 								</>
 							)}
 							{hasNextPage && (
-								<div className="flex items-center justify-between gap-2 px-3 py-2 text-[11px] text-text-tertiary">
+								<div className="flex items-center justify-between gap-2 px-4 py-2 text-[11px] text-text-tertiary">
 									<span>
 										Showing {contacts.length} of {total}.
 									</span>
@@ -339,11 +344,14 @@ export default function ContactsPage() {
 								</div>
 							)}
 						</div>
-						<div className={cn("min-w-0 flex-1 overflow-y-auto", showDetail ? "block" : "hidden md:block")}>
+						<div className={cn("min-w-0 flex-1 overflow-y-auto bg-card md:rounded-xl", showDetail ? "block" : "hidden md:block")}>
 							{showDetail && (
-								<button type="button" className="m-3 text-xs font-medium text-text-secondary hover:text-text-primary md:hidden" onClick={() => setPanel({ kind: "none" })}>
-									← All contacts
-								</button>
+								// A row of its own, so the arrow lines up with the content below.
+								<div className="border-b border-border px-2 md:hidden">
+									<button type="button" className="inline-flex h-11 items-center gap-1.5 rounded-[6px] px-2 text-sm font-medium text-text-secondary hover:bg-bg-muted hover:text-text-primary" onClick={() => setPanel({ kind: "none" })}>
+										<ArrowLeft size={16} aria-hidden /> All contacts
+									</button>
+								</div>
 							)}
 							{detail}
 						</div>
