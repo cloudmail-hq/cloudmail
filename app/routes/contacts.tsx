@@ -211,7 +211,8 @@ export default function ContactsPage() {
 			for (const id of ids) rest.delete(id);
 			return rest;
 		});
-		if (selectedId && ids.includes(selectedId)) setPanel({ kind: "none" });
+		// The panel as it is now: a form opened while the delete ran stays open.
+		setPanel((p) => ((p.kind === "view" || p.kind === "edit") && ids.includes(p.id) ? { kind: "none" } : p));
 		if (failed > 0) toast.error(failed === ids.length ? "Could not delete the contacts." : `Could not delete ${failed} of ${ids.length} contacts.`);
 	};
 
