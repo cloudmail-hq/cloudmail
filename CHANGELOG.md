@@ -24,6 +24,20 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.17.1 - 2026-12-14
+
+### Changed
+
+- **Conversations open faster.** The conversation is requested together with
+  the message instead of after it, using the thread id already in the list.
+  With 150 ms of network latency, opening a thread went from about 375 ms to
+  225 ms. Marking a thread read no longer fetches the open message again.
+- **Downloads support resuming and seeking.** Attachments and original
+  messages answer `Range` (206), `If-None-Match` (304) and out-of-range
+  requests (416), and always send `ETag`, `Content-Length` and
+  `Accept-Ranges`. Video and audio seeking, PDF viewers and resumed downloads
+  no longer read the whole file each time.
+
 ## 1.17.0 - 2026-12-13
 
 ### Added

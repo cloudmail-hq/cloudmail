@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Cloudflare, Inc. Licensed under the Apache License 2.0 (LICENSES/Apache-2.0.txt).
 // This file has been modified. This file as a whole is licensed under the Fair Core License (LICENSE).
 
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, type QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
 import api from "~/services/api";
 import type { DeliveryEvent, Email, EmailPriority } from "~/types";
 import { awaitingTerminalEvent } from "~/lib/delivery-timeline";
@@ -283,6 +284,63 @@ export function prefetchConversation(
 }
 
 /**
+ * The thread id of `emailId`, read from what the cache already holds, so the
+ * reader can start the thread GET together with the detail GET instead of
+ * after it.
+ *
+ * The message was almost always opened from a list row, and every list page
+ * carries `thread_id`; without this the reader waited a full round trip for
+ * `useEmail` before `useThreadReplies` could even be keyed. Looks in the
+ * cached detail first, then in any cached page that holds the row for this
+ * mailbox: folder pages, inbox tabs, label pages, search pages and threads
+ * (all hold `Email` rows as `emails`, `results` or a plain array).
+ *
+ * Read once per open (memoised on the ids). A list refetched while the reader
+ * is open does not change a message's thread, and the caller prefers the
+ * resolved detail's own `thread_id` the moment it lands, so a row that was
+ * wrong or missing costs at most the old serial request, never a wrong
+ * conversation on screen.
+ */
+export function useListedThreadId(
+	mailboxId: string | undefined,
+	emailId: string | undefined,
+): string | null | undefined {
+	const qc = useQueryClient();
+	return useMemo(
+		() => (mailboxId && emailId ? listedThreadId(qc, mailboxId, emailId) : undefined),
+		[qc, mailboxId, emailId],
+	);
+}
+
+/** The body of `useListedThreadId`, apart from React so a test can call it. */
+export function listedThreadId(
+	qc: QueryClient,
+	mailboxId: string,
+	emailId: string,
+): string | null | undefined {
+	const detail = qc.getQueryData<Email>(queryKeys.emails.detail(mailboxId, emailId));
+	if (detail && detail.id === emailId) return detail.thread_id ?? null;
+
+	for (const query of qc.getQueryCache().getAll()) {
+		const key = query.queryKey;
+		// Mail queries for this mailbox only: `["emails" | "labels" | "search", mailboxId, …]`.
+		if (key[1] !== mailboxId || (key[0] !== "emails" && key[0] !== "labels" && key[0] !== "search")) continue;
+		const data = query.state.data as unknown;
+		const rows: unknown = Array.isArray(data)
+			? data
+			: (data as { emails?: unknown; results?: unknown } | undefined)?.emails ??
+				(data as { results?: unknown } | undefined)?.results;
+		if (!Array.isArray(rows)) continue;
+		for (const row of rows as Partial<Email>[]) {
+			if (row && row.id === emailId && typeof row.thread_id === "string" && row.thread_id) {
+				return row.thread_id;
+			}
+		}
+	}
+	return undefined;
+}
+
+/**
  * The messages of a conversation, scoped to the folder being viewed.
  *
  * `folder` is part of the cache key as well as the request: Trash shows only the
@@ -440,13 +498,112 @@ export function useMarkThreadRead() {
 			threadId,
 		}: { mailboxId: string; threadId: string }) =>
 			api.markThreadRead(mailboxId, threadId),
-		onSuccess: (_data, { mailboxId }) => {
-			qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
+		onSuccess: (_data, { mailboxId, threadId }) => {
+			markThreadReadInCache(qc, mailboxId, threadId);
 			qc.invalidateQueries({
 				queryKey: queryKeys.folders.list(mailboxId),
 			});
 		},
 	});
+}
+
+/**
+ * After a conversation was marked read: patch the read flag into the cached
+ * thread and message details, and refetch only what aggregates many messages
+ * (list pages, inbox tabs, triage) plus the counts.
+ *
+ * This used to invalidate the whole `["emails", mailboxId]` prefix, which
+ * refetched the open conversation's own detail, thread and summary straight
+ * after they loaded: a duplicate GET on every open of an unread thread, for
+ * an answer that only differs in `read`.
+ *
+ * Ordering. The reader's GETs and this POST usually leave together on open.
+ * A GET that is still in flight when the POST succeeds may have been answered
+ * before the write and would land on top of the patch with `read: false`, so
+ * those queries are invalidated instead (react-query cancels and refetches an
+ * observed one, and only marks an unobserved one stale). That costs the
+ * refetch only when the race actually happened.
+ *
+ * Patches keep the entry's `dataUpdatedAt` and `isInvalidated`: a detail
+ * cached long ago must not look fresh because one flag in it was touched.
+ *
+ * The hover-prefetch race guard (`changeTick` in `prefetchConversation`) still
+ * sees this mutation start and settle, so a prefetch overlapping it still
+ * discards its answer. The live-update poll still invalidates the whole prefix
+ * when the mailbox version moves; that is unchanged and independent.
+ */
+export function markThreadReadInCache(qc: QueryClient, mailboxId: string, threadId: string): void {
+	const cache = qc.getQueryCache();
+	const markRead = (e: Email): Email => (e.thread_id === threadId && !e.read ? { ...e, read: true } : e);
+
+	/** Patch every settled entry; return the promises of those still loading. */
+	const apply = (): Promise<unknown>[] => {
+		const pending: Promise<unknown>[] = [];
+		const patch = <T,>(query: ReturnType<typeof cache.findAll>[number], update: (old: T) => T) => {
+			// Checked before the data: a first load in flight has nothing to patch
+			// yet, and its answer may predate the write just the same.
+			if (query.state.fetchStatus === "fetching") {
+				if (query.promise) pending.push(query.promise);
+				return;
+			}
+			if (query.state.data === undefined) return;
+			// `setState` rather than `setQueryData`, which would also reset the
+			// entry's age and clear `isInvalidated`: an old detail must not look
+			// fresh, and a prefetch the race guard marked stale must stay stale.
+			query.setState({ data: update(query.state.data as T) });
+		};
+		const ids = new Set<string>();
+		for (const query of cache.findAll({ queryKey: ["emails", mailboxId, "thread", threadId] })) {
+			for (const e of (query.state.data as Email[] | undefined) ?? []) ids.add(e.id);
+			patch<Email[]>(query, (old) => old.map(markRead));
+		}
+		// Details of the thread's messages: those the thread lists, and any other
+		// cached detail that names this thread (the thread query may not exist yet).
+		for (const query of cache.findAll({ queryKey: ["emails", mailboxId] })) {
+			if (!isDetailKey(query.queryKey)) continue;
+			const e = query.state.data as Email | undefined;
+			if (ids.has(query.queryKey[2] as string) || e?.thread_id === threadId || query.state.fetchStatus === "fetching") {
+				patch<Email>(query, markRead);
+			}
+		}
+		return pending;
+	};
+
+	/**
+	 * A GET still in flight when the write succeeded may have been answered
+	 * before it. Invalidating does not help a first load (react-query joins the
+	 * running fetch rather than restarting it, and the stale answer then lands
+	 * as fresh), and refetching would bring back the duplicate GET this exists
+	 * to remove. So the patch is applied again once those loads settle: the
+	 * write has succeeded, so every message of the thread they return is read.
+	 * The one exception, a reply that arrived after the write, bumps the
+	 * mailbox version, and the live-update poll then invalidates the whole
+	 * prefix as before. The reader's own thread load also fans out into
+	 * message details as it resolves, which is why details are patched again
+	 * too. `markRead` is idempotent, so a second pass is harmless.
+	 */
+	const pending = apply();
+	if (pending.length > 0) void Promise.allSettled(pending).then(() => apply());
+
+	// Everything else under the prefix except per-message and per-thread
+	// entries, which a read flag on this thread cannot change.
+	void qc.invalidateQueries({
+		queryKey: ["emails", mailboxId],
+		predicate: (query) => {
+			const part = query.queryKey[2];
+			if (isDetailKey(query.queryKey)) return false;
+			if (typeof part === "string" && query.queryKey.length > 3 && part !== "tab" && part !== "triage") {
+				// `[id, "delivery-events"]`, `["thread", …]`, `["thread-summary", …]`.
+				return false;
+			}
+			return true;
+		},
+	});
+}
+
+/** `["emails", mailboxId, emailId]`: one message's detail. */
+function isDetailKey(key: QueryKey): boolean {
+	return key.length === 3 && typeof key[2] === "string" && key[2] !== "triage";
 }
 
 /**

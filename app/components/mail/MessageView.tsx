@@ -53,6 +53,7 @@ import {
 	useSetEmailPriority,
 	useSnoozeEmail,
 	useThreadReplies,
+	useListedThreadId,
 	useUnsnoozeEmail,
 	useMarkThreadRead,
 	useUpdateEmail,
@@ -116,6 +117,11 @@ export default function MessageView({
 	folderId,
 }: MessageViewProps) {
 	const { data: email, error: emailError } = useEmail(mailboxId, emailId);
+	// The thread id from the list row the message was opened from, so the
+	// thread GET leaves with the detail GET instead of a round trip after it.
+	// Once the detail lands its own `thread_id` wins (see `useListedThreadId`).
+	const listedThreadId = useListedThreadId(mailboxId, emailId);
+	const threadId = email ? email.thread_id : listedThreadId;
 	// Scoped to the folder on screen: in Trash a conversation shows only its
 	// trashed messages, so deleting one no longer reads as deleting the thread.
 	const {
@@ -125,7 +131,7 @@ export default function MessageView({
 		refetch: refetchThread,
 	} = useThreadReplies(
 		mailboxId,
-		email?.thread_id,
+		threadId,
 		folderId,
 	);
 	const { data: currentMailbox } = useMailbox(mailboxId);

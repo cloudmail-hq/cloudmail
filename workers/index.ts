@@ -15,6 +15,7 @@ import {
 	sanitizeAttachmentFilename,
 	type StoredAttachment,
 } from "./lib/attachments";
+import { serveR2Object } from "./lib/r2-download";
 import {
 	validateSender,
 	SenderValidationError,
@@ -3983,9 +3984,6 @@ app.get("/api/v1/mailboxes/:mailboxId/emails/:emailId/attachments/:attachmentId"
 		);
 	}
 
-	const obj = await c.env.BUCKET.get(attachmentKey(emailId, attachmentId, attachment.filename));
-	if (!obj) return c.json({ error: "Attachment file not found" }, 404);
-
 	const headers = new Headers();
 	headers.set("Content-Type", attachment.mimetype);
 
@@ -4025,7 +4023,17 @@ app.get("/api/v1/mailboxes/:mailboxId/emails/:emailId/attachments/:attachmentId"
 	// than sniffing the bytes and deciding a `text/plain` part is really HTML.
 	headers.set("X-Content-Type-Options", "nosniff");
 
-	return new Response(obj.body, { headers });
+	// Range, If-Range and If-None-Match, so media seeking, PDF viewers and
+	// resumed downloads read only what they need; see `serveR2Object`. The
+	// read happens after every check above, so a refused attachment is never
+	// read, and the headers set above apply to 200, 206, 304 and 416 alike.
+	const res = await serveR2Object(
+		c.env.BUCKET,
+		attachmentKey(emailId, attachmentId, attachment.filename),
+		c.req.raw,
+		headers,
+	);
+	return res ?? c.json({ error: "Attachment file not found" }, 404);
 });
 
 /**
@@ -4061,18 +4069,18 @@ app.get("/api/v1/mailboxes/:mailboxId/emails/:id/original", async (c: AppContext
 			403,
 		);
 	}
-	const obj = await c.env.BUCKET.get(rawMessageKey(id));
-	if (!obj) return c.json({ error: "Original file not found", stored_original: false }, 404);
 	const headers = new Headers();
 	headers.set("Content-Type", "message/rfc822");
-	headers.set("Content-Length", String(obj.size));
 	// Named after the subject, as the app's rebuilt download is; the server's
 	// header wins over the link's `download` name.
 	const base = (meta?.subject || "").replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60) || "message";
 	headers.set("Content-Disposition", `attachment; filename="${base}.eml"`);
 	headers.set("Cache-Control", "private, max-age=31536000, immutable");
 	headers.set("X-Content-Type-Options", "nosniff");
-	return new Response(obj.body, { headers });
+	// Content-Length, ETag and Range handling (resumed downloads) as for
+	// attachments; see `serveR2Object`.
+	const res = await serveR2Object(c.env.BUCKET, rawMessageKey(id), c.req.raw, headers);
+	return res ?? c.json({ error: "Original file not found", stored_original: false }, 404);
 });
 
 /**
