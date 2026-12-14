@@ -565,3 +565,29 @@ describe("recordSuppression strict mode", () => {
 		await expect(recordSuppression(listed as never, entry, Date.now(), { strict: true })).resolves.toBe(false);
 	});
 });
+
+describe("strict hard-bounce handling (delivery reconciler)", () => {
+	it("stops the sequence even when the suppression write fails, then rethrows", async () => {
+		const { handleHardBounce } = await import("../workers/lib/suppressions");
+		const h = harness();
+		putSequence(h);
+		(h.store as unknown as { addSuppressions: () => Promise<never> }).addSuppressions = async () => {
+			throw new Error("AuthDO busy");
+		};
+		await expect(
+			handleHardBounce(h.env, { address: "reader@example.org", source: "t", strict: true }),
+		).rejects.toThrow("AuthDO busy");
+		const enrollment = JSON.parse(h.bucket.store.get("sequence-enrollments/enr-1.json")!);
+		expect(enrollment.status).toBe("cancelled");
+	});
+
+	it("does not throw when not strict", async () => {
+		const { handleHardBounce } = await import("../workers/lib/suppressions");
+		const h = harness();
+		putSequence(h);
+		(h.store as unknown as { addSuppressions: () => Promise<never> }).addSuppressions = async () => {
+			throw new Error("AuthDO busy");
+		};
+		await expect(handleHardBounce(h.env, { address: "reader@example.org", source: "t" })).resolves.toBeUndefined();
+	});
+});

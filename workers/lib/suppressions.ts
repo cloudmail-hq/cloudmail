@@ -282,17 +282,25 @@ export async function handleHardBounce(
 ): Promise<void> {
 	const address = args.address.trim().toLowerCase();
 	if (!address.includes("@")) return;
+	// The suppression write may fail (strict rethrows it so the reconciler
+	// retries); the sequences are stopped either way, before the error goes up,
+	// so a dispatch between now and the retry cannot mail the address.
+	let writeError: unknown;
 	await recordSuppression(suppressionStore(env), {
 		address,
 		scope: GLOBAL_SCOPE,
 		reason: "hard_bounce",
 		source: args.source,
-	}, undefined, { strict: args.strict });
+	}, undefined, { strict: args.strict }).catch((e) => {
+		writeError = e;
+	});
 	try {
 		await cancelEnrollmentsFor(env.BUCKET, address);
 	} catch (e) {
 		console.error(`Could not stop sequences for bounced ${address}:`, (e as Error).message);
+		if (args.strict && writeError === undefined) writeError = e;
 	}
+	if (writeError !== undefined) throw writeError;
 }
 
 /**
@@ -312,21 +320,28 @@ export async function handleComplaint(
 	const address = args.address.trim().toLowerCase();
 	if (!address.includes("@")) return false;
 	const domain = sendingDomainOf(args.fromAddress);
+	let writeError: unknown;
 	const added = await recordSuppression(suppressionStore(env), {
 		address,
 		scope: domain || GLOBAL_SCOPE,
 		reason: "complaint",
 		source: args.source,
-	}, undefined, { strict: args.strict });
+	}, undefined, { strict: args.strict }).catch((e) => {
+		writeError = e;
+		return false;
+	});
 	// Only when the entry is new (or newly escalated): an existing complaint has
 	// already stopped its sequences, and the hourly provider mirror would
-	// otherwise re-list every enrollment for every known complainer.
-	if (!added) return false;
+	// otherwise re-list every enrollment for every known complainer. A failed
+	// write (strict) also stops them, before the error goes up for the retry.
+	if (!added && writeError === undefined) return false;
 	try {
 		await cancelEnrollmentsFor(env.BUCKET, address, domain ? { domain } : {});
 	} catch (e) {
 		console.error(`Could not stop sequences for complaining ${address}:`, (e as Error).message);
+		if (args.strict && writeError === undefined) writeError = e;
 	}
+	if (writeError !== undefined) throw writeError;
 	return added;
 }
 
