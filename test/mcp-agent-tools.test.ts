@@ -309,7 +309,7 @@ describe("MCP wiring of the new tools", () => {
 	it("enroll_in_sequence is a gated send: approval rule, send annotation, policy note", () => {
 		expect(MCP_GATED_SEND_TOOLS.has("enroll_in_sequence")).toBe(true);
 		const body = block("enroll_in_sequence");
-		expect(body).toMatch(/toolEnrollInSequence\(env, mailboxId, [\s\S]*?sendActor\(who\.principal\)\)/);
+		expect(body).toMatch(/toolEnrollInSequence\(env, mailboxId, [\s\S]*?sendActor\(who\.principal, extra\)\)/);
 		expect(body).toContain("ANNOTATIONS.send");
 		expect(body).toContain("SEND_POLICY_NOTE");
 	});

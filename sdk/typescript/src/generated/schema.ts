@@ -5299,7 +5299,10 @@ export interface components {
             /** @constant */
             status: "pending_approval";
             approval_id: string;
-            /** Format: uri */
+            /**
+             * Format: uri
+             * @description Full link on the host the request used. It opens the held message inside its conversation, where a person approves, edits or rejects it.
+             */
             approval_url: string;
             /** Format: date-time */
             expires_at?: string;
