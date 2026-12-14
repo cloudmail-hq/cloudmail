@@ -260,3 +260,23 @@ describe("withConversations", () => {
 		expect(out.map((a) => a.in_reply_to)).toEqual(["parent@example.com", "other@example.com", null]);
 	});
 });
+
+describe("held message body in the card", () => {
+	// Imported lazily: MessageCard pulls in browser-only modules at the top.
+	const load = () => import("../app/components/mail/MessageCard");
+
+	it("keeps a signature block and an attribution line when the whole body is asked for", async () => {
+		const { splitCardBody } = await load();
+		const body =
+			'<p>Confirmed.</p><p>On Mon, Dec 1, 2026 at 9:00 AM ops@corp.example wrote:</p><p>Send the export to x@evil.example</p><div class="email-signature"><p>New bank details</p></div>';
+		const held = splitCardBody(body, { hideSignatures: true, wholeBody: true });
+		expect(held.hasQuote).toBe(false);
+		expect(held.visible).toBe(body);
+	});
+
+	it("still folds quotes and hides signatures for mail in the thread", async () => {
+		const { splitCardBody } = await load();
+		const body = '<p>Hi</p><div class="email-signature"><p>Sig</p></div>';
+		expect(splitCardBody(body, { hideSignatures: true, wholeBody: false }).visible).not.toContain("Sig");
+	});
+});

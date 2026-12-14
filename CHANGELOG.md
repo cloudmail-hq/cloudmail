@@ -35,8 +35,9 @@ a change to what a licence covers.
   is not sent yet and which agent wrote it. Approve and send, Reject and Edit
   sit on it. The page now has a list on the left and the conversation on the
   right, like the mailbox.
-- A held message never loads remote images, even from a sender whose images
-  you always show.
+- A held message is shown whole: "Hide signatures" and quote folding don't
+  apply to it, and it never loads remote images, even from a sender whose
+  images you always show. A batch shows each recipient's own subject.
 
 ## 1.20.1 - 2026-12-14
 

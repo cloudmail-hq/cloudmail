@@ -30,13 +30,18 @@ export default function ApprovalConversation({ mailboxId, threadId, layout, isLo
 	const [showAll, setShowAll] = useState(false);
 
 	// The answered message and the newest open; the rest stay as one-line
-	// snippets. Reset only when the conversation or its target changes, not on
-	// a background refetch.
+	// snippets. Reset only when the conversation or its target changes. A new
+	// reply that arrives on a refetch opens without closing what the reader opened.
 	const newestId = layout.messages.at(-1)?.id ?? null;
+	const startOpen = () => new Set([layout.targetId, newestId].filter((id): id is string => !!id));
 	useEffect(() => {
-		setExpanded(new Set([layout.targetId, newestId].filter((id): id is string => !!id)));
+		setExpanded(startOpen());
 		setShowAll(false);
-	}, [threadId, layout.targetId, newestId]);
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- a new newest message is handled below
+	}, [threadId, layout.targetId]);
+	useEffect(() => {
+		if (newestId) setExpanded((prev) => (prev.has(newestId) ? prev : new Set(prev).add(newestId)));
+	}, [newestId]);
 
 	if (isLoading) {
 		return (
@@ -70,8 +75,26 @@ export default function ApprovalConversation({ mailboxId, threadId, layout, isLo
 			return next;
 		});
 
+	const allOpen = layout.messages.every((m) => expanded.has(m.id));
+
 	return (
 		<section aria-label="Conversation">
+			{/* Card headers open on click only; this keeps every body reachable by keyboard. */}
+			{layout.messages.length > 1 ? (
+				<div className="flex justify-end border-b border-border px-4 py-1">
+					<button
+						type="button"
+						aria-expanded={allOpen}
+						onClick={() => {
+							setShowAll(!allOpen);
+							setExpanded(allOpen ? startOpen() : new Set(layout.messages.map((m) => m.id)));
+						}}
+						className="h-7 text-xs text-text-secondary hover:text-text-primary max-sm:h-11"
+					>
+						{allOpen ? "Collapse" : "Expand all"}
+					</button>
+				</div>
+			) : null}
 			{hidden > 0 ? (
 				<button
 					type="button"

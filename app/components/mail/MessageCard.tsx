@@ -83,6 +83,19 @@ const REPLY_BUTTON =
 const REMOTE_IMAGE_SAVE_HINT =
 	"Saved in this browser. Manage the list under Settings → Remote images.";
 
+/**
+ * The part of a body shown open and the quote folded under it. `wholeBody`
+ * shows everything as stored: a held message is reviewed before it is sent,
+ * so no reading preference may hide part of it.
+ */
+export function splitCardBody(
+	raw: string,
+	{ hideSignatures, wholeBody }: { hideSignatures: boolean; wholeBody: boolean },
+): { visible: string; quoted: string; hasQuote: boolean } {
+	if (wholeBody) return { visible: raw, quoted: "", hasQuote: false };
+	return splitQuotedBody(hideSignatures ? stripSignatureBlocks(raw) : raw);
+}
+
 interface MessageCardProps {
 	email: Email;
 	mailboxId: string;
@@ -123,6 +136,11 @@ interface MessageCardProps {
 	 * anything from the addresses its author chose.
 	 */
 	blockRemoteImages?: boolean;
+	/**
+	 * Shows the whole body as stored: no signature hiding and no folded quote.
+	 * For a held message, where everything in the body is what will be sent.
+	 */
+	wholeBody?: boolean;
 }
 
 export default function MessageCard({
@@ -145,6 +163,7 @@ export default function MessageCard({
 	onPreviewAttachment,
 	actions,
 	blockRemoteImages = false,
+	wholeBody = false,
 }: MessageCardProps) {
 	/**
 	 * Remote images shown for this message only, from "Show once".
@@ -201,8 +220,10 @@ export default function MessageCard({
 		// from being decided by markup that is about to be removed anyway.
 		// Our own plain-text drafts render as paragraphs, the way the editor opens them.
 		const raw = ownMail ? bodyAsHtml(email.body) : email.body;
-		const source = display.hideSignaturesInChat ? stripSignatureBlocks(raw) : raw;
-		const { visible, quoted, hasQuote } = splitQuotedBody(source);
+		const { visible, quoted, hasQuote } = splitCardBody(raw, {
+			hideSignatures: !!display.hideSignaturesInChat,
+			wholeBody,
+		});
 		const options = {
 			mailboxId,
 			emailId: email.id,
@@ -234,6 +255,7 @@ export default function MessageCard({
 		display.cleanTrackingLinks,
 		email.image_proxy,
 		ownMail,
+		wholeBody,
 	]);
 
 	/**

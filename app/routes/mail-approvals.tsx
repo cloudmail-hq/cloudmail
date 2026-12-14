@@ -112,6 +112,8 @@ function HeldCard({ mailboxId, approval, message, index }: { mailboxId: string; 
 	const email = useMemo(() => heldAsEmail(approval, message, index), [approval, message, index]);
 	const total = approval.messages.length;
 	const extras = [
+		// Templates render per recipient, so each message in a batch says its own subject.
+		total > 1 ? `Subject: ${message.subject || "(no subject)"}` : null,
 		message.bcc.length ? `Bcc ${message.bcc.join(", ")}` : null,
 		message.send_at ? `Sends ${when(message.send_at)}` : null,
 	].filter(Boolean);
@@ -126,6 +128,7 @@ function HeldCard({ mailboxId, approval, message, index }: { mailboxId: string; 
 				collapsible={false}
 				isDraft
 				blockRemoteImages
+				wholeBody
 				actions={null}
 			/>
 			{extras.length || message.attachments.length ? (
@@ -370,7 +373,9 @@ function Detail({
 								</span>
 							) : approval.status === "sent" ? (
 								<span>
-									Sent. Approved{approval.decided_by ? ` by ${approval.decided_by}` : ""}
+									{/* A scheduled send or an enrollment is only queued at approval. */}
+									{approval.enrollment ? "Approved and enrolled" : first?.send_at ? "Approved and scheduled" : "Sent. Approved"}
+									{approval.decided_by ? ` by ${approval.decided_by}` : ""}
 									{approval.decided_at ? `, ${when(approval.decided_at)}` : ""}
 								</span>
 							) : approval.status === "rejected" ? (
