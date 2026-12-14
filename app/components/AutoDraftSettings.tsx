@@ -141,11 +141,37 @@ export default function AutoDraftSettings() {
   const bulkButton =
     "rounded-[6px] px-2 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent";
 
+  // Enable all / Disable all touch every inbox on the deployment. With several
+  // domains they go in the page header, so they don't read as one domain's.
+  const bulkActions = (
+    <div className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={() => applyAll(true)}
+        disabled={enabledCount === mailboxes.length}
+        className={bulkButton}
+      >
+        Enable all{groups.length > 1 ? " inboxes" : ""}
+      </button>
+      <button
+        type="button"
+        onClick={() => applyAll(false)}
+        disabled={enabledCount === 0}
+        className={bulkButton}
+      >
+        Disable all{groups.length > 1 ? " inboxes" : ""}
+      </button>
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       <SettingsPageHeader
         title="Auto drafts"
         description="The agent drafts replies to new mail. Nothing is sent automatically."
+        actions={
+          !isLoading && !error && groups.length > 1 && mailboxes.length > 1 ? bulkActions : undefined
+        }
         status={
           !isLoading && !error && mailboxes.length > 0 ? (
             <Badge variant={enabledCount > 0 ? "success" : "secondary"}>
@@ -190,26 +216,7 @@ export default function AutoDraftSettings() {
             key={domain}
             title={groups.length > 1 ? domain : "Inboxes"}
             action={
-              index === 0 && mailboxes.length > 1 ? (
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => applyAll(true)}
-                    disabled={enabledCount === mailboxes.length}
-                    className={bulkButton}
-                  >
-                    Enable all
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyAll(false)}
-                    disabled={enabledCount === 0}
-                    className={bulkButton}
-                  >
-                    Disable all
-                  </button>
-                </div>
-              ) : null
+              index === 0 && groups.length === 1 && mailboxes.length > 1 ? bulkActions : null
             }
           >
             <div className="divide-y divide-border">

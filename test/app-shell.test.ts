@@ -96,6 +96,9 @@ describe("module model", () => {
 		expect(mailboxFromPath("/people")).toBeNull();
 		expect(isMailWorkspacePath("/mail/a%40b.com/inbox")).toBe(true);
 		expect(isMailWorkspacePath("/mail/a%40b.com/settings")).toBe(false);
+		expect(isMailWorkspacePath("/mail/a%40b.com/settings/")).toBe(false);
+		expect(isMailWorkspacePath("/mail/a%40b.com/settings/filtering")).toBe(false);
+		expect(isMailWorkspacePath("/mail/a%40b.com/settings/access-log")).toBe(false);
 	});
 
 	it("searches the open mailbox, or all inboxes anywhere else", () => {
