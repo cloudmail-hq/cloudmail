@@ -125,15 +125,65 @@ describe("bringsOwnLayout", () => {
 		).toBe(false);
 	});
 
+	it("treats a min-width table as sender layout", () => {
+		expect(
+			bringsOwnLayout('<table style="min-width:600px"><tr><td>a</td><td>b</td></tr></table>'),
+		).toBe(true);
+	});
+
+	it("finds a bare column table inside a dressed wrapper", () => {
+		// The commonest newsletter skeleton: a one-cell presentation wrapper.
+		expect(
+			bringsOwnLayout(
+				'<table role="presentation"><tr><td><table><tr><td>a</td><td>b</td></tr></table></td></tr></table>',
+			),
+		).toBe(true);
+	});
+
+	it("keeps the gutter on grids pasted from Google Sheets and Outlook", () => {
+		const sheets =
+			'<p>Hi</p><table cellspacing="0" cellpadding="0" dir="ltr" border="1" ' +
+			'style="table-layout:fixed;width:0px;border-collapse:collapse"><colgroup><col width="100"><col width="100"></colgroup>' +
+			"<tbody><tr><td>A</td><td>B</td></tr></tbody></table>";
+		const outlook =
+			"<p>Hi</p><table class=MsoTableGrid border=1 cellspacing=0 cellpadding=0 " +
+			"style='border-collapse:collapse;border:none'><tr><td width=200 valign=top style='width:150pt'>A</td>" +
+			"<td width=200 valign=top>B</td></tr></table>";
+		expect(bringsOwnLayout(sheets)).toBe(false);
+		expect(bringsOwnLayout(outlook)).toBe(false);
+	});
+
+	it("reads attributes past a quoted > or <", () => {
+		// A raw `>` or `<` inside a quoted value is part of the value.
+		expect(bringsOwnLayout('<div title="a > b" style="max-width:600px">x</div>')).toBe(true);
+		expect(
+			bringsOwnLayout(
+				'<table cellpadding="0"><tr><td>a</td></tr><tr title="x<y"><td>b</td></tr></table>',
+			),
+		).toBe(false);
+	});
+
+	it("does not count max-width: none", () => {
+		expect(bringsOwnLayout('<div style="max-width:none">x</div>')).toBe(false);
+	});
+
 	it("stays linear on hostile markup", () => {
 		// A long run of tag starts that share one closing `>`, and one with none:
 		// both used to be rescanned from every `<`.
 		const shared = '<span title="' + "<span ".repeat(40000) + '">Hi</span>';
 		const unclosed = "<p>" + "<div ".repeat(40000);
+		// Repeated hidden declarations with a differently quoted value, which the
+		// surface check's preheader test used to rescan per declaration.
+		const hidden = `<p style="${"display:none;".repeat(20000)}font-family:'x'">Hi</p>`;
+		const nested = "<table><tr><td>".repeat(20000) + "x";
 		const started = performance.now();
 		expect(bringsOwnLayout(shared)).toBe(false);
 		expect(bringsOwnLayout(unclosed)).toBe(false);
-		expect(performance.now() - started).toBeLessThan(200);
+		expect(paintsOwnSurface(hidden)).toBe(false);
+		expect(bringsOwnLayout(nested)).toBe(false);
+		// Milliseconds when linear; the quadratic patterns this replaced took
+		// seconds on inputs this size. The budget is generous for slow CI runners.
+		expect(performance.now() - started).toBeLessThan(1000);
 	});
 
 	it("does NOT treat an image's max-width as layout", () => {
