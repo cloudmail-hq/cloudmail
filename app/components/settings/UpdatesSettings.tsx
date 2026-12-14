@@ -49,7 +49,7 @@ export default function UpdatesSettings() {
 								You run <span className="font-mono font-medium text-text-primary">{data.current}</span>.{" "}
 								{data.updateAvailable && data.latest ? (
 									<>
-										<span className="font-mono font-medium text-text-primary">{data.latest}</span> is available.
+										Version <span className="font-mono font-medium text-text-primary">{data.latest}</span> is available.
 									</>
 								) : data.error ? (
 									data.error
