@@ -820,12 +820,25 @@ export async function markEmailSent(
   };
 
   // During the backfill the completion check is deferred (see below). Its
-  // marker goes BEFORE the row turns terminal: once the row says sent the step
-  // is never retried, so a recheck written after it and lost would leave the
-  // enrollment active for good. A recheck for a row that then fails to save is
+  // marker goes BEFORE the row turns terminal, so the usual crash between the
+  // two writes cannot lose it. A recheck for a row that then fails to save is
   // harmless (the check finds the step still pending).
   const indexReady = await dueIndexReady(bucket);
-  if (!indexReady) await bucket.put(`${RECHECK_PREFIX}${email.enrollmentId}`, "");
+  if (!indexReady) {
+    // One marker per enrollment. Several steps of one enrollment can be sent in
+    // the same tick (zero-delay steps, overdue rows), and R2 rate-limits writes
+    // to one object name to about one a second, so skip the put when the key
+    // is already there. A failure here must not stop the row being marked
+    // sent (the message has gone out; a pending row would be sent again), so
+    // it is logged: the enrollment then stays active until it is cancelled or
+    // a later send of it writes the marker.
+    const recheckKey = `${RECHECK_PREFIX}${email.enrollmentId}`;
+    try {
+      if (!(await bucket.head(recheckKey))) await bucket.put(recheckKey, "");
+    } catch (e) {
+      console.error(`sequence index: could not defer completion for ${email.enrollmentId}:`, (e as Error).message);
+    }
+  }
 
   await bucket.put(scheduledEmailKey(emailId), JSON.stringify(updated));
   // Not fatal: the message has gone out and the row says so. A marker left

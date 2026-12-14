@@ -605,3 +605,25 @@ describe("enrolment that fails part way", () => {
 		await expect(enroll(h, "p1")).resolves.toBeTruthy();
 	});
 });
+
+describe("deferred completion marker during the backfill", () => {
+	it("writes it once per enrollment and never blocks marking a step sent", async () => {
+		const h = harness();
+		putTemplate(h.bucket);
+		putSequence(h.bucket, "seq-1", [0, 0]);
+		const { scheduledEmails } = await enroll(h, "p1");
+		// Backfill not done. Any second write to the recheck key fails, as a
+		// rate-limited R2 would answer it.
+		const put = h.bucket.put.bind(h.bucket);
+		let recheckWrites = 0;
+		h.bucket.put = async (key: string, value: string) => {
+			if (key.startsWith("sequence-index/recheck/") && ++recheckWrites > 1) throw new Error("429");
+			return put(key, value);
+		};
+		for (const step of scheduledEmails) await sequences.markEmailSent(h.r2, step.id, `msg-${step.id}`);
+		expect(recheckWrites).toBe(1);
+		for (const step of scheduledEmails) {
+			expect(JSON.parse(h.bucket.store.get(`sequence-emails/${step.id}.json`)!.value).status).toBe("sent");
+		}
+	});
+});
