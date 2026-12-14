@@ -24,7 +24,7 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
-## 1.21.0 - 2026-12-14
+## 1.22.0 - 2026-12-14
 
 ### Changed
 
