@@ -131,7 +131,7 @@ export const ROLE_TIMEOUTS = {
 	embeddings: 15_000,
 	ask_answer: 45_000,
 	daily_brief: 30_000,
-	compose_assist: 30_000,
+	compose_assist: 25_000,
 	nudge: 60_000,
 	/** Per step: auto-draft runs up to five tool steps. */
 	auto_draft: { stepMs: 45_000 },

@@ -22,6 +22,7 @@ import {
 	type ComposeAssistInput,
 	type ComposeLength,
 	type ComposeTone,
+	MAX_DRAFT_CHARS,
 	MAX_INSTRUCTIONS_CHARS,
 } from "shared/compose-assist";
 import { htmlToEmailText, plainTextToHtml } from "shared/plain-text-html";
@@ -31,6 +32,7 @@ import { announce } from "~/lib/toast";
 import { cn } from "~/lib/utils";
 
 const STALE = "You changed the message while AI was writing, so nothing was replaced. Try again.";
+const TOO_LONG = "That's too long to rewrite in one go. Shorten it, or use Write to start fresh.";
 const SIGNATURE_IN_QUOTE = "Your signature is inside a quote, so AI can't write here without removing it. Move it out first.";
 
 const TONE_LABELS: Record<ComposeTone, string> = { neutral: "Neutral", friendly: "Friendly", formal: "Formal" };
@@ -109,6 +111,15 @@ export default function ComposeAssist({
 	const inputRef = useRef<HTMLTextAreaElement>(null);
 	const errorId = useId();
 	useEffect(() => inputRef.current?.focus(), []);
+	// A result that lands after the strip closed is dropped: nothing on screen
+	// would say where the change came from.
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 
 	// What the request was made from. A result is only applied when the editor,
 	// the note and the subject are still as they were; otherwise the writer's
@@ -117,6 +128,7 @@ export default function ComposeAssist({
 	const assist = useMutation({
 		mutationFn: async ({ body }: { body: ComposeAssistInput; snapshot: Snapshot }) => api.composeAssist(mailboxId, body),
 		onSuccess: (res, { snapshot }) => {
+			if (!mounted.current) return;
 			if (res.action === "subject" && res.subject) {
 				if (subjectRef.current !== snapshot.subject) return setNotice(STALE);
 				onSubject(res.subject);
@@ -144,6 +156,12 @@ export default function ComposeAssist({
 			setNotice(SIGNATURE_IN_QUOTE);
 			return;
 		}
+		// Rewrite and subject need the whole note; Write only builds on it, so a
+		// long note is cut rather than refused.
+		if (action !== "write" && text.length > MAX_DRAFT_CHARS) {
+			setNotice(TOO_LONG);
+			return;
+		}
 		setNotice(null);
 		assist.mutate({
 			body: {
@@ -151,7 +169,7 @@ export default function ComposeAssist({
 				tone,
 				length,
 				...(instructions.trim() ? { instructions: instructions.trim() } : {}),
-				...(text ? { text } : {}),
+				...(text ? { text: text.slice(0, MAX_DRAFT_CHARS) } : {}),
 				...(subject.trim() ? { subject: subject.trim() } : {}),
 				...(inReplyTo ? { inReplyTo } : {}),
 			},

@@ -796,7 +796,7 @@ export function composeAssist(body: { action?: unknown; instructions?: unknown; 
 	};
 	if (action === "subject") {
 		if (!text) return null;
-		const first = text.replace(/^(hi|hello|dear)[^\n]*\n+/i, "").split(/(?<=[.!?])\s|\n/)[0] ?? "";
+		const first = text.replace(/^(?:hi|hello|dear)\b[^\n]*\n+/i, "").split(/(?<=[.!?])\s|\n/)[0] ?? "";
 		const subject = first.replace(/[.!?]+$/, "").trim().slice(0, 80);
 		return subject ? { action, subject } : null;
 	}
