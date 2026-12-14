@@ -41,6 +41,8 @@ const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
           "transition-colors duration-150",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet/60 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
           // The off track has its own token: `bg-muted` nearly matched the card.
+          // On is the full accent in both themes; the lighter `violet` text tone
+          // read as washed out on a dark card.
           checked ? "bg-accent" : "bg-switch-off",
           inert ? "cursor-not-allowed opacity-60" : "cursor-pointer",
           className
@@ -50,7 +52,7 @@ const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
         <span
           aria-hidden
           className={cn(
-            "pointer-events-none h-4 w-4 rounded-full bg-white shadow-sm",
+            "pointer-events-none h-4 w-4 rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.25)]",
             "transition-transform duration-150",
             checked ? "translate-x-4" : "translate-x-0",
             busy && "animate-pulse"

@@ -43,7 +43,8 @@ export default [
 		route("mail/all/:folder?", "routes/mail-all.tsx"),
 
 		route("mail/:mailboxId", "routes/mail.tsx", [
-			route("settings", "routes/mail-settings.tsx"),
+			// `settings/<tab>`; `settings/access-log` is the mailbox's log on a page of its own.
+			route("settings/:tab?", "routes/mail-settings.tsx"),
 			route("search", "routes/mail-search.tsx"),
 			// Agent and MCP sends waiting for the user's approval.
 			route("approvals", "routes/mail-approvals.tsx"),
@@ -89,7 +90,8 @@ export default [
 
 		// Admin
 		// One page per section (`/settings/domains`, …); `/settings` redirects.
-		route("settings/:section?", "routes/app-settings.tsx"),
+		// `/settings/<section>/<sub>` holds long lists that get a page of their own.
+		route("settings/:section?/:sub?", "routes/app-settings.tsx"),
 		// Release notes and the guided upgrade, from the profile menu. Admins only.
 		route("updates", "routes/updates.tsx"),
 		// Guided Cloudflare setup for administrators.

@@ -33,6 +33,9 @@ export function SettingsLayout({
 			title={title}
 			navLabel="Settings sections"
 			pickerLabel="Settings section"
+			// Centred in the space beside the section pane, and wide enough that
+			// a title, its one-line description and a control share a row.
+			contentClassName="mx-auto max-w-[880px]"
 		/>
 	);
 }
