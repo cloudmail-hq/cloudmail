@@ -602,19 +602,30 @@ export async function enrollPerson(
 
   // The enrollment goes first. The dispatcher cancels a due step whose
   // enrollment it cannot read, so writing it last let a zero-delay first step
-  // be cancelled while later steps were still being written. A crash after
-  // this write leaves an active enrollment with fewer rows, which the
-  // completion check closes once those rows are sent.
+  // be cancelled while later steps were still being written. A failed step
+  // write rolls the enrollment back (below); only a crash of the isolate
+  // itself can leave it active with fewer rows.
   await bucket.put(enrollmentKey(enrollmentId), JSON.stringify(enrollment));
 
-  for (const scheduledEmail of scheduledEmails) {
-    // Markers first, then the row: a crash in between leaves a marker without a
-    // pending row (cleaned up by the dispatcher), never a pending row the
-    // dispatcher cannot find.
-    await writeIndexMarkers(bucket, scheduledEmail);
-    await bucket.put(scheduledEmailKey(scheduledEmail.id), JSON.stringify(scheduledEmail));
+  try {
+    for (const scheduledEmail of scheduledEmails) {
+      // Markers first, then the row: a crash in between leaves a marker without
+      // a pending row (cleaned up by the dispatcher), never a pending row the
+      // dispatcher cannot find.
+      await writeIndexMarkers(bucket, scheduledEmail);
+      await bucket.put(scheduledEmailKey(scheduledEmail.id), JSON.stringify(scheduledEmail));
+    }
+  } catch (e) {
+    // A step failed to write. Leaving the enrollment `active` would block a
+    // retry ("already enrolled") and, with no rows to send, never complete.
+    // Cancel it and whatever was written, best effort, then report the error
+    // so the caller can retry from scratch.
+    await cancelEnrollment(bucket, enrollmentId).catch((err) =>
+      console.error(`sequence enroll: could not roll back ${enrollmentId}:`, (err as Error).message),
+    );
+    throw e;
   }
-  
+
   return { enrollment, scheduledEmails };
 }
 

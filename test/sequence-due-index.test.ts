@@ -584,3 +584,24 @@ describe("review fixes", () => {
 		}
 	});
 });
+
+describe("enrolment that fails part way", () => {
+	it("cancels the enrollment so a retry is not blocked as already enrolled", async () => {
+		const h = harness();
+		markBackfillDone(h.bucket);
+		putTemplate(h.bucket);
+		putSequence(h.bucket, "seq-1", [0, 24]);
+		const put = h.bucket.put.bind(h.bucket);
+		let rows = 0;
+		h.bucket.put = async (key: string, value: string) => {
+			if (key.startsWith("sequence-emails/") && ++rows === 2) throw new Error("R2 put failed");
+			return put(key, value);
+		};
+		await expect(enroll(h, "p1")).rejects.toThrow("R2 put failed");
+		const enrollments = [...h.bucket.store.entries()].filter(([k]) => k.startsWith("sequence-enrollments/"));
+		expect(enrollments).toHaveLength(1);
+		expect(JSON.parse(enrollments[0][1].value).status).toBe("cancelled");
+		h.bucket.put = put;
+		await expect(enroll(h, "p1")).resolves.toBeTruthy();
+	});
+});
