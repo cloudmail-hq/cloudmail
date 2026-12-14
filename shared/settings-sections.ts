@@ -116,6 +116,9 @@ export function isSectionId(value: string): value is SettingsSectionId {
 	return ALL.some((s) => s.id === value);
 }
 
+/** Pages that used to be settings sections and now live elsewhere. */
+export const MOVED_SECTIONS: Record<string, string> = { updates: "/updates" };
+
 /** The section a `#hash` from the old single page points at, if any. */
 export function sectionForLegacyHash(hash: string): SettingsSectionId | null {
 	const id = hash.replace(/^#/, "").trim().toLowerCase();

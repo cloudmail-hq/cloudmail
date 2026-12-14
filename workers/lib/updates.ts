@@ -109,7 +109,11 @@ export async function updateStatus(
 		};
 		console.warn("update check failed:", (err as Error).message);
 	}
-	if (cache?.key === key && cache.at > now) return cache.status;
-	cache = { at: now, ttl: status.error ? FAIL_TTL_MS : OK_TTL_MS, key, status };
+	// A check that started earlier but finished later never replaces a newer
+	// answer, and a failure never replaces a success; either way this caller
+	// gets its own result.
+	const newer = cache?.key === key && cache.at > now;
+	const downgrade = cache?.key === key && !cache.status.error && !!status.error && now - cache.at < cache.ttl;
+	if (!newer && !downgrade) cache = { at: now, ttl: status.error ? FAIL_TTL_MS : OK_TTL_MS, key, status };
 	return status;
 }

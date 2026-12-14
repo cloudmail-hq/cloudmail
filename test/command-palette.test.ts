@@ -63,6 +63,13 @@ describe("buildPaletteItems", () => {
 		}
 	});
 
+	it("offers the Updates page to admins only", () => {
+		const admin = buildPaletteItems(source()).find((item) => item.id === "go:updates");
+		expect(admin?.run).toEqual({ kind: "navigate", to: "/updates" });
+		const member = buildPaletteItems(source({ viewer: { isAdmin: false, passwordMode: true, managesSomeMailbox: false } }));
+		expect(ids(member)).not.toContain("go:updates");
+	});
+
 	it("lists every settings page the viewer can see, from the shared section list", () => {
 		const all = buildPaletteItems(source());
 		const viewer = { isAdmin: true, passwordMode: true, managesSomeMailbox: true };

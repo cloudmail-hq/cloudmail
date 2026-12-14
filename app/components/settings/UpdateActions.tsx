@@ -142,6 +142,8 @@ export function VerifyUpdate({ data }: { data: UpdateStatus }) {
 		void verify().catch((err) => {
 			if (signal.aborted) return;
 			setCheckedVersion(version);
+			// Done watching an installed target even when the check could not run.
+			if (installed) remember(null);
 			setProgress("");
 			setError(err instanceof ApiError ? err.message : "Verification stopped. Check the deployment and retry.");
 		});

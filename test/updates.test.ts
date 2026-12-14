@@ -77,6 +77,15 @@ describe("update check", () => {
 		expect(parseFeed({ ...feed, fetched_at: 10 }, APP_VERSION, 4_000_000).error).toBeTruthy();
 	});
 
+	it("never lets an overlapping failure replace a fresh success", async () => {
+		const ok = await updateStatus(env, { fetch: fakeFetch(feed).f, now: () => 1_000, force: true });
+		expect(ok.error).toBeNull();
+		const failed = await updateStatus(env, { fetch: fakeFetch({}, 503).f, now: () => 1_001, force: true });
+		expect(failed.error).toBeTruthy();
+		const cached = await updateStatus(env, { fetch: fakeFetch({}, 503).f, now: () => 1_002 });
+		expect(cached).toMatchObject({ latest: feed.latest, error: null });
+	});
+
 	it("answers 'couldn't check' when the feed is down, and asks again after five minutes", async () => {
 		const down = fakeFetch({}, 503);
 		const a = await updateStatus(env, { fetch: down.f, now: () => 0 });

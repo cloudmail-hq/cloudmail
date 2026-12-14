@@ -292,6 +292,17 @@ function navigation(source: PaletteSource): PaletteItem[] {
 			});
 		}
 	}
+	// Updates has its own page now, still reachable as a settings search.
+	if (source.viewer.isAdmin) {
+		items.push({
+			id: "go:updates",
+			section: "Settings",
+			title: "Updates",
+			subtitle: "Release notes and upgrade",
+			keywords: ["update", "upgrade", "version", "release", "changelog", "settings"],
+			run: { kind: "navigate", to: "/updates" },
+		});
+	}
 	return items;
 }
 

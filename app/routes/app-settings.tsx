@@ -70,6 +70,7 @@ import { cn } from "~/lib/utils";
 import type { Density, ReadingPanePosition } from "~/services/api";
 import { SettingsLayout } from "~/components/settings/SettingsLayout";
 import {
+  MOVED_SECTIONS,
   resolveSection,
   sectionForLegacyHash,
   visibleSections,
@@ -160,8 +161,10 @@ export default function AppSettingsPage() {
   // Wait for the identity before resolving: until then only the
   // everyone-sections exist and a deep link to an admin page would bounce.
   const ready = !!me;
-  // Updates moved to its own page (profile menu → Updates); old links still land there.
-  if (section === "updates") return <Navigate to={`/updates${location.search}`} replace />;
+  // Updates moved to its own page (profile menu → Updates). Old links, as
+  // `/settings/updates` or `/settings#updates`, still land there.
+  const moved = MOVED_SECTIONS[section ?? ""] ?? (section ? undefined : MOVED_SECTIONS[location.hash.replace(/^#/, "").toLowerCase()]);
+  if (moved) return <Navigate to={`${moved}${location.search}`} replace />;
   const current = resolveSection(section, visible);
   if (ready && !section && !sectionForLegacyHash(location.hash) && current) {
     return <Navigate to={`/settings/${current.id}${location.search}`} replace />;
