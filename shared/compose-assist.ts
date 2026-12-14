@@ -157,6 +157,8 @@ export function cleanComposeBody(raw: string | null | undefined): string | null 
 	return text ? text : null;
 }
 
+const PAIRS: Record<string, string> = { '"': '"', "'": "'", "“": "”", "‘": "’" };
+
 /** One line, unquoted, bounded. Null when the model gave nothing usable. */
 export function cleanSubject(raw: string | null | undefined): string | null {
 	if (!raw) return null;
@@ -168,7 +170,9 @@ export function cleanSubject(raw: string | null | undefined): string | null {
 	if (!line) return null;
 	const cleaned = line
 		.replace(/^subject:\s*/i, "")
-		.replace(/^["'“‘]+|["'”’]+$/g, "")
+		.replace(/^(["'“‘])(.*)(["'”’])$/, (all, open: string, inner: string, close: string) =>
+			PAIRS[open] === close ? inner.trim() : all,
+		)
 		.replace(/[.。]+$/, "")
 		.trim();
 	if (!cleaned) return null;

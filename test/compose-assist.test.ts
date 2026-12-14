@@ -73,5 +73,9 @@ describe("output cleanup", () => {
 		expect(cleanSubject('Subject: "Thursday at 3 works."\nextra')).toBe("Thursday at 3 works");
 		expect(cleanSubject("x".repeat(300))!.length).toBe(MAX_SUBJECT_CHARS);
 		expect(cleanSubject("\n\n")).toBeNull();
+		// Apostrophes that are part of the words stay.
+		expect(cleanSubject("'Thursday at Sam's house'")).toBe("Thursday at Sam's house");
+		expect(cleanSubject("Sam's notes from Thursday's call")).toBe("Sam's notes from Thursday's call");
+		expect(cleanSubject("“Board deck”")).toBe("Board deck");
 	});
 });

@@ -6,6 +6,7 @@
 
 import "./fixtures/paste/harness/jsdom-globals";
 import { Editor } from "@tiptap/core";
+import TiptapImage from "@tiptap/extension-image";
 import StarterKit from "@tiptap/starter-kit";
 import { undoDepth } from "@tiptap/pm/history";
 import { afterEach, describe, expect, it } from "vitest";
@@ -19,7 +20,7 @@ let editor: Editor | null = null;
 function make(content: string) {
 	editor = new Editor({
 		element: document.body.appendChild(document.createElement("div")),
-		extensions: [StarterKit.configure({ link: false, underline: false }), SignatureBlock],
+		extensions: [StarterKit.configure({ underline: false }), TiptapImage.configure({ allowBase64: true }), SignatureBlock],
 		content: normalizeEditorInput(content),
 	});
 	return editor;
@@ -81,6 +82,14 @@ describe("noteOf", () => {
 		expect(note).toMatchObject({ text: "", safe: true });
 		insertAsOneStep(e, { from: 0, to: note.end }, "<p>AI</p>");
 		expect(e.getText()).toContain("Maya Okafor");
+	});
+
+	it("flags a note with an image or a link as rich, so it is never replaced by plain text", () => {
+		expect(noteOf(make(`<p>Here is the chart</p><img src="data:image/png;base64,AAAA">${SIG}`)).rich).toBe(true);
+		editor?.destroy();
+		expect(noteOf(make(`<p>See <a href="https://x.example/deck">the deck</a></p>${SIG}`)).rich).toBe(true);
+		editor?.destroy();
+		expect(noteOf(make(`<p>Plain <strong>bold</strong> text</p>${SIG}`)).rich).toBe(false);
 	});
 
 	it("keeps typing before the suggestion out of its undo step", () => {

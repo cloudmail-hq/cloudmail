@@ -94,7 +94,9 @@ composeAssistRoutes.post("/api/v1/mailboxes/:mailboxId/compose/assist", async (c
 		if (e instanceof AiRoleDisabledError) {
 			return c.json({ error: "Writing with AI is turned off on this deployment.", code: "ai_unavailable" }, 503);
 		}
-		if (e instanceof AiTimeoutError) {
+		// A gateway's own timeout arrives as a plain Error that keeps its name.
+		const name = (e as { name?: unknown } | null)?.name;
+		if (e instanceof AiTimeoutError || name === "AiTimeoutError" || name === "TimeoutError" || name === "AbortError") {
 			return c.json({ error: "The model took too long. Try again.", code: "assist_timeout" }, 503);
 		}
 		console.error("compose assist failed:", (e as Error).message);

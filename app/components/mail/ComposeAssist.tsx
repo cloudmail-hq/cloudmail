@@ -6,7 +6,7 @@
  * The suggestion goes into the editor as one undo step, so Cmd+Z takes it
  * back. Only the writer's note is read and replaced: the signature and the
  * quoted message below it are left alone. A suggestion that arrives after
- * the writer changed the note or subject is dropped, not applied over them.
+ * the writer changed what it would replace is dropped, not applied over it.
  */
 
 import { useMutation } from "@tanstack/react-query";
@@ -33,7 +33,8 @@ import { announce } from "~/lib/toast";
 import { cn } from "~/lib/utils";
 
 const STALE = "You changed the message while AI was writing, so nothing was replaced. Try again.";
-const TOO_LONG = "That's too long to rewrite in one go. Shorten it, or use Write to start fresh.";
+const TOO_LONG = "Your message is too long for AI to work on in one go. Shorten it first.";
+const RICH_NOTE = "AI writes plain text, and your message has images, links or a table it would remove. Write the text first, then add them.";
 const SIGNATURE_IN_QUOTE = "Your signature is inside a quote, so AI can't write here without removing it. Move it out first.";
 
 const TONE_LABELS: Record<ComposeTone, string> = { neutral: "Neutral", friendly: "Friendly", formal: "Formal" };
@@ -46,12 +47,17 @@ const LENGTH_LABELS: Record<ComposeLength, string> = { short: "Short", medium: "
  *
  * `safe` is false when the note's range would take a signature or a quote
  * with it (a signature nested inside a blockquote, say): replacing it would
- * delete them, so the strip refuses to write over it.
+ * delete them, so the strip refuses to write over it. `rich` is true when
+ * the note holds what plain text can't carry back (an image, a link, a
+ * table), which a rewrite would silently drop.
  */
+/** Content a plain-text suggestion cannot carry back into the note. */
+const RICH_NODES = new Set(["image", "table", "horizontalRule"]);
+
 /** The line a reply quote opens with, in the forms the composer and common clients write. */
 const ATTRIBUTION = /(?:wrote|a écrit|schrieb|escribió|scrisse|schreef):$|^-{2,}\s*original message\s*-{2,}$/i;
 
-export function noteOf(editor: TiptapEditor): { text: string; end: number; safe: boolean } {
+export function noteOf(editor: TiptapEditor): { text: string; end: number; safe: boolean; rich: boolean } {
 	const doc = editor.state.doc;
 	let boundary = doc.childCount;
 	for (let i = 0; i < doc.childCount; i++) {
@@ -71,16 +77,19 @@ export function noteOf(editor: TiptapEditor): { text: string; end: number; safe:
 	}
 	let end = 0;
 	let safe = true;
+	let rich = false;
 	for (let i = 0; i < boundary; i++) {
 		const child = doc.child(i);
 		end += child.nodeSize;
+		if (RICH_NODES.has(child.type.name)) rich = true;
 		child.descendants((node) => {
 			if (node.type.name === "signatureBlock") safe = false;
+			if (RICH_NODES.has(node.type.name) || node.marks.some((m) => m.type.name === "link")) rich = true;
 			return safe;
 		});
 	}
 	const html = getHTMLFromFragment(doc.slice(0, end).content, editor.schema);
-	return { text: htmlToEmailText(html).trim(), end, safe };
+	return { text: htmlToEmailText(html).trim(), end, safe, rich };
 }
 
 /** Error text for the strip, in the composer's words. */
@@ -129,9 +138,9 @@ export default function ComposeAssist({
 		};
 	}, []);
 
-	// What the request was made from. A result is only applied when the editor,
-	// the note and the subject are still as they were; otherwise the writer's
-	// newer text wins and nothing is replaced.
+	// What the request was made from. A body result is only applied when the
+	// editor and the note are still as they were, and a subject result only
+	// when the subject is; otherwise the writer's newer text wins.
 	type Snapshot = { editor: TiptapEditor | null; note: string; subject: string };
 	const assist = useMutation({
 		mutationFn: async ({ body }: { body: ComposeAssistInput; snapshot: Snapshot }) => api.composeAssist(mailboxId, body),
@@ -145,7 +154,7 @@ export default function ComposeAssist({
 			}
 			if (!res.text || !editor || editor.isDestroyed) return;
 			const now = noteOf(editor);
-			if (editor !== snapshot.editor || now.text !== snapshot.note || !now.safe) return setNotice(STALE);
+			if (editor !== snapshot.editor || now.text !== snapshot.note || !now.safe || now.rich) return setNotice(STALE);
 			// Its own undo step: one Cmd+Z restores the note, and typing just
 			// before or after doesn't ride along.
 			insertAsOneStep(editor, { from: 0, to: now.end }, plainTextToHtml(res.text));
@@ -156,17 +165,21 @@ export default function ComposeAssist({
 	const subjectRef = useRef(subject);
 	subjectRef.current = subject;
 
-	const current = () => (editor && !editor.isDestroyed ? noteOf(editor) : { text: "", end: 0, safe: true });
+	const current = () => (editor && !editor.isDestroyed ? noteOf(editor) : { text: "", end: 0, safe: true, rich: false });
 	const note = () => current().text;
 	const run = (action: ComposeAssistAction) => {
-		const { text, safe } = current();
+		const { text, safe, rich } = current();
 		if (action !== "subject" && !safe) {
 			setNotice(SIGNATURE_IN_QUOTE);
 			return;
 		}
-		// Rewrite and subject need the whole note; Write only builds on it, so a
-		// long note is cut rather than refused.
-		if (action !== "write" && text.length > MAX_DRAFT_CHARS) {
+		// The suggestion replaces the whole note, so the model must see all of
+		// it, and the note must be something plain text can stand in for.
+		if (action !== "subject" && rich) {
+			setNotice(RICH_NOTE);
+			return;
+		}
+		if (text.length > MAX_DRAFT_CHARS) {
 			setNotice(TOO_LONG);
 			return;
 		}
@@ -177,7 +190,7 @@ export default function ComposeAssist({
 				tone,
 				length,
 				...(instructions.trim() ? { instructions: instructions.trim() } : {}),
-				...(text ? { text: text.slice(0, MAX_DRAFT_CHARS) } : {}),
+				...(text ? { text } : {}),
 				...(subject.trim() ? { subject: subject.trim().slice(0, MAX_SUBJECT_INPUT_CHARS) } : {}),
 				...(inReplyTo ? { inReplyTo } : {}),
 			},

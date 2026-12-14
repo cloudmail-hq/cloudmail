@@ -40,8 +40,11 @@ const grant = (id: string, role: string) => ({
 	updatedAt: "2026-01-01T00:00:00.000Z",
 });
 
-function build(identity: string, reply = "Hello,\n\nThursday at 3 works for me.", tokenScopes?: string[]) {
-	const run = vi.fn(async (_model: string, _input: { messages: { role: string; content: string }[] }) => ({ response: reply }));
+function build(identity: string, reply: string | Error = "Hello,\n\nThursday at 3 works for me.", tokenScopes?: string[]) {
+	const run = vi.fn(async (_model: string, _input: { messages: { role: string; content: string }[] }) => {
+		if (reply instanceof Error) throw reply;
+		return { response: reply };
+	});
 	const stub = {
 		getEmailByRef: vi.fn(async (ref: string) =>
 			ref === "m1"
@@ -149,6 +152,14 @@ describe("POST …/compose/assist", () => {
 		const res = await h.call({ action: "write" });
 		expect(res.status).toBe(400);
 		expect(h.run).not.toHaveBeenCalled();
+	});
+
+	it("503s assist_timeout for a timeout that arrives as a plain named Error", async () => {
+		const err = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+		const h = build(ADMIN, err);
+		const res = await h.call({ action: "rewrite", text: "hi" });
+		expect(res.status).toBe(503);
+		expect(await res.json()).toMatchObject({ code: "assist_timeout" });
 	});
 
 	it("502s when the model returns nothing usable", async () => {
