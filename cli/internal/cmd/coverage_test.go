@@ -363,6 +363,7 @@ var operationExclusions = map[string]string{
 	"createPushSubscription":     "needs a browser PushSubscription (endpoint and keys) that only a service worker can create",
 	"getPushVapidKey":            "only used by a browser subscribing to Web Push",
 	"getSenderPicture":           "a sender's logo or photo for the web inbox; a terminal has nowhere to show it",
+	"composeAssist":              "an editor aid for the web composer; from a terminal, `cloudmail api POST` or an agent writing its own text covers it",
 	"activateLicence":            "the server requires a signed-in browser session (session_required)",
 	"deactivateLicence":          "the server requires a signed-in browser session (session_required)",
 	"startLicenceUpgrade":        "the server requires a signed-in browser session (session_required)",

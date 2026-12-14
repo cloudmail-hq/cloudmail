@@ -214,6 +214,7 @@ export const ROLE_NEEDS: Readonly<Record<AiRole, RoleNeed>> = {
 	embeddings: "embed",
 	ask_answer: "text",
 	daily_brief: "text",
+	compose_assist: "text",
 };
 
 export const ROLE_LABELS: Readonly<Record<AiRole, string>> = {
@@ -228,6 +229,7 @@ export const ROLE_LABELS: Readonly<Record<AiRole, string>> = {
 	embeddings: "Embeddings",
 	ask_answer: "Ask my inbox",
 	daily_brief: "Daily brief",
+	compose_assist: "Write with AI",
 };
 
 /** Sources that count as known. A `hint` is an inference and never unlocks tools, JSON or embeddings. */

@@ -19,7 +19,7 @@ import (
 var AIRoles = []string{
 	"agent_chat", "auto_draft", "nudge", "summary", "triage",
 	"followup_classifier", "injection_scanner", "draft_verifier",
-	"embeddings", "ask_answer", "daily_brief",
+	"embeddings", "ask_answer", "daily_brief", "compose_assist",
 }
 
 // AIPinnedRoles always run on Workers AI. None since the injection scanner

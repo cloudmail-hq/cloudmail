@@ -465,7 +465,7 @@ API: `GET /api/v1/usage`, `PUT /api/v1/usage/budget` (admin). Cloudflare numbers
 
 ## AI model routing
 
-Every model call goes through one router, `workers/lib/ai-router.ts`. Each call site names a role: `agent_chat`, `auto_draft`, `nudge`, `summary`, `triage`, `followup_classifier`, `injection_scanner`, `draft_verifier`, `embeddings`, `ask_answer` or `daily_brief`. The router turns the role into a model, applies a per-role timeout, and counts the call once for the Usage tab. A test fails the build if any other file calls `env.AI.run` or builds a model itself.
+Every model call goes through one router, `workers/lib/ai-router.ts`. Each call site names a role: `agent_chat`, `auto_draft`, `nudge`, `summary`, `triage`, `followup_classifier`, `injection_scanner`, `draft_verifier`, `embeddings`, `ask_answer`, `daily_brief` or `compose_assist`. The router turns the role into a model, applies a per-role timeout, and counts the call once for the Usage tab. A test fails the build if any other file calls `env.AI.run` or builds a model itself.
 
 - **Models.** With no config, each role uses the Workers AI model listed in `WORKERS_AI_DEFAULTS` (`shared/workers-ai.ts`), the same models as before the router. An administrator can pick another Workers AI model per role (see below).
 - **Timeouts.** The classifier, injection scan and triage get 15 s. Summaries get 25 s, embeddings 15 s and Ask 45 s. The agent panel gets an idle timeout between streamed chunks. A timeout counts as a failure: the scanner fails closed, summaries stay queued, and triage leaves the labels off.

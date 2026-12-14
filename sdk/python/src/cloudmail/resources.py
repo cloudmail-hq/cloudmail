@@ -124,6 +124,10 @@ class AiResource(_Base):
         """getAiSettings."""
         return self._get("/api/v1/ai/settings")
 
+    def compose_assist(self, mailbox: str, **body: Any) -> Json:
+        """composeAssist: write with AI. ``action`` is write, rewrite or subject; plain text back, nothing saved."""
+        return self._send("POST", f"{_mb(mailbox)}/compose/assist", body)
+
     def update_settings(self, **fields: Any) -> Json:
         """updateAiSettings."""
         return self._send("PUT", "/api/v1/ai/settings", _clean(fields))

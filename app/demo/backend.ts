@@ -12,7 +12,7 @@
 
 import { APP_VERSION } from "../../shared/app-version";
 import { inlinePartsKept } from "../../shared/compose-quote";
-import { agentHistory, ask, buildBrief, extractSummary, keywords, relatedHits } from "./ai";
+import { agentHistory, ask, buildBrief, composeAssist, extractSummary, keywords, relatedHits } from "./ai";
 import type { DemoFiles } from "./files";
 import { DemoError, type DemoStore, demoId, type Row } from "./store";
 
@@ -302,6 +302,11 @@ export class DemoBackend {
 				if (!b) return read ? ok(s.listEmails(id, listQuery())) : refuse(SENDING_OFF);
 				if (b === "bulk" && method === "POST") return ok(s.bulk(id, body));
 				return this.email(method, id, b, c, d, q, body);
+			}
+			case "compose": {
+				if (b !== "assist" || method !== "POST") return notFound();
+				const res = composeAssist(isObject(body) ? body : {});
+				return res ? ok(res) : { status: 400, body: { error: "Write something first." } };
 			}
 			case "drafts": {
 				if (method !== "POST") return notFound();

@@ -37,6 +37,8 @@ export const AI_ROLES = [
 	"ask_answer",
 	/** Daily brief prose. The brief is model-free today; reserved. */
 	"daily_brief",
+	/** "Write with AI" in the composer: draft, rewrite, subject line. */
+	"compose_assist",
 ] as const;
 export type AiRole = (typeof AI_ROLES)[number];
 

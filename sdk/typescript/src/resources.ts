@@ -143,6 +143,10 @@ export class PreferencesResource extends Resource {
  * the app, so only the reads and the model checks are here.
  */
 export class AiResource extends Resource {
+	/** Write with AI: draft a body, rewrite text, or suggest a subject. Plain text back; nothing is saved. */
+	composeAssist(mailbox: string, input: RequestBody<"composeAssist">) {
+		return this.call("composeAssist", { params: mb(mailbox), body: input });
+	}
 	settings() {
 		return this.call("getAiSettings");
 	}

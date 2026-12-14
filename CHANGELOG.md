@@ -24,6 +24,21 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.18.0 - 2026-12-14
+
+### Added
+
+- **Write with AI in the composer.** A "Write with AI" button in the
+  composer's footer opens a box where you say what you want to send, and AI
+  writes the message for you to read and change. **Rewrite** rewords what you
+  have already written in the tone (neutral, friendly, formal) and length
+  (short, medium, long) you pick, and **Suggest subject** fills the subject
+  line from the message. When you reply, AI reads the message you are
+  answering. Your signature and the quoted message stay as they are, and
+  Cmd+Z (Ctrl+Z) takes the suggestion back. Nothing is sent or saved for you.
+  It uses the new `compose_assist` AI role, so you can route it to any model
+  under Settings → AI providers. API: `POST /api/v1/mailboxes/{mailbox}/compose/assist`.
+
 ## 1.17.3 - 2026-12-14
 
 ### Changed

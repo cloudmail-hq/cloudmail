@@ -864,7 +864,8 @@
 															"draft_verifier",
 															"embeddings",
 															"ask_answer",
-															"daily_brief"
+															"daily_brief",
+															"compose_assist"
 														]
 													},
 													"label": {
@@ -1813,7 +1814,8 @@
 															"draft_verifier",
 															"embeddings",
 															"ask_answer",
-															"daily_brief"
+															"daily_brief",
+															"compose_assist"
 														]
 													},
 													"modelId": {
@@ -6175,6 +6177,140 @@
 				"x-token-scope": "mail:read",
 				"x-mailbox-capability": [
 					"read"
+				]
+			}
+		},
+		"/api/v1/mailboxes/{mailboxId}/compose/assist": {
+			"post": {
+				"operationId": "composeAssist",
+				"tags": [
+					"AI"
+				],
+				"summary": "Write with AI: draft, rewrite or suggest a subject",
+				"description": "One model call (role `compose_assist`), counted under the Agent feature. `write` drafts a body from `instructions`; `rewrite` rewords `text` to the chosen `tone` and `length`, keeping its facts; `subject` suggests a subject line for `text`. `inReplyTo` (an email id or Message-ID in this mailbox) adds the message being answered as context, fenced as untrusted content. Returns plain text; nothing is saved or sent. 503 `ai_unavailable` when no model can serve the role or `assist_timeout` when it took too long; 502 `assist_failed` when it returned nothing usable.",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"action": {
+										"type": "string",
+										"enum": [
+											"write",
+											"rewrite",
+											"subject"
+										]
+									},
+									"instructions": {
+										"type": "string",
+										"maxLength": 1000,
+										"description": "What to write (required for `write`), or how to change the draft."
+									},
+									"text": {
+										"type": "string",
+										"maxLength": 8000,
+										"description": "The draft so far, plain text (required for `rewrite` and `subject`)."
+									},
+									"tone": {
+										"type": "string",
+										"enum": [
+											"neutral",
+											"friendly",
+											"formal"
+										]
+									},
+									"length": {
+										"type": "string",
+										"enum": [
+											"short",
+											"medium",
+											"long"
+										]
+									},
+									"inReplyTo": {
+										"type": "string",
+										"maxLength": 320
+									},
+									"subject": {
+										"type": "string",
+										"maxLength": 400
+									}
+								},
+								"required": [
+									"action"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"action": {
+											"type": "string",
+											"enum": [
+												"write",
+												"rewrite",
+												"subject"
+											]
+										},
+										"text": {
+											"type": "string",
+											"description": "The suggested body, plain text (write, rewrite)."
+										},
+										"subject": {
+											"type": "string",
+											"description": "The suggested subject line (subject)."
+										}
+									},
+									"required": [
+										"action"
+									]
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"502": {
+						"$ref": "#/components/responses/BadGateway"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				},
+				"x-token-scope": "mail:draft",
+				"x-mailbox-capability": [
+					"draft"
 				]
 			}
 		},
@@ -26800,7 +26936,8 @@
 							"draft_verifier",
 							"embeddings",
 							"ask_answer",
-							"daily_brief"
+							"daily_brief",
+							"compose_assist"
 						]
 					},
 					"reason": {
@@ -26964,7 +27101,8 @@
 										"draft_verifier",
 										"embeddings",
 										"ask_answer",
-										"daily_brief"
+										"daily_brief",
+										"compose_assist"
 									]
 								},
 								"modelId": {
@@ -27052,7 +27190,8 @@
 										"draft_verifier",
 										"embeddings",
 										"ask_answer",
-										"daily_brief"
+										"daily_brief",
+										"compose_assist"
 									]
 								},
 								"text": {

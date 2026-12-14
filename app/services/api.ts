@@ -1660,6 +1660,17 @@ const api = {
 		post<{ summary: ThreadSummary | null }>(
 			`/api/v1/mailboxes/${encodeURIComponent(mailboxId)}/threads/${encodeURIComponent(threadId)}/summary/generate`,
 		),
+	/** Write with AI in the composer. Plain text back; nothing is saved or sent. */
+	composeAssist: (
+		mailboxId: string,
+		body: import("shared/compose-assist").ComposeAssistInput,
+		opts?: { signal?: AbortSignal },
+	) =>
+		post<{ action: import("shared/compose-assist").ComposeAssistAction; text?: string; subject?: string }>(
+			`/api/v1/mailboxes/${encodeURIComponent(mailboxId)}/compose/assist`,
+			body,
+			{ signal: opts?.signal },
+		),
 	askInbox: (body: { question: string; mailbox?: string; product?: string[] }, opts?: { signal?: AbortSignal }) =>
 		post<AskInboxResponse>("/api/v1/ask", body, { signal: opts?.signal }),
 	getSemanticAvailability: (opts?: { signal?: AbortSignal }) =>

@@ -16,6 +16,8 @@ export {
 	MessageCircleQuestionMark as AskIcon,
 	/** Replies the agent drafts on its own. */
 	PencilLine as AutoDraftIcon,
+	/** "Write with AI" in the composer: drafts and rewrites what you are writing. */
+	WandSparkles as WriteIcon,
 	/** The daily brief ("Today"). */
 	Sunrise as BriefIcon,
 	/** Thread summaries: the list-row marker, the reader card, the button. */

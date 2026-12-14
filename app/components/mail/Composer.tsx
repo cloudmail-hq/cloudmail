@@ -22,6 +22,8 @@ import {
 	Trash2,
 	Upload,
 } from "lucide-react";
+import ComposeAssist from "~/components/mail/ComposeAssist";
+import { WriteIcon } from "~/components/ai-icons";
 import AttachmentPicker, {
 	AttachmentChips,
 	createAttachmentAdder,
@@ -310,8 +312,13 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 	  stored `From:` name belongs to that address.
 	*/
 	const editorRef = useRef<TiptapEditor | null>(null);
+	// The editor as state too, for the Write with AI strip, which reads and
+	// replaces the note through it.
+	const [editorInstance, setEditorInstance] = useState<TiptapEditor | null>(null);
+	const [assistOpen, setAssistOpen] = useState(false);
 	const onEditor = useCallback((editor: TiptapEditor | null) => {
 		editorRef.current = editor;
+		setEditorInstance(editor);
 	}, []);
 	/*
 	  Names for the first To address, best source first: the message being
@@ -556,6 +563,22 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 					</p>
 				)}
 
+				{assistOpen && (
+					<ComposeAssist
+						mailboxId={mailboxId}
+						editor={editorInstance}
+						subject={subject}
+						inReplyTo={
+							composeOptions.originalEmail?.id ?? composeOptions.draftEmail?.in_reply_to ?? undefined
+						}
+						onSubject={setSubject}
+						onClose={() => {
+							setAssistOpen(false);
+							editorRef.current?.commands.focus();
+						}}
+					/>
+				)}
+
 				<AttachmentChips
 					attachments={attachments}
 					onChange={setAttachments}
@@ -650,6 +673,22 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 						onError={setError}
 						disabled={isSending}
 					/>
+
+					{/* Zero's compose assistant: a strip above the footer, not a modal. */}
+					<button
+						type="button"
+						onClick={() => setAssistOpen((v) => !v)}
+						disabled={isSending}
+						aria-expanded={assistOpen}
+						title="Write with AI"
+						className={cn(
+							"inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium transition-colors disabled:opacity-40 sm:px-2.5 touch:h-11 touch:min-w-11 touch:justify-center",
+							assistOpen ? "bg-ai-subtle text-ai" : "bg-bg-muted text-text-primary hover:bg-border",
+						)}
+					>
+						<WriteIcon size={14} className={assistOpen ? undefined : "text-ai"} aria-hidden />
+						<span className="max-sm:sr-only">Write with AI</span>
+					</button>
 
 						<DropdownMenu>
 							<DropdownMenuTrigger asChild>

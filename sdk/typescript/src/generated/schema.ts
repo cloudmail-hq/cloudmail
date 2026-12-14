@@ -1222,6 +1222,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mailboxes/{mailboxId}/compose/assist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write with AI: draft, rewrite or suggest a subject
+         * @description One model call (role `compose_assist`), counted under the Agent feature. `write` drafts a body from `instructions`; `rewrite` rewords `text` to the chosen `tone` and `length`, keeping its facts; `subject` suggests a subject line for `text`. `inReplyTo` (an email id or Message-ID in this mailbox) adds the message being answered as context, fenced as untrusted content. Returns plain text; nothing is saved or sent. 503 `ai_unavailable` when no model can serve the role or `assist_timeout` when it took too long; 502 `assist_failed` when it returned nothing usable.
+         */
+        post: operations["composeAssist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mailboxes/{mailboxId}/threads/{threadId}/read": {
         parameters: {
             query?: never;
@@ -5508,7 +5528,7 @@ export interface components {
         };
         AiRoleProblem: {
             /** @enum {string} */
-            role: "agent_chat" | "auto_draft" | "nudge" | "summary" | "triage" | "followup_classifier" | "injection_scanner" | "draft_verifier" | "embeddings" | "ask_answer" | "daily_brief";
+            role: "agent_chat" | "auto_draft" | "nudge" | "summary" | "triage" | "followup_classifier" | "injection_scanner" | "draft_verifier" | "embeddings" | "ask_answer" | "daily_brief" | "compose_assist";
             reason: string;
         };
         WorkersAiCap: {
@@ -5546,7 +5566,7 @@ export interface components {
             builtIn: boolean;
             roles: {
                 /** @enum {string} */
-                role: "agent_chat" | "auto_draft" | "nudge" | "summary" | "triage" | "followup_classifier" | "injection_scanner" | "draft_verifier" | "embeddings" | "ask_answer" | "daily_brief";
+                role: "agent_chat" | "auto_draft" | "nudge" | "summary" | "triage" | "followup_classifier" | "injection_scanner" | "draft_verifier" | "embeddings" | "ask_answer" | "daily_brief" | "compose_assist";
                 modelId: string;
                 defaultModelId: string;
                 /**
@@ -5571,7 +5591,7 @@ export interface components {
             line: string;
             exceptions: {
                 /** @enum {string|null} */
-                role: "agent_chat" | "auto_draft" | "nudge" | "summary" | "triage" | "followup_classifier" | "injection_scanner" | "draft_verifier" | "embeddings" | "ask_answer" | "daily_brief" | null;
+                role: "agent_chat" | "auto_draft" | "nudge" | "summary" | "triage" | "followup_classifier" | "injection_scanner" | "draft_verifier" | "embeddings" | "ask_answer" | "daily_brief" | "compose_assist" | null;
                 text: string;
             }[];
         };
@@ -6413,7 +6433,7 @@ export interface operations {
                         problems: components["schemas"]["AiRoleProblem"][];
                         roles: {
                             /** @enum {string} */
-                            role?: "agent_chat" | "auto_draft" | "nudge" | "summary" | "triage" | "followup_classifier" | "injection_scanner" | "draft_verifier" | "embeddings" | "ask_answer" | "daily_brief";
+                            role?: "agent_chat" | "auto_draft" | "nudge" | "summary" | "triage" | "followup_classifier" | "injection_scanner" | "draft_verifier" | "embeddings" | "ask_answer" | "daily_brief" | "compose_assist";
                             label?: string;
                             /** @enum {string} */
                             needs?: "text" | "json" | "tools" | "embed";
@@ -6791,7 +6811,7 @@ export interface operations {
                         models: components["schemas"]["WorkersAiModel"][];
                         roles: {
                             /** @enum {string} */
-                            role: "agent_chat" | "auto_draft" | "nudge" | "summary" | "triage" | "followup_classifier" | "injection_scanner" | "draft_verifier" | "embeddings" | "ask_answer" | "daily_brief";
+                            role: "agent_chat" | "auto_draft" | "nudge" | "summary" | "triage" | "followup_classifier" | "injection_scanner" | "draft_verifier" | "embeddings" | "ask_answer" | "daily_brief" | "compose_assist";
                             modelId: string;
                             unlisted: {
                                 successor: string | null;
@@ -8881,6 +8901,59 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    composeAssist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Mailbox address, e.g. support@example.com (URL-encoded). */
+                mailboxId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "write" | "rewrite" | "subject";
+                    /** @description What to write (required for `write`), or how to change the draft. */
+                    instructions?: string;
+                    /** @description The draft so far, plain text (required for `rewrite` and `subject`). */
+                    text?: string;
+                    /** @enum {string} */
+                    tone?: "neutral" | "friendly" | "formal";
+                    /** @enum {string} */
+                    length?: "short" | "medium" | "long";
+                    inReplyTo?: string;
+                    subject?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        action: "write" | "rewrite" | "subject";
+                        /** @description The suggested body, plain text (write, rewrite). */
+                        text?: string;
+                        /** @description The suggested subject line (subject). */
+                        subject?: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            502: components["responses"]["BadGateway"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };

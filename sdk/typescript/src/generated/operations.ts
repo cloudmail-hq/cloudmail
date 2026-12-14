@@ -93,6 +93,7 @@ export const OPERATIONS = {
 	getThreadSummary: { method: "GET", path: "/api/v1/mailboxes/{mailboxId}/threads/{threadId}/summary" },
 	refreshThreadSummary: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/threads/{threadId}/summary/refresh" },
 	generateThreadSummary: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/threads/{threadId}/summary/generate" },
+	composeAssist: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/compose/assist" },
 	markThreadRead: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/threads/{threadId}/read" },
 	muteThread: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/threads/{threadId}/mute" },
 	unmuteThread: { method: "DELETE", path: "/api/v1/mailboxes/{mailboxId}/threads/{threadId}/mute" },

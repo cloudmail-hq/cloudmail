@@ -3481,6 +3481,45 @@ const routes: RouteDef[] = [
 	},
 	{
 		method: "POST",
+		path: `${MB}/compose/assist`,
+		operationId: "composeAssist",
+		tag: "AI",
+		summary: "Write with AI: draft, rewrite or suggest a subject",
+		description:
+			"One model call (role `compose_assist`), counted under the Agent feature. `write` drafts a body from `instructions`; `rewrite` rewords `text` " +
+			"to the chosen `tone` and `length`, keeping its facts; `subject` suggests a subject line for `text`. `inReplyTo` (an email id or Message-ID in " +
+			"this mailbox) adds the message being answered as context, fenced as untrusted content. Returns plain text; nothing is saved or sent. " +
+			"503 `ai_unavailable` when no model can serve the role or `assist_timeout` when it took too long; 502 `assist_failed` when it returned nothing usable.",
+		capability: ["draft"],
+		body: obj(
+			{
+				action: strEnum(["write", "rewrite", "subject"]),
+				instructions: str({ maxLength: 1000, description: "What to write (required for `write`), or how to change the draft." }),
+				text: str({ maxLength: 8000, description: "The draft so far, plain text (required for `rewrite` and `subject`)." }),
+				tone: strEnum(["neutral", "friendly", "formal"]),
+				length: strEnum(["short", "medium", "long"]),
+				inReplyTo: str({ maxLength: 320 }),
+				subject: str({ maxLength: 400 }),
+			},
+			["action"],
+			{ additionalProperties: false },
+		),
+		errors: [502, 503],
+		responses: {
+			200: json(
+				obj(
+					{
+						action: strEnum(["write", "rewrite", "subject"]),
+						text: str({ description: "The suggested body, plain text (write, rewrite)." }),
+						subject: str({ description: "The suggested subject line (subject)." }),
+					},
+					["action"],
+				),
+			),
+		},
+	},
+	{
+		method: "POST",
 		path: `${MB}/threads/:threadId/read`,
 		operationId: "markThreadRead",
 		tag: "Threads",

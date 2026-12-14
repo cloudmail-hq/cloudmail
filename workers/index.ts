@@ -162,6 +162,7 @@ import { FOLLOWUP_SEND_PATHS, followupRoutes, followupSendHook } from "./routes/
 import { calendarRoutes } from "./routes/calendar";
 import { applyInboundReplies, type CalendarMailStub } from "./lib/calendar-mail";
 import { assistantRoutes } from "./routes/assistant";
+import { composeAssistRoutes } from "./routes/compose-assist";
 import { productRoutes } from "./routes/products";
 import { privacyRoutes } from "./routes/privacy";
 import { cloudflareRoutes } from "./routes/cloudflare";
@@ -819,6 +820,8 @@ app.on(
 
 // Drafts are unsent, so composing one needs no authority to send.
 app.on(["POST"], "/api/v1/mailboxes/:mailboxId/drafts", requireCapability("draft"));
+// Writing with AI drafts text and saves nothing; it is a composer tool, so draft-gated.
+app.on(["POST"], "/api/v1/mailboxes/:mailboxId/compose/assist", requireCapability("draft"));
 
 // Asking for a fresh AI summary changes no mail; anyone who may read it may ask.
 app.on(
@@ -5325,6 +5328,8 @@ app.route("/", followupRoutes);
 app.route("/", calendarRoutes);
 // AI thread summaries and the daily brief. See workers/routes/assistant.ts.
 app.route("/", assistantRoutes);
+// "Write with AI" in the composer. See ./routes/compose-assist.ts.
+app.route("/", composeAssistRoutes);
 // Products (per-domain identity) and the unified inbox. See ./routes/products.ts.
 app.route("/", productRoutes);
 // Health (public) and System status (admin). See ./routes/system.ts.

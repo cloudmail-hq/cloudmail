@@ -128,6 +128,7 @@ describe("every role resolves to today's Workers AI model", () => {
 		nudge: "@cf/moonshotai/kimi-k2.5",
 		ask_answer: "@cf/moonshotai/kimi-k2.5",
 		daily_brief: "@cf/moonshotai/kimi-k2.5",
+		compose_assist: "@cf/moonshotai/kimi-k2.5",
 		summary: "@cf/meta/llama-3.1-8b-instruct-fp8",
 		followup_classifier: "@cf/meta/llama-3.1-8b-instruct-fp8",
 		injection_scanner: "@cf/meta/llama-3.1-8b-instruct-fp8",

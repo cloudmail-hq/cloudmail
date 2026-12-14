@@ -64,6 +64,7 @@ export const WORKERS_AI_DEFAULTS: Readonly<Record<AiRole, string>> = {
 	embeddings: EMBEDDING_MODEL,
 	ask_answer: AGENT_MODEL,
 	daily_brief: AGENT_MODEL,
+	compose_assist: AGENT_MODEL,
 };
 
 // ── Catalogue ──────────────────────────────────────────────────────
