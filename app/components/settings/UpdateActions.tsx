@@ -83,6 +83,8 @@ export function VerifyUpdate({ data }: { data: UpdateStatus }) {
 	const [attempt, setAttempt] = useState(0);
 	const [progress, setProgress] = useState("");
 	const [error, setError] = useState("");
+	// The running version whose migration check has finished (passed or not).
+	const [checkedVersion, setCheckedVersion] = useState<string | null>(null);
 	const version = data.current;
 	const supported = me?.authMethod === "session" || me?.authMethod === "access";
 	const installed = !!target && compareVersions(version, target) >= 0;
@@ -97,13 +99,14 @@ export function VerifyUpdate({ data }: { data: UpdateStatus }) {
 	useEffect(() => {
 		if (health.data?.version && health.data.version !== version) void qc.invalidateQueries({ queryKey: updatesKey });
 	}, [health.data, version, qc]);
-	// A pending target stays until it is installed and its check has finished;
-	// only then does a newer release take its place.
+	// A pending target stays until it is installed and the check for that
+	// version has finished; only then does a newer release take its place.
 	const checking = progress.endsWith("…");
 	useEffect(() => {
 		if (!data.updateAvailable || !data.latest) return;
-		if (!target || (installed && !checking && compareVersions(data.latest, target) > 0)) setTarget(data.latest);
-	}, [target, installed, checking, data.latest, data.updateAvailable]);
+		const done = installed && checkedVersion === version;
+		if (!target || (done && compareVersions(data.latest, target) > 0)) setTarget(data.latest);
+	}, [target, installed, checkedVersion, version, data.latest, data.updateAvailable]);
 	useEffect(() => {
 		// An aborted earlier run must not leave "Checking…" behind.
 		if (!supported || (!installed && !attempt)) { setProgress(""); return; }
@@ -126,6 +129,7 @@ export function VerifyUpdate({ data }: { data: UpdateStatus }) {
 				cursor = page.cursor;
 				setProgress(`Checked ${checked} mailboxes…`);
 			} while (cursor);
+			setCheckedVersion(version);
 			if (failed.length) {
 				setProgress("");
 				setError(`Could not verify ${failed.length} of ${checked} mailboxes (${failed.slice(0, 5).join(", ")}). Check Worker logs and retry.`);
@@ -136,6 +140,7 @@ export function VerifyUpdate({ data }: { data: UpdateStatus }) {
 		}
 		void verify().catch((err) => {
 			if (signal.aborted) return;
+			setCheckedVersion(version);
 			setProgress("");
 			setError(err instanceof ApiError ? err.message : "Verification stopped. Check the deployment and retry.");
 		});
