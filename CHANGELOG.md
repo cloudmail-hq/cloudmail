@@ -24,6 +24,16 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.17.3 - 2026-12-14
+
+### Changed
+
+- **Delivery checks read only new events.** The five-minute delivery check
+  used to re-read a whole week of sending events and wake every mailbox that
+  sent mail that week. It now reads from where the last check stopped (with a
+  15-minute overlap) and wakes only mailboxes with new events. A full one-week
+  pass still runs once a day, and on the first run after updating.
+
 ## 1.17.2 - 2026-12-14
 
 ### Changed

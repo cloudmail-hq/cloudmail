@@ -691,6 +691,15 @@ export default {
 						{
 							lookbackMinutes: DEFAULT_LOOKBACK_MINUTES,
 							aliases,
+							// Per-zone high-water mark in the AuthDO: most ticks read
+							// only the last few minutes, a daily full sweep re-reads
+							// the lookback. No row yet (first run after upgrading)
+							// means a full sweep.
+							cursor: {
+								get: () => authStore(env).getDeliveryReconcileCursor(zoneTag),
+								advance: (hwm, fullSweepAt) =>
+									authStore(env).advanceDeliveryReconcileCursor(zoneTag, hwm, fullSweepAt),
+							},
 							// Provider-reported "no such user" bounces feed the
 							// suppression list and stop sequences.
 							onHardBounce: (address, mailboxId) =>
@@ -704,7 +713,7 @@ export default {
 						.then((result) => {
 							if (result.applied || result.failed) {
 								console.log(
-									`delivery reconcile [${zoneTag}]: fetched=${result.fetched} mailboxes=${result.mailboxes} applied=${result.applied} failed=${result.failed}`,
+									`delivery reconcile [${zoneTag}] ${result.mode}: fetched=${result.fetched} mailboxes=${result.mailboxes} applied=${result.applied} failed=${result.failed} advanced=${result.cursorAdvanced}`,
 								);
 							}
 						})

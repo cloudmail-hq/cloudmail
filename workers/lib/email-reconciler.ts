@@ -20,15 +20,29 @@
  *
  * ## Idempotency and the window
  *
- * The reconciler re-reads a rolling window every tick (the CF data has 31-day
- * retention, so a window comfortably wider than the tick interval loses
- * nothing). Re-reading means every verdict is seen many times; the ledger's
- * `dedupe_key` makes each one land exactly once. The reconciler counts only
- * genuinely-new rows so a quiet tick logs nothing.
+ * With a cursor (the cron passes one per zone, stored in the AuthDO), most
+ * ticks are incremental: they read only `hwm - OVERLAP` to now, so they fetch
+ * a few minutes of events and wake only the mailboxes that sent in them. The
+ * overlap absorbs analytics rows that are ingested a little after their
+ * `datetime`. Once a day, and whenever there is no cursor yet (first run after
+ * an upgrade, a new zone, an unreadable AuthDO), a full sweep re-reads the
+ * whole lookback window as a safety net for anything ingested later than the
+ * overlap or missed by a failed hook. See `planWindow`.
  *
- * Never throws out of `reconcileDeliveryEvents`: it runs on the cron
- * `waitUntil` tail beside sequence dispatch, and one bad mailbox must not stop
- * the batch or bring down the tick.
+ * Re-reading means a verdict can be seen more than once; the ledger's
+ * `dedupe_key` makes each one land exactly once, and the suppression hooks are
+ * idempotent. The reconciler counts only genuinely-new rows so a quiet tick
+ * logs nothing.
+ *
+ * The cursor advances only after every mailbox and hook in the window
+ * succeeded, so a failed tick re-reads its window next time instead of
+ * skipping it. The cost of a persistently failing mailbox is that the window
+ * grows back toward the full lookback (the pre-cursor behaviour), never lost
+ * verdicts.
+ *
+ * `reconcileDeliveryEvents` throws only when the provider fetch fails: it runs
+ * on the cron `waitUntil` tail beside sequence dispatch, and one bad mailbox
+ * must not stop the batch or bring down the tick.
  */
 
 import {
@@ -42,6 +56,8 @@ import {
 	type DeliveryEventInput,
 } from "../../shared/delivery-events";
 import { isAddressLevelProviderCause } from "../../shared/suppressions";
+import { mapLimit } from "./cf-discovery";
+import type { DeliveryReconcileCursor } from "./delivery-reconcile-cursor-store";
 
 /** The DO surface the reconciler needs, structural for testability. */
 export interface ReconcilerMailboxStub {
@@ -68,6 +84,22 @@ export interface ReconcileResult {
 	hardBounces: number;
 	/** Distinct recipients reported to `onComplaint`. */
 	complaints: number;
+	/** `full` re-read the whole lookback; `incremental` read from the cursor. */
+	mode: "full" | "incremental";
+	/** The window queried. */
+	window: { start: string; end: string };
+	/** Whether the cursor was moved to `window.end` (false without a cursor). */
+	cursorAdvanced: boolean;
+}
+
+/**
+ * Where the reconciler keeps its per-zone progress. Injected so tests need no
+ * Durable Object; the cron binds it to the AuthDO for one zone.
+ */
+export interface ReconcileCursorApi {
+	get(): Promise<DeliveryReconcileCursor>;
+	/** Move `hwm` (and `fullSweepAt` when non-null) forward; never backward. */
+	advance(hwm: number, fullSweepAt: number | null): Promise<unknown>;
 }
 
 /** Bare lowercased address from a `Name <addr>` or plain-address string. */
@@ -132,6 +164,48 @@ export function providerEventToLedgerInput(
  */
 export const DEFAULT_LOOKBACK_MINUTES = 7 * 24 * 60;
 
+/**
+ * How far an incremental window reaches back past the cursor. GraphQL
+ * analytics rows can land a few minutes after their `datetime`; an event
+ * ingested later than this is picked up by the next daily full sweep.
+ */
+export const INCREMENTAL_OVERLAP_MINUTES = 15;
+
+/** How often the full lookback is re-read even when the cursor is healthy. */
+export const FULL_SWEEP_INTERVAL_MS = 24 * 60 * 60_000;
+
+/** Mailbox DOs reconciled at once per zone. Each is a separate DO, so they do not contend. */
+const MAILBOX_CONCURRENCY = 4;
+
+/**
+ * Pick this tick's window.
+ *
+ * Full sweep when there is no cursor, no completed full sweep, the last full
+ * sweep is a day old, or the cursor is so old that the incremental window
+ * would be the full one anyway. The daily cadence is read from the stored
+ * `fullSweepAt` rather than from the cron's `scheduledTime`, so a failed or
+ * skipped midnight tick does not postpone the safety net by a whole day: the
+ * next tick retries it.
+ */
+export function planWindow(
+	cursor: DeliveryReconcileCursor | null,
+	nowMs: number,
+	lookbackMinutes: number,
+): { mode: "full" | "incremental"; startMs: number } {
+	const fullStart = nowMs - lookbackMinutes * 60_000;
+	if (!cursor || cursor.hwm === null || cursor.fullSweepAt === null) {
+		return { mode: "full", startMs: fullStart };
+	}
+	if (nowMs - cursor.fullSweepAt >= FULL_SWEEP_INTERVAL_MS) {
+		return { mode: "full", startMs: fullStart };
+	}
+	const start = cursor.hwm - INCREMENTAL_OVERLAP_MINUTES * 60_000;
+	if (start <= fullStart) return { mode: "full", startMs: fullStart };
+	// A cursor ahead of the clock (clock skew between isolates) still gets a
+	// non-empty window ending at now.
+	return { mode: "incremental", startMs: Math.min(start, nowMs - INCREMENTAL_OVERLAP_MINUTES * 60_000) };
+}
+
 /** The API's documented per-query ceiling for `emailSendingAdaptive`. */
 const EVENT_PAGE_LIMIT = 10000;
 
@@ -166,6 +240,7 @@ async function fetchAllSendEvents(
 	window: { start: string; end: string },
 	fetchImpl: typeof fetch | undefined,
 	depth = 0,
+	onTruncated: () => void = () => {},
 ): Promise<ProviderSendEvent[]> {
 	const events = await fetchSendEvents(
 		config,
@@ -179,6 +254,7 @@ async function fetchAllSendEvents(
 			console.error(
 				`Delivery reconcile: window ${window.start}..${window.end} still saturated at max split depth; some verdicts may be missed.`,
 			);
+			onTruncated();
 		}
 		return events;
 	}
@@ -194,8 +270,8 @@ async function fetchAllSendEvents(
 	const midpoint = new Date(startMs + Math.floor((endMs - startMs) / 2))
 		.toISOString();
 	const [older, newer] = await Promise.all([
-		fetchAllSendEvents(config, { start: window.start, end: midpoint }, fetchImpl, depth + 1),
-		fetchAllSendEvents(config, { start: midpoint, end: window.end }, fetchImpl, depth + 1),
+		fetchAllSendEvents(config, { start: window.start, end: midpoint }, fetchImpl, depth + 1, onTruncated),
+		fetchAllSendEvents(config, { start: midpoint, end: window.end }, fetchImpl, depth + 1, onTruncated),
 	]);
 
 	// The midpoint is inclusive on both sides, so an event exactly on it appears
@@ -214,11 +290,13 @@ async function fetchAllSendEvents(
 }
 
 /**
- * Fetch the zone's recent send events and file each mailbox's verdicts.
+ * Fetch the zone's send events and file each mailbox's verdicts.
  *
- * `lookbackMinutes` sets the rolling window width. It should exceed the tick
- * interval by a safe margin so a delivery reported between ticks is not missed;
- * dedupe makes the overlap free.
+ * Without `cursor`, reads the full `lookbackMinutes` window (the original
+ * behaviour, kept for callers and tests that pass none). With it, reads the
+ * window `planWindow` picks and advances the cursor on full success.
+ *
+ * Throws only when the provider fetch fails; the cursor is then untouched.
  */
 export async function reconcileDeliveryEvents(
 	config: EmailAnalyticsConfig,
@@ -232,6 +310,8 @@ export async function reconcileDeliveryEvents(
 		 * the alias as `from`, but its row lives in the owning mailbox's DO.
 		 */
 		aliases?: Record<string, string>;
+		/** Per-zone progress; see `ReconcileCursorApi`. */
+		cursor?: ReconcileCursorApi;
 		/**
 		 * Called once per recipient whose send failed with an address-level cause
 		 * (`user_unknown` and friends), for mailboxes whose reconcile succeeded.
@@ -247,15 +327,31 @@ export async function reconcileDeliveryEvents(
 		onComplaint?: (address: string, mailboxId: string) => Promise<unknown>;
 	} = {},
 ): Promise<ReconcileResult> {
-	const now = options.now ?? new Date();
+	const nowMs = (options.now ?? new Date()).getTime();
 	const lookback = options.lookbackMinutes ?? DEFAULT_LOOKBACK_MINUTES;
-	const start = new Date(now.getTime() - lookback * 60_000).toISOString();
-	const end = now.toISOString();
 
+	let stored: DeliveryReconcileCursor | null = null;
+	if (options.cursor) {
+		try {
+			stored = await options.cursor.get();
+		} catch (e) {
+			// Unreadable cursor: a full sweep is always correct, just wider.
+			console.error("Delivery reconcile: cursor read failed, running a full sweep:", (e as Error).message);
+		}
+	}
+	const plan = planWindow(stored, nowMs, lookback);
+	const start = new Date(plan.startMs).toISOString();
+	const end = new Date(nowMs).toISOString();
+
+	let truncated = false;
 	const events = await fetchAllSendEvents(
 		config,
 		{ start, end },
 		options.fetchImpl,
+		0,
+		() => {
+			truncated = true;
+		},
 	);
 
 	// Group by sending mailbox. An event whose `from` does not resolve to a bare
@@ -292,7 +388,18 @@ export async function reconcileDeliveryEvents(
 	let failed = 0;
 	let hardBounces = 0;
 	let complaints = 0;
-	for (const [mailboxId, inputs] of byMailbox) {
+	// A failed hook leaves the window incomplete: with a narrow window the
+	// verdict would otherwise not be seen again until the next full sweep, so
+	// the suppression would be late by up to a day.
+	let hookFailed = false;
+
+	// Bounded fan-out. Each mailbox is its own DO, so their reconciles do not
+	// contend. The hooks write to the AuthDO (which serialises them) and to
+	// sequence enrollments in R2; two mailboxes reporting the same recipient
+	// may both cancel one enrollment, which is idempotent (it ends `cancelled`
+	// either way). The counters are plain increments between awaits, safe on
+	// the single-threaded isolate.
+	await mapLimit([...byMailbox], MAILBOX_CONCURRENCY, async ([mailboxId, inputs]) => {
 		try {
 			const result = await resolveStub(mailboxId).reconcileProviderEvents(
 				inputs,
@@ -305,6 +412,7 @@ export async function reconcileDeliveryEvents(
 						await options.onHardBounce(address, mailboxId);
 						hardBounces += 1;
 					} catch (e) {
+						hookFailed = true;
 						console.error(
 							`Delivery reconcile: hard-bounce hook failed for ${address}:`,
 							(e as Error).message,
@@ -319,6 +427,7 @@ export async function reconcileDeliveryEvents(
 						await options.onComplaint(address, mailboxId);
 						complaints += 1;
 					} catch (e) {
+						hookFailed = true;
 						console.error(
 							`Delivery reconcile: complaint hook failed for ${address}:`,
 							(e as Error).message,
@@ -333,6 +442,22 @@ export async function reconcileDeliveryEvents(
 				(e as Error).message,
 			);
 		}
+	});
+
+	// Advance only when everything up to `end` is applied. `end` (not the
+	// newest event's datetime) is the mark so a quiet zone's window stays a few
+	// minutes wide; events ingested after this fetch but dated before `end`
+	// are covered by the overlap on the next tick. A truncated fetch dropped
+	// the oldest events, so it does not count as applied either.
+	let cursorAdvanced = false;
+	if (options.cursor && failed === 0 && !hookFailed && !truncated) {
+		try {
+			await options.cursor.advance(nowMs, plan.mode === "full" ? nowMs : null);
+			cursorAdvanced = true;
+		} catch (e) {
+			// The work is done and deduped; the next tick just re-reads it.
+			console.error("Delivery reconcile: cursor write failed:", (e as Error).message);
+		}
 	}
 
 	return {
@@ -342,5 +467,8 @@ export async function reconcileDeliveryEvents(
 		failed,
 		hardBounces,
 		complaints,
+		mode: plan.mode,
+		window: { start, end },
+		cursorAdvanced,
 	};
 }

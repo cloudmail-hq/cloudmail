@@ -54,6 +54,7 @@ import {
 } from "../lib/domain-sending-store";
 import type { SendingLastEvent, SendingTestResult } from "../../shared/ses-sending";
 import { DeploymentOriginStore } from "../lib/deployment-origin-store";
+import { DeliveryReconcileCursorStore, type DeliveryReconcileCursor } from "../lib/delivery-reconcile-cursor-store";
 import { LicenceStore, type LicenceRecord } from "../lib/licence-store";
 import type { CfDnsChange } from "../../shared/cf-setup";
 import { ProductStore, type ProductInput, type ProductWriteResult } from "../lib/product-store";
@@ -100,6 +101,8 @@ export class AuthDO extends DurableObject<Env> implements AuthStoreApi, Suppress
 	private health!: SendingHealthStore;
 	// Usage tab counters and budget; tables from 0019_ai_usage_and_budget.
 	private usage!: UsageStore;
+	// Delivery reconcile cursor; rows in the `meta` table AuthStore creates.
+	private reconcileCursor!: DeliveryReconcileCursorStore;
 	// Web Push; tables created by AuthStore's 0018 migration.
 	private push!: PushStore;
 	// IMAP import passwords (ciphertext only); table from migration 0020.
@@ -123,6 +126,7 @@ export class AuthDO extends DurableObject<Env> implements AuthStoreApi, Suppress
 			this.products = new ProductStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
 			this.health = new SendingHealthStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
 			this.usage = new UsageStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
+			this.reconcileCursor = new DeliveryReconcileCursorStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
 			this.push = new PushStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
 			this.importCredentials = new ImportCredentialStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
 			this.cloudflare = new CloudflareConnectionStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
@@ -178,6 +182,16 @@ export class AuthDO extends DurableObject<Env> implements AuthStoreApi, Suppress
 
 	async claimBudgetCheck(now: number, intervalMs: number): Promise<boolean> {
 		return this.usage.claimBudgetCheck(now, intervalMs);
+	}
+
+	// Delivery reconcile cursor, per zone. See workers/lib/email-reconciler.ts.
+
+	async getDeliveryReconcileCursor(zoneTag: string): Promise<DeliveryReconcileCursor> {
+		return this.reconcileCursor.get(zoneTag);
+	}
+
+	async advanceDeliveryReconcileCursor(zoneTag: string, hwm: number, fullSweepAt: number | null): Promise<DeliveryReconcileCursor> {
+		return this.reconcileCursor.advance(zoneTag, hwm, fullSweepAt);
 	}
 
 	// Sending health (spam-rate circuit breaker). See workers/lib/sending-health.ts.
