@@ -80,6 +80,62 @@ describe("bringsOwnLayout", () => {
 		expect(bringsOwnLayout(reply)).toBe(false);
 	});
 
+	it("does not borrow layout attributes from a signature table", () => {
+		// The pasted data table has columns; the one-cell signature table has the
+		// cellpadding. Neither table is both.
+		const reply =
+			"<p>Hi,</p><table><tr><th>Company</th><th>Period</th></tr>" +
+			"<tr><td>ACME</td><td>FY2026</td></tr></table>" +
+			'<table cellpadding="0" cellspacing="0" border="0"><tr><td>Jane Doe<br>Support</td></tr></table>';
+		expect(bringsOwnLayout(reply)).toBe(false);
+	});
+
+	it("does NOT treat stacked one-cell rows as columns", () => {
+		expect(
+			bringsOwnLayout(
+				'<table cellpadding="0"><tr><td>only</td></tr><tr><td>also</td></tr></table>',
+			),
+		).toBe(false);
+	});
+
+	it("treats columns given their own widths as layout", () => {
+		expect(
+			bringsOwnLayout(
+				'<table style="border-collapse:collapse"><tr><td style="width:200px">nav</td><td>content</td></tr></table>',
+			),
+		).toBe(true);
+		expect(
+			bringsOwnLayout('<table><tr><td width="200">nav</td><td>content</td></tr></table>'),
+		).toBe(true);
+	});
+
+	it("finds columns in a dressed table nested inside a bare one", () => {
+		expect(
+			bringsOwnLayout(
+				'<table><tr><td><table role="presentation"><tr><td>a</td><td>b</td></tr></table></td></tr></table>',
+			),
+		).toBe(true);
+	});
+
+	it("does not count border-width as a width", () => {
+		expect(
+			bringsOwnLayout(
+				'<table style="border-width:1px"><tr><td>a</td><td>b</td></tr></table>',
+			),
+		).toBe(false);
+	});
+
+	it("stays linear on hostile markup", () => {
+		// A long run of tag starts that share one closing `>`, and one with none:
+		// both used to be rescanned from every `<`.
+		const shared = '<span title="' + "<span ".repeat(40000) + '">Hi</span>';
+		const unclosed = "<p>" + "<div ".repeat(40000);
+		const started = performance.now();
+		expect(bringsOwnLayout(shared)).toBe(false);
+		expect(bringsOwnLayout(unclosed)).toBe(false);
+		expect(performance.now() - started).toBeLessThan(200);
+	});
+
 	it("does NOT treat an image's max-width as layout", () => {
 		// A tracking pixel left above the quote, and a responsive picture.
 		expect(

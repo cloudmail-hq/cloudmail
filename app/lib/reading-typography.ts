@@ -47,44 +47,81 @@ export function declaresOwnColors(html: string): boolean {
  * length of a document like that does nothing useful and can force horizontal
  * scrolling, so the measure cap below is withheld from these.
  *
- * An explicit width, or a multi-column row in a table that carries layout
- * attributes, is the tell. A single-cell table is a wrapper, not a layout, so it
- * does not count.
+ * The tells:
  *
- * A multi-column table with no layout attributes at all is data: it is what
- * Gmail, Apple Mail and the docs editors produce when someone pastes a table
- * into a reply (`<table><tr><th>Company</th><th>Period</th>…`). Counting it as
- * layout took the gutter away from the whole message, so a plain letter with
- * one small table in it sat flat against the frame edge. Bulk-mail layout
- * tables are never bare: they always carry a width, an alignment, a
- * background, zeroed cell padding or `role="presentation"`.
+ * - A table with an explicit width is being positioned, not merely wrapped.
+ * - A row with two or more cells means columns, but only in a table dressed the
+ *   way layout tables are: an alignment, a background, cell padding or spacing,
+ *   `role="presentation"`, or cells given their own widths.
+ * - A non-image element with a `max-width` is the modern spelling of the same
+ *   intent.
+ *
+ * A multi-column table with none of that is data: it is what Gmail, Apple Mail
+ * and the docs editors produce when someone pastes a table into a reply
+ * (`<table><tr><th>Company</th><th>Period</th>…`). Counting it as layout took
+ * the gutter away from the whole message, so a plain letter with one small table
+ * in it sat flat against the frame edge. A single-cell table is a wrapper, and
+ * stacked one-cell rows are not columns, so neither counts either.
+ *
+ * `max-width` on an image does not count: `max-width: 100%` is how a picture
+ * keeps itself inside its column, and `max-width: 1px` is how a tracking pixel
+ * (ours included, which senders' clients often leave above the quote) stays
+ * invisible.
+ *
+ * ## Why a tag walk and not patterns over the whole document
+ *
+ * Two document-wide patterns cannot tell whether the dressed table and the
+ * multi-cell row are the same table: a pasted data table plus a one-cell
+ * signature table with `cellpadding="0"` matched as layout. And a pattern that
+ * restarts at every `<` rescans the same text from each one, so its cost grows
+ * with the square of a sender-controlled body. One left-to-right pass over the
+ * tags answers per table and per row, and reads every character once.
  */
-export function bringsOwnLayout(html: string): boolean {
-	if (/<table\b/i.test(html)) {
-		// An explicitly sized table is being positioned, not merely wrapped.
-		if (/<table\b[^>]*\s(?:width\s*=|style\s*=\s*["'][^"']*width)/i.test(html)) {
-			return true;
-		}
-		// Two or more cells in one row means columns, which means layout, but
-		// only in a table dressed the way layout tables are.
-		if (
-			/<table\b[^>]*\s(?:align|bgcolor|background|cellpadding|cellspacing|role)\s*=/i.test(html) &&
-			/<tr\b[^>]*>(?:\s|<(?!\/tr)[^>]*>)*?<t[dh]\b[\s\S]*?<t[dh]\b/i.test(html)
-		) {
-			return true;
-		}
-	}
-	/*
-	  A max-width wrapper is the modern spelling of the same intent.
+const LAYOUT_TABLE_ATTR = /\s(?:align|bgcolor|background|cellpadding|cellspacing|role)\s*=/i;
+/** A width the sender set: the attribute, or `width:` in the style (not `border-width`). */
+const WIDTH_ATTR = /\s(?:width\s*=|style\s*=\s*["'][^"']*?(?<![\w-])width\s*:)/i;
+const MAX_WIDTH_STYLE = /\sstyle\s*=\s*["'][^"']*max-width\s*:/i;
+/**
+ * One start or end tag. `[^<>]*` rather than `[^>]*` so a run of `<` with no
+ * `>` to close it costs one pass, not one rescan per `<`. An attribute value
+ * holding a raw `<` hides that one tag from the walk, which only makes the
+ * answer lean to keeping the gutter.
+ */
+const TAG = /<(\/?)([a-z][a-z0-9]*)\b([^<>]*)>/gi;
 
-	  Not on an image, though: `max-width: 100%` is how a picture keeps itself
-	  inside its column, and `max-width: 1px` is how a tracking pixel (ours
-	  included, which senders' clients often leave above the quote) stays
-	  invisible. Neither says anything about how the message is laid out, and
-	  either one was enough to strip the gutter from an ordinary reply.
-	*/
-	if (/<(?!img\b)[a-z][a-z0-9]*\b[^>]*style\s*=\s*["'][^"']*max-width\s*:/i.test(html)) {
-		return true;
+interface OpenTable {
+	/** The table carries the attributes layout tables do. */
+	dressed: boolean;
+	/** Cells seen so far in its current row. */
+	cells: number;
+	/** The table has two or more cells in some row. */
+	columns: boolean;
+}
+
+export function bringsOwnLayout(html: string): boolean {
+	const open: OpenTable[] = [];
+	for (const [, close, rawName, attrs] of html.matchAll(TAG)) {
+		const name = rawName.toLowerCase();
+		if (!close && name !== "img" && MAX_WIDTH_STYLE.test(attrs)) return true;
+		if (name === "table") {
+			if (close) {
+				open.pop();
+				continue;
+			}
+			if (WIDTH_ATTR.test(attrs)) return true;
+			open.push({ dressed: LAYOUT_TABLE_ATTR.test(attrs), cells: 0, columns: false });
+			continue;
+		}
+		const table = open[open.length - 1];
+		if (!table || close) continue;
+		if (name === "tr") {
+			table.cells = 0;
+		} else if (name === "td" || name === "th") {
+			table.cells += 1;
+			if (table.cells >= 2) table.columns = true;
+			if (WIDTH_ATTR.test(attrs)) table.dressed = true;
+		}
+		if (table.dressed && table.columns) return true;
 	}
 	return false;
 }
