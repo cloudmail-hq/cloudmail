@@ -309,12 +309,20 @@ describe("actorNeedsGate (per credential, not per transport)", () => {
 });
 
 describe("agentApprovalRule in preSend", () => {
-	it("builds approval_url on the caller's origin, so the link is absolute and clickable", async () => {
+	it("falls back to the caller's origin while the app's own is unknown, so the link is still absolute", async () => {
 		const { env } = makeEnv({});
 		const result = await gate(env, tokenActor(hermesToken, "mcp", { origin: "https://mail.example.net" }));
 		const body = refusalBody(result as never);
 		expect(body.approval_url).toBe(`https://mail.example.net/mail/${encodeURIComponent(MB)}/approvals?id=${body.approval_id}`);
 		expect(String(body.message)).toContain("approval_url");
+	});
+
+	it("prefers the app's own origin, so a reviewer gets the host they sign in on", async () => {
+		const { env } = makeEnv({});
+		(env as { APP_URL?: string }).APP_URL = "https://mail.example.com";
+		const result = await gate(env, tokenActor(hermesToken, "mcp", { origin: "https://api.example.com" }));
+		const body = refusalBody(result as never);
+		expect(body.approval_url).toBe(`https://mail.example.com/mail/${encodeURIComponent(MB)}/approvals?id=${body.approval_id}`);
 	});
 
 	it("takes the origin of a REST request through requestActor", () => {

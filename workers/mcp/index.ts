@@ -277,8 +277,8 @@ export const MCP_PRINCIPAL_HEADER = "x-cloudmail-mcp-principal";
 /**
  * Header carrying the origin the client reached `/mcp` on, set (and
  * overwritten) by `serveMcp` like {@link MCP_PRINCIPAL_HEADER}. A held send's
- * `approval_url` is built on it, so the link is absolute and opens on the host
- * the client already uses.
+ * `approval_url` falls back to it while the deployment's own origin is not
+ * known, so the link is absolute on a fresh deployment too.
  */
 export const MCP_ORIGIN_HEADER = "x-cloudmail-mcp-origin";
 

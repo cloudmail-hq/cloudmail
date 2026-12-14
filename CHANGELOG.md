@@ -30,9 +30,10 @@ a change to what a licence covers.
 
 - **The approval link from an agent opens the message.** When an agent's send
   waits for approval, the link it gets back from MCP, the API or the CLI is now
-  always a full link on the address the agent used. Before, a new deployment
-  could hand back a bare path that nobody could click. The link opens the held
-  message inside its conversation, with Approve, Edit and Reject on it.
+  always a full link. Before, a new deployment could hand back a bare path that
+  nobody could click; it now uses the address the agent connected to until the
+  app's own address is known. The link opens the held message inside its
+  conversation, with Approve and Reject on it, and Edit for a single message.
 - The CLI prints the link on a line of its own, so the terminal makes it
   clickable, and `cloudmail approval wait` shows it again while the message is
   still waiting.

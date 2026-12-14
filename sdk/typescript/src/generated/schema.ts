@@ -5301,7 +5301,7 @@ export interface components {
             approval_id: string;
             /**
              * Format: uri
-             * @description Full link on the host the request used. It opens the held message inside its conversation, where a person approves, edits or rejects it.
+             * @description Full link to the deployment's app (APP_URL or the recorded origin, else the host the request used). It opens the held message inside its conversation, where a person approves or rejects it, and can edit a single pending message.
              */
             approval_url: string;
             /** Format: date-time */

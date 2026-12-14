@@ -1,7 +1,7 @@
 /**
  * The link that opens one held send in the app: the approvals page with that
  * approval selected, which shows the message inside its conversation with
- * Approve, Edit and Reject on it.
+ * Approve and Reject on it (and Edit, for a single pending message).
  *
  * Shared by the held-send response (REST, MCP, the CLI and SDKs read it as
  * `approval_url`), approval records, the MCP pending-send reads, push and the
@@ -17,14 +17,29 @@ export function approvalPath(mailboxId: string, id: string): string {
 	return `/mail/${encodeURIComponent(mailboxId)}/approvals?id=${encodeURIComponent(id)}`;
 }
 
+/** `value` as an http(s) origin, or null. */
+function httpOrigin(value: string | null | undefined): string | null {
+	if (!value) return null;
+	try {
+		const url = new URL(value);
+		return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
+	} catch {
+		return null;
+	}
+}
+
 /**
  * The absolute link a person opens to decide on a held send.
  *
- * Built on `origin`, the host the caller reached the deployment on, when there
- * is one; otherwise on `APP_URL` or the recorded deployment origin. Relative
- * only when none of those is known, so it never names another host.
+ * The deployment's own origin comes first: `APP_URL`, then the origin recorded
+ * from signed-in browser sessions. That is the host a reviewer signs in on, and
+ * an agent may well have called an API host they have no passkey for.
+ * `callerOrigin`, the host the agent reached the deployment on, is used only
+ * when neither is known yet, so a fresh deployment still hands back a link
+ * someone can click instead of a bare path. Relative only when all three are
+ * missing, so it never names another host.
  */
-export async function approvalUrl(env: Env, mailboxId: string, id: string, origin?: string | null): Promise<string> {
-	const base = (await trackingBaseUrl(env, origin ?? null)) ?? "";
+export async function approvalUrl(env: Env, mailboxId: string, id: string, callerOrigin?: string | null): Promise<string> {
+	const base = (await trackingBaseUrl(env)) ?? httpOrigin(callerOrigin) ?? "";
 	return `${base}${approvalPath(mailboxId, id)}`;
 }

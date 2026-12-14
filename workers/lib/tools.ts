@@ -2715,7 +2715,7 @@ export async function toolListPendingSends(
 		isYours: (a: ApprovalRecord) => boolean;
 		limit: number;
 		page: number;
-		/** Origin to build each `approval_url` on; see `approvalUrl`. */
+		/** The session's origin, the fallback for each `approval_url`; see `approvalUrl`. */
 		origin?: string | null;
 	},
 ) {

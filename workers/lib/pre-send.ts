@@ -129,8 +129,8 @@ export interface SendActor {
 	injectionSuspected?: boolean;
 	/**
 	 * The origin the caller reached this deployment on. A held send's
-	 * `approval_url` is built on it, so the link opens on the host the caller
-	 * already uses, and is absolute even before a deployment origin is known.
+	 * `approval_url` falls back to it while the deployment's own origin is not
+	 * known, so the link is absolute on a fresh deployment too.
 	 */
 	origin?: string | null;
 }

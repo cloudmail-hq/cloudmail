@@ -415,8 +415,8 @@ the hold and no message id:
 
 Stderr says `held for approval: <approval_id>. Nothing was sent.` and puts the
 link on the next line by itself, so a terminal makes it clickable. The link opens
-the held message inside its conversation, where the person approves, edits or
-rejects it. A deployment that answers with a path gets the configured base URL in
+the held message inside its conversation, where the person approves or rejects
+it, and can edit a single pending message. A deployment that answers with a path gets the configured base URL in
 front of it, so the link is always absolute.
 Branch on `status`, do not retry, and change it with `cloudmail approval revise
 <approval_id>`. This applies to `mail send`, `mail reply`, `mail forward`,

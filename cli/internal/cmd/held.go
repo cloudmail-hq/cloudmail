@@ -19,7 +19,7 @@ import (
 //
 // The link is printed on a line of its own so a terminal makes it clickable
 // and an agent can hand it over as is. It opens the held message inside its
-// conversation, where the person approves, edits or rejects it.
+// conversation, where the person approves or rejects it.
 func (a *App) emitSend(res any, r output.Result, onSent func()) error {
 	if held, ok := api.AsHeldSend(res); ok {
 		held.ApprovalURL = a.absoluteLink(held.ApprovalURL)
