@@ -195,6 +195,14 @@ interface IndexState {
   /** Unix seconds. Pass 2 does not start before this. */
   notBefore?: number;
   done?: boolean;
+  /**
+   * Pass 1 met a row an older version wrote: one that is not pending (only
+   * dispatch, which runs on cron ticks, makes rows terminal, so before this
+   * version's first tick that means an older version did), or a pending row
+   * with no marker. Without one, every row came from this version and the
+   * verification pass has nothing to find.
+   */
+  sawLegacy?: boolean;
 }
 
 /**
@@ -291,11 +299,14 @@ export async function ensureDueIndex(
 
   let after = state.after;
   let finished = false;
+  let sawLegacy = state.sawLegacy === true;
   // Reserve one call for saving progress.
   while (budget > 1) {
-    // One list call, then at most one read and one marker write (two keys in
-    // parallel, counted as two) per row.
-    const limit = Math.min(1000, Math.floor((budget - 2) / 3));
+    // One list call, then per row at most one read, one marker write (two keys
+    // in parallel, counted as two) and, in pass 1 until a legacy row is seen,
+    // one marker check.
+    const perRow = state.pass === 1 && !sawLegacy ? 4 : 3;
+    const limit = Math.min(1000, Math.floor((budget - 2) / perRow));
     if (limit < 1) break;
     const page = await bucket.list({
       prefix: SCHEDULED_EMAILS_PREFIX,
@@ -322,6 +333,14 @@ export async function ensureDueIndex(
       const pending = rows.filter(
         (row): row is SequenceEmail => indexable(row) && row.status === "pending",
       );
+      if (state.pass === 1 && !sawLegacy) {
+        if (pending.length < chunk.length) sawLegacy = true;
+        else {
+          const marked = await Promise.all(pending.map((row) => bucket.head(pendingKey(row))));
+          budget -= pending.length;
+          if (marked.some((m) => !m)) sawLegacy = true;
+        }
+      }
       await Promise.all(pending.map((row) => writeIndexMarkers(bucket, row)));
       budget -= pending.length * 2;
       result.scanned += chunk.length;
@@ -339,12 +358,12 @@ export async function ensureDueIndex(
 
   let next: IndexState;
   if (!finished) {
-    next = { ...state, after };
-  } else if (state.pass === 1 && state.after === null && after === null) {
-    // Pass 1 found no rows at all (a new install, or one that never used
-    // sequences): there is nothing an older version could have written that
-    // the verification pass would need to find, so the index is ready now.
-    // Without this, a new install would defer every completion for a day.
+    next = { ...state, after, ...(sawLegacy ? { sawLegacy: true } : {}) };
+  } else if (state.pass === 1 && !sawLegacy) {
+    // Every row pass 1 saw was written by this version (or there were none:
+    // a new install). No older version has written here, so the verification
+    // pass has nothing to find and the index is ready now. Without this, a
+    // new install would defer every completion for a day.
     next = { pass: 2, after: null, done: true };
   } else if (state.pass === 1) {
     next = { pass: 2, after: null, notBefore: now + VERIFY_PASS_DELAY_SECONDS };
@@ -647,6 +666,10 @@ export async function enrollPerson(
     await cancelEnrollment(bucket, enrollmentId).catch((err) =>
       console.error(`sequence enroll: could not roll back ${enrollmentId}:`, (err as Error).message),
     );
+    // Markers of steps whose row was never written: the cancel keeps those
+    // for the grace window (they look like steps being written), and nothing
+    // lists this enrollment again afterwards.
+    for (const scheduledEmail of scheduledEmails) await removeIndexMarkersQuietly(bucket, scheduledEmail);
     throw e;
   }
 

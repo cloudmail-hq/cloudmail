@@ -696,3 +696,51 @@ describe("review fixes (fourth round)", () => {
 		expect(JSON.parse(h.bucket.store.get("sequence-index/backfill.json")!.value).done).toBe(true);
 	});
 });
+
+describe("new install, enrolled before the first cron tick", () => {
+	it("becomes ready on the first tick, so completion is not put off for a day", async () => {
+		const h = harness();
+		putTemplate(h.bucket);
+		putSequence(h.bucket, "seq-1", [0]);
+		await enroll(h, "p1");
+		const first = await sequences.ensureDueIndex(h.r2);
+		expect(first.ready).toBe(true);
+	});
+
+	it("still waits for the verification pass when an older version wrote a row", async () => {
+		const h = harness();
+		putLegacyStep(h.bucket, "old", { scheduledAt: now() + 72 * HOUR });
+		const first = await sequences.ensureDueIndex(h.r2);
+		expect(first.ready).toBe(false);
+	});
+
+	it("leaves no markers behind when enrolment fails part way", async () => {
+		const h = harness();
+		markBackfillDone(h.bucket);
+		putTemplate(h.bucket);
+		putSequence(h.bucket, "seq-1", [0, 24]);
+		const put = h.bucket.put.bind(h.bucket);
+		let rows = 0;
+		h.bucket.put = async (key: string, value: string) => {
+			if (key.startsWith("sequence-emails/") && ++rows === 2) throw new Error("R2 put failed");
+			return put(key, value);
+		};
+		await expect(enroll(h, "p1")).rejects.toThrow();
+		expect(keys(h.bucket, "sequence-pending/")).toEqual([]);
+		expect(keys(h.bucket, "sequence-due/")).toEqual([]);
+	});
+});
+
+describe("backfill budget with marker checks", () => {
+	it("stays within the budget when every row is a marked pending row", async () => {
+		const h = harness();
+		putTemplate(h.bucket);
+		putSequence(h.bucket, "seq-1", [72]);
+		for (let i = 0; i < 40; i++) await enroll(h, `p${i}`);
+		h.bucket.reset();
+		const budget = 60;
+		const r = await sequences.ensureDueIndex(h.r2, { budget });
+		expect(h.bucket.total()).toBeLessThanOrEqual(budget);
+		expect(r.scanned).toBeGreaterThan(0);
+	});
+});
