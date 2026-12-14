@@ -252,38 +252,6 @@ describe("buildEmailDocument blocked images", () => {
 	});
 });
 
-describe("prepareEmailHtml viewport heights", () => {
-	it("drops height and min-height in vh, which would grow the frame on every report", () => {
-		const { html } = prepareEmailHtml('<div style="min-height:100vh;height: 50dvh;color:red">x</div>', options);
-		expect(html).not.toMatch(/vh/);
-		expect(html).toContain("color:red");
-	});
-
-	it("is not fooled by CSS comments around the declaration", () => {
-		for (const style of ["color:red;/*x*/height:100vh", "/*x*/min-height:100dvh", "height/*x*/:100svh"]) {
-			const { html } = prepareEmailHtml(`<div style="${style}">x</div>`, options);
-			expect(html).not.toMatch(/vh/);
-		}
-	});
-
-	it("drops heights in vmax and vmin too", () => {
-		const { html } = prepareEmailHtml('<div style="min-height:100vmax;height:50svmin">x</div>', options);
-		expect(html).not.toMatch(/vm(ax|in)/);
-	});
-
-	it("keeps a fixed height when another declaration uses vh", () => {
-		const { html } = prepareEmailHtml('<div style="height:200px;max-height:40vh">x</div>', options);
-		expect(html).toContain("height:200px");
-		expect(html).not.toContain("40vh");
-	});
-
-	it("drops a custom property in vh, so var() can't bring it back", () => {
-		const { html } = prepareEmailHtml('<div style="--h:100vh;height:var(--h);color:red">x</div>', options);
-		expect(html).not.toMatch(/vh/);
-		expect(html).toContain("color:red");
-	});
-});
-
 describe("buildEmailDocument viewport heights", () => {
 	it("removes vh heights from parsed styles in a frame that sizes itself", async () => {
 		const { buildEmailDocument } = await import("../app/lib/email-document");

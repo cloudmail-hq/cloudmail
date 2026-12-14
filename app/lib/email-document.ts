@@ -248,15 +248,16 @@ function fitScript(): string {
 
 	/*
 	  Viewport units, read from the parsed styles. This frame is as tall as its
-	  content, so its viewport is the message: any length in vh, vmax or vmin
-	  (a height, a padding, a font size) grows with every report, and the frame
-	  with it. Every inline declaration whose value uses one goes, custom
+	  content, so its viewport is the message: any length in vh, vb, vmax or
+	  vmin (a height, a padding, a font size) grows with every report, and the
+	  frame with it. Every inline declaration whose value uses one goes, custom
 	  properties included, so a var() has nothing viewport-sized to point at.
-	  prepareEmailHtml removes the plain forms; this also catches entities and
-	  CSS escapes, which only the browser decodes. Email can't carry a <style>
-	  element (it is stripped), so inline styles are the only place to look.
+	  Read from the parsed styles, so entities, escapes and comments are already
+	  decoded and a semicolon inside a url() or a string can't split anything.
+	  Email can't carry a <style> element (it is stripped), so inline styles
+	  are the only place to look.
 	*/
-	var VIEWPORT = /\\d\\s*(?:s|l|d)?(?:vh|vmax|vmin)\\b/i;
+	var VIEWPORT = /\\d\\s*(?:s|l|d)?(?:vh|vb|vmax|vmin)\\b/i;
 	var styled = content ? content.querySelectorAll("[style]") : [];
 	for (var i = 0; i < styled.length; i++) {
 		var st = styled[i].style;

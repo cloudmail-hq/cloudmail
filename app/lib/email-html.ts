@@ -97,17 +97,6 @@ const REMOTE_URL = /^(https?:)?\/\//i;
 const PLACEHOLDER_GIF =
 	"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
-/**
- * A declaration whose value is in viewport-height units (vh, vmax, vmin). The
- * reader's frame is as tall as its content, so its viewport is the message
- * itself: such a length grows with every height report. Custom properties
- * holding one go too, so a var() cannot bring it back.
- */
-const STYLE_VIEWPORT_HEIGHT = /(^|;)\s*[-\w]+\s*:[^;]*\d\s*(?:s|l|d)?(?:vh|vmax|vmin)\b[^;]*/gi;
-
-/** CSS comments, removed first so they cannot hide a declaration from the two rules below. */
-const STYLE_COMMENT = /\/\*[\s\S]*?\*\//g;
-
 /** Remote `url(...)` in an inline style: the CSS route to the same fetch. */
 const STYLE_REMOTE_URL = /url\(\s*(["']?)\s*(?:https?:)?\/\/[^)]*?\1\s*\)/gi;
 
@@ -202,7 +191,7 @@ export function prepareEmailHtml(
 	// Neither goes through the proxy, so neither may reach the network.
 	out = out.replace(/\ssrcset=(["']).*?\1/gi, "");
 	out = out.replace(/(\sstyle=)(["'])(.*?)\2/gi, (_m, attr: string, quote: string, css: string) =>
-		`${attr}${quote}${css.replace(STYLE_COMMENT, "").replace(STYLE_REMOTE_URL, "none").replace(STYLE_VIEWPORT_HEIGHT, "$1")}${quote}`,
+		`${attr}${quote}${css.replace(STYLE_REMOTE_URL, "none")}${quote}`,
 	);
 
 	let cleanedLinkCount = 0;
