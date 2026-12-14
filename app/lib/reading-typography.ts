@@ -47,22 +47,45 @@ export function declaresOwnColors(html: string): boolean {
  * length of a document like that does nothing useful and can force horizontal
  * scrolling, so the measure cap below is withheld from these.
  *
- * A multi-column `<td>` row or an explicit width is the tell. A single-cell table
- * is a wrapper, not a layout, so it does not count.
+ * An explicit width, or a multi-column row in a table that carries layout
+ * attributes, is the tell. A single-cell table is a wrapper, not a layout, so it
+ * does not count.
+ *
+ * A multi-column table with no layout attributes at all is data: it is what
+ * Gmail, Apple Mail and the docs editors produce when someone pastes a table
+ * into a reply (`<table><tr><th>Company</th><th>Period</th>…`). Counting it as
+ * layout took the gutter away from the whole message, so a plain letter with
+ * one small table in it sat flat against the frame edge. Bulk-mail layout
+ * tables are never bare: they always carry a width, an alignment, a
+ * background, zeroed cell padding or `role="presentation"`.
  */
 export function bringsOwnLayout(html: string): boolean {
 	if (/<table\b/i.test(html)) {
-		// Two or more cells in one row means columns, which means layout.
-		if (/<tr\b[^>]*>(?:\s|<(?!\/tr)[^>]*>)*?<t[dh]\b[\s\S]*?<t[dh]\b/i.test(html)) {
-			return true;
-		}
 		// An explicitly sized table is being positioned, not merely wrapped.
 		if (/<table\b[^>]*\s(?:width\s*=|style\s*=\s*["'][^"']*width)/i.test(html)) {
 			return true;
 		}
+		// Two or more cells in one row means columns, which means layout, but
+		// only in a table dressed the way layout tables are.
+		if (
+			/<table\b[^>]*\s(?:align|bgcolor|background|cellpadding|cellspacing|role)\s*=/i.test(html) &&
+			/<tr\b[^>]*>(?:\s|<(?!\/tr)[^>]*>)*?<t[dh]\b[\s\S]*?<t[dh]\b/i.test(html)
+		) {
+			return true;
+		}
 	}
-	// A max-width wrapper is the modern spelling of the same intent.
-	if (/style\s*=\s*["'][^"']*max-width\s*:/i.test(html)) return true;
+	/*
+	  A max-width wrapper is the modern spelling of the same intent.
+
+	  Not on an image, though: `max-width: 100%` is how a picture keeps itself
+	  inside its column, and `max-width: 1px` is how a tracking pixel (ours
+	  included, which senders' clients often leave above the quote) stays
+	  invisible. Neither says anything about how the message is laid out, and
+	  either one was enough to strip the gutter from an ordinary reply.
+	*/
+	if (/<(?!img\b)[a-z][a-z0-9]*\b[^>]*style\s*=\s*["'][^"']*max-width\s*:/i.test(html)) {
+		return true;
+	}
 	return false;
 }
 

@@ -52,10 +52,44 @@ describe("declaresOwnColors", () => {
 });
 
 describe("bringsOwnLayout", () => {
-	it("treats a multi-column table row as sender layout", () => {
+	it("treats a multi-column layout table as sender layout", () => {
 		expect(
-			bringsOwnLayout("<table><tr><td>left</td><td>right</td></tr></table>"),
+			bringsOwnLayout(
+				'<table cellpadding="0" cellspacing="0"><tr><td>left</td><td>right</td></tr></table>',
+			),
 		).toBe(true);
+		expect(
+			bringsOwnLayout(
+				'<table role="presentation"><tr><td>left</td><td>right</td></tr></table>',
+			),
+		).toBe(true);
+		expect(
+			bringsOwnLayout(
+				'<table align="center"><tr><td>left</td><td>right</td></tr></table>',
+			),
+		).toBe(true);
+	});
+
+	it("does NOT treat a bare data table pasted into a reply as layout", () => {
+		// The shape Gmail sends when someone pastes a table into a letter.
+		const reply =
+			'<div dir="ltr"><p>Dear Support Team,</p><p>The fields below did not match:</p>' +
+			"<table><tbody><tr><th>Company</th><th>Period</th><th>Metric</th></tr>" +
+			"<tr><td>ACME</td><td>FY2026</td><td>Net profit</td></tr></tbody></table>" +
+			"<p>Regards,</p></div>";
+		expect(bringsOwnLayout(reply)).toBe(false);
+	});
+
+	it("does NOT treat an image's max-width as layout", () => {
+		// A tracking pixel left above the quote, and a responsive picture.
+		expect(
+			bringsOwnLayout(
+				'<p>Thanks!</p><img width="1" height="1" style="display:none;max-width:1px;max-height:1px;border:0">',
+			),
+		).toBe(false);
+		expect(
+			bringsOwnLayout('<p>Screenshot:</p><img src="cid:a" style="max-width:100%">'),
+		).toBe(false);
 	});
 
 	it("treats an explicitly sized table as sender layout", () => {
@@ -159,6 +193,12 @@ describe("paintsOwnSurface", () => {
 
 	it("keeps the gutter on a plain reply", () => {
 		expect(paintsOwnSurface("<p>Hi,</p><p>Plain text.</p>")).toBe(false);
+	});
+
+	it("keeps the gutter on a letter holding a pasted data table", () => {
+		const letter =
+			"<p>Hi,</p><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>";
+		expect(paintsOwnSurface(letter)).toBe(false);
 	});
 
 	it("keeps the gutter where only a text colour is set", () => {

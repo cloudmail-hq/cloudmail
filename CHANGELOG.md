@@ -24,6 +24,16 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.20.1 - 2026-12-14
+
+### Fixed
+
+- **Letters with a table in them keep their margins.** A reply with a small
+  table pasted into it, or with a hidden tracking image above the quote, was
+  taken for a designed newsletter and shown edge to edge, with the text against
+  the frame. Such messages now keep the reading gutter. Newsletters are shown
+  full width as before.
+
 ## 1.20.0 - 2026-12-14
 
 ### Added
