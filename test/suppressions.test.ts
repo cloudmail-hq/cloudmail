@@ -591,3 +591,23 @@ describe("strict hard-bounce handling (delivery reconciler)", () => {
 		await expect(handleHardBounce(h.env, { address: "reader@example.org", source: "t" })).resolves.toBeUndefined();
 	});
 });
+
+describe("strict complaint retry", () => {
+	it("runs the sequence cancel again when the complaint is already stored", async () => {
+		const { handleComplaint } = await import("../workers/lib/suppressions");
+		const h = harness();
+		putSequence(h);
+		const args = { address: "reader@example.org", fromAddress: "hello@product.dev", source: "t", strict: true };
+		// First attempt: suppression stored, cancel fails.
+		const list = h.bucket.list.bind(h.bucket);
+		h.bucket.list = async () => {
+			throw new Error("R2 list failed");
+		};
+		await expect(handleComplaint(h.env, args)).rejects.toThrow("R2 list failed");
+		// Retry: the row exists now, the cancel must still run.
+		h.bucket.list = list;
+		await handleComplaint(h.env, args);
+		const enrollment = JSON.parse(h.bucket.store.get("sequence-enrollments/enr-1.json")!);
+		expect(enrollment.status).toBe("cancelled");
+	});
+});

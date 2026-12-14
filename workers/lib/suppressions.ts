@@ -334,7 +334,10 @@ export async function handleComplaint(
 	// already stopped its sequences, and the hourly provider mirror would
 	// otherwise re-list every enrollment for every known complainer. A failed
 	// write (strict) also stops them, before the error goes up for the retry.
-	if (!added && writeError === undefined) return false;
+	// Strict callers retry until the whole hook succeeds, so on a retry the
+	// complaint is usually already stored (`added` false) while the previous
+	// attempt's cancel failed: run the cancel again. It is idempotent.
+	if (!added && writeError === undefined && !args.strict) return false;
 	try {
 		await cancelEnrollmentsFor(env.BUCKET, address, domain ? { domain } : {});
 	} catch (e) {
