@@ -21,7 +21,7 @@ export default function UpdateBanner() {
 	const { data } = useUpdates(isAdmin);
 	const location = useLocation();
 	const [dismissed, setDismissed] = useState(readDismissed);
-	if (!isAdmin || !data?.updateAvailable || !data.latest || location.pathname === "/settings/updates") return null;
+	if (!isAdmin || !data?.updateAvailable || !data.latest || location.pathname === "/updates") return null;
 	const key = [data.latest, data.security, data.manual, data.incomplete].join("/");
 	if (dismissed === key) return null;
 	const Icon = data.security ? ShieldAlert : CircleArrowUp;
@@ -32,7 +32,7 @@ export default function UpdateBanner() {
 				cloudmail {data.latest} is available.{" "}
 				{data.security && "Includes a security fix. "}
 				{data.manual && "Review manual steps. "}
-				<Link to="/settings/updates" className="font-medium underline underline-offset-2">
+				<Link to="/updates" className="font-medium underline underline-offset-2">
 					See what’s new and update
 				</Link>
 			</p>

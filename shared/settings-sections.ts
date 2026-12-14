@@ -24,8 +24,7 @@ export type SettingsSectionId =
 	| "sending"
 	| "suppressions"
 	| "privacy"
-	| "status"
-	| "updates";
+	| "status";
 
 /**
  * Headings for the settings nav. Nineteen sections in one flat list put
@@ -70,7 +69,6 @@ const ALL: SettingsSectionMeta[] = [
 	{ id: "licence", group: "Workspace", label: "Licence", save: "form" },
 	{ id: "privacy", group: "Workspace", label: "Privacy & retention", save: "form" },
 	{ id: "status", group: "Workspace", label: "System status", save: "autosave" },
-	{ id: "updates", group: "Workspace", label: "Updates", save: "autosave" },
 	{ id: "sending", group: "Sending", label: "Sending & notifications", save: "autosave" },
 	{ id: "suppressions", group: "Sending", label: "Suppressions", save: "form" },
 	{ id: "products", group: "Sending", label: "Products", save: "form" },
@@ -93,7 +91,6 @@ const ADMIN_ONLY = new Set<SettingsSectionId>([
 	"suppressions",
 	"privacy",
 	"status",
-	"updates",
 	"agent-inboxes",
 	"ai-providers",
 ]);

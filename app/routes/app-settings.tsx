@@ -13,7 +13,6 @@ import {
   Bell,
   Bot,
   Cloud,
-  CircleArrowUp,
   Contrast,
   Cpu,
   Eye,
@@ -41,7 +40,6 @@ import AutoDraftSettings from "~/components/AutoDraftSettings";
 import AppBrandingSettings from "~/components/settings/AppBrandingSettings";
 import AccessSettings from "~/components/settings/AccessSettings";
 import SystemStatusSettings from "~/components/settings/SystemStatusSettings";
-import UpdatesSettings from "~/components/settings/UpdatesSettings";
 import { usePowerToolsStore, useShowPowerTools } from "~/hooks/usePowerToolsStore";
 import GroupsSettings from "~/components/settings/GroupsSettings";
 import AccessLog from "~/components/settings/AccessLog";
@@ -131,7 +129,6 @@ export default function AppSettingsPage() {
     products: Package,
     privacy: Shield,
     status: Activity,
-    updates: CircleArrowUp,
     "agent-inboxes": Inbox,
     "ai-providers": Cpu,
   };
@@ -158,12 +155,13 @@ export default function AppSettingsPage() {
     suppressions: <SuppressionsSettings />,
     privacy: <PrivacySettingsSection />,
     status: <SystemStatusSettings />,
-    updates: <UpdatesSettings />,
   };
 
   // Wait for the identity before resolving: until then only the
   // everyone-sections exist and a deep link to an admin page would bounce.
   const ready = !!me;
+  // Updates moved to its own page (profile menu → Updates); old links still land there.
+  if (section === "updates") return <Navigate to={`/updates${location.search}`} replace />;
   const current = resolveSection(section, visible);
   if (ready && !section && !sectionForLegacyHash(location.hash) && current) {
     return <Navigate to={`/settings/${current.id}${location.search}`} replace />;

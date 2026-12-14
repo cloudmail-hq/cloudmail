@@ -19,7 +19,7 @@ export default function UpdatesSettings() {
 
 	return (
 		<section className="space-y-3">
-			<SectionHeading icon={CircleArrowUp} title="Updates" busy={busy}>
+			<SectionHeading icon={CircleArrowUp} title="Your version" busy={busy}>
 				<button type="button" className={SECONDARY_BUTTON_CLASS} onClick={() => check.mutate()} disabled={busy}>
 					Check now
 				</button>

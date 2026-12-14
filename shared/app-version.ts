@@ -3,7 +3,7 @@
  * place it is set. A release bumps it and adds its CHANGELOG.md entry in the
  * same commit; the public repository's tag `v<version>` is made from it.
  *
- * Reported by GET /api/v1/health, Settings → Updates, the System status page
+ * Reported by GET /api/v1/health, the Updates page, the System status page
  * and licence activation and refresh, so an operator and the vendor can tell
  * what a deployment runs. scripts/update.mjs reads the same field to know
  * which release a copy was made from.

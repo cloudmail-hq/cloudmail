@@ -24,7 +24,7 @@ Cloudflare token can't be decrypted) and your licence key.
 cloudmail releases have version numbers (`1.2.0`). Each one has notes in
 [CHANGELOG.md](../CHANGELOG.md) and a GitHub Release on
 [cloudmail-hq/cloudmail](https://github.com/cloudmail-hq/cloudmail/releases).
-Your licence covers every 1.x release. **Settings → Updates** shows the version
+Your licence covers every 1.x release. **Updates** in the profile menu (your initials, top right) shows the version
 you run and anything newer. Admins also see a banner for each new release,
 marked when it fixes a security problem or has a manual step.
 
@@ -52,10 +52,10 @@ To get the pull request now instead of waiting a day: repository → **Actions �
 cloudmail update → Run workflow**. It always builds on your default branch,
 whichever branch you pick there.
 
-#### Update from Settings (optional)
+#### Update from the app (optional)
 
-Admins see a notice in the app when a release is out. **Settings → Updates**
-lists every release between yours and the newest, with their notes. With two
+Admins see a notice in the app when a release is out. The **Updates** page
+(profile menu → **Updates**) lists every release between yours and the newest, with their notes. With two
 settings on your Worker it can also start the update workflow for you:
 
 1. Create a fine-grained GitHub token for **your copy only**, with
@@ -186,7 +186,7 @@ run anything. Migrations run forward only, in order.
 
 ### Check it
 
-- **Settings → Updates** shows the new version.
+- The **Updates** page (profile menu) shows the new version.
 - Open a mailbox and send yourself a message.
 - **Settings → Licence** still shows the licence as active.
 - Worker → **Logs** shows no errors.

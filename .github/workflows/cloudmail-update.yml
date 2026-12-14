@@ -145,7 +145,7 @@ jobs:
             out.splice(start);
             out.push("Read all release notes before merging: https://github.com/cloudmail-hq/cloudmail/blob/v" + r.target + "/CHANGELOG.md", "");
           }
-          out.push("---", "After deployment, verify migrations in Settings → Updates. Check docs/upgrade.md before rolling back. A code rollback cannot undo schema changes.");
+          out.push("---", "After deployment, verify migrations on the Updates page (profile menu → Updates). Check docs/upgrade.md before rolling back. A code rollback cannot undo schema changes.");
           // Kept in the description too, so a squash merge that uses it keeps
           // the record the next update reads.
           if (r.workflowsKept.length) out.push("", ...r.workflowsKept.map((p) => `Kept-workflow: ${p}`));

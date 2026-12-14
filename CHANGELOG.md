@@ -30,12 +30,13 @@ a change to what a licence covers.
 
 - **A notice for every new release.** Admins see a strip under the top bar
   when a release is out, not only for security fixes. It says when the
-  release fixes a security problem or has a manual step, and links to
-  **Settings → Updates**. Dismissing it hides that release only; a later
+  release fixes a security problem or has a manual step, and links to the
+  **Updates** page. Dismissing it hides that release only; a later
   release, or one that turns out to be a security fix, shows again.
-- **Update from Settings.** Settings → Updates lists every release between
-  yours and the newest, with their notes, and walks through backup, the update
-  pull request and the deploy. With `CLOUDMAIL_UPDATE_REPOSITORY` and a
+- **An Updates page.** **Updates** in the profile menu (admins only) lists
+  every release between yours and the newest, with their notes, and walks
+  through backup, the update pull request and the deploy. It replaces
+  Settings → Updates; old links go to the new page. With `CLOUDMAIL_UPDATE_REPOSITORY` and a
   `CLOUDMAIL_UPDATE_TOKEN` secret on the Worker, **Prepare update on GitHub**
   runs your copy's update workflow for that exact release. See
   [the upgrade guide](https://github.com/cloudmail-hq/cloudmail/blob/main/docs/upgrade.md).

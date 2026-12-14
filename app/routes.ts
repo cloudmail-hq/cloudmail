@@ -90,6 +90,8 @@ export default [
 		// Admin
 		// One page per section (`/settings/domains`, …); `/settings` redirects.
 		route("settings/:section?", "routes/app-settings.tsx"),
+		// Release notes and the guided upgrade, from the profile menu. Admins only.
+		route("updates", "routes/updates.tsx"),
 		// Guided Cloudflare setup for administrators.
 		route("onboarding", "routes/onboarding.tsx"),
 

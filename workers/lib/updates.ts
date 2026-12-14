@@ -1,5 +1,5 @@
 /**
- * Is a newer release out? Settings → Updates and the admin banner.
+ * Is a newer release out? The Updates page and the admin banner.
  *
  * Asks the licence server's release feed (`GET /v1/releases?current=…`),
  * which caches the tagged changelog. The answer is kept per isolate for an hour; a failure is kept for

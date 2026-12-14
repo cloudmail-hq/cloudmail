@@ -1,4 +1,5 @@
 import { Link, useNavigate } from "react-router";
+import { useUpdates } from "~/queries/updates";
 import {
   Bell,
   BellOff,
@@ -14,6 +15,7 @@ import {
   ShieldCheck,
   Sun,
   User,
+  CircleArrowUp,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -163,6 +165,7 @@ export default function TopNav({
   const toggleTheme = useThemeStore((state) => state.toggleTheme);
   const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
   const isAdmin = user?.role === "admin";
+  const { data: updates } = useUpdates(isAdmin);
 
   return (
     <header
@@ -282,6 +285,17 @@ export default function TopNav({
                 <SettingsIcon className="h-4 w-4" />
                 Settings
               </DropdownMenuItem>
+              {isAdmin && (
+                <DropdownMenuItem onClick={() => navigate("/updates")} className="cursor-pointer">
+                  <CircleArrowUp className="h-4 w-4" />
+                  <span className="flex-1">Updates</span>
+                  {updates?.updateAvailable && updates.latest ? (
+                    <span className={`rounded-full px-1.5 text-[10px] font-semibold leading-4 ${updates.security ? "bg-destructive/15 text-destructive" : "bg-accent/15 text-accent"}`}>
+                      {updates.latest}
+                    </span>
+                  ) : null}
+                </DropdownMenuItem>
+              )}
               {/* Only where the browser can install it, or (iPhone, iPad) where the steps help. */}
               {installOption !== "none" && (
                 <DropdownMenuItem onClick={() => void installApp()} className="cursor-pointer">
