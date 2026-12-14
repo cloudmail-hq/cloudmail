@@ -35,6 +35,13 @@ interface EmailIframeProps {
 	 * quote chain reads better tighter than a top-level message.
 	 */
 	padding?: string;
+	/**
+	 * With `autoSize`, the tallest the frame may grow. Past it the frame stops
+	 * following the content and scrolls inside instead. A frame as tall as its
+	 * content has the message as its viewport, so a body sized in viewport units
+	 * would otherwise grow the frame on every height report. Unset: no cap.
+	 */
+	maxHeight?: number;
 }
 
 /**
@@ -73,9 +80,13 @@ export default function EmailIframe({
 	autoSize,
 	allowRemoteImages = false,
 	padding,
+	maxHeight,
 }: EmailIframeProps) {
 	const iframeRef = useRef<HTMLIFrameElement>(null);
 	const [height, setHeight] = useState(autoSize ? 100 : 0);
+	// Reached the cap: from here the frame is fixed at it and scrolls inside.
+	const capped = !!autoSize && maxHeight !== undefined && height >= maxHeight;
+	const sizing = autoSize && !capped;
 	// The frame is a separate document, so it inherits nothing from the host page
 	// and has to be told which theme to render.
 	const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
@@ -93,10 +104,10 @@ export default function EmailIframe({
 				typeof event.data.height === "number" &&
 				event.data.height > 0
 			) {
-				setHeight(event.data.height);
+				setHeight(maxHeight === undefined ? event.data.height : Math.min(event.data.height, maxHeight));
 			}
 		},
-		[autoSize],
+		[autoSize, maxHeight],
 	);
 
 	useEffect(() => {
@@ -121,14 +132,14 @@ export default function EmailIframe({
 		// We can't use doc.write() because that requires allow-same-origin.
 		iframe.srcdoc = buildEmailDocument({
 			cleanBody,
-			autoSize,
+			autoSize: sizing,
 			allowRemoteImages,
 			padding,
 			theme: resolvedTheme === "dark" ? "dark" : "light",
 		});
 		// `resolvedTheme` is a dependency: the document is a string baked at effect
 		// time, so switching theme has to rebuild and reassign `srcdoc`.
-	}, [body, autoSize, allowRemoteImages, padding, resolvedTheme]);
+	}, [body, sizing, allowRemoteImages, padding, resolvedTheme]);
 
 
 

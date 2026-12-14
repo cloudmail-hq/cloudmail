@@ -144,6 +144,8 @@ interface MessageCardProps {
 	 * For a held message, where everything in the body is what will be sent.
 	 */
 	wholeBody?: boolean;
+	/** Tallest the body frame may grow before it scrolls inside. See `EmailIframe`. */
+	frameMaxHeight?: number;
 }
 
 export default function MessageCard({
@@ -167,6 +169,7 @@ export default function MessageCard({
 	actions,
 	blockRemoteImages = false,
 	wholeBody = false,
+	frameMaxHeight,
 }: MessageCardProps) {
 	/**
 	 * Remote images shown for this message only, from "Show once".
@@ -718,6 +721,7 @@ export default function MessageCard({
 							body={prepared.html}
 							autoSize
 							allowRemoteImages={showRemoteImages}
+							maxHeight={frameMaxHeight}
 						/>
 					</div>
 

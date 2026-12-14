@@ -107,6 +107,9 @@ function EnrollmentPreview({ enrollment }: { enrollment: NonNullable<SendApprova
 	);
 }
 
+/** Tallest a held message's frame grows before it scrolls inside. */
+const HELD_FRAME_MAX = 2000;
+
 /** One held message as the next card in the thread: expanded, marked Draft, images off, no actions. */
 function HeldCard({ mailboxId, approval, message, index }: { mailboxId: string; approval: SendApproval; message: HeldMessage; index: number }) {
 	const email = useMemo(() => heldAsEmail(approval, message, index), [approval, message, index]);
@@ -129,6 +132,8 @@ function HeldCard({ mailboxId, approval, message, index }: { mailboxId: string; 
 				isDraft
 				blockRemoteImages
 				wholeBody
+				// A held body can't grow the pane without end; past this it scrolls inside.
+				frameMaxHeight={HELD_FRAME_MAX}
 				actions={null}
 			/>
 			{extras.length || message.attachments.length ? (
