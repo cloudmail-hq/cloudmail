@@ -74,7 +74,7 @@ import type { ComposedDraft } from "./held-send";
 import { neutraliseAgentHtml } from "../../shared/agent-output";
 import { UNSUBSCRIBE_PLACEHOLDER } from "../../shared/list-unsubscribe";
 import { trackOutgoingHtml, trackingBaseUrl, type TrackingStub } from "./tracking-send";
-import { approvalUrl } from "./approval-link";
+import { approvalBase, approvalPath, approvalUrl } from "./approval-link";
 import { trackingOptOutStore } from "./tracking-opt-outs";
 import { engagementSummary, type EngagementFields } from "../../shared/engagement";
 import { canMoveInto, Folders } from "../../shared/folders";
@@ -2724,12 +2724,10 @@ export async function toolListPendingSends(
 	const views = rows.map((a) => ({ a, yours: params.isYours(a) })).filter((r) => !params.onlyYours || r.yours);
 	const start = (params.page - 1) * params.limit;
 	const slice = views.slice(start, start + params.limit);
+	// One origin lookup per page, not one per row.
+	const base = slice.length > 0 ? await approvalBase(env, params.origin) : "";
 	return {
-		pending_sends: await Promise.all(
-			slice.map(async ({ a, yours }) =>
-				pendingSendView(a, { yours, approvalUrl: await approvalUrl(env, mailboxId, a.id, params.origin) }),
-			),
-		),
+		pending_sends: slice.map(({ a, yours }) => pendingSendView(a, { yours, approvalUrl: `${base}${approvalPath(mailboxId, a.id)}` })),
 		page: params.page,
 		next_page: start + params.limit < views.length ? params.page + 1 : null,
 		...(rows.length >= PENDING_SEND_SCAN ? { note: `Only the newest ${PENDING_SEND_SCAN} held sends are searched.` } : {}),
