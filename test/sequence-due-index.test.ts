@@ -760,11 +760,21 @@ describe("legacy detection on later backfill ticks", () => {
 		const h = harness();
 		putTemplate(h.bucket);
 		putSequence(h.bucket, "seq-1", [0]);
-		for (let i = 0; i < 30; i++) await enroll(h, `p${i}`);
-		// Tick 1 scans part of the rows, then dispatch sends some due steps.
-		await sequences.ensureDueIndex(h.r2, { budget: 40 });
-		await dispatchDueSequenceEmails(h.env, { limit: 25 });
-		// Later ticks finish pass 1 over rows that now include this version's sends.
+		const enrolled = [];
+		for (let i = 0; i < 30; i++) enrolled.push(await enroll(h, `p${i}`));
+		// Tick 1 scans only part of the rows (pass 1 stays open).
+		const first = await sequences.ensureDueIndex(h.r2, { budget: 40 });
+		expect(first.ready).toBe(false);
+		// This version sends steps the scan has not reached yet (dispatch sends
+		// any indexed due step, wherever it sorts).
+		const after = JSON.parse(h.bucket.store.get("sequence-index/backfill.json")!.value).after as string;
+		const ahead = enrolled
+			.map((e) => e.scheduledEmails[0])
+			.filter((step) => `sequence-emails/${step.id}.json` > after)
+			.slice(0, 3);
+		expect(ahead.length).toBeGreaterThan(0);
+		for (const step of ahead) await sequences.markEmailSent(h.r2, step.id, `msg-${step.id}`);
+		// Later ticks finish pass 1 and read those sent rows.
 		let r = { ready: false } as { ready: boolean };
 		for (let i = 0; i < 20 && !r.ready; i++) r = await sequences.ensureDueIndex(h.r2, { budget: 40 });
 		expect(r.ready).toBe(true);

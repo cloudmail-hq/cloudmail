@@ -393,11 +393,11 @@ export async function ensureDueIndex(
 /**
  * The pending steps of one enrollment, read through its markers.
  *
- * Markers whose row is no longer pending are deleted on the way. A marker
+ * Markers are deleted on the way when their row is no longer pending. A marker
  * whose row does not exist yet may belong to a row still being written
- * (`enrollPerson` stores the enrollment first, then each step's markers and
- * row), so within ORPHAN_MARKER_GRACE_MS it is kept and reported in
- * `writing`; callers deciding "is anything left?" must count it as pending.
+ * (`enrollPerson` writes every step's markers, then the rows, then the
+ * enrollment), so within ORPHAN_MARKER_GRACE_MS it is kept and reported in
+ * `writing`. Callers deciding "is anything left?" must count it as pending.
  */
 async function pendingEmailsOfEnrollment(
   bucket: R2Bucket,
