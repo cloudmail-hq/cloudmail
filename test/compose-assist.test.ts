@@ -69,6 +69,9 @@ describe("output cleanup", () => {
 		// A subject line left at the end goes; one inside the body stays.
 		expect(cleanComposeBody("Hi Ana,\n\nThursday works.\n\nSubject: Thursday at 3")).toBe("Hi Ana,\n\nThursday works.");
 		expect(cleanComposeBody("The subject: budgets.\nSubject: Q3 is on the agenda.")).toBe("The subject: budgets.\nSubject: Q3 is on the agenda.");
+		expect(cleanComposeBody("Hi Ana,\n\nSee below.\n\nSubject: Thursday at 3 is fine for me.")).toBe(
+			"Hi Ana,\n\nSee below.\n\nSubject: Thursday at 3 is fine for me.",
+		);
 		expect(cleanComposeBody("   ")).toBeNull();
 	});
 

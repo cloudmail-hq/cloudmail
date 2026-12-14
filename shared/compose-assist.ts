@@ -154,7 +154,9 @@ export function cleanComposeBody(raw: string | null | undefined): string | null 
 	text = text.replace(LEAD_IN, "");
 	text = text.replace(/^subject:[^\n]*\n+/i, "");
 	// A subject line the model put last, after a blank line, is not body text.
-	text = text.replace(/\n\s*\nsubject:[^\n]*$/i, "");
+	// Only a short label is cut: a full sentence ("Subject: Thursday at 3 is
+	// fine for me.") is the writer's and stays.
+	text = text.replace(/\n\s*\nsubject:[^\n.!?]{1,100}$/i, "");
 	text = text.trim();
 	return text ? text : null;
 }
