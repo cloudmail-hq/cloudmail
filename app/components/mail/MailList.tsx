@@ -430,6 +430,7 @@ export default function MailList({
 	 * that promised to be reversible.
 	 */
 	const isTerminalView = isTrashView || folderId === Folders.SPAM;
+	const dayKey = useLocalDayKey();
 
 	/**
 	 * Ticked ids narrowed to what is on screen. Paging keeps the store's set so a
@@ -773,8 +774,12 @@ export default function MailList({
 	 * Reversible outside the bin, so it reports with an Undo instead of asking
 	 * first; inside the bin it destroys the message and asks.
 	 */
-	const handleRowDelete = async (email: Email) => {
-		if (isTerminalView && !(await confirmAction(CONFIRM_DELETE_FOREVER))) {
+	const handleRowDelete = async (email: Email, destroys: boolean = isTerminalView) => {
+		// `destroys` is the view the action started in. A swipe completes 180ms
+		// after release, and the list may show another folder by then; the
+		// confirmation follows what the row said ("Delete forever"), never the
+		// folder on screen when the callback runs.
+		if (destroys && !(await confirmAction(CONFIRM_DELETE_FOREVER))) {
 			return;
 		}
 
@@ -881,8 +886,8 @@ export default function MailList({
 			const { updateEmail, mailboxId } = rowHandlersRef.current;
 			updateEmail.mutate({ mailboxId, id: email.id, data: { read: !email.read } });
 		},
-		remove: (email) => {
-			void rowHandlersRef.current.handleRowDelete(email);
+		remove: (email, destroys) => {
+			void rowHandlersRef.current.handleRowDelete(email, destroys);
 		},
 		archive: (email) => rowHandlersRef.current.handleRowArchive(email),
 		restore: (email) => {
@@ -1371,6 +1376,7 @@ export default function MailList({
 								isTrashView={isTrashView}
 								isTerminalView={isTerminalView}
 								densityKey={display.density}
+								dayKey={dayKey}
 								previewText={display.previewText}
 								listSummaries={assistant.listSummaries}
 								menu={cursorEmailId === email.id ? cursorMenuNode : null}
@@ -1475,6 +1481,25 @@ function formatParticipants(email: Email, mailboxId: string): string {
 }
 
 /**
+ * The local calendar day, as a string that changes at midnight.
+ *
+ * Row dates are relative ("10:42" today, "Mon" this week), so a memoised row
+ * must redraw when the day turns even if its email is the same object. One
+ * timer per list, set for the next local midnight.
+ */
+function useLocalDayKey(): string {
+	const today = () => new Date().toDateString();
+	const [day, setDay] = useState(today);
+	useEffect(() => {
+		const now = new Date();
+		const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+		const timer = window.setTimeout(() => setDay(today()), next.getTime() - now.getTime() + 1000);
+		return () => window.clearTimeout(timer);
+	}, [day]);
+	return day;
+}
+
+/**
  * What a row can ask the list to do.
  *
  * One object for the whole list whose identity never changes (see
@@ -1487,7 +1512,8 @@ interface RowActions {
 	shiftClick: (id: string) => void;
 	toggleChecked: (id: string) => void;
 	toggleRead: (email: Email) => void;
-	remove: (email: Email) => void;
+	/** `destroys`: the row showed "Delete forever" when the action started. */
+	remove: (email: Email, destroys: boolean) => void;
 	archive: (email: Email) => void;
 	restore: (email: Email) => void;
 	schedulePrefetch: (email: Email, delay: number) => void;
@@ -1512,6 +1538,8 @@ interface MailRowProps {
 	isTrashView: boolean;
 	isTerminalView: boolean;
 	densityKey: Density;
+	/** Changes at local midnight so relative dates redraw; see `useLocalDayKey`. */
+	dayKey: string;
 	previewText: boolean;
 	listSummaries: boolean;
 	/** The `v` / `l` / `.` menu, on the cursor row only while one is open. */
@@ -1624,7 +1652,7 @@ const MailRow = memo(function MailRow({
 				onArchive={
 					canArchive ? () => actions.archive(email) : undefined
 				}
-				onTrash={() => actions.remove(email)}
+				onTrash={() => actions.remove(email, isTerminalView)}
 				trashLabel={isTerminalView ? "Delete forever" : "Trash"}
 				disabled={hasSelection}
 				className={cn(
@@ -1964,7 +1992,7 @@ const MailRow = memo(function MailRow({
 						type="button"
 						onClick={(e) => {
 							e.stopPropagation();
-							actions.remove(email);
+							actions.remove(email, isTerminalView);
 						}}
 						title={isTerminalView ? "Delete forever" : "Move to Trash"}
 						tabIndex={tabIndex}

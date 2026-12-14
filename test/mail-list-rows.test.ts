@@ -59,6 +59,15 @@ vi.mock("~/components/mail/SenderAvatar", () => ({
 	},
 }));
 
+const confirmCalls = vi.hoisted(() => ({ n: 0 }));
+vi.mock("~/lib/confirm", async (orig) => ({
+	...(await orig<object>()),
+	confirmAction: async () => {
+		confirmCalls.n += 1;
+		return false;
+	},
+}));
+
 const { default: MailList } = await import("~/components/mail/MailList");
 const { useUIStore } = await import("~/hooks/useUIStore");
 
@@ -80,7 +89,7 @@ let root: Root;
 let container: HTMLDivElement;
 const initial = useUIStore.getState();
 
-function mount() {
+function mount(folderId = "inbox") {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
 	const props = {
 		mailboxId: "mb",
@@ -92,8 +101,8 @@ function mount() {
 		onPageChange: () => {},
 		onRefresh: () => {},
 		empty: null,
-		collectionKey: "folder:inbox",
-		folderId: "inbox",
+		collectionKey: `folder:${folderId}`,
+		folderId,
 	};
 	act(() => {
 		root.render(h(QueryClientProvider, { client: qc }, h(MailList as never, props)));
@@ -164,4 +173,45 @@ it("opens the clicked row", () => {
 	act(() => open.click());
 	expect(useUIStore.getState().selectedEmailId).toBe("c");
 	expect(useUIStore.getState().cursorEmailId).toBe("c");
+});
+
+it("asks before destroying when a Trash swipe lands after the list showed another folder", async () => {
+	act(() => root.unmount());
+	root = createRoot(container);
+	mount("trash");
+	const row = container.querySelector<HTMLElement>('[data-mail-row="b"]')!;
+	// The swipe surface is the element with the pointer handlers inside the row.
+	const propsOf = (el: Element) => {
+		const key = Object.keys(el).find((k) => k.startsWith("__reactProps"));
+		return key ? ((el as unknown as Record<string, Record<string, unknown>>)[key] ?? {}) : {};
+	};
+	const surface = [row, ...row.querySelectorAll<HTMLElement>("*")].find(
+		(el) => typeof propsOf(el).onPointerMove === "function" && typeof propsOf(el).onPointerUp === "function",
+	)!;
+	Object.defineProperty(surface, "offsetWidth", { value: 300, configurable: true });
+	vi.useFakeTimers();
+	try {
+		// jsdom has no PointerEvent; React reads these fields off any event.
+		const ptr = (type: string, x: number, _t: number) => {
+			const ev = new dom.window.MouseEvent(type, { bubbles: true, clientX: x, clientY: 10 });
+			Object.assign(ev, { pointerId: 7, pointerType: "touch", isPrimary: true });
+			return ev;
+		};
+		act(() => {
+			surface.dispatchEvent(ptr("pointerdown", 250, 0));
+			surface.dispatchEvent(ptr("pointermove", 200, 10));
+			surface.dispatchEvent(ptr("pointermove", 40, 20));
+			surface.dispatchEvent(ptr("pointerup", 40, 30));
+		});
+		// The list now shows Inbox (a navigation during the slide-out), then the
+		// swipe's delayed action runs.
+		mount("inbox");
+		confirmCalls.n = 0;
+		await act(async () => {
+			vi.advanceTimersByTime(200);
+		});
+		expect(confirmCalls.n).toBe(1);
+	} finally {
+		vi.useRealTimers();
+	}
 });
