@@ -7,6 +7,7 @@ import api, {
 	type PersonEmailsResponse,
 } from "~/services/api";
 import { queryKeys } from "./keys";
+import { settleWithLimit } from "~/lib/concurrency";
 
 /**
  * Person-centric inbox rows.
@@ -101,6 +102,36 @@ export function useDashboardUser() {
  * this walks their timeline and marks each distinct thread read through the
  * existing per-mailbox endpoint.
  */
+/**
+ * Mark everyone in `personEmails` read, one person at a time (each is a walk
+ * of their timeline plus a call per unread thread), so a full page cannot
+ * burst the API's per-minute budget. Resolves to how many people failed.
+ */
+export function useMarkPeopleRead() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (personEmails: string[]) => {
+			const results = await settleWithLimit(personEmails, 1, (email) => markPersonThreadsRead(email));
+			return results.filter((r) => r.status === "rejected").length;
+		},
+		onSettled: (_d, _e, personEmails) => {
+			qc.invalidateQueries({ queryKey: ["people"] });
+			for (const email of personEmails) qc.invalidateQueries({ queryKey: queryKeys.people.emails(email) });
+		},
+	});
+}
+
+async function markPersonThreadsRead(personEmail: string) {
+	const { emails } = await api.listPersonEmails(personEmail, { limit: 200 });
+	const threads = new Map<string, { mailboxId: string; threadId: string }>();
+	for (const email of emails) {
+		if (email.read || !email.thread_id) continue;
+		threads.set(`${email.mailboxId}:${email.thread_id}`, { mailboxId: email.mailboxId, threadId: email.thread_id });
+	}
+	const results = await settleWithLimit([...threads.values()], 4, ({ mailboxId, threadId }) => api.markThreadRead(mailboxId, threadId));
+	if (results.some((r) => r.status === "rejected")) throw new Error(`Could not mark every thread from ${personEmail} read`);
+}
+
 export function useMarkPersonRead() {
 	const qc = useQueryClient();
 

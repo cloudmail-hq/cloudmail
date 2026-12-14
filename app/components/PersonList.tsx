@@ -43,6 +43,9 @@ interface PersonListProps {
   onSetSelected?: (ids: string[]) => void;
   /** New message to everyone ticked. */
   onEmailSelected?: (people: GroupedPerson[]) => void;
+  /** Mark everyone ticked read; `markSelectedBusy` while it runs. */
+  onMarkSelectedRead?: (people: GroupedPerson[]) => void;
+  markSelectedBusy?: boolean;
   onMarkPersonRead?: (id: string) => void;
   onRefresh?: () => Promise<unknown> | void;
   /**
@@ -128,6 +131,8 @@ export default function PersonList({
   onToggleSelected,
   onSetSelected,
   onEmailSelected,
+  onMarkSelectedRead,
+  markSelectedBusy,
   onMarkPersonRead,
   onRefresh,
   loadMore,
@@ -187,13 +192,11 @@ export default function PersonList({
               <Mail size={14} aria-hidden />
             </SelectionButton>
           )}
-          {onMarkPersonRead && (
+          {onMarkSelectedRead && (
             <SelectionButton
               label="Mark selected as read"
-              disabled={checkedUnread.length === 0}
-              onClick={() => {
-                for (const p of checkedUnread) onMarkPersonRead(p.id);
-              }}
+              disabled={checkedUnread.length === 0 || markSelectedBusy}
+              onClick={() => onMarkSelectedRead(checkedUnread)}
             >
               <CheckCheck size={14} aria-hidden />
             </SelectionButton>

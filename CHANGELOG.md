@@ -34,7 +34,8 @@ a change to what a licence covers.
   every row shows its checkbox. A bar above the list shows how many are
   selected, with select all, **Email selected** (one new message to all of
   them) and clear. People adds **Mark selected as read**; Contacts adds
-  **Delete selected**, which asks first.
+  **Delete selected**, which asks first and removes up to 100 contacts at a
+  time.
 
 ### Changed
 

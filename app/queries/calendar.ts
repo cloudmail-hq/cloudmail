@@ -4,6 +4,7 @@
  */
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { settleWithLimit } from "~/lib/concurrency";
 import api from "~/services/api";
 import type { ContactInputBody, EventInputBody } from "../../shared/calendar-api";
 
@@ -151,16 +152,21 @@ export function useDeleteContact() {
 	});
 }
 
+/** Most contacts one "Delete selected" removes; see `useDeleteContacts`. */
+export const BULK_CONTACT_DELETE_MAX = 100;
+
 /**
- * Delete several contacts, one request each (there is no bulk route). Settles
- * every request before reporting, so a failure part way still refreshes the
- * list; resolves to how many failed.
+ * Delete several contacts, one request each (there is no bulk route), four at
+ * a time and at most `BULK_CONTACT_DELETE_MAX` per call, so a select-all on a
+ * 500-contact page cannot spend the API's per-minute budget in one burst.
+ * Settles every request before reporting, so a failure part way still
+ * refreshes the list; resolves to how many failed.
  */
 export function useDeleteContacts() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async ({ mailboxId, ids }: { mailboxId: string; ids: string[] }) => {
-			const results = await Promise.allSettled(ids.map((id) => api.deleteContact(mailboxId, id)));
+			const results = await settleWithLimit(ids.slice(0, BULK_CONTACT_DELETE_MAX), 4, (id) => api.deleteContact(mailboxId, id));
 			return results.filter((r) => r.status === "rejected").length;
 		},
 		onSettled: (_d, _e, v) => {

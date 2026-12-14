@@ -19,7 +19,7 @@ import SenderAvatar from "~/components/mail/SenderAvatar";
 import { cn } from "~/lib/utils";
 import { confirmAction } from "~/lib/confirm";
 import { toast } from "~/lib/toast";
-import { useContacts, useDeleteContacts } from "~/queries/calendar";
+import { BULK_CONTACT_DELETE_MAX, useContacts, useDeleteContacts } from "~/queries/calendar";
 import type { ContactView } from "../../shared/calendar-api";
 
 export function meta() {
@@ -194,16 +194,23 @@ export default function ContactsPage() {
 	const tickedAddresses = ticked.map((c) => c.emails[0]?.value).filter((v): v is string => !!v);
 	const deleteTicked = async () => {
 		if (!mailboxId || ticked.length === 0) return;
-		const n = ticked.length;
+		// One action deletes at most BULK_CONTACT_DELETE_MAX; the rest stay ticked.
+		const batch = ticked.slice(0, BULK_CONTACT_DELETE_MAX);
+		const n = batch.length;
+		const left = ticked.length - n;
 		const ok = await confirmAction({
-			title: n === 1 ? `Delete ${ticked[0].fn || ticked[0].emails[0]?.value || "this contact"}?` : `Delete ${n} contacts?`,
-			description: "They are removed from this address book and from every app that syncs it. Mail from them is kept.",
+			title: n === 1 ? `Delete ${batch[0].fn || batch[0].emails[0]?.value || "this contact"}?` : `Delete ${n} contacts?`,
+			description: `They are removed from this address book and from every app that syncs it. Mail from them is kept.${left > 0 ? ` ${n} is the most one delete removes, so ${left} more stay selected.` : ""}`,
 			confirmLabel: n === 1 ? "Delete contact" : `Delete ${n} contacts`,
 		});
 		if (!ok) return;
-		const ids = ticked.map((c) => c.id);
+		const ids = batch.map((c) => c.id);
 		const failed = await deleteMany.mutateAsync({ mailboxId, ids }).catch(() => ids.length);
-		setChecked(new Set());
+		setChecked((prev) => {
+			const rest = new Set(prev);
+			for (const id of ids) rest.delete(id);
+			return rest;
+		});
 		if (selectedId && ids.includes(selectedId)) setPanel({ kind: "none" });
 		if (failed > 0) toast.error(failed === ids.length ? "Could not delete the contacts." : `Could not delete ${failed} of ${ids.length} contacts.`);
 	};
