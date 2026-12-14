@@ -89,7 +89,7 @@ function InboxRow({ mailbox }: { mailbox: Mailbox }) {
       </div>
 
       <Link
-        to={`/mailbox/${encodeURIComponent(mailbox.id)}/settings`}
+        to={`/mail/${encodeURIComponent(mailbox.id)}/settings/ai#agent-prompt`}
         className="hidden shrink-0 items-center gap-1 rounded-[6px] px-2 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-muted hover:text-text-primary sm:inline-flex"
         title="Edit this inbox's agent prompt and other settings"
       >
