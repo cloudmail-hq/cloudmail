@@ -272,3 +272,12 @@ describe("prepareEmailHtml viewport heights", () => {
 		expect(html).toContain("max-height:40vh");
 	});
 });
+
+describe("buildEmailDocument viewport heights", () => {
+	it("removes vh heights from parsed styles in a frame that sizes itself", async () => {
+		const { buildEmailDocument } = await import("../app/lib/email-document");
+		const auto = buildEmailDocument({ cleanBody: "<p>x</p>", autoSize: true, theme: "light" });
+		expect(auto).toContain('st.removeProperty("min-height")');
+		expect(buildEmailDocument({ cleanBody: "<p>x</p>", theme: "light" })).not.toContain("removeProperty");
+	});
+});

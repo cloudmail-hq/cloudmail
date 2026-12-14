@@ -246,6 +246,20 @@ function fitScript(): string {
 		else setTimeout(run, 16);
 	}
 
+	/*
+	  Heights in viewport units, read from the parsed styles. This frame is as
+	  tall as its content, so its viewport is the message: a height in vh would
+	  grow with every report. prepareEmailHtml removes the plain forms; this
+	  catches the rest (entities, CSS escapes), which only the browser decodes.
+	*/
+	var VIEWPORT = /\\d\\s*(?:s|l|d)?vh\\b/i;
+	var styled = content ? content.querySelectorAll("[style]") : [];
+	for (var i = 0; i < styled.length; i++) {
+		var st = styled[i].style;
+		if (VIEWPORT.test(st.height)) st.removeProperty("height");
+		if (VIEWPORT.test(st.minHeight)) st.removeProperty("min-height");
+	}
+
 	layout();
 	setTimeout(layout, 50);
 	setTimeout(layout, 150);
