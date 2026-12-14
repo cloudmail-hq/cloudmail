@@ -147,9 +147,11 @@ export function ModulePane({
 			)}
 			{/*
 			  6px each side, not 8: a long list shows an 11px scrollbar, and with it
-			  "Sending & notifications" was 8px too wide for its row.
+			  "Sending & notifications" was 8px too wide for its row. A pane with a
+			  header (Mail's) lines its rows up with the card and Compose above,
+			  10px in; its labels are mailbox addresses, which truncate anyway.
 			*/}
-			<ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 pb-4">
+			<ul className={cn("min-h-0 flex-1 space-y-0.5 overflow-y-auto pb-4", header ? "px-2.5" : "px-1.5")}>
 				{links.map((link, i) => {
 					const Icon = link.icon;
 					return (
@@ -165,9 +167,12 @@ export function ModulePane({
 								aria-current={link.active ? "page" : undefined}
 								className={cn(
 									// Like Mail's folder links (`RailLink`): the icon is in the
-									// same place, the label starts 2px earlier and runs 6px
-									// further, because these labels are longer.
-									"flex h-8 items-center gap-2.5 rounded-[6px] pl-3 pr-1 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+									// same place, the label starts 2px earlier and runs further,
+									// because these labels are longer.
+									"flex h-8 items-center gap-2.5 rounded-[6px] pr-1 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+									// With a header the row starts 4px further in, so the icon
+									// stays where a mailbox's folder icons are.
+									header ? "pl-2.5" : "pl-3",
 									link.active
 										? "bg-accent-subtle font-semibold text-accent-subtle-fg"
 										: "text-text-secondary hover:bg-bg-muted hover:text-text-primary",
@@ -185,7 +190,7 @@ export function ModulePane({
 					);
 				})}
 			</ul>
-			{footer && <div className="shrink-0 border-t border-border px-2 py-1.5">{footer}</div>}
+			{footer && <div className="shrink-0 border-t border-border px-2.5 py-1.5">{footer}</div>}
 		</nav>
 	);
 }
