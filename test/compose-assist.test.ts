@@ -81,5 +81,8 @@ describe("output cleanup", () => {
 		expect(cleanSubject("Sure! Here is the subject line:\nThursday at 3 works")).toBe("Thursday at 3 works");
 		expect(cleanSubject("```\nThursday at 3\n```")).toBe("Thursday at 3");
 		expect(cleanSubject("Here's a subject line: Board deck for Thursday")).toBe("Board deck for Thursday");
+		expect(cleanSubject("Subject:\nBoard deck for Thursday")).toBe("Board deck for Thursday");
+		expect(cleanSubject("Subject line:\nBoard deck for Thursday")).toBe("Board deck for Thursday");
+		expect(cleanSubject("Subject: Board deck for Thursday")).toBe("Board deck for Thursday");
 	});
 });

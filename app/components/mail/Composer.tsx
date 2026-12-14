@@ -316,6 +316,10 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 	// replaces the note through it.
 	const [editorInstance, setEditorInstance] = useState<TiptapEditor | null>(null);
 	const [assistOpen, setAssistOpen] = useState(false);
+	// One number per document loaded into this composer (the editor's own
+	// documentKey), so Write with AI remounts when the draft changes.
+	const assistCount = useRef(0);
+	const assistKey = useMemo(() => ++assistCount.current, [composeOptions]);
 	const onEditor = useCallback((editor: TiptapEditor | null) => {
 		editorRef.current = editor;
 		setEditorInstance(editor);
@@ -565,6 +569,9 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 
 				{assistOpen && (
 					<ComposeAssist
+						// A new document in this composer starts a new strip, so a result
+						// for the previous draft can't land in this one.
+						key={assistKey}
 						mailboxId={mailboxId}
 						editor={editorInstance}
 						subject={subject}

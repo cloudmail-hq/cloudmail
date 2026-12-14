@@ -159,7 +159,7 @@ export function cleanComposeBody(raw: string | null | undefined): string | null 
 
 /** A whole line that only introduces the subject. */
 const SUBJECT_LEAD_IN =
-	/^(?:sure[,!.]?\s*)?(?:here(?:'s| is| are)\s+(?:a|an|the|your|my|some)?\s*(?:suggested\s+|possible\s+)?subject(?:\s+lines?)?|suggested subject(?:\s+line)?)\s*:$/i;
+	/^(?:sure[,!.]?\s*)?(?:here(?:'s| is| are)\s+(?:a|an|the|your|my|some)?\s*(?:suggested\s+|possible\s+)?subject(?:\s+lines?)?|(?:suggested\s+)?subject(?:\s+line)?)\s*:$/i;
 
 const PAIRS: Record<string, string> = { '"': '"', "'": "'", "“": "”", "‘": "’" };
 

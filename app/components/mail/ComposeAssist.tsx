@@ -221,7 +221,8 @@ export default function ComposeAssist({
 					onChange={(e) => setInstructions(e.target.value.slice(0, MAX_INSTRUCTIONS_CHARS))}
 					onKeyDown={(e) => {
 						// Cmd/Ctrl+Enter is the composer's Send; leave it to bubble.
-						if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+						// An IME's Enter commits the composition; it isn't a Write.
+						if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.nativeEvent.isComposing) {
 							e.preventDefault();
 							if (canWrite) run("write");
 						}

@@ -35,7 +35,8 @@ a change to what a licence covers.
   (short, medium, long) you pick, and **Suggest subject** fills the subject
   line from the message. When you reply, AI reads the message you are
   answering. Your signature and the quoted message stay as they are, and
-  Cmd+Z (Ctrl+Z) takes the suggestion back. Nothing is sent or saved for you.
+  Cmd+Z (Ctrl+Z) takes the suggestion back. Nothing is sent for you; the
+  draft saves itself as usual.
   It uses the new `compose_assist` AI role, so you can route it to any model
   under Settings → AI providers. API: `POST /api/v1/mailboxes/{mailbox}/compose/assist`.
 
