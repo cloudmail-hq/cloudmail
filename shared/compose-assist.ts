@@ -130,18 +130,31 @@ export function composeUserPrompt(
 }
 
 /**
+ * A lead-in line the model adds about its own output: "Here's the email:",
+ * "Here is a rewritten version of your draft:". A line like "Here's the
+ * schedule for Thursday:" is the message itself and stays.
+ */
+const LEAD_IN =
+	/^(?:sure[,!.]?\s*)?here(?:'s| is)\s+(?:(?:a|an|the|your|my)\s+)?(?:(?:revised|rewritten|reworded|updated|shorter|longer|friendlier|more formal|formal|friendly|polished|draft|suggested)\s+)*(?:email|e-mail|message|reply|response|draft|version|rewrite)\b[^\n]*:\s*\n+/i;
+
+/** Text after a closing `---` that talks to the writer rather than the recipient. */
+const CHATTER =
+	/^(?:let me know|feel free|i can (?:also )?(?:adjust|change|make|shorten|lengthen)|would you like|if you(?:'d)? (?:like|want)|i hope this|hope this helps|note:)/i;
+
+/**
  * Tidy what the model returned: drop a wrapping code fence, a leading
- * "Subject:" line, a lead-in like "Here's the email:", and trailing chatter
- * after a closing line of dashes. Returns null when nothing usable is left.
+ * "Subject:" line, a lead-in like "Here's the email:", and an offer to change
+ * it after a closing line of dashes. Anything else is the message and stays. Returns null when nothing usable is left.
  */
 export function cleanComposeBody(raw: string | null | undefined): string | null {
 	if (!raw) return null;
 	let text = raw.replace(/\r\n/g, "\n").trim();
 	const fence = /^```[a-z]*\n([\s\S]*?)\n```$/i.exec(text);
 	if (fence) text = fence[1]!.trim();
-	text = text.replace(/^(?:here(?:'s| is)[^\n]*:\s*\n+)/i, "");
+	text = text.replace(LEAD_IN, "");
 	text = text.replace(/^subject:[^\n]*\n+/i, "");
-	text = text.replace(/\n-{3,}\n[\s\S]*$/, "");
+	const tail = /\n-{3,}\n([\s\S]*)$/.exec(text);
+	if (tail && CHATTER.test(tail[1]!.trim())) text = text.slice(0, tail.index);
 	text = text.trim();
 	return text ? text : null;
 }

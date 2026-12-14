@@ -5,11 +5,13 @@
  *
  * The suggestion goes into the editor as one undo step, so Cmd+Z takes it
  * back. Only the writer's note is read and replaced: the signature and the
- * quoted message below it are left alone.
+ * quoted message below it are left alone. A suggestion that arrives after
+ * the writer changed the note or subject is dropped, not applied over them.
  */
 
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
+import { getHTMLFromFragment } from "@tiptap/core";
 import type { Editor as TiptapEditor } from "@tiptap/react";
 import { Loader2, X } from "lucide-react";
 import { WriteIcon } from "~/components/ai-icons";
@@ -23,25 +25,52 @@ import {
 	MAX_INSTRUCTIONS_CHARS,
 } from "shared/compose-assist";
 import { htmlToEmailText, plainTextToHtml } from "shared/plain-text-html";
+import { insertAsOneStep } from "./editor-history";
 import api, { ApiError } from "~/services/api";
 import { announce } from "~/lib/toast";
 import { cn } from "~/lib/utils";
+
+const STALE = "You changed the message while AI was writing, so nothing was replaced. Try again.";
+const SIGNATURE_IN_QUOTE = "Your signature is inside a quote, so AI can't write here without removing it. Move it out first.";
 
 const TONE_LABELS: Record<ComposeTone, string> = { neutral: "Neutral", friendly: "Friendly", formal: "Formal" };
 const LENGTH_LABELS: Record<ComposeLength, string> = { short: "Short", medium: "Medium", long: "Long" };
 
 /**
- * The writer's note: everything above the signature block, or the whole body
- * when there is none. Returns the note as plain text and where it ends.
+ * The writer's note: the top-level blocks before the signature block, or
+ * before a reply's quote left at the bottom by a draft saved before quotes
+ * moved out of the editor. Returns the note as plain text and where it ends.
+ *
+ * `safe` is false when the note's range would take a signature or a quote
+ * with it (a signature nested inside a blockquote, say): replacing it would
+ * delete them, so the strip refuses to write over it.
  */
-export function noteOf(editor: TiptapEditor): { text: string; end: number } {
-	let end = editor.state.doc.content.size;
-	editor.state.doc.forEach((node, offset) => {
-		if (node.type.name === "signatureBlock" && end === editor.state.doc.content.size) end = offset;
-	});
-	const html = editor.getHTML();
-	const cut = html.search(/<div[^>]*class="[^"]*email-signature/);
-	return { text: htmlToEmailText(cut === -1 ? html : html.slice(0, cut)).trim(), end };
+export function noteOf(editor: TiptapEditor): { text: string; end: number; safe: boolean } {
+	const doc = editor.state.doc;
+	let boundary = doc.childCount;
+	for (let i = 0; i < doc.childCount; i++) {
+		if (doc.child(i).type.name === "signatureBlock") {
+			boundary = i;
+			break;
+		}
+	}
+	if (boundary === doc.childCount) {
+		let last = doc.childCount - 1;
+		while (last >= 0 && doc.child(last).type.name === "paragraph" && doc.child(last).content.size === 0) last--;
+		if (last > 0 && doc.child(last).type.name === "blockquote") boundary = last;
+	}
+	let end = 0;
+	let safe = true;
+	for (let i = 0; i < boundary; i++) {
+		const child = doc.child(i);
+		end += child.nodeSize;
+		child.descendants((node) => {
+			if (node.type.name === "signatureBlock") safe = false;
+			return safe;
+		});
+	}
+	const html = getHTMLFromFragment(doc.slice(0, end).content, editor.schema);
+	return { text: htmlToEmailText(html).trim(), end, safe };
 }
 
 /** Error text for the strip, in the composer's words. */
@@ -75,43 +104,58 @@ export default function ComposeAssist({
 	const [instructions, setInstructions] = useState("");
 	const [tone, setTone] = useState<ComposeTone>("neutral");
 	const [length, setLength] = useState<ComposeLength>("medium");
+	/** A note shown in place of an error: why a suggestion wasn't applied. */
+	const [notice, setNotice] = useState<string | null>(null);
 	const inputRef = useRef<HTMLTextAreaElement>(null);
 	const errorId = useId();
 	useEffect(() => inputRef.current?.focus(), []);
 
+	// What the request was made from. A result is only applied when the editor,
+	// the note and the subject are still as they were; otherwise the writer's
+	// newer text wins and nothing is replaced.
+	type Snapshot = { editor: TiptapEditor | null; note: string; subject: string };
 	const assist = useMutation({
-		mutationFn: (body: ComposeAssistInput) => api.composeAssist(mailboxId, body),
-		onSuccess: (res) => {
+		mutationFn: async ({ body }: { body: ComposeAssistInput; snapshot: Snapshot }) => api.composeAssist(mailboxId, body),
+		onSuccess: (res, { snapshot }) => {
 			if (res.action === "subject" && res.subject) {
+				if (subjectRef.current !== snapshot.subject) return setNotice(STALE);
 				onSubject(res.subject);
 				announce("Subject suggested");
 				return;
 			}
 			if (!res.text || !editor || editor.isDestroyed) return;
-			const { end } = noteOf(editor);
-			// One transaction: replace the note above the signature, so a single
-			// undo restores what was there.
-			editor
-				.chain()
-				.focus()
-				.insertContentAt({ from: 0, to: end }, plainTextToHtml(res.text))
-				.run();
+			const now = noteOf(editor);
+			if (editor !== snapshot.editor || now.text !== snapshot.note || !now.safe) return setNotice(STALE);
+			// Its own undo step: one Cmd+Z restores the note, and typing just
+			// before or after doesn't ride along.
+			insertAsOneStep(editor, { from: 0, to: now.end }, plainTextToHtml(res.text));
 			announce(res.action === "write" ? "Draft written" : "Draft rewritten");
 			setInstructions("");
 		},
 	});
+	const subjectRef = useRef(subject);
+	subjectRef.current = subject;
 
-	const note = () => (editor && !editor.isDestroyed ? noteOf(editor).text : "");
+	const current = () => (editor && !editor.isDestroyed ? noteOf(editor) : { text: "", end: 0, safe: true });
+	const note = () => current().text;
 	const run = (action: ComposeAssistAction) => {
-		const text = note();
+		const { text, safe } = current();
+		if (action !== "subject" && !safe) {
+			setNotice(SIGNATURE_IN_QUOTE);
+			return;
+		}
+		setNotice(null);
 		assist.mutate({
-			action,
-			tone,
-			length,
-			...(instructions.trim() ? { instructions: instructions.trim() } : {}),
-			...(text ? { text } : {}),
-			...(subject.trim() ? { subject: subject.trim() } : {}),
-			...(inReplyTo ? { inReplyTo } : {}),
+			body: {
+				action,
+				tone,
+				length,
+				...(instructions.trim() ? { instructions: instructions.trim() } : {}),
+				...(text ? { text } : {}),
+				...(subject.trim() ? { subject: subject.trim() } : {}),
+				...(inReplyTo ? { inReplyTo } : {}),
+			},
+			snapshot: { editor, note: text, subject },
 		});
 	};
 
@@ -137,14 +181,15 @@ export default function ComposeAssist({
 					value={instructions}
 					onChange={(e) => setInstructions(e.target.value.slice(0, MAX_INSTRUCTIONS_CHARS))}
 					onKeyDown={(e) => {
-						if (e.key === "Enter" && !e.shiftKey) {
+						// Cmd/Ctrl+Enter is the composer's Send; leave it to bubble.
+						if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
 							e.preventDefault();
 							if (canWrite) run("write");
 						}
 					}}
 					rows={2}
 					aria-label="What to write"
-					aria-describedby={assist.isError ? errorId : undefined}
+					aria-describedby={notice || assist.isError ? errorId : undefined}
 					placeholder={hasNote ? "How should it change? Or say what to write instead…" : "Say what to write, e.g. accept Thursday at 3, ask for the agenda"}
 					disabled={busy}
 					className="field-sizing-content min-h-[44px] max-h-32 w-full resize-none bg-transparent py-1.5 text-sm text-text-primary outline-none placeholder:text-text-tertiary"
@@ -167,7 +212,7 @@ export default function ComposeAssist({
 					disabled={!canWrite}
 					className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-text-primary px-3 text-[13px] font-medium text-bg transition-opacity disabled:opacity-40 touch:h-11"
 				>
-					{busy && assist.variables?.action === "write" ? <Loader2 size={13} className="animate-spin" aria-hidden /> : null}
+					{busy && assist.variables?.body.action === "write" ? <Loader2 size={13} className="animate-spin" aria-hidden /> : null}
 					Write
 				</button>
 				<button
@@ -177,7 +222,7 @@ export default function ComposeAssist({
 					title={hasNote ? "Reword what you've written, in the tone and length below" : "Write something first"}
 					className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-card px-3 text-[13px] font-medium text-text-primary transition-colors hover:bg-border disabled:opacity-40 touch:h-11"
 				>
-					{busy && assist.variables?.action === "rewrite" ? <Loader2 size={13} className="animate-spin" aria-hidden /> : null}
+					{busy && assist.variables?.body.action === "rewrite" ? <Loader2 size={13} className="animate-spin" aria-hidden /> : null}
 					Rewrite
 				</button>
 
@@ -191,14 +236,14 @@ export default function ComposeAssist({
 					title={hasNote ? "Suggest a subject line from the message" : "Write something first"}
 					className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-text-secondary transition-colors hover:bg-border hover:text-text-primary disabled:opacity-40 touch:h-11"
 				>
-					{busy && assist.variables?.action === "subject" ? <Loader2 size={13} className="animate-spin" aria-hidden /> : null}
+					{busy && assist.variables?.body.action === "subject" ? <Loader2 size={13} className="animate-spin" aria-hidden /> : null}
 					Suggest subject
 				</button>
 			</div>
 
-			{assist.isError && (
+			{(notice || assist.isError) && (
 				<p id={errorId} role="alert" className="mt-2 text-xs text-destructive">
-					{assistErrorMessage(assist.error)}
+					{notice ?? assistErrorMessage(assist.error)}
 				</p>
 			)}
 			<p className="mt-1.5 text-[11px] text-text-tertiary">AI can get things wrong. Read it before you send.</p>

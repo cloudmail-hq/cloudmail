@@ -54,6 +54,12 @@ describe("output cleanup", () => {
 	it("drops fences, a lead-in and a Subject line", () => {
 		expect(cleanComposeBody("```\nHere's the email:\n\nSubject: Hi\n\nHello Ana,\n\nThursday works.\n```")).toBe("Hello Ana,\n\nThursday works.");
 		expect(cleanComposeBody("Thanks!\n\n---\nLet me know if you want changes.")).toBe("Thanks!");
+		// The message's own words stay: a "Here's …:" line about the content, and text after a separator.
+		expect(cleanComposeBody("Here's the schedule for Thursday:\nMeet at 3 pm.")).toBe("Here's the schedule for Thursday:\nMeet at 3 pm.");
+		expect(cleanComposeBody("Please review both items.\n\n---\nReturn the signed contract by Friday.")).toBe(
+			"Please review both items.\n\n---\nReturn the signed contract by Friday.",
+		);
+		expect(cleanComposeBody("Here is a rewritten version of your draft:\n\nHi Ana,")).toBe("Hi Ana,");
 		expect(cleanComposeBody("   ")).toBeNull();
 	});
 

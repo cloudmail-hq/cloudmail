@@ -40,7 +40,7 @@ const grant = (id: string, role: string) => ({
 	updatedAt: "2026-01-01T00:00:00.000Z",
 });
 
-function build(identity: string, reply = "Hello,\n\nThursday at 3 works for me.") {
+function build(identity: string, reply = "Hello,\n\nThursday at 3 works for me.", tokenScopes?: string[]) {
 	const run = vi.fn(async (_model: string, _input: { messages: { role: string; content: string }[] }) => ({ response: reply }));
 	const stub = {
 		getEmailByRef: vi.fn(async (ref: string) =>
@@ -62,6 +62,21 @@ function build(identity: string, reply = "Hello,\n\nThursday at 3 works for me."
 	const outer = new Hono();
 	outer.use("*", async (c, next) => {
 		c.set("accessIdentity", { kind: "user", id: identity, subject: "uuid-1" });
+		if (tokenScopes) {
+			(c as any).set("authMethod", "token");
+			(c as any).set("authToken", {
+				id: "tok",
+				userId: "u",
+				name: "t",
+				createdAt: 0,
+				lastUsedAt: null,
+				lastUsedIp: null,
+				expiresAt: null,
+				scopes: tokenScopes,
+				mailboxes: null,
+				parentId: null,
+			});
+		}
 		return next();
 	});
 	outer.route("/", app);
@@ -112,6 +127,21 @@ describe("POST …/compose/assist", () => {
 		const res = await h.call({ action: "write", instructions: "x" });
 		expect(res.status).toBe(403);
 		expect(h.run).not.toHaveBeenCalled();
+	});
+
+	it("refuses reply context to a draft-only token, which may not read the mailbox", async () => {
+		const h = build(ADMIN, undefined, ["mail:draft"]);
+		const res = await h.call({ action: "write", instructions: "summarise what they asked", inReplyTo: "m1" });
+		expect(res.status).toBe(403);
+		expect(h.stub.getEmailByRef).not.toHaveBeenCalled();
+		expect(h.run).not.toHaveBeenCalled();
+	});
+
+	it("still helps a draft-only token write without reply context", async () => {
+		const h = build(ADMIN, undefined, ["mail:draft"]);
+		const res = await h.call({ action: "write", instructions: "accept, Thursday 3pm" });
+		expect(res.status).toBe(200);
+		expect(h.stub.getEmailByRef).not.toHaveBeenCalled();
 	});
 
 	it("400s a write with no instructions, with no model call", async () => {

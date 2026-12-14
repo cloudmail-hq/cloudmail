@@ -7,6 +7,8 @@
  *
  * Gated on the `draft` capability in `workers/index.ts`: it writes nothing,
  * but it is a drafting tool, and a viewer has no composer to use it from.
+ * Passing `inReplyTo` also needs `read`, since the message's text reaches
+ * the model and can come back in the suggestion.
  *
  * Only the writer's own text and, for a reply, the message they are answering
  * reach the model. That message is third-party content, fenced with a random
@@ -26,6 +28,7 @@ import {
 } from "../../shared/compose-assist";
 import { cleanBodyForSummary } from "../../shared/ai-summary";
 import { aiFor, AiRoleDisabledError, AiTimeoutError, roleEnabled } from "../lib/ai-router";
+import { canDo } from "../lib/authz";
 import type { MailboxContext } from "../lib/mailbox";
 
 type AppContext = Context<MailboxContext>;
@@ -49,10 +52,15 @@ composeAssistRoutes.post("/api/v1/mailboxes/:mailboxId/compose/assist", async (c
 		return c.json({ error: "Writing with AI is not available on this deployment.", code: "ai_unavailable" }, 503);
 	}
 
-	// The message being answered, read through this mailbox's own DO, so a
-	// caller can only pull in mail they may already read here.
+	// The message being answered, read through this mailbox's own DO. The
+	// draft gate does not grant reading (a `mail:draft` token may lack
+	// `mail:read`), so the reply context needs `read` too: without it the
+	// suggestion could echo mail the caller may not see.
 	let original: { from: string | null; subject: string | null; date: string | null; text: string } | null = null;
 	if (req.inReplyTo) {
+		if (!canDo(c.var.principal, decodeURIComponent(c.req.param("mailboxId")!), "read")) {
+			return c.json({ error: "Reading the message being answered needs read access to this mailbox.", code: "forbidden" }, 403);
+		}
 		const stub = c.var.mailboxStub as unknown as { getEmailByRef(ref: string): Promise<StoredEmail | null> };
 		const email = await stub.getEmailByRef(req.inReplyTo);
 		if (email) {
