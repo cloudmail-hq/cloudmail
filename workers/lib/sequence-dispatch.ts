@@ -99,12 +99,32 @@ export async function dispatchDueSequenceEmails(
 	// deployment's cron does no work here.
 	if (await backgroundLocked(env)) return result;
 
-	const due = await sequences.getPendingEmails(env.BUCKET);
-	if (due.length === 0) return result;
+	// Index rows written before the due-time index existed. One R2 read per
+	// tick (none once this isolate has seen it finish) after the backfill is
+	// done; a bounded slice of the old full scan per tick until then. A failure
+	// here must not stop sends that are already indexed.
+	await sequences.ensureDueIndex(env.BUCKET).catch((e) =>
+		console.error("sequence index backfill failed:", (e as Error).message),
+	);
 
-	// `getPendingEmails` already sorts by scheduledAt ascending, so slicing takes
-	// the most overdue first.
-	for (const pending of due.slice(0, limit)) {
+	// Reads only due markers, at most `limit` steps, sorted by scheduledAt
+	// ascending so the most overdue go first.
+	const due = await sequences.getPendingEmails(env.BUCKET, { limit });
+
+	// Completion checks put off while the backfill ran. After the sends, so
+	// they never use the subrequests a send needs; one list call per tick
+	// once the backfill is done, nothing before.
+	const completeDeferred = () =>
+		sequences.completeDeferredEnrollments(env.BUCKET).catch((e) =>
+			console.error("sequence completion recheck failed:", (e as Error).message),
+		);
+
+	if (due.length === 0) {
+		await completeDeferred();
+		return result;
+	}
+
+	for (const pending of due) {
 		try {
 			const outcome = await dispatchOne(env, pending);
 			if (outcome === "sent") result.sent += 1;
@@ -119,6 +139,7 @@ export async function dispatchDueSequenceEmails(
 		}
 	}
 
+	await completeDeferred();
 	return result;
 }
 
@@ -135,6 +156,12 @@ async function dispatchOne(
 	// re-check rather than trust it: cancellation writes one object per step, and a
 	// partial failure there would otherwise keep sending a sequence the user
 	// explicitly stopped.
+	// No enrollment yet: `enrollPerson` writes it after the rows, so a step
+	// that has only just come due may belong to one being written. Leave it
+	// pending for a while; past that it is an orphan and is cancelled.
+	if (!enrollment && Math.floor(Date.now() / 1000) - pending.scheduledAt < sequences.ENROLLING_GRACE_SECONDS) {
+		return "skipped";
+	}
 	if (!enrollment || enrollment.status !== "active") {
 		await sequences.cancelScheduledEmail(env.BUCKET, pending.id);
 		return "skipped";

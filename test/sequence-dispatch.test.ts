@@ -39,8 +39,9 @@ function fakeBucket() {
 		async head(key: string) {
 			return store.has(key) ? {} : null;
 		},
-		async delete(key: string) {
-			store.delete(key);
+		async delete(keys: string | string[]) {
+			// R2 deletes one key or a batch of up to 1,000; the index code uses both.
+			for (const k of Array.isArray(keys) ? keys : [keys]) store.delete(k);
 		},
 		async list({ prefix }: { prefix: string }) {
 			return {
@@ -246,9 +247,16 @@ describe("dispatching due steps", () => {
 
 	it("completes the enrollment once every step has gone out", async () => {
 		const h = harness();
+		// On an upgraded deployment whose due-time index is complete. During the
+		// backfill the check is deferred (see sequence-due-index.test.ts).
+		h.bucket.store.set("sequence-index/backfill.json", JSON.stringify({ pass: 2, after: null, done: true }));
 		putTemplate(h, "welcome");
 		putEnrollment(h, "enr-1");
 		putStep(h, "step-1");
+		// The markers `enrollPerson` would have written with the row.
+		const at = String(readStep(h, "step-1").scheduledAt).padStart(12, "0");
+		h.bucket.store.set(`sequence-due/${at}-step-1`, "");
+		h.bucket.store.set("sequence-pending/enr-1/step-1", "");
 
 		await dispatchDueSequenceEmails(h.env);
 
@@ -256,6 +264,9 @@ describe("dispatching due steps", () => {
 			h.bucket.store.get("sequence-enrollments/enr-1.json")!,
 		);
 		expect(enrollment.status).toBe("completed");
+		// `markEmailSent` removed both markers of the sent step.
+		expect(h.bucket.store.has(`sequence-due/${at}-step-1`)).toBe(false);
+		expect(h.bucket.store.has("sequence-pending/enr-1/step-1")).toBe(false);
 	});
 });
 
@@ -319,12 +330,23 @@ describe("cancellation and missing data", () => {
 	it("cancels a step whose enrollment has vanished", async () => {
 		const h = harness();
 		putTemplate(h, "welcome");
-		putStep(h, "step-1");
+		// Due long enough ago that it cannot be an enrolment still being written.
+		putStep(h, "step-1", { scheduledAt: now() - 2 * HOUR });
 
 		const result = await dispatchDueSequenceEmails(h.env);
 
 		expect(result.skipped).toBe(1);
 		expect(readStep(h, "step-1").status).toBe("cancelled");
+	});
+
+	it("leaves a just-due step alone while its enrollment may still be being written", async () => {
+		const h = harness();
+		putTemplate(h, "welcome");
+		putStep(h, "step-1", { scheduledAt: now() - 60 });
+
+		await dispatchDueSequenceEmails(h.env);
+
+		expect(readStep(h, "step-1").status).toBe("pending");
 	});
 
 	it("cancels a step whose template was deleted rather than retrying forever", async () => {
