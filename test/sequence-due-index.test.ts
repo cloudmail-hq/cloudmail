@@ -671,3 +671,28 @@ describe("cancel with a failing marker cleanup", () => {
 		expect(second.status).toBe("cancelled");
 	});
 });
+
+describe("review fixes (fourth round)", () => {
+	it("writes every step's markers before any row, so completion waits for the rest", async () => {
+		const h = harness();
+		markBackfillDone(h.bucket);
+		putTemplate(h.bucket);
+		putSequence(h.bucket, "seq-1", [0, 24, 48]);
+		const order: string[] = [];
+		const put = h.bucket.put.bind(h.bucket);
+		h.bucket.put = async (key: string, value: string) => {
+			order.push(key.split("/")[0]);
+			return put(key, value);
+		};
+		await enroll(h, "p1");
+		const lastMarker = Math.max(order.lastIndexOf("sequence-due"), order.lastIndexOf("sequence-pending"));
+		expect(lastMarker).toBeLessThan(order.indexOf("sequence-emails"));
+	});
+
+	it("is ready at once on a deployment with no sequence rows", async () => {
+		const h = harness();
+		const first = await sequences.ensureDueIndex(h.r2);
+		expect(first.ready).toBe(true);
+		expect(JSON.parse(h.bucket.store.get("sequence-index/backfill.json")!.value).done).toBe(true);
+	});
+});

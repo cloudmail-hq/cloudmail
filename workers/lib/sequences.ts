@@ -340,6 +340,12 @@ export async function ensureDueIndex(
   let next: IndexState;
   if (!finished) {
     next = { ...state, after };
+  } else if (state.pass === 1 && state.after === null && after === null) {
+    // Pass 1 found no rows at all (a new install, or one that never used
+    // sequences): there is nothing an older version could have written that
+    // the verification pass would need to find, so the index is ready now.
+    // Without this, a new install would defer every completion for a day.
+    next = { pass: 2, after: null, done: true };
   } else if (state.pass === 1) {
     next = { pass: 2, after: null, notBefore: now + VERIFY_PASS_DELAY_SECONDS };
   } else {
@@ -623,11 +629,14 @@ export async function enrollPerson(
   await bucket.put(enrollmentKey(enrollmentId), JSON.stringify(enrollment));
 
   try {
+    // Every step's markers first, then the rows. A crash in between leaves a
+    // marker without a pending row (cleaned up by the dispatcher), never a
+    // pending row the dispatcher cannot find. All markers before any row, so
+    // a zero-delay first step that is sent while later rows are still being
+    // written cannot complete the enrollment: the completion check counts a
+    // marker whose row is not there yet as a step being written.
+    for (const scheduledEmail of scheduledEmails) await writeIndexMarkers(bucket, scheduledEmail);
     for (const scheduledEmail of scheduledEmails) {
-      // Markers first, then the row: a crash in between leaves a marker without
-      // a pending row (cleaned up by the dispatcher), never a pending row the
-      // dispatcher cannot find.
-      await writeIndexMarkers(bucket, scheduledEmail);
       await bucket.put(scheduledEmailKey(scheduledEmail.id), JSON.stringify(scheduledEmail));
     }
   } catch (e) {
