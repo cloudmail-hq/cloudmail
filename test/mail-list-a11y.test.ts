@@ -35,9 +35,8 @@ const state = vi.hoisted(() => ({
 	},
 }));
 
-vi.mock("~/hooks/useUIStore", () => ({
-	useUIStore: () => ({
-		...state.current,
+vi.mock("~/hooks/useUIStore", () => {
+	const actions = {
 		selectEmail: () => {},
 		closePanel: () => {},
 		setNavigableRows: () => {},
@@ -45,8 +44,15 @@ vi.mock("~/hooks/useUIStore", () => ({
 		toggleChecked: () => {},
 		setCheckedEmailIds: () => {},
 		clearChecked: () => {},
-	}),
-}));
+	};
+	// The list reads the store through selectors; a bare call returns it all.
+	return {
+		useUIStore: (selector?: (s: Record<string, unknown>) => unknown) => {
+			const store = { ...state.current, ...actions };
+			return selector ? selector(store) : store;
+		},
+	};
+});
 
 const email = (id: string, over: Record<string, unknown> = {}) => ({
 	id,

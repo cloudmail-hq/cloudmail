@@ -13,6 +13,7 @@
  */
 
 import { lazy, Suspense, type ComponentProps } from "react";
+import { idlePreloadPlan, readPreloadEnvironment } from "~/lib/idle-preload";
 
 function once<T>(load: () => Promise<T>): () => Promise<T> {
 	let promise: Promise<T> | null = null;
@@ -52,14 +53,20 @@ export function preloadAgentPanel(): void {
  * An idle callback alone is not enough: the main thread is idle while the
  * list request is still in flight, so it fired before first content and the
  * ~160 KB of chunks competed with the request the page was waiting on.
+ *
+ * On a touch-primary device the composer is left out, and with Data Saver on
+ * nothing is preloaded; see `idlePreloadPlan`. The environment is read when the
+ * preload runs, not when it is scheduled, so a tablet that gains a mouse in the
+ * meantime is judged as it is then.
  */
 export function preloadAgentPanelWhenIdle(
 	options: { alsoComposer?: boolean } = {},
 ): () => void {
 	if (typeof window === "undefined") return () => {};
 	const run = () => {
-		preloadAgentPanel();
-		if (options.alsoComposer) preloadComposer();
+		const plan = idlePreloadPlan(readPreloadEnvironment(window), options);
+		if (plan.agentPanel) preloadAgentPanel();
+		if (plan.composer) preloadComposer();
 	};
 	const w = window as Window & {
 		requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;

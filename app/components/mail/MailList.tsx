@@ -6,7 +6,7 @@
  * component can drop selection when the user navigates sideways.
  */
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import { SecurityWarningIcon } from "~/components/mail/SecurityWarnings";
 import {
 	AlertTriangle,
@@ -362,19 +362,20 @@ export default function MailList({
 	notice,
 	header,
 }: MailListProps) {
-	const {
-		selectedEmailId,
-		selectEmail,
-		closePanel,
-		setNavigableRows,
-		cursorEmailId,
-		setCursorEmailId,
-		selectionAnchorId,
-		checkedEmailIds,
-		toggleChecked,
-		setCheckedEmailIds,
-		clearChecked,
-	} = useUIStore();
+	// One selector per field rather than the whole store: a destructure of
+	// `useUIStore()` re-rendered the list on every store change, compose and
+	// sidebar state included. The actions never change identity.
+	const selectedEmailId = useUIStore((s) => s.selectedEmailId);
+	const cursorEmailId = useUIStore((s) => s.cursorEmailId);
+	const selectionAnchorId = useUIStore((s) => s.selectionAnchorId);
+	const checkedEmailIds = useUIStore((s) => s.checkedEmailIds);
+	const selectEmail = useUIStore((s) => s.selectEmail);
+	const closePanel = useUIStore((s) => s.closePanel);
+	const setNavigableRows = useUIStore((s) => s.setNavigableRows);
+	const setCursorEmailId = useUIStore((s) => s.setCursorEmailId);
+	const toggleChecked = useUIStore((s) => s.toggleChecked);
+	const setCheckedEmailIds = useUIStore((s) => s.setCheckedEmailIds);
+	const clearChecked = useUIStore((s) => s.clearChecked);
 	// Decides whether a row may be moved into Sent (only mail this mailbox sent).
 	const mailboxAddress = useMailbox(mailboxId).data?.email ?? null;
 
@@ -440,15 +441,12 @@ export default function MailList({
 		return checkedEmailIds.filter((id) => listed.has(id));
 	}, [checkedEmailIds, emails]);
 
+	/** For the rows' `isChecked`: one lookup per row instead of a scan. */
+	const checkedSet = useMemo(() => new Set(checkedEmailIds), [checkedEmailIds]);
+
 	const hasSelection = visibleChecked.length > 0;
 	const allChecked =
 		emails.length > 0 && visibleChecked.length === emails.length;
-
-	/** A threaded row reports unread for the whole conversation. */
-	const hasUnread = (email: Email): boolean =>
-		email.thread_unread_count !== undefined
-			? email.thread_unread_count > 0
-			: !email.read;
 
 	useEffect(() => () => clearChecked(), [clearChecked]);
 
@@ -850,35 +848,51 @@ export default function MailList({
 		}
 	};
 
-	/**
-	 * Collapse a thread's participants into a short, de-duplicated summary.
+	/*
+	 * The rows' handlers, behind one object that keeps its identity for the
+	 * life of the list so `MailRow`'s memo holds.
 	 *
-	 * The mailbox's own address reads as "me", and is dropped entirely when
-	 * anyone else took part — a Sent row said "alex, devops" for a message from
-	 * devops to Alex.
+	 * The handlers above close over this render's state (`selectedEmailId`,
+	 * `checkedEmailIds`, `isTerminalView` …). The ref is reassigned on every
+	 * render and each method looks it up when it is called, so a click, a swipe
+	 * that lands 180ms later, or a prefetch timer always runs against the latest
+	 * state, never against the render the row last drew in.
 	 */
-	const formatParticipants = (email: Email): string => {
-		const self = mailboxId.toLowerCase();
-		const addresses = (email.participants || email.sender)
-			.split(",")
-			.map((p) => p.trim())
-			.filter(Boolean);
-		const others = addresses.filter((a) => a.toLowerCase() !== self);
-		// The name the sender gave in `From:` when the list carries one (threaded
-		// rows send a map, flat rows the row's own sender_name); otherwise the
-		// address humanised, as before.
-		const nameFor = (address: string): string =>
-			email.participant_names?.[address.toLowerCase()] ||
-			(address.toLowerCase() === email.sender?.toLowerCase()
-				? email.sender_name
-				: null) ||
-			senderDisplayName(address);
-		const names = (others.length > 0 ? others.map(nameFor) : ["me"]).filter(
-			(name, idx, arr) => arr.indexOf(name) === idx,
-		);
-		if (names.length <= 3) return names.join(", ");
-		return `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+	const latest = {
+		handleRowClick,
+		handleRowDelete,
+		handleRowArchive,
+		checkRange,
+		schedulePrefetch,
+		updateEmail,
+		restoreEmail,
+		mailboxId,
 	};
+	const rowHandlersRef = useRef(latest);
+	rowHandlersRef.current = latest;
+	const [rowActions] = useState<RowActions>(() => ({
+		open: (email) => rowHandlersRef.current.handleRowClick(email),
+		shiftClick: (id) => {
+			setCursorEmailId(id);
+			rowHandlersRef.current.checkRange(id);
+		},
+		toggleChecked: (id) => toggleChecked(id),
+		toggleRead: (email) => {
+			const { updateEmail, mailboxId } = rowHandlersRef.current;
+			updateEmail.mutate({ mailboxId, id: email.id, data: { read: !email.read } });
+		},
+		remove: (email) => {
+			void rowHandlersRef.current.handleRowDelete(email);
+		},
+		archive: (email) => rowHandlersRef.current.handleRowArchive(email),
+		restore: (email) => {
+			const { restoreEmail, mailboxId } = rowHandlersRef.current;
+			restoreEmail.mutate({ mailboxId, id: email.id });
+		},
+		schedulePrefetch: (email, delay) =>
+			rowHandlersRef.current.schedulePrefetch(email, delay),
+		cancelPrefetch: () => cancelPrefetch(),
+	}));
 
 	const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
 
@@ -928,6 +942,172 @@ export default function MailList({
 	 */
 	const plainlyEmpty =
 		emails.length === 0 && !error && !isRefreshing && !(filters && hasActiveFilters(filters));
+
+	/**
+	 * The `v` / `l` / `.` menu, built here and handed to the cursor row only.
+	 *
+	 * Null unless a menu is open, so every other render passes the same `null`
+	 * and leaves the cursor row's memo intact.
+	 */
+	const cursorEmail = cursorIndex !== -1 ? emails[cursorIndex] : undefined;
+	const cursorMenuNode =
+		cursorMenu && cursorEmail ? (
+			<DropdownMenu
+				open
+				onOpenChange={(next) => {
+					if (!next) setCursorMenu(null);
+				}}
+			>
+				<DropdownMenuTrigger asChild>
+					<span
+						aria-hidden
+						tabIndex={-1}
+						className="pointer-events-none absolute bottom-0 left-8 block h-0 w-0"
+					/>
+				</DropdownMenuTrigger>
+				<DropdownMenuContent
+					align="start"
+					className="w-52"
+					// Radix wants a trigger; this menu is opened by a
+					// keystroke instead, so focus is handed to it directly
+					// and returned to the cursor row on close (or to the
+					// row in its place, when the action removed it).
+					onCloseAutoFocus={(e) => {
+						e.preventDefault();
+						focusRowAt(cursorIndexRef.current);
+					}}
+				>
+					{cursorMenu === "move" && (
+						<>
+							<DropdownMenuLabel>Move to</DropdownMenuLabel>
+							{folders
+								.filter(
+									(f) =>
+										f.id !== folderId &&
+										canMoveMessageInto(f.id, {
+											outbound: isOutboundFrom(cursorEmail.sender, mailboxAddress),
+										}),
+								)
+								.map((folder) => (
+									<DropdownMenuItem
+										key={folder.id}
+										className="cursor-pointer"
+										onClick={() =>
+											runCursorMenuAction((id) => {
+												moveEmail.mutate({
+													mailboxId,
+													id,
+													folderId: folder.id,
+												});
+												announce(`Moved to ${folder.name}`);
+											})
+										}
+									>
+										{folder.name}
+									</DropdownMenuItem>
+								))}
+						</>
+					)}
+
+					{cursorMenu === "label" && (
+						<>
+							<DropdownMenuLabel>Label as</DropdownMenuLabel>
+							{labels.length === 0 && (
+								<DropdownMenuItem disabled>
+									No labels yet
+								</DropdownMenuItem>
+							)}
+							{labels.map((label) => (
+								<DropdownMenuItem
+									key={label.id}
+									className="cursor-pointer"
+									onClick={() =>
+										runCursorMenuAction((id) => {
+											// The list row carries no label set, so this
+											// adds (keeping the labels already applied)
+											// rather than toggles. Removing a label is
+											// the reading pane's job.
+											addEmailLabel.mutate({
+												mailboxId,
+												emailId: id,
+												labelId: label.id,
+											});
+											announce(`Labelled ${label.name}`);
+										})
+									}
+								>
+									<span
+										className="h-2.5 w-2.5 rounded-full"
+										style={{ backgroundColor: label.color }}
+										aria-hidden
+									/>
+									<span className="flex-1 truncate">
+										{label.name}
+									</span>
+								</DropdownMenuItem>
+							))}
+						</>
+					)}
+
+					{cursorMenu === "more" && (
+						<>
+							<DropdownMenuLabel>More actions</DropdownMenuLabel>
+							<DropdownMenuItem
+								className="cursor-pointer"
+								onClick={() =>
+									runCursorMenuAction((id) => {
+										const row = emails.find((e) => e.id === id);
+										updateEmail.mutate({
+											mailboxId,
+											id,
+											data: { read: !row?.read },
+										});
+										announce(
+											row?.read
+												? "Marked as unread"
+												: "Marked as read",
+										);
+									})
+								}
+							>
+								<MailOpen size={13} />
+								Toggle read
+							</DropdownMenuItem>
+							<DropdownMenuItem
+								className="cursor-pointer"
+								onClick={() =>
+									runCursorMenuAction((id) => {
+										const row = emails.find((e) => e.id === id);
+										updateEmail.mutate({
+											mailboxId,
+											id,
+											data: { starred: !row?.starred },
+										});
+										announce(row?.starred ? "Unstarred" : "Starred");
+									})
+								}
+							>
+								<Star size={13} />
+								Toggle star
+							</DropdownMenuItem>
+							<DropdownMenuSeparator />
+							<DropdownMenuItem
+								className="cursor-pointer"
+								onClick={() =>
+									runCursorMenuAction((id) => {
+										const row = emails.find((e) => e.id === id);
+										if (row) handleRowDelete(row);
+									})
+								}
+							>
+								<Trash2 size={13} />
+								{isTerminalView ? "Delete forever" : "Move to Trash"}
+							</DropdownMenuItem>
+						</>
+					)}
+				</DropdownMenuContent>
+			</DropdownMenu>
+		) : null;
 
 	return (
 		<div className="flex h-full min-h-0 flex-col bg-card">
@@ -1173,621 +1353,30 @@ export default function MailList({
 						// their own hover and selection fills.
 						className="space-y-px px-1.5 py-1"
 					>
-						{emails.map((email) => {
-							const isOpen = selectedEmailId === email.id;
-							const isChecked = checkedEmailIds.includes(email.id);
-							const isCursor = cursorEmailId === email.id;
-							// Tab reaches this row's controls; the other rows' are skipped.
-							const rowTabIndex = tabStopId === email.id ? 0 : -1;
-							// A draft is your own unsent work; it never renders as unread.
-							const unread =
-								hasUnread(email) && email.folder_id !== Folders.DRAFT && folderId !== Folders.DRAFT;
-							/*
-							 * Search results arrive with an FTS5 `snippet()` carrying
-							 * markers around the matched words; every other list sends a
-							 * plain body excerpt with no markers, which splits to a
-							 * single unmarked segment. Both render through the same path
-							 * so the row markup has one shape.
-							 *
-							 * `getSnippetText` still strips HTML first: the snippet is
-							 * cut from a message body, so it is untrusted text and is
-							 * rendered as React text nodes — never as markup.
-							 */
-							// Previews are masked (`redactSecrets`), and a draft shows only
-							// its first line: anyone glancing at the list should not read
-							// a password a customer or a half-written draft contains.
-							const isDraftRow =
-								folderId === Folders.DRAFT || email.folder_id === Folders.DRAFT;
-							/*
-							 * The AI one-liner replaces the snippet when there is one and the
-							 * reader has not turned it off. Search rows carry none (the
-							 * search path does not attach summaries), so they keep their
-							 * highlighted snippet. Masked like the snippet: a model can echo
-							 * a secret it read.
-							 */
-							const aiLine =
-								assistant.listSummaries && !isDraftRow ? email.summary_line : undefined;
-							const snippetSegments = (
-								aiLine
-									? [{ text: aiLine, match: false }]
-									: isDraftRow
-										? [{ text: draftPreview(getSnippetText(email.snippet, 300)), match: false }]
-										: splitSnippetHighlights(getSnippetText(email.snippet, 140))
-							)
-								.map((segment) => ({ ...segment, text: redactSecrets(segment.text) }))
-								.filter((segment) => segment.text.length > 0);
-
-							return (
-								<li
-									key={email.id}
-									id={rowDomId(email.id)}
-									data-mail-row={email.id}
-									// A click anywhere on the row opens it, and so does the
-									// row's button (Enter or Space), whose click arrives here.
-									// Shift-click extends from the anchor; a plain click opens.
-									onPointerEnter={(e) => {
-										if (e.pointerType === "mouse") schedulePrefetch(email, 150);
-									}}
-									onPointerLeave={cancelPrefetch}
-									onPointerDown={(e) => {
-										if (e.pointerType !== "mouse") schedulePrefetch(email, 0);
-									}}
-									onClick={(e) => {
-										if (e.shiftKey) {
-											e.preventDefault();
-											setCursorEmailId(email.id);
-											checkRange(email.id);
-											return;
-										}
-										handleRowClick(email);
-									}}
-									// The swipe layer clips to the row; `pan-y` leaves vertical
-									// scrolling to the browser and hands sideways drags to it.
-									className="relative touch-pan-y overflow-hidden rounded-lg"
-								>
-								<SwipeRow
-									onArchive={
-										canArchiveFrom(folderId) ? () => handleRowArchive(email) : undefined
-									}
-									onTrash={() => handleRowDelete(email)}
-									trashLabel={isTerminalView ? "Delete forever" : "Trash"}
-									disabled={hasSelection}
-									className={cn(
-										"group relative flex w-full cursor-pointer items-start text-left transition-colors",
-										density.row,
-										/*
-										  Three states that must be distinguishable from each other,
-										  not just from the default row:
-										  - open: violet wash + violet left rail
-										  - checked: muted fill
-										  - cursor: inset ring on `ring`, plus a solid left rail
-										  The cursor is a ring rather than a background so it reads
-										  clearly on top of either of the other two. `ring` is the
-										  theme's focus token and is defined for both themes
-										  (violet 55% light / 72% dark), which clears the 3:1 that
-										  WCAG 2.2 SC 1.4.11 asks of a non-text indicator.
-										*/
-										// Read and unread rows share the card: weight and the dot say
-										// which is which, as in Zero. Hover is a plain fill now that
-										// rows are separate rounded tiles.
-										isOpen
-											? "bg-accent-subtle"
-											: isChecked
-												? "bg-accent-subtle/60"
-												: "bg-card hover:bg-bg-muted",
-										// The keyboard cursor keeps a full-strength ring: on `ring`, it is the
-										// indicator that has to clear 3:1 (SC 1.4.11) on any row fill.
-										isCursor && "ring-2 ring-inset ring-ring",
-									)}
-								>
-									{/*
-									  The rail marker. Doubling the ring with a solid bar means the
-									  cursor is still locatable where a ring is easy to lose — high
-									  contrast modes, and rows already tinted by the open state.
-									*/}
-									{isCursor && (
-										<span
-											aria-hidden
-											className="absolute inset-y-0 left-0 w-[3px] bg-ring"
-										/>
-									)}
-
-									{/*
-									  Anchor for the `v` / `l` / `.` menus, on the cursor row only.
-
-									  Radix positions content against its trigger, so there has to be
-									  one even though a keystroke is what opens this. It is a
-									  zero-size, `aria-hidden`, untabbable span: present to give the
-									  menu a position in the row, never to be seen or reached.
-									*/}
-									{isCursor && cursorMenu && (
-										<DropdownMenu
-											open
-											onOpenChange={(next) => {
-												if (!next) setCursorMenu(null);
-											}}
-										>
-											<DropdownMenuTrigger asChild>
-												<span
-													aria-hidden
-													tabIndex={-1}
-													className="pointer-events-none absolute bottom-0 left-8 block h-0 w-0"
-												/>
-											</DropdownMenuTrigger>
-											<DropdownMenuContent
-												align="start"
-												className="w-52"
-												// Radix wants a trigger; this menu is opened by a
-												// keystroke instead, so focus is handed to it directly
-												// and returned to the cursor row on close (or to the
-												// row in its place, when the action removed it).
-												onCloseAutoFocus={(e) => {
-													e.preventDefault();
-													focusRowAt(cursorIndexRef.current);
-												}}
-											>
-												{cursorMenu === "move" && (
-													<>
-														<DropdownMenuLabel>Move to</DropdownMenuLabel>
-														{folders
-															.filter(
-																(f) =>
-																	f.id !== folderId &&
-																	canMoveMessageInto(f.id, {
-																		outbound: isOutboundFrom(email.sender, mailboxAddress),
-																	}),
-															)
-															.map((folder) => (
-																<DropdownMenuItem
-																	key={folder.id}
-																	className="cursor-pointer"
-																	onClick={() =>
-																		runCursorMenuAction((id) => {
-																			moveEmail.mutate({
-																				mailboxId,
-																				id,
-																				folderId: folder.id,
-																			});
-																			announce(`Moved to ${folder.name}`);
-																		})
-																	}
-																>
-																	{folder.name}
-																</DropdownMenuItem>
-															))}
-													</>
-												)}
-
-												{cursorMenu === "label" && (
-													<>
-														<DropdownMenuLabel>Label as</DropdownMenuLabel>
-														{labels.length === 0 && (
-															<DropdownMenuItem disabled>
-																No labels yet
-															</DropdownMenuItem>
-														)}
-														{labels.map((label) => (
-															<DropdownMenuItem
-																key={label.id}
-																className="cursor-pointer"
-																onClick={() =>
-																	runCursorMenuAction((id) => {
-																		// The list row carries no label set, so this
-																		// adds (keeping the labels already applied)
-																		// rather than toggles. Removing a label is
-																		// the reading pane's job.
-																		addEmailLabel.mutate({
-																			mailboxId,
-																			emailId: id,
-																			labelId: label.id,
-																		});
-																		announce(`Labelled ${label.name}`);
-																	})
-																}
-															>
-																<span
-																	className="h-2.5 w-2.5 rounded-full"
-																	style={{ backgroundColor: label.color }}
-																	aria-hidden
-																/>
-																<span className="flex-1 truncate">
-																	{label.name}
-																</span>
-															</DropdownMenuItem>
-														))}
-													</>
-												)}
-
-												{cursorMenu === "more" && (
-													<>
-														<DropdownMenuLabel>More actions</DropdownMenuLabel>
-														<DropdownMenuItem
-															className="cursor-pointer"
-															onClick={() =>
-																runCursorMenuAction((id) => {
-																	const row = emails.find((e) => e.id === id);
-																	updateEmail.mutate({
-																		mailboxId,
-																		id,
-																		data: { read: !row?.read },
-																	});
-																	announce(
-																		row?.read
-																			? "Marked as unread"
-																			: "Marked as read",
-																	);
-																})
-															}
-														>
-															<MailOpen size={13} />
-															Toggle read
-														</DropdownMenuItem>
-														<DropdownMenuItem
-															className="cursor-pointer"
-															onClick={() =>
-																runCursorMenuAction((id) => {
-																	const row = emails.find((e) => e.id === id);
-																	updateEmail.mutate({
-																		mailboxId,
-																		id,
-																		data: { starred: !row?.starred },
-																	});
-																	announce(row?.starred ? "Unstarred" : "Starred");
-																})
-															}
-														>
-															<Star size={13} />
-															Toggle star
-														</DropdownMenuItem>
-														<DropdownMenuSeparator />
-														<DropdownMenuItem
-															className="cursor-pointer"
-															onClick={() =>
-																runCursorMenuAction((id) => {
-																	const row = emails.find((e) => e.id === id);
-																	if (row) handleRowDelete(row);
-																})
-															}
-														>
-															<Trash2 size={13} />
-															{isTerminalView ? "Delete forever" : "Move to Trash"}
-														</DropdownMenuItem>
-													</>
-												)}
-											</DropdownMenuContent>
-										</DropdownMenu>
-									)}
-
-									{/*
-									  Unread marker, in the gutter rather than inline before the
-									  name. Inline, it pushed the name 14px right of the subject on
-									  unread rows only, so the two lines never shared an edge.
-									*/}
-									{unread && (
-										<span
-											className={cn(
-												"absolute left-1 h-1.5 w-1.5 rounded-full bg-unread",
-												display.density === "compact" ? "top-1/2 -translate-y-1/2" : display.density === "cozy" ? "top-[17px]" : "top-[23px]",
-											)}
-											aria-hidden
-										/>
-									)}
-
-									{/*
-									  Avatar and checkbox share one slot, as in Gmail: the avatar
-									  identifies the sender at rest, and the checkbox replaces it on
-									  hover, on focus, or once anything is selected. Compact density
-									  drops the avatar and keeps the checkbox column.
-									*/}
-									<div
-										className={cn(
-											"group/slot relative flex shrink-0 items-center justify-center",
-											display.density === "compact" ? "h-6 w-6" : "h-9 w-9",
-										)}
-									>
-										{display.density !== "compact" && (
-											<SenderAvatar
-												address={email.sender}
-												name={email.sender_name}
-												verified={email.sender_auth}
-												className={cn(
-													"transition-opacity",
-													hasSelection || isChecked
-														? "opacity-0"
-														: "group-hover:opacity-0 group-focus-within/slot:opacity-0",
-												)}
-											/>
-										)}
-										<input
-											id={checkboxDomId(email.id)}
-											type="checkbox"
-											checked={isChecked}
-											tabIndex={rowTabIndex}
-											onChange={() => toggleChecked(email.id)}
-											onClick={(e) => e.stopPropagation()}
-											aria-label={`Select message from ${email.sender}`}
-											className={cn(
-												"absolute h-4 w-4 cursor-pointer accent-violet",
-												// 24px hit area via padding on a 16px control: SC 2.5.8.
-												"box-content p-1",
-												hasSelection || isChecked || display.density === "compact"
-													? ""
-													: "opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100",
-												display.density === "compact" && !hasSelection && !isChecked &&
-													"opacity-0 group-hover:opacity-100 focus:opacity-100",
-											)}
-										/>
-										{/*
-										  The hit area: a label over the whole avatar slot (36px,
-										  24px in compact; 44px on touch), pointing at the
-										  checkbox. Native checkboxes ignore padding, so the 16px
-										  box measured 16x16 however it was padded; this grows
-										  the target without growing the box. Clicking or tapping
-										  the avatar starts a selection, as in Gmail.
-										*/}
-										<label
-											htmlFor={checkboxDomId(email.id)}
-											aria-hidden
-											onClick={(e) => e.stopPropagation()}
-											className="absolute inset-0 block cursor-pointer touch:-inset-1"
-										/>
-									</div>
-
-									{/*
-									  The row's button. Its text is the row: who, what, when.
-									  `touch-exempt` because the whole row is already the
-									  target (the click handler is on the row), so the 44px
-									  floor for buttons would only make short rows taller.
-									*/}
-									<button
-										type="button"
-										data-row-open
-										tabIndex={rowTabIndex}
-										aria-current={isOpen ? "true" : undefined}
-										className="touch-exempt block min-w-0 flex-1 cursor-pointer text-left outline-none"
-									>
-										{unread && <span className="sr-only">Unread. </span>}
-										<span className={cn("flex items-baseline gap-2", density.heading)}>
-											<span
-												title={email.participants || email.sender}
-												className={cn(
-													// Zero's weights: the sender carries the row, bold
-													// when unread and medium when read, both in ink.
-													"truncate text-sm",
-													unread
-														? "font-semibold text-text-primary"
-														: "font-medium text-text-primary",
-												)}
-											>
-												{formatParticipants(email)}
-											</span>
-											{(email.thread_count ?? 1) > 1 && (
-												// Zero's "[4]": the thread's size in quiet brackets.
-												<span className="shrink-0 text-xs tabular-nums text-text-tertiary">
-													<span aria-hidden>[{email.thread_count}]</span>
-													{/* A space first, so a screen reader never runs the count into the text before it. */}
-													<span className="sr-only">{` (${email.thread_count} messages)`}</span>
-												</span>
-											)}
-											{email.priority === "high" && (
-												<span
-													title="High priority"
-													className="shrink-0 text-xs font-bold text-destructive"
-												>
-													!
-												</span>
-											)}
-											{/* A message that never arrived, marked either because
-											    this app gave up sending it or because a remote
-											    server bounced it. Same treatment as the
-											    needs-reply corner arrow, in destructive: the
-											    reading pane carries the reason, so the row only
-											    has to be noticeable enough to open. Labelled
-											    rather than `title`-only, since the icon is the
-											    entire content of the cue. */}
-											{isDeliveryProblem(email.delivery_status) && (
-												<span
-													title={
-														email.delivery_status === "failed"
-															? "Couldn't be sent"
-															: "Delivery failed"
-													}
-													className="shrink-0 text-destructive"
-												>
-													<AlertTriangle
-														size={11}
-														aria-label={
-															email.delivery_status === "failed"
-																? "Couldn't be sent"
-																: "Delivery failed"
-														}
-													/>
-												</span>
-											)}
-											{/* Impersonation or link-mismatch warning, stored at
-											    delivery. The reading pane carries the detail. */}
-											<SecurityWarningIcon email={email} />
-											{(email.has_draft || isDraftRow) && (
-												<span className="shrink-0 rounded-[4px] bg-bg-muted px-1.5 text-[11px] font-medium leading-4 text-text-secondary">
-													Draft
-												</span>
-											)}
-											{email.needs_reply && !email.has_draft && (
-												<span
-													title="Needs reply"
-													className="shrink-0 text-text-tertiary"
-												>
-													<CornerUpLeft size={12} aria-label="Needs reply" />
-												</span>
-											)}
-											{/* `has_attachment` is a flag computed by the list
-											    query. The list projection carries no attachment
-											    rows, so the old `attachments?.length` test was
-											    never true and the paperclip never rendered. */}
-											{email.has_attachment && (
-												<Paperclip
-													size={11}
-													className="shrink-0 text-text-tertiary"
-													aria-label="Has attachments"
-												/>
-											)}
-											<span
-												className={cn(
-													"ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs tabular-nums",
-													// Zero keeps the date quiet on every row; unread is the name,
-													// the subject and the dot.
-													unread ? "text-text-secondary" : "text-text-tertiary",
-													// The hover actions sit over the date; hiding it keeps
-													// the two from showing through each other. Faded, not
-													// `invisible`: the date is part of the button's name,
-													// and a hidden one is dropped from what is read out.
-													"group-hover:opacity-0",
-													isCursor && "opacity-0",
-												)}
-											>
-												{/* Delivery / opened / clicked, for mail this mailbox
-												    sent. Beside the date, where chat apps put the ticks,
-												    so the subject line keeps its place. */}
-												{email.folder_id === Folders.SENT && (
-													<SentStatusIcon email={email} />
-												)}
-												{formatListDate(email.date)}
-											</span>
-										</span>
-
-										{/*
-										  Subject and snippet as two flex items that each truncate,
-										  rather than two inline spans inside one truncating line.
-										  Inline, a long subject (an unbroken URL, say) laid out at
-										  its full width past the row's edge and was only clipped by
-										  the parent; as flex items each is sized to the space it
-										  gets. The subject may shrink to nothing before the row
-										  overflows, and the snippet takes what is left.
-										*/}
-										<span className={cn("flex min-w-0 text-sm", density.subject)}>
-											<span
-												className={cn(
-													"min-w-0 max-w-full shrink truncate",
-													// The subject stays regular weight; only its colour
-													// says unread, so one bold line leads each row.
-													unread ? "text-text-primary" : "text-text-secondary",
-												)}
-											>
-												{email.subject?.trim() || "(no subject)"}
-											</span>
-											{display.previewText && snippetSegments.length > 0 && (
-												<span
-													className={cn(
-														"min-w-0 flex-1 truncate text-text-tertiary",
-														aiLine && email.summary_status === "blocked" && "italic",
-													)}
-													title={aiLine ? "AI summary" : undefined}
-												>
-													{/* Non-breaking: a flex item drops leading spaces. */}
-													{" – "}
-													{aiLine && <AiMark className="mr-1 align-[-1px]" />}
-													{snippetSegments.map((segment, i) =>
-														// Plain text for unmatched runs: a wrapper span per
-														// run only added boxes laid out past the row's edge.
-														// Index keys are stable here: segments are derived
-														// from one immutable string and never reordered.
-														segment.match ? (
-															<mark
-																key={i}
-																className="rounded-[2px] bg-amber-200/60 font-medium text-text-primary dark:bg-amber-400/25"
-															>
-																{segment.text}
-															</mark>
-														) : (
-															<Fragment key={i}>{segment.text}</Fragment>
-														),
-													)}
-												</span>
-											)}
-										</span>
-									</button>
-
-									{/*
-									  Hover actions.
-
-									  `hidden … group-hover:flex` leaves these unreachable without a
-									  pointer, so they also appear once the row is the cursor: that
-									  is the keyboard user's equivalent of hovering it.
-									*/}
-									<div
-										className={cn(
-											// Over the date, not beside it: in the row's flow they
-											// squeezed the text and moved the date on every hover.
-											// On the name line, where the date is, so it never lands on the subject.
-											display.density === "compact" ? "top-1/2 -translate-y-1/2" : display.density === "cozy" ? "top-2" : "top-3",
-											"absolute right-3 items-center gap-0.5 group-hover:flex",
-											isCursor ? "flex" : "hidden",
-										)}
-									>
-										<button
-											type="button"
-											onClick={(e) => {
-												e.stopPropagation();
-												updateEmail.mutate({
-													mailboxId,
-													id: email.id,
-													data: { read: !email.read },
-												});
-											}}
-											title={email.read ? "Mark unread" : "Mark read"}
-											tabIndex={rowTabIndex}
-											aria-label={email.read ? "Mark unread" : "Mark read"}
-											className={cn(
-												"inline-flex items-center justify-center rounded-[6px] text-text-tertiary hover:bg-bg-muted hover:text-text-primary",
-												density.action,
-												ACTION_TARGET_FLOOR,
-											)}
-										>
-											{email.read ? <Mail size={13} /> : <MailOpen size={13} />}
-										</button>
-										<button
-											type="button"
-											onClick={(e) => {
-												e.stopPropagation();
-												handleRowDelete(email);
-											}}
-											title={isTerminalView ? "Delete forever" : "Move to Trash"}
-											tabIndex={rowTabIndex}
-											aria-label={
-												isTerminalView ? "Delete forever" : "Move to Trash"
-											}
-											className={cn(
-												"inline-flex items-center justify-center rounded-[6px] text-text-tertiary hover:bg-destructive/10 hover:text-destructive",
-												density.action,
-												ACTION_TARGET_FLOOR,
-											)}
-										>
-											<Trash2 size={13} />
-										</button>
-										{isTrashView && (
-											<button
-												type="button"
-												onClick={(e) => {
-													e.stopPropagation();
-													restoreEmail.mutate({ mailboxId, id: email.id });
-												}}
-												title="Restore to its original folder"
-											tabIndex={rowTabIndex}
-												aria-label="Restore"
-												className={cn(
-													"inline-flex items-center justify-center rounded-[6px] text-text-tertiary hover:bg-bg-muted hover:text-text-primary",
-													density.action,
-													ACTION_TARGET_FLOOR,
-												)}
-											>
-												<ArchiveRestore size={13} />
-											</button>
-										)}
-									</div>
-								</SwipeRow>
-								</li>
-							);
-						})}
+						{emails.map((email) => (
+							<MailRow
+								key={email.id}
+								email={email}
+								rowId={rowDomId(email.id)}
+								checkboxId={checkboxDomId(email.id)}
+								mailboxId={mailboxId}
+								isOpen={selectedEmailId === email.id}
+								isChecked={checkedSet.has(email.id)}
+								isCursor={cursorEmailId === email.id}
+								// Tab reaches this row's controls; the other rows' are skipped.
+								tabIndex={tabStopId === email.id ? 0 : -1}
+								hasSelection={hasSelection}
+								isDraftView={folderId === Folders.DRAFT}
+								canArchive={canArchiveFrom(folderId)}
+								isTrashView={isTrashView}
+								isTerminalView={isTerminalView}
+								densityKey={display.density}
+								previewText={display.previewText}
+								listSummaries={assistant.listSummaries}
+								menu={cursorEmailId === email.id ? cursorMenuNode : null}
+								actions={rowActions}
+							/>
+						))}
 					</ul>
 				) : (
 					empty
@@ -1847,3 +1436,570 @@ export default function MailList({
 		</div>
 	);
 }
+
+/** A threaded row reports unread for the whole conversation. */
+function hasUnread(email: Email): boolean {
+	return email.thread_unread_count !== undefined
+		? email.thread_unread_count > 0
+		: !email.read;
+}
+
+/**
+ * Collapse a thread's participants into a short, de-duplicated summary.
+ *
+ * The mailbox's own address reads as "me", and is dropped entirely when
+ * anyone else took part — a Sent row said "alex, devops" for a message from
+ * devops to Alex.
+ */
+function formatParticipants(email: Email, mailboxId: string): string {
+	const self = mailboxId.toLowerCase();
+	const addresses = (email.participants || email.sender)
+		.split(",")
+		.map((p) => p.trim())
+		.filter(Boolean);
+	const others = addresses.filter((a) => a.toLowerCase() !== self);
+	// The name the sender gave in `From:` when the list carries one (threaded
+	// rows send a map, flat rows the row's own sender_name); otherwise the
+	// address humanised, as before.
+	const nameFor = (address: string): string =>
+		email.participant_names?.[address.toLowerCase()] ||
+		(address.toLowerCase() === email.sender?.toLowerCase()
+			? email.sender_name
+			: null) ||
+		senderDisplayName(address);
+	const names = (others.length > 0 ? others.map(nameFor) : ["me"]).filter(
+		(name, idx, arr) => arr.indexOf(name) === idx,
+	);
+	if (names.length <= 3) return names.join(", ");
+	return `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+}
+
+/**
+ * What a row can ask the list to do.
+ *
+ * One object for the whole list whose identity never changes (see
+ * `rowActions` in `MailList`), so passing it does not defeat `memo` on
+ * `MailRow`. Each method reads the list's latest state when called, not when
+ * the row last rendered.
+ */
+interface RowActions {
+	open: (email: Email) => void;
+	shiftClick: (id: string) => void;
+	toggleChecked: (id: string) => void;
+	toggleRead: (email: Email) => void;
+	remove: (email: Email) => void;
+	archive: (email: Email) => void;
+	restore: (email: Email) => void;
+	schedulePrefetch: (email: Email, delay: number) => void;
+	cancelPrefetch: () => void;
+}
+
+interface MailRowProps {
+	email: Email;
+	rowId: string;
+	checkboxId: string;
+	mailboxId: string;
+	isOpen: boolean;
+	isChecked: boolean;
+	isCursor: boolean;
+	/** 0 on the one row whose controls take Tab, -1 on every other. */
+	tabIndex: 0 | -1;
+	/** Anything ticked on screen: checkboxes show and swipes are off. */
+	hasSelection: boolean;
+	/** The list is the Drafts folder. */
+	isDraftView: boolean;
+	canArchive: boolean;
+	isTrashView: boolean;
+	isTerminalView: boolean;
+	densityKey: Density;
+	previewText: boolean;
+	listSummaries: boolean;
+	/** The `v` / `l` / `.` menu, on the cursor row only while one is open. */
+	menu: React.ReactNode;
+	actions: RowActions;
+}
+
+/**
+ * One message row.
+ *
+ * Memoised, with only primitives, the row's own `Email` (kept by reference
+ * across refetches by React Query's structural sharing) and the stable
+ * `actions` object as props. Moving the cursor or opening a message then
+ * re-renders the two rows whose state changed instead of every row on the
+ * page: on a 4x-throttled phone, opening one thread had re-rendered 19 rows 16
+ * times each.
+ */
+const MailRow = memo(function MailRow({
+	email,
+	rowId,
+	checkboxId,
+	mailboxId,
+	isOpen,
+	isChecked,
+	isCursor,
+	tabIndex,
+	hasSelection,
+	isDraftView,
+	canArchive,
+	isTrashView,
+	isTerminalView,
+	densityKey,
+	previewText,
+	listSummaries,
+	menu,
+	actions,
+}: MailRowProps) {
+	const density = DENSITY[densityKey];
+	// Previews are masked (`redactSecrets`), and a draft shows only its first
+	// line: anyone glancing at the list should not read a password a customer or
+	// a half-written draft contains.
+	const isDraftRow = isDraftView || email.folder_id === Folders.DRAFT;
+	// A draft is your own unsent work; it never renders as unread.
+	const unread = hasUnread(email) && !isDraftRow;
+	/*
+	 * The AI one-liner replaces the snippet when there is one and the reader has
+	 * not turned it off. Search rows carry none (the search path does not attach
+	 * summaries), so they keep their highlighted snippet. Masked like the
+	 * snippet: a model can echo a secret it read.
+	 */
+	const aiLine = listSummaries && !isDraftRow ? email.summary_line : undefined;
+	/*
+	 * Search results arrive with an FTS5 `snippet()` carrying markers around the
+	 * matched words; every other list sends a plain body excerpt with no
+	 * markers, which splits to a single unmarked segment. Both render through
+	 * the same path so the row markup has one shape.
+	 *
+	 * `getSnippetText` still strips HTML first: the snippet is cut from a
+	 * message body, so it is untrusted text and is rendered as React text nodes —
+	 * never as markup.
+	 *
+	 * Memoised with the participants line: HTML stripping and secret redaction
+	 * are the costly part of a row, and neither depends on cursor, open or
+	 * checked state, which are what change most often.
+	 */
+	const snippetSegments = useMemo(
+		() =>
+			(aiLine
+				? [{ text: aiLine, match: false }]
+				: isDraftRow
+					? [{ text: draftPreview(getSnippetText(email.snippet, 300)), match: false }]
+					: splitSnippetHighlights(getSnippetText(email.snippet, 140))
+			)
+				.map((segment) => ({ ...segment, text: redactSecrets(segment.text) }))
+				.filter((segment) => segment.text.length > 0),
+		[aiLine, isDraftRow, email.snippet],
+	);
+	const participants = useMemo(
+		() => formatParticipants(email, mailboxId),
+		[email, mailboxId],
+	);
+
+	return (
+		<li
+			id={rowId}
+			data-mail-row={email.id}
+			// A click anywhere on the row opens it, and so does the
+			// row's button (Enter or Space), whose click arrives here.
+			// Shift-click extends from the anchor; a plain click opens.
+			onPointerEnter={(e) => {
+				if (e.pointerType === "mouse") actions.schedulePrefetch(email, 150);
+			}}
+			onPointerLeave={actions.cancelPrefetch}
+			onPointerDown={(e) => {
+				if (e.pointerType !== "mouse") actions.schedulePrefetch(email, 0);
+			}}
+			onClick={(e) => {
+				if (e.shiftKey) {
+					e.preventDefault();
+					actions.shiftClick(email.id);
+					return;
+				}
+				actions.open(email);
+			}}
+			// The swipe layer clips to the row; `pan-y` leaves vertical
+			// scrolling to the browser and hands sideways drags to it.
+			className="relative touch-pan-y overflow-hidden rounded-lg"
+		>
+			<SwipeRow
+				onArchive={
+					canArchive ? () => actions.archive(email) : undefined
+				}
+				onTrash={() => actions.remove(email)}
+				trashLabel={isTerminalView ? "Delete forever" : "Trash"}
+				disabled={hasSelection}
+				className={cn(
+					"group relative flex w-full cursor-pointer items-start text-left transition-colors",
+					density.row,
+					/*
+					  Three states that must be distinguishable from each other,
+					  not just from the default row:
+					  - open: violet wash + violet left rail
+					  - checked: muted fill
+					  - cursor: inset ring on `ring`, plus a solid left rail
+					  The cursor is a ring rather than a background so it reads
+					  clearly on top of either of the other two. `ring` is the
+					  theme's focus token and is defined for both themes
+					  (violet 55% light / 72% dark), which clears the 3:1 that
+					  WCAG 2.2 SC 1.4.11 asks of a non-text indicator.
+					*/
+					// Read and unread rows share the card: weight and the dot say
+					// which is which, as in Zero. Hover is a plain fill now that
+					// rows are separate rounded tiles.
+					isOpen
+						? "bg-accent-subtle"
+						: isChecked
+							? "bg-accent-subtle/60"
+							: "bg-card hover:bg-bg-muted",
+					// The keyboard cursor keeps a full-strength ring: on `ring`, it is the
+					// indicator that has to clear 3:1 (SC 1.4.11) on any row fill.
+					isCursor && "ring-2 ring-inset ring-ring",
+				)}
+			>
+				{/*
+				  The rail marker. Doubling the ring with a solid bar means the
+				  cursor is still locatable where a ring is easy to lose — high
+				  contrast modes, and rows already tinted by the open state.
+				*/}
+				{isCursor && (
+					<span
+						aria-hidden
+						className="absolute inset-y-0 left-0 w-[3px] bg-ring"
+					/>
+				)}
+
+				{/*
+				  Anchor for the `v` / `l` / `.` menus, on the cursor row only.
+
+				  Radix positions content against its trigger, so there has to be
+				  one even though a keystroke is what opens this. It is a
+				  zero-size, `aria-hidden`, untabbable span: present to give the
+				  menu a position in the row, never to be seen or reached.
+				*/}
+				{menu}
+
+				{/*
+				  Unread marker, in the gutter rather than inline before the
+				  name. Inline, it pushed the name 14px right of the subject on
+				  unread rows only, so the two lines never shared an edge.
+				*/}
+				{unread && (
+					<span
+						className={cn(
+							"absolute left-1 h-1.5 w-1.5 rounded-full bg-unread",
+							densityKey === "compact" ? "top-1/2 -translate-y-1/2" : densityKey === "cozy" ? "top-[17px]" : "top-[23px]",
+						)}
+						aria-hidden
+					/>
+				)}
+
+				{/*
+				  Avatar and checkbox share one slot, as in Gmail: the avatar
+				  identifies the sender at rest, and the checkbox replaces it on
+				  hover, on focus, or once anything is selected. Compact density
+				  drops the avatar and keeps the checkbox column.
+				*/}
+				<div
+					className={cn(
+						"group/slot relative flex shrink-0 items-center justify-center",
+						densityKey === "compact" ? "h-6 w-6" : "h-9 w-9",
+					)}
+				>
+					{densityKey !== "compact" && (
+						<SenderAvatar
+							address={email.sender}
+							name={email.sender_name}
+							verified={email.sender_auth}
+							className={cn(
+								"transition-opacity",
+								hasSelection || isChecked
+									? "opacity-0"
+									: "group-hover:opacity-0 group-focus-within/slot:opacity-0",
+							)}
+						/>
+					)}
+					<input
+						id={checkboxId}
+						type="checkbox"
+						checked={isChecked}
+						tabIndex={tabIndex}
+						onChange={() => actions.toggleChecked(email.id)}
+						onClick={(e) => e.stopPropagation()}
+						aria-label={`Select message from ${email.sender}`}
+						className={cn(
+							"absolute h-4 w-4 cursor-pointer accent-violet",
+							// 24px hit area via padding on a 16px control: SC 2.5.8.
+							"box-content p-1",
+							hasSelection || isChecked || densityKey === "compact"
+								? ""
+								: "opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100",
+							densityKey === "compact" && !hasSelection && !isChecked &&
+								"opacity-0 group-hover:opacity-100 focus:opacity-100",
+						)}
+					/>
+					{/*
+					  The hit area: a label over the whole avatar slot (36px,
+					  24px in compact; 44px on touch), pointing at the
+					  checkbox. Native checkboxes ignore padding, so the 16px
+					  box measured 16x16 however it was padded; this grows
+					  the target without growing the box. Clicking or tapping
+					  the avatar starts a selection, as in Gmail.
+					*/}
+					<label
+						htmlFor={checkboxId}
+						aria-hidden
+						onClick={(e) => e.stopPropagation()}
+						className="absolute inset-0 block cursor-pointer touch:-inset-1"
+					/>
+				</div>
+
+				{/*
+				  The row's button. Its text is the row: who, what, when.
+				  `touch-exempt` because the whole row is already the
+				  target (the click handler is on the row), so the 44px
+				  floor for buttons would only make short rows taller.
+				*/}
+				<button
+					type="button"
+					data-row-open
+					tabIndex={tabIndex}
+					aria-current={isOpen ? "true" : undefined}
+					className="touch-exempt block min-w-0 flex-1 cursor-pointer text-left outline-none"
+				>
+					{unread && <span className="sr-only">Unread. </span>}
+					<span className={cn("flex items-baseline gap-2", density.heading)}>
+						<span
+							title={email.participants || email.sender}
+							className={cn(
+								// Zero's weights: the sender carries the row, bold
+								// when unread and medium when read, both in ink.
+								"truncate text-sm",
+								unread
+									? "font-semibold text-text-primary"
+									: "font-medium text-text-primary",
+							)}
+						>
+							{participants}
+						</span>
+						{(email.thread_count ?? 1) > 1 && (
+							// Zero's "[4]": the thread's size in quiet brackets.
+							<span className="shrink-0 text-xs tabular-nums text-text-tertiary">
+								<span aria-hidden>[{email.thread_count}]</span>
+								{/* A space first, so a screen reader never runs the count into the text before it. */}
+								<span className="sr-only">{` (${email.thread_count} messages)`}</span>
+							</span>
+						)}
+						{email.priority === "high" && (
+							<span
+								title="High priority"
+								className="shrink-0 text-xs font-bold text-destructive"
+							>
+								!
+							</span>
+						)}
+						{/* A message that never arrived, marked either because
+						    this app gave up sending it or because a remote
+						    server bounced it. Same treatment as the
+						    needs-reply corner arrow, in destructive: the
+						    reading pane carries the reason, so the row only
+						    has to be noticeable enough to open. Labelled
+						    rather than `title`-only, since the icon is the
+						    entire content of the cue. */}
+						{isDeliveryProblem(email.delivery_status) && (
+							<span
+								title={
+									email.delivery_status === "failed"
+										? "Couldn't be sent"
+										: "Delivery failed"
+								}
+								className="shrink-0 text-destructive"
+							>
+								<AlertTriangle
+									size={11}
+									aria-label={
+										email.delivery_status === "failed"
+											? "Couldn't be sent"
+											: "Delivery failed"
+									}
+								/>
+							</span>
+						)}
+						{/* Impersonation or link-mismatch warning, stored at
+						    delivery. The reading pane carries the detail. */}
+						<SecurityWarningIcon email={email} />
+						{(email.has_draft || isDraftRow) && (
+							<span className="shrink-0 rounded-[4px] bg-bg-muted px-1.5 text-[11px] font-medium leading-4 text-text-secondary">
+								Draft
+							</span>
+						)}
+						{email.needs_reply && !email.has_draft && (
+							<span
+								title="Needs reply"
+								className="shrink-0 text-text-tertiary"
+							>
+								<CornerUpLeft size={12} aria-label="Needs reply" />
+							</span>
+						)}
+						{/* `has_attachment` is a flag computed by the list
+						    query. The list projection carries no attachment
+						    rows, so the old `attachments?.length` test was
+						    never true and the paperclip never rendered. */}
+						{email.has_attachment && (
+							<Paperclip
+								size={11}
+								className="shrink-0 text-text-tertiary"
+								aria-label="Has attachments"
+							/>
+						)}
+						<span
+							className={cn(
+								"ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs tabular-nums",
+								// Zero keeps the date quiet on every row; unread is the name,
+								// the subject and the dot.
+								unread ? "text-text-secondary" : "text-text-tertiary",
+								// The hover actions sit over the date; hiding it keeps
+								// the two from showing through each other. Faded, not
+								// `invisible`: the date is part of the button's name,
+								// and a hidden one is dropped from what is read out.
+								"group-hover:opacity-0",
+								isCursor && "opacity-0",
+							)}
+						>
+							{/* Delivery / opened / clicked, for mail this mailbox
+							    sent. Beside the date, where chat apps put the ticks,
+							    so the subject line keeps its place. */}
+							{email.folder_id === Folders.SENT && (
+								<SentStatusIcon email={email} />
+							)}
+							{formatListDate(email.date)}
+						</span>
+					</span>
+
+					{/*
+					  Subject and snippet as two flex items that each truncate,
+					  rather than two inline spans inside one truncating line.
+					  Inline, a long subject (an unbroken URL, say) laid out at
+					  its full width past the row's edge and was only clipped by
+					  the parent; as flex items each is sized to the space it
+					  gets. The subject may shrink to nothing before the row
+					  overflows, and the snippet takes what is left.
+					*/}
+					<span className={cn("flex min-w-0 text-sm", density.subject)}>
+						<span
+							className={cn(
+								"min-w-0 max-w-full shrink truncate",
+								// The subject stays regular weight; only its colour
+								// says unread, so one bold line leads each row.
+								unread ? "text-text-primary" : "text-text-secondary",
+							)}
+						>
+							{email.subject?.trim() || "(no subject)"}
+						</span>
+						{previewText && snippetSegments.length > 0 && (
+							<span
+								className={cn(
+									"min-w-0 flex-1 truncate text-text-tertiary",
+									aiLine && email.summary_status === "blocked" && "italic",
+								)}
+								title={aiLine ? "AI summary" : undefined}
+							>
+								{/* Non-breaking: a flex item drops leading spaces. */}
+								{" – "}
+								{aiLine && <AiMark className="mr-1 align-[-1px]" />}
+								{snippetSegments.map((segment, i) =>
+									// Plain text for unmatched runs: a wrapper span per
+									// run only added boxes laid out past the row's edge.
+									// Index keys are stable here: segments are derived
+									// from one immutable string and never reordered.
+									segment.match ? (
+										<mark
+											key={i}
+											className="rounded-[2px] bg-amber-200/60 font-medium text-text-primary dark:bg-amber-400/25"
+										>
+											{segment.text}
+										</mark>
+									) : (
+										<Fragment key={i}>{segment.text}</Fragment>
+									),
+								)}
+							</span>
+						)}
+					</span>
+				</button>
+
+				{/*
+				  Hover actions.
+
+				  `hidden … group-hover:flex` leaves these unreachable without a
+				  pointer, so they also appear once the row is the cursor: that
+				  is the keyboard user's equivalent of hovering it.
+				*/}
+				<div
+					className={cn(
+						// Over the date, not beside it: in the row's flow they
+						// squeezed the text and moved the date on every hover.
+						// On the name line, where the date is, so it never lands on the subject.
+						densityKey === "compact" ? "top-1/2 -translate-y-1/2" : densityKey === "cozy" ? "top-2" : "top-3",
+						"absolute right-3 items-center gap-0.5 group-hover:flex",
+						isCursor ? "flex" : "hidden",
+					)}
+				>
+					<button
+						type="button"
+						onClick={(e) => {
+							e.stopPropagation();
+							actions.toggleRead(email);
+						}}
+						title={email.read ? "Mark unread" : "Mark read"}
+						tabIndex={tabIndex}
+						aria-label={email.read ? "Mark unread" : "Mark read"}
+						className={cn(
+							"inline-flex items-center justify-center rounded-[6px] text-text-tertiary hover:bg-bg-muted hover:text-text-primary",
+							density.action,
+							ACTION_TARGET_FLOOR,
+						)}
+					>
+						{email.read ? <Mail size={13} /> : <MailOpen size={13} />}
+					</button>
+					<button
+						type="button"
+						onClick={(e) => {
+							e.stopPropagation();
+							actions.remove(email);
+						}}
+						title={isTerminalView ? "Delete forever" : "Move to Trash"}
+						tabIndex={tabIndex}
+						aria-label={
+							isTerminalView ? "Delete forever" : "Move to Trash"
+						}
+						className={cn(
+							"inline-flex items-center justify-center rounded-[6px] text-text-tertiary hover:bg-destructive/10 hover:text-destructive",
+							density.action,
+							ACTION_TARGET_FLOOR,
+						)}
+					>
+						<Trash2 size={13} />
+					</button>
+					{isTrashView && (
+						<button
+							type="button"
+							onClick={(e) => {
+								e.stopPropagation();
+								actions.restore(email);
+							}}
+							title="Restore to its original folder"
+							tabIndex={tabIndex}
+							aria-label="Restore"
+							className={cn(
+								"inline-flex items-center justify-center rounded-[6px] text-text-tertiary hover:bg-bg-muted hover:text-text-primary",
+								density.action,
+								ACTION_TARGET_FLOOR,
+							)}
+						>
+							<ArchiveRestore size={13} />
+						</button>
+					)}
+				</div>
+			</SwipeRow>
+		</li>
+	);
+});

@@ -24,6 +24,19 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.17.2 - 2026-12-14
+
+### Changed
+
+- **The mail list redraws only the rows that change.** Opening a thread used to
+  redraw every row many times (171 row renders for 19 rows); it now redraws 4.
+  Moving with `j` redraws 2 rows instead of 57. Rows look and behave exactly as
+  before.
+- **Phones no longer download the editor in the background.** On touch
+  devices the composer loads when you start writing instead of two seconds
+  after every mail page loads (about 590 KB less script on a phone). With Data
+  Saver on, nothing is preloaded.
+
 ## 1.17.1 - 2026-12-14
 
 ### Changed
