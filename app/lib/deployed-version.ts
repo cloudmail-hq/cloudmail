@@ -39,7 +39,7 @@ export function resetDeployedVersion(): void {
 	announced = null;
 }
 
-export function installChunkRecovery(fetcher: typeof fetch = (...args) => fetch(...args)): () => void {
+export function installChunkRecovery(fetcher: typeof fetch = (input, init) => fetch(input, init)): () => void {
 	if (typeof window === "undefined") return () => {};
 	const onError = () => {
 		void fetcher("/api/v1/health", { cache: "no-store" })

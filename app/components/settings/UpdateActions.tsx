@@ -102,7 +102,8 @@ export function VerifyUpdate({ data }: { data: UpdateStatus }) {
 		if (data.updateAvailable && data.latest && (!target || compareVersions(data.latest, target) > 0)) setTarget(data.latest);
 	}, [target, data.latest, data.updateAvailable]);
 	useEffect(() => {
-		if (!supported || (!installed && !attempt)) return;
+		// An aborted earlier run must not leave "Checking…" behind.
+		if (!supported || (!installed && !attempt)) { setProgress(""); return; }
 		const controller = new AbortController();
 		const { signal } = controller;
 		async function verify() {
