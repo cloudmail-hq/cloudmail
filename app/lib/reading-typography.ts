@@ -90,9 +90,22 @@ function* scanTags(html: string): Generator<Tag> {
 				i = lt + 6;
 				continue;
 			}
-			const end = html.indexOf("-->", lt + 4);
-			if (end === -1) return;
-			i = end + 3;
+			// The browser ends a comment at `-->` or at `--!>`, whichever comes
+			// first. One forward search for `--` finds both.
+			let k = lt + 4;
+			for (;;) {
+				const dashes = html.indexOf("--", k);
+				if (dashes === -1) return;
+				if (html.startsWith(">", dashes + 2)) {
+					i = dashes + 3;
+					break;
+				}
+				if (html.startsWith("!>", dashes + 2)) {
+					i = dashes + 4;
+					break;
+				}
+				k = dashes + 1;
+			}
 			continue;
 		}
 		let j = lt + 1;

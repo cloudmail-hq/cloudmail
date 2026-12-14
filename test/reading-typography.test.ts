@@ -203,6 +203,18 @@ describe("bringsOwnLayout", () => {
 		expect(bringsOwnLayout('<!---><div style="max-width:600px">x</div>')).toBe(true);
 	});
 
+	it("ends a comment at --!> as the browser does", () => {
+		expect(
+			bringsOwnLayout(
+				'<!-- note --!><table width="600"><tr><td>a</td><td>b</td></tr></table>',
+			),
+		).toBe(true);
+		// And still skips what is inside an ordinary comment.
+		expect(
+			bringsOwnLayout('<!-- <div style="max-width:600px"> - -- --><p>Hi</p>'),
+		).toBe(false);
+	});
+
 	it("treats a bare border attribute as a bordered grid", () => {
 		expect(
 			bringsOwnLayout(
