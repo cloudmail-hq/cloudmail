@@ -130,12 +130,13 @@ export function VerifyUpdate({ data }: { data: UpdateStatus }) {
 				setProgress(`Checked ${checked} mailboxes…`);
 			} while (cursor);
 			setCheckedVersion(version);
+			// The watch is over for an installed target, pass or fail.
+			if (installed) remember(null);
 			if (failed.length) {
 				setProgress("");
 				setError(`Could not verify ${failed.length} of ${checked} mailboxes (${failed.slice(0, 5).join(", ")}). Check Worker logs and retry.`);
 			} else {
 				setProgress(`Verified ${version}. The account schema and all ${checked} mailbox schemas are current.`);
-				if (installed) remember(null);
 			}
 		}
 		void verify().catch((err) => {
