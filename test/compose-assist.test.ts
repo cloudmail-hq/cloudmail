@@ -53,7 +53,13 @@ describe("prompts", () => {
 describe("output cleanup", () => {
 	it("drops fences, a lead-in and a Subject line", () => {
 		expect(cleanComposeBody("```\nHere's the email:\n\nSubject: Hi\n\nHello Ana,\n\nThursday works.\n```")).toBe("Hello Ana,\n\nThursday works.");
-		expect(cleanComposeBody("Thanks!\n\n---\nLet me know if you want changes.")).toBe("Thanks!");
+		// Nothing after a separator is cut, even when it reads like a remark.
+		expect(cleanComposeBody("Please review both items.\n\n---\nLet me know by Friday whether you signed the contract.")).toBe(
+			"Please review both items.\n\n---\nLet me know by Friday whether you signed the contract.",
+		);
+		expect(cleanComposeBody("Here's the message I received on Thursday:\nMeet at 3 pm.")).toBe(
+			"Here's the message I received on Thursday:\nMeet at 3 pm.",
+		);
 		// The message's own words stay: a "Here's …:" line about the content, and text after a separator.
 		expect(cleanComposeBody("Here's the schedule for Thursday:\nMeet at 3 pm.")).toBe("Here's the schedule for Thursday:\nMeet at 3 pm.");
 		expect(cleanComposeBody("Please review both items.\n\n---\nReturn the signed contract by Friday.")).toBe(

@@ -25,6 +25,8 @@ export const MAX_INSTRUCTIONS_CHARS = 1_000;
 export const MAX_DRAFT_CHARS = 8_000;
 /** How much of the message being answered the model sees. */
 export const MAX_ORIGINAL_CHARS = 6_000;
+/** Longest subject a client may send as context. */
+export const MAX_SUBJECT_INPUT_CHARS = 400;
 /** Longest subject line returned. */
 export const MAX_SUBJECT_CHARS = 120;
 
@@ -40,7 +42,7 @@ export const ComposeAssistBody = z
 		/** The message being replied to or forwarded, by id, for context. */
 		inReplyTo: z.string().trim().min(1).max(320).optional(),
 		/** The subject already typed, for `write` and `rewrite`. */
-		subject: z.string().max(400).optional(),
+		subject: z.string().max(MAX_SUBJECT_INPUT_CHARS).optional(),
 	})
 	.strict()
 	.superRefine((body, ctx) => {
@@ -131,20 +133,18 @@ export function composeUserPrompt(
 
 /**
  * A lead-in line the model adds about its own output: "Here's the email:",
- * "Here is a rewritten version of your draft:". A line like "Here's the
- * schedule for Thursday:" is the message itself and stays.
+ * "Here is a rewritten version of your draft:". Only the whole line counts,
+ * so "Here's the schedule for Thursday:" or "Here's the message I received
+ * on Thursday:" is the message itself and stays.
  */
 const LEAD_IN =
-	/^(?:sure[,!.]?\s*)?here(?:'s| is)\s+(?:(?:a|an|the|your|my)\s+)?(?:(?:revised|rewritten|reworded|updated|shorter|longer|friendlier|more formal|formal|friendly|polished|draft|suggested)\s+)*(?:email|e-mail|message|reply|response|draft|version|rewrite)\b[^\n]*:\s*\n+/i;
-
-/** Text after a closing `---` that talks to the writer rather than the recipient. */
-const CHATTER =
-	/^(?:let me know|feel free|i can (?:also )?(?:adjust|change|make|shorten|lengthen)|would you like|if you(?:'d)? (?:like|want)|i hope this|hope this helps|note:)/i;
+	/^(?:sure[,!.]?\s*)?here(?:'s| is)\s+(?:(?:a|an|the|your|my)\s+)?(?:(?:revised|rewritten|reworded|updated|shorter|longer|friendlier|more formal|formal|friendly|polished|suggested)\s+)*(?:email|e-mail|message|reply|response|draft|version|rewrite)(?:\s+(?:of|for)\s+(?:the|your|you)(?:\s+(?:email|e-mail|message|reply|draft))?)?\s*:\s*\n+/i;
 
 /**
  * Tidy what the model returned: drop a wrapping code fence, a leading
- * "Subject:" line, a lead-in like "Here's the email:", and an offer to change
- * it after a closing line of dashes. Anything else is the message and stays. Returns null when nothing usable is left.
+ * "Subject:" line and a lead-in like "Here's the email:". Nothing else is
+ * cut: a stray closing remark costs the writer one delete, while cutting a
+ * real line would lose what they meant to say. Returns null when nothing usable is left.
  */
 export function cleanComposeBody(raw: string | null | undefined): string | null {
 	if (!raw) return null;
@@ -153,8 +153,6 @@ export function cleanComposeBody(raw: string | null | undefined): string | null 
 	if (fence) text = fence[1]!.trim();
 	text = text.replace(LEAD_IN, "");
 	text = text.replace(/^subject:[^\n]*\n+/i, "");
-	const tail = /\n-{3,}\n([\s\S]*)$/.exec(text);
-	if (tail && CHATTER.test(tail[1]!.trim())) text = text.slice(0, tail.index);
 	text = text.trim();
 	return text ? text : null;
 }

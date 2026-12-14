@@ -24,6 +24,7 @@ import {
 	type ComposeTone,
 	MAX_DRAFT_CHARS,
 	MAX_INSTRUCTIONS_CHARS,
+	MAX_SUBJECT_INPUT_CHARS,
 } from "shared/compose-assist";
 import { htmlToEmailText, plainTextToHtml } from "shared/plain-text-html";
 import { insertAsOneStep } from "./editor-history";
@@ -40,13 +41,16 @@ const LENGTH_LABELS: Record<ComposeLength, string> = { short: "Short", medium: "
 
 /**
  * The writer's note: the top-level blocks before the signature block, or
- * before a reply's quote left at the bottom by a draft saved before quotes
- * moved out of the editor. Returns the note as plain text and where it ends.
+ * before a reply's quote (and its "On … wrote:" line) left at the bottom by
+ * a draft saved before quotes moved out of the editor. Returns the note as plain text and where it ends.
  *
  * `safe` is false when the note's range would take a signature or a quote
  * with it (a signature nested inside a blockquote, say): replacing it would
  * delete them, so the strip refuses to write over it.
  */
+/** The line a reply quote opens with, in the forms the composer and common clients write. */
+const ATTRIBUTION = /(?:wrote|a écrit|schrieb|escribió|scrisse|schreef):$|^-{2,}\s*original message\s*-{2,}$/i;
+
 export function noteOf(editor: TiptapEditor): { text: string; end: number; safe: boolean } {
 	const doc = editor.state.doc;
 	let boundary = doc.childCount;
@@ -59,7 +63,11 @@ export function noteOf(editor: TiptapEditor): { text: string; end: number; safe:
 	if (boundary === doc.childCount) {
 		let last = doc.childCount - 1;
 		while (last >= 0 && doc.child(last).type.name === "paragraph" && doc.child(last).content.size === 0) last--;
-		if (last > 0 && doc.child(last).type.name === "blockquote") boundary = last;
+		if (last >= 0 && doc.child(last).type.name === "blockquote") {
+			boundary = last;
+			// The quote's "On <date>, <who> wrote:" line belongs to the quote.
+			if (boundary > 0 && ATTRIBUTION.test(doc.child(boundary - 1).textContent.trim())) boundary--;
+		}
 	}
 	let end = 0;
 	let safe = true;
@@ -170,7 +178,7 @@ export default function ComposeAssist({
 				length,
 				...(instructions.trim() ? { instructions: instructions.trim() } : {}),
 				...(text ? { text: text.slice(0, MAX_DRAFT_CHARS) } : {}),
-				...(subject.trim() ? { subject: subject.trim() } : {}),
+				...(subject.trim() ? { subject: subject.trim().slice(0, MAX_SUBJECT_INPUT_CHARS) } : {}),
 				...(inReplyTo ? { inReplyTo } : {}),
 			},
 			snapshot: { editor, note: text, subject },

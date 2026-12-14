@@ -52,9 +52,35 @@ describe("noteOf", () => {
 		expect(e.getText()).toContain("Can we meet?");
 	});
 
-	it("is not safe when the signature sits inside a quote", () => {
-		const e = make(`<blockquote><p>note</p>${SIG}</blockquote>`);
+	it("keeps the quote's 'On … wrote:' line with the quote", () => {
+		const e = make('<p>sounds good</p><p>On Mon, Ana wrote:</p><blockquote><p>Can we meet?</p></blockquote>');
+		const note = noteOf(e);
+		expect(note.text).toBe("sounds good");
+		insertAsOneStep(e, { from: 0, to: note.end }, "<p>AI</p>");
+		expect(e.getText()).toContain("On Mon, Ana wrote:");
+		expect(e.getText()).toContain("Can we meet?");
+	});
+
+	it("leaves a quote alone when it is all there is", () => {
+		const e = make("<blockquote><p>Can we meet?</p></blockquote>");
+		const note = noteOf(e);
+		expect(note.text).toBe("");
+		insertAsOneStep(e, { from: 0, to: note.end }, "<p>AI</p>");
+		expect(e.getText()).toContain("AI");
+		expect(e.getText()).toContain("Can we meet?");
+	});
+
+	it("is not safe when the signature sits inside a quote within the note", () => {
+		const e = make(`<blockquote><p>note</p>${SIG}</blockquote><p>more text</p>`);
 		expect(noteOf(e).safe).toBe(false);
+	});
+
+	it("replaces nothing when the only block is a quote holding the signature", () => {
+		const e = make(`<blockquote><p>note</p>${SIG}</blockquote>`);
+		const note = noteOf(e);
+		expect(note).toMatchObject({ text: "", safe: true });
+		insertAsOneStep(e, { from: 0, to: note.end }, "<p>AI</p>");
+		expect(e.getText()).toContain("Maya Okafor");
 	});
 
 	it("keeps typing before the suggestion out of its undo step", () => {
