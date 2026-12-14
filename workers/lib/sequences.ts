@@ -386,7 +386,13 @@ async function pendingEmailsOfEnrollment(
     else if (!row && (uploaded ? nowMs - new Date(uploaded).getTime() : Infinity) <= ORPHAN_MARKER_GRACE_MS) writing += 1;
     else stale.push(key);
   }
-  if (stale.length > 0) await bucket.delete(stale);
+  // Cleanup only: a failed delete must not stop a cancel or a completion
+  // check (the markers are re-checked against their rows next time).
+  if (stale.length > 0) {
+    await bucket.delete(stale).catch((e) =>
+      console.error(`sequence index: could not remove stale markers of ${enrollmentId}:`, (e as Error).message),
+    );
+  }
   pending.sort((a, b) => a.scheduledAt - b.scheduledAt);
   pending.writing = writing;
   return pending;
@@ -881,7 +887,8 @@ export async function markEmailSent(
   // exact answer is a scan of every row; that scan, once per send, is what
   // pushed the old cron past the subrequest limit. So the check is deferred
   // to `completeDeferredEnrollments` (marker written above). The enrollment
-  // stays `active` a little longer, which only delays re-enrolling the person.
+  // stays `active` until the backfill's verification pass is done (about a
+  // day after the update), which only delays re-enrolling the person.
   if (indexReady) await completeIfNoPendingSteps(bucket, email.enrollmentId);
 
   return updated;

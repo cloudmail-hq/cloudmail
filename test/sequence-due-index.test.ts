@@ -652,3 +652,22 @@ describe("a backlog of stale markers at the head of the index", () => {
 		expect(result.sent).toBe(1);
 	});
 });
+
+describe("cancel with a failing marker cleanup", () => {
+	it("still cancels every pending step when deleting stale markers throws", async () => {
+		const h = harness();
+		markBackfillDone(h.bucket);
+		putTemplate(h.bucket);
+		putSequence(h.bucket, "seq-1", [24, 48]);
+		const { enrollment, scheduledEmails } = await enroll(h, "p1");
+		// A marker left behind for a row that is no longer pending.
+		const [first] = scheduledEmails;
+		h.bucket.set(`sequence-emails/${first.id}.json`, JSON.stringify({ ...first, status: "sent" }));
+		h.bucket.delete = async () => {
+			throw new Error("R2 delete failed");
+		};
+		await expect(sequences.cancelEnrollment(h.r2, enrollment.id)).resolves.toBe(true);
+		const second = JSON.parse(h.bucket.store.get(`sequence-emails/${scheduledEmails[1].id}.json`)!.value);
+		expect(second.status).toBe("cancelled");
+	});
+});

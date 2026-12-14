@@ -39,8 +39,9 @@ function fakeBucket() {
 		async head(key: string) {
 			return store.has(key) ? {} : null;
 		},
-		async delete(key: string) {
-			store.delete(key);
+		async delete(keys: string | string[]) {
+			// R2 deletes one key or a batch of up to 1,000; the index code uses both.
+			for (const k of Array.isArray(keys) ? keys : [keys]) store.delete(k);
 		},
 		async list({ prefix }: { prefix: string }) {
 			return {
@@ -263,6 +264,9 @@ describe("dispatching due steps", () => {
 			h.bucket.store.get("sequence-enrollments/enr-1.json")!,
 		);
 		expect(enrollment.status).toBe("completed");
+		// `markEmailSent` removed both markers of the sent step.
+		expect(h.bucket.store.has(`sequence-due/${at}-step-1`)).toBe(false);
+		expect(h.bucket.store.has("sequence-pending/enr-1/step-1")).toBe(false);
 	});
 });
 
