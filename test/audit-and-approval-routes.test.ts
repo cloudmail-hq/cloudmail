@@ -451,6 +451,10 @@ describe("approvals routes", () => {
 
 		const listed = (await (await h.request(BASE, { cookie })).json()) as { approvals: { mailbox: string; approval_url: string; sent_messages: unknown[] }[] };
 		expect(listed.approvals[0]).toMatchObject({ mailbox: SUPPORT, approval_url: link, sent_messages: [] });
+		// The held send's own response and the record agree on one host.
+		const held = (await (await h.request(EMAILS, post(message, { bearer: hermes.secret }))).json()) as { approval_id: string; approval_url: string };
+		const record = (await (await h.request(`${BASE}/${held.approval_id}`, { cookie })).json()) as { approval: { approval_url: string } };
+		expect(record.approval.approval_url).toBe(held.approval_url);
 
 		const approved = (await (await h.request(`${BASE}/${a}/approve`, post({}, { cookie }))).json()) as {
 			approval: { status: string; approval_url: string; sent_messages: { email_id: string; delivery_status: string; provider_message_id: string }[] };

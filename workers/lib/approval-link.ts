@@ -40,6 +40,10 @@ function httpOrigin(value: string | null | undefined): string | null {
  * missing, so it never names another host.
  */
 export async function approvalUrl(env: Env, mailboxId: string, id: string, callerOrigin?: string | null): Promise<string> {
-	const base = (await trackingBaseUrl(env)) ?? httpOrigin(callerOrigin) ?? "";
-	return `${base}${approvalPath(mailboxId, id)}`;
+	return `${await approvalBase(env, callerOrigin)}${approvalPath(mailboxId, id)}`;
+}
+
+/** The origin approval links are built on, by the order `approvalUrl` describes; "" when none is known. */
+export async function approvalBase(env: Env, callerOrigin?: string | null): Promise<string> {
+	return (await trackingBaseUrl(env)) ?? httpOrigin(callerOrigin) ?? "";
 }

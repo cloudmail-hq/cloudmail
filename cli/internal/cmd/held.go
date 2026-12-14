@@ -23,8 +23,13 @@ import (
 func (a *App) emitSend(res any, r output.Result, onSent func()) error {
 	if held, ok := api.AsHeldSend(res); ok {
 		held.ApprovalURL = a.absoluteLink(held.ApprovalURL)
-		a.Out.Info("held for approval: %s. Nothing was sent. A person approves it here:", held.ApprovalID)
-		a.Out.Info("%s", held.ApprovalURL)
+		if held.ApprovalURL != "" {
+			a.Out.Info("held for approval: %s. Nothing was sent. A person approves it here:", held.ApprovalID)
+			a.Out.Info("%s", held.ApprovalURL)
+		} else {
+			// An older deployment may send no link; point at the command instead.
+			a.Out.Info("held for approval: %s. Nothing was sent. A person approves it in the app under Pending approval, or with `cloudmail approval approve %s`.", held.ApprovalID, held.ApprovalID)
+		}
 		return a.emitMutation(output.Result{
 			Data: held,
 			Summary: "do not retry. Give the person the link above, then run `cloudmail approval wait " +

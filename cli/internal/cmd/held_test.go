@@ -162,3 +162,20 @@ func TestAbsoluteLink(t *testing.T) {
 		t.Errorf("no base URL: got %q", got)
 	}
 }
+
+func TestHeldSendWithoutALinkNamesTheCommand(t *testing.T) {
+	body := strings.Replace(heldBody, `"approval_url":"https://mail.example.com/approvals/apr_0123456789abcdef0123",`, "", 1)
+	srv, _ := fakeDeployment(t, func(r *http.Request, w http.ResponseWriter) bool {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(body))
+		return true
+	})
+	_, stderr, err := captureBoth(t, srv.URL, "mail", "send", "--mailbox", "support@example.com",
+		"--to", "c@example.org", "--subject", "Hi", "--text", "Hello")
+	if err != nil {
+		t.Fatalf("err = %v\nstderr: %s", err, stderr)
+	}
+	if strings.Contains(stderr, "approves it here:") || !strings.Contains(stderr, "cloudmail approval approve apr_0123456789abcdef0123") {
+		t.Errorf("stderr = %q", stderr)
+	}
+}
