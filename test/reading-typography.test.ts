@@ -163,6 +163,41 @@ describe("bringsOwnLayout", () => {
 		).toBe(false);
 	});
 
+	it("still treats bordered layout tables as layout", () => {
+		// A bordered table with a presentational role, and a bordered column table
+		// inside an unbordered layout wrapper.
+		expect(
+			bringsOwnLayout(
+				'<table border="1" cellpadding="0" cellspacing="0" role="presentation"><tr><td>a</td><td>b</td></tr></table>',
+			),
+		).toBe(true);
+		expect(
+			bringsOwnLayout(
+				'<div><table border="0" cellpadding="0"><tr><td><table border="1"><tr><td width="300">a</td><td width="300">b</td></tr></table></td></tr></table></div>',
+			),
+		).toBe(true);
+	});
+
+	it("counts only presentational roles", () => {
+		expect(bringsOwnLayout('<table role="grid"><tr><td>A</td><td>B</td></tr></table>')).toBe(
+			false,
+		);
+		expect(bringsOwnLayout('<table role="table"><tr><td>A</td><td>B</td></tr></table>')).toBe(
+			false,
+		);
+		expect(bringsOwnLayout('<table role="none"><tr><td>A</td><td>B</td></tr></table>')).toBe(
+			true,
+		);
+	});
+
+	it("counts CSS math as a width", () => {
+		expect(
+			bringsOwnLayout('<table style="width:calc(100% - 32px)"><tr><td>x</td></tr></table>'),
+		).toBe(true);
+		expect(bringsOwnLayout('<div style="max-width:min(600px, 100%)">x</div>')).toBe(true);
+		expect(bringsOwnLayout('<table style="width:0px"><tr><td>x</td></tr></table>')).toBe(false);
+	});
+
 	it("does not count max-width: none", () => {
 		expect(bringsOwnLayout('<div style="max-width:none">x</div>')).toBe(false);
 	});

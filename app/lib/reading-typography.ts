@@ -150,9 +150,16 @@ function styleProps(style: string | undefined): Map<string, string> {
 	return props;
 }
 
-/** A length that actually constrains: `600`, `600px`, `100%`; not `0`, `auto` or `none`. */
-const isPositiveLength = (value: string | undefined) =>
-	value !== undefined && Number.parseFloat(value) > 0;
+/**
+ * A length that actually constrains: `600`, `600px`, `100%`, `calc(100% - 32px)`;
+ * not `0`, `0px`, `auto`, `none` or an empty value.
+ */
+function isPositiveLength(value: string | undefined): boolean {
+	if (value === undefined) return false;
+	// CSS math is a sender sizing something, whatever it evaluates to.
+	if (/^(?:calc|min|max|clamp)\(/i.test(value)) return true;
+	return Number.parseFloat(value) > 0;
+}
 
 /**
  * Whether the sender laid the message out themselves.
@@ -176,13 +183,16 @@ const isPositiveLength = (value: string | undefined) =>
  *
  * A multi-column table with none of that is data: it is what Gmail and Apple
  * Mail produce when someone pastes a table into a reply
- * (`<table><tr><th>Company</th><th>Period</th>…`). So is a bordered grid
- * (`border="1"`), which is how Google Sheets and Outlook paste one, cell padding
- * and cell widths included; layout tables are drawn without borders. Counting
- * either as layout took the gutter away from the whole message, so a plain
- * letter with one small table in it sat flat against the frame edge. A
- * single-cell table is a wrapper, and stacked one-cell rows are not columns, so
- * neither counts either.
+ * (`<table><tr><th>Company</th><th>Period</th>…`). Counting it as layout took
+ * the gutter away from the whole message, so a plain letter with one small table
+ * in it sat flat against the frame edge. A single-cell table is a wrapper, and
+ * stacked one-cell rows are not columns, so neither counts either.
+ *
+ * A bordered table (`border="1"`) is how Google Sheets and Outlook paste a grid,
+ * and both add `cellpadding`, `cellspacing` and cell widths as they do. So on a
+ * bordered table exactly those three are not evidence of layout. The rest still
+ * are: a table width, an alignment, a background, `role="presentation"`, or a
+ * layout table around it.
  *
  * `max-width` on an image does not count: `max-width: 100%` is how a picture
  * keeps itself inside its column, and `max-width: 1px` is how a tracking pixel
@@ -194,10 +204,16 @@ const isPositiveLength = (value: string | undefined) =>
  * table: a pasted data table plus a one-cell signature table with
  * `cellpadding="0"` matched as layout.
  */
-const LAYOUT_TABLE_ATTRS = ["align", "bgcolor", "background", "cellpadding", "cellspacing", "role"];
+/** Attributes that mark a layout table whether or not it is bordered. */
+function dressedAsLayout(attrs: Map<string, string>): boolean {
+	if (attrs.has("align") || attrs.has("bgcolor") || attrs.has("background")) return true;
+	// Only the presentational roles: `role="grid"` or `role="table"` says data.
+	const role = attrs.get("role")?.trim().toLowerCase();
+	return role === "presentation" || role === "none";
+}
 
 interface OpenTable {
-	/** Drawn with borders: a pasted grid, which no layout table is. */
+	/** Drawn with borders, as a pasted grid is: its padding and cell widths say nothing. */
 	grid: boolean;
 	/** It, or a table around it, carries the attributes layout tables do. */
 	dressed: boolean;
@@ -221,8 +237,9 @@ export function bringsOwnLayout(html: string): boolean {
 			if (hasWidth(attrs, style) || isPositiveLength(style.get("min-width"))) return true;
 			const grid = Number.parseFloat(attrs.get("border") ?? "") > 0;
 			const dressed =
-				!grid &&
-				((parent?.dressed ?? false) || LAYOUT_TABLE_ATTRS.some((a) => attrs.has(a)));
+				(parent?.dressed ?? false) ||
+				dressedAsLayout(attrs) ||
+				(!grid && (attrs.has("cellpadding") || attrs.has("cellspacing")));
 			open.push({ grid, dressed, cells: 0, columns: false });
 			continue;
 		}
