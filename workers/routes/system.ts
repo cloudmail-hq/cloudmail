@@ -15,7 +15,7 @@
 
 import { isVersion, updateRepository, type MigrationPage } from "../../shared/updates";
 import { auditActorRole, recordAuditDeferred } from "../lib/audit";
-import { dispatchUpdate } from "../lib/update-workflow";
+import { dispatchUpdate, NotAccepted } from "../lib/update-workflow";
 import { Hono, type Context } from "hono";
 import { APP_VERSION } from "../../shared/app-version";
 import { requireAdmin, type MailboxContext } from "../lib/mailbox";
@@ -159,9 +159,10 @@ systemRoutes.post("/api/v1/system/updates/prepare", requireAdmin, async (c) => {
 	}
 	const checks = await systemChecks(c.env);
 	if (checks.some((check) => check.required && !check.ok)) return c.json({ error: "Fix the failures in System status before updating." }, 409);
+	const ns = c.env.AUTH_STORE;
+	const accounts = ns.get(ns.idFromName("global"));
 	try {
-		const ns = c.env.AUTH_STORE;
-		if (!await timed(ns.get(ns.idFromName("global")).claimUpdate())) {
+		if (!await timed(accounts.claimUpdate())) {
 			return c.json({ error: "An update was requested recently. Check Actions before retrying in two minutes." }, 409);
 		}
 		const runId = await dispatchUpdate(repository, token, body.version);
@@ -170,7 +171,12 @@ systemRoutes.post("/api/v1/system/updates/prepare", requireAdmin, async (c) => {
 			actorRole: auditActorRole(c.var.principal, null), mailboxId: null, detail: { version: body.version, runId },
 		});
 		return c.json({ version: body.version, runId }, 202);
-	} catch {
+	} catch (err) {
+		if (err instanceof NotAccepted) {
+			// GitHub refused it, so no run started: the next try needn't wait.
+			await timed(accounts.releaseUpdate()).catch(() => {});
+			return c.json({ error: "GitHub refused the update request. Check the repository name, the token's Actions permission and that the cloudmail update workflow is enabled." }, 502);
+		}
 		return c.json({ error: "Couldn't confirm the update request. Check GitHub Actions, the repository and token permissions before retrying." }, 502);
 	}
 });

@@ -117,7 +117,12 @@ export function isSectionId(value: string): value is SettingsSectionId {
 }
 
 /** Pages that used to be settings sections and now live elsewhere. */
-export const MOVED_SECTIONS: Record<string, string> = { updates: "/updates" };
+const MOVED = new Map<string, string>([["updates", "/updates"]]);
+
+/** Where a section that left Settings lives now, from `/settings/<id>` or `#<id>`. A Map, so `constructor` and friends are never a match. */
+export function movedSection(id: string | undefined): string | null {
+	return MOVED.get((id ?? "").replace(/^#/, "").trim().toLowerCase()) ?? null;
+}
 
 /** The section a `#hash` from the old single page points at, if any. */
 export function sectionForLegacyHash(hash: string): SettingsSectionId | null {

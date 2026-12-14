@@ -142,6 +142,10 @@ export class AuthDO extends DurableObject<Env> implements AuthStoreApi, Suppress
 		return this.store.claimUpdate(Date.now());
 	}
 
+	async releaseUpdate(): Promise<void> {
+		this.store.releaseUpdate();
+	}
+
 	async verifiedSchemaVersion(): Promise<string | null> {
 		return this.store.hasCurrentSchema() ? APP_VERSION : null;
 	}

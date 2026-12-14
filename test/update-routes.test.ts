@@ -31,6 +31,7 @@ function setup(method: AuthMethod = "session", role = "admin", kind = "user") {
 	const auth = {
 		getAuthEpoch: async () => 1,
 		claimUpdate: vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false),
+		releaseUpdate: vi.fn(async () => {}),
 		verifiedSchemaVersion: vi.fn(async () => APP_VERSION),
 	};
 	const env = {
@@ -75,7 +76,7 @@ describe("guided upgrades", () => {
 		const sent = github.mock.calls.filter(([u]) => u.endsWith("/dispatches"));
 		expect(sent).toHaveLength(1);
 		expect(sent[0][0]).toBe("https://api.github.com/repos/org/mail/actions/workflows/cloudmail-update.yml/dispatches");
-		expect(sent[0][1].redirect).toBe("error");
+		expect(sent[0][1].redirect).toBe("manual");
 		expect(JSON.parse(String(sent[0][1].body))).toEqual({ ref: "production", inputs: { version: latest }, return_run_details: true });
 	});
 
@@ -97,6 +98,28 @@ describe("guided upgrades", () => {
 		const res = await post("prepare", confirmed);
 		expect(res.status).toBe(502);
 		expect(await res.text()).not.toContain("private details");
+	});
+
+	it("frees the two-minute claim when GitHub refuses, but keeps it when the answer is unknown", async () => {
+		const refused = setup();
+		const ok = refused.github.getMockImplementation()!;
+		refused.github.mockImplementation((u, init) => u.endsWith("/dispatches") ? Promise.resolve(new Response("", { status: 404 })) : ok(u, init));
+		expect((await refused.post("prepare", confirmed)).status).toBe(502);
+		expect(refused.auth.releaseUpdate).toHaveBeenCalledTimes(1);
+
+		const unknown = setup();
+		const ok2 = unknown.github.getMockImplementation()!;
+		unknown.github.mockImplementation((u, init) => u.endsWith("/dispatches") ? Promise.reject(new Error("timeout")) : ok2(u, init));
+		expect((await unknown.post("prepare", confirmed)).status).toBe(502);
+		expect(unknown.auth.releaseUpdate).not.toHaveBeenCalled();
+	});
+
+	it("never follows a redirect: workerd has no redirect: error", async () => {
+		const { post, github } = setup();
+		expect((await post("prepare", confirmed)).status).toBe(202);
+		for (const [, init] of github.mock.calls.filter(([u]) => String(u).startsWith("https://api.github.com/"))) {
+			expect((init as RequestInit).redirect).toBe("manual");
+		}
 	});
 
 	it("reports partial failures and resumes on a cursor, stopping if the Worker changes", async () => {

@@ -1205,6 +1205,11 @@ export class AuthStore implements AuthStoreApi, SuppressionStoreApi, PrivacyStor
 		) !== null;
 	}
 
+	/** GitHub refused the request, so nothing runs: let the next one through. */
+	releaseUpdate(): void {
+		this.sql.exec("DELETE FROM meta WHERE key = 'update_dispatch_until'");
+	}
+
 	hasCurrentSchema(): boolean {
 		const applied = new Set(this.all("SELECT name FROM applied_migrations").map((row) => String(row.name)));
 		return AUTH_MIGRATION_NAMES.every((name) => applied.has(name));

@@ -70,7 +70,7 @@ import { cn } from "~/lib/utils";
 import type { Density, ReadingPanePosition } from "~/services/api";
 import { SettingsLayout } from "~/components/settings/SettingsLayout";
 import {
-  MOVED_SECTIONS,
+  movedSection,
   resolveSection,
   sectionForLegacyHash,
   visibleSections,
@@ -163,7 +163,7 @@ export default function AppSettingsPage() {
   const ready = !!me;
   // Updates moved to its own page (profile menu → Updates). Old links, as
   // `/settings/updates` or `/settings#updates`, still land there.
-  const moved = MOVED_SECTIONS[section ?? ""] ?? (section ? undefined : MOVED_SECTIONS[location.hash.replace(/^#/, "").toLowerCase()]);
+  const moved = section ? movedSection(section) : movedSection(location.hash);
   if (moved) return <Navigate to={`${moved}${location.search}`} replace />;
   const current = resolveSection(section, visible);
   if (ready && !section && !sectionForLegacyHash(location.hash) && current) {
