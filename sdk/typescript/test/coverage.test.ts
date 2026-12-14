@@ -27,6 +27,8 @@ const EXCLUDED: Record<string, string> = {
 	activateLicence: "browser session only (403 session_required for tokens)",
 	deactivateLicence: "browser session only (403 session_required for tokens)",
 	startLicenceUpgrade: "browser session only (403 session_required for tokens)",
+	prepareSystemUpdate: "browser session only (403 session_required for tokens)",
+	verifySystemUpdate: "browser session only (403 session_required for tokens)",
 	// Web Push devices belong to a browser; a token gets 409 no_identity.
 	listPushSubscriptions: "per-browser Web Push device (409 no_identity for tokens)",
 	createPushSubscription: "per-browser Web Push device (409 no_identity for tokens)",

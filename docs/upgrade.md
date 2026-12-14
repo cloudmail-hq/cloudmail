@@ -25,8 +25,8 @@ cloudmail releases have version numbers (`1.2.0`). Each one has notes in
 [CHANGELOG.md](../CHANGELOG.md) and a GitHub Release on
 [cloudmail-hq/cloudmail](https://github.com/cloudmail-hq/cloudmail/releases).
 Your licence covers every 1.x release. **Settings → Updates** shows the version
-you run and anything newer. Admins also see a banner when a release fixes a
-security problem.
+you run and anything newer. Admins also see a banner for each new release,
+marked when it fixes a security problem or has a manual step.
 
 A release can carry two flags:
 
@@ -52,6 +52,35 @@ To get the pull request now instead of waiting a day: repository → **Actions �
 cloudmail update → Run workflow**. It always builds on your default branch,
 whichever branch you pick there.
 
+#### Update from Settings (optional)
+
+Admins see a notice in the app when a release is out. **Settings → Updates**
+lists every release between yours and the newest, with their notes. With two
+settings on your Worker it can also start the update workflow for you:
+
+1. Create a fine-grained GitHub token for **your copy only**, with
+   **Actions: Read and write** and **Metadata: Read**. Nothing else.
+2. In the Cloudflare dashboard, open your Worker → **Settings → Variables and
+   Secrets** and add:
+   - `CLOUDMAIL_UPDATE_REPOSITORY`: your copy, as `owner/repository` (text).
+   - `CLOUDMAIL_UPDATE_TOKEN`: the token (secret).
+
+Then **Prepare update on GitHub** asks for a confirmed backup and runs the
+workflow for that exact release. Only a signed-in admin can start it, at most
+once every two minutes, and the browser never chooses the repository or the
+branch. The pull request still waits for you unless you turned on automatic
+merging.
+
+While the page stays open it watches for the new version. Once the new
+Worker answers, it checks that the accounts database and every mailbox ran
+their migrations, a few mailboxes at a time, and lists any mailbox that
+didn't. **Verify migrations** runs the same check again later, for example
+after a manual deploy.
+
+Tabs left open during an update see a notice with a **Reload** button, so
+nobody keeps running old code against the new Worker. Unsaved drafts are not
+lost: the reload waits for you.
+
 What the update keeps:
 
 - **`package.json`**: the name the deploy gave your project, if you changed it
@@ -69,7 +98,12 @@ What the update keeps:
   files instead.
 - **Durable Object migrations.** An update that would remove or change a
   migration your deployment already ran is refused, because deploying it would
-  delete mailbox data. The workflow opens an issue saying so.
+  delete mailbox data. So is one that deletes, renames or transfers a class,
+  reuses a migration tag, or points a storage binding (bucket, KV namespace,
+  index, Durable Object) somewhere else. The workflow opens an issue saying so.
+- **No guessing.** If the updater can't find the public commit your copy was
+  made from, or the release tag doesn't match its version, it stops and
+  changes nothing.
 
 GitHub settings that change how it reports:
 

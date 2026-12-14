@@ -13,7 +13,10 @@
  *                               instead of answering from the hour's cache.
  */
 
-import { Hono } from "hono";
+import { isVersion, updateRepository, type MigrationPage } from "../../shared/updates";
+import { auditActorRole, recordAuditDeferred } from "../lib/audit";
+import { dispatchUpdate } from "../lib/update-workflow";
+import { Hono, type Context } from "hono";
 import { APP_VERSION } from "../../shared/app-version";
 import { requireAdmin, type MailboxContext } from "../lib/mailbox";
 import { updateStatus } from "../lib/updates";
@@ -135,5 +138,69 @@ systemRoutes.get("/api/v1/system/status", requireAdmin, async (c) => {
 systemRoutes.get("/api/v1/system/updates", requireAdmin, async (c) => {
 	const status = await updateStatus(c.env, { force: c.req.query("refresh") === "1" });
 	c.header("cache-control", "no-store");
-	return c.json(status);
+	const repository = updateRepository(c.env.CLOUDMAIL_UPDATE_REPOSITORY);
+	return c.json({ ...status, repository, canPrepare: Boolean(repository && c.env.CLOUDMAIL_UPDATE_TOKEN?.trim() && browserAdmin(c)) });
+});
+
+function browserAdmin(c: Context<MailboxContext>) {
+	return c.var.authMethod === "session" || (c.var.authMethod === "access" && c.var.accessIdentity?.kind === "user");
+}
+
+systemRoutes.post("/api/v1/system/updates/prepare", requireAdmin, async (c) => {
+	if (!browserAdmin(c)) return c.json({ error: "Sign in as an administrator.", code: "session_required" }, 403);
+	const repository = updateRepository(c.env.CLOUDMAIL_UPDATE_REPOSITORY);
+	const token = c.env.CLOUDMAIL_UPDATE_TOKEN?.trim();
+	if (!repository || !token) return c.json({ error: "Configure the GitHub update workflow first." }, 409);
+	const body = await c.req.json().catch(() => null);
+	if (!isVersion(body?.version) || body?.confirmed !== true) return c.json({ error: "Review the release and confirm your backup first." }, 400);
+	const status = await updateStatus(c.env, { force: true });
+	if (status.error || !status.updateAvailable || status.latest !== body.version) {
+		return c.json({ error: "The release could not be confirmed. Check for updates again." }, 409);
+	}
+	const checks = await systemChecks(c.env);
+	if (checks.some((check) => check.required && !check.ok)) return c.json({ error: "Fix the failures in System status before updating." }, 409);
+	try {
+		const ns = c.env.AUTH_STORE;
+		if (!await timed(ns.get(ns.idFromName("global")).claimUpdate())) {
+			return c.json({ error: "An update was requested recently. Check Actions before retrying in two minutes." }, 409);
+		}
+		const runId = await dispatchUpdate(repository, token, body.version);
+		recordAuditDeferred(c, {
+			action: "system.update_requested", actor: c.var.principal.identity?.id ?? null,
+			actorRole: auditActorRole(c.var.principal, null), mailboxId: null, detail: { version: body.version, runId },
+		});
+		return c.json({ version: body.version, runId }, 202);
+	} catch {
+		return c.json({ error: "Couldn't confirm the update request. Check GitHub Actions, the repository and token permissions before retrying." }, 502);
+	}
+});
+
+// A cursor bounds work per request. Failed objects do not prevent other mailboxes from upgrading.
+systemRoutes.post("/api/v1/system/updates/verify", requireAdmin, async (c) => {
+	if (!browserAdmin(c)) return c.json({ error: "Sign in as an administrator.", code: "session_required" }, 403);
+	const body = await c.req.json().catch(() => null);
+	if (!isVersion(body?.version) || (body.cursor != null && (typeof body.cursor !== "string" || !body.cursor || body.cursor.length > 4096))) {
+		return c.json({ error: "Invalid verification request." }, 400);
+	}
+	if (body.version !== APP_VERSION) return c.json({ error: "The deployment changed. Check the version and verify again." }, 409);
+	try {
+		const { AUTH_STORE, BUCKET, MAILBOX } = c.env;
+		const accounts = AUTH_STORE.get(AUTH_STORE.idFromName("global"));
+		if (await timed(accounts.verifiedSchemaVersion()) !== APP_VERSION) throw new Error("Account schema mismatch");
+		const page = await timed(BUCKET.list({ prefix: "mailboxes/", limit: 10, cursor: body.cursor ?? undefined }));
+		const ids = page.objects.map(({ key }) => /^mailboxes\/(.+)\.json$/.exec(key)?.[1]).filter((id): id is string => !!id);
+		const failed: string[] = [];
+		for (let i = 0; i < ids.length; i += 5) {
+			await Promise.all(ids.slice(i, i + 5).map(async (id) => {
+				try {
+					const version = await timed(MAILBOX.get(MAILBOX.idFromName(id)).verifiedSchemaVersion());
+					if (version === APP_VERSION) return;
+				} catch { /* A timeout or failed constructor is retryable. */ }
+				failed.push(id);
+			}));
+		}
+		return c.json({ version: APP_VERSION, checked: ids.length, failed, cursor: page.truncated ? page.cursor : null } satisfies MigrationPage);
+	} catch {
+		return c.json({ error: "Couldn't verify accounts or list mailboxes. Check System status and Worker logs, then retry." }, 503);
+	}
 });

@@ -96,6 +96,7 @@ import type {
 } from "../../shared/ai-settings";
 import type { DailyBrief } from "../../shared/daily-brief";
 import { isPublicAuthPath, loginUrlFor } from "~/lib/auth-helpers";
+import { APP_VERSION_HEADER, noticeDeployedVersion } from "~/lib/deployed-version";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -157,6 +158,7 @@ export async function request<T>(
 			},
 		});
 
+		noticeDeployedVersion(res.headers.get(APP_VERSION_HEADER));
 		if (!res.ok) {
 			const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
 			handleUnauthenticated(url, res.status, body);

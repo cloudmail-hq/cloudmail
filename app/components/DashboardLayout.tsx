@@ -45,7 +45,7 @@ export default function DashboardLayout({ children, fillViewport = false }: Dash
       <DeliverabilityBanner />
       {/* Licence check failing but still within grace; admins only. */}
       <LicenceBanner />
-      {/* A newer release fixes a security problem; admins only, dismissed per release. */}
+      {/* A new release is available; admins only, dismissed per release. */}
       <UpdateBanner />
       {/* Two-factor on but no recovery codes (passkeys added before they counted). */}
       <RecoveryCodesBanner />

@@ -8,7 +8,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { applyMigrations, mailboxMigrations } from "../../workers/durableObject/migrations";
 
-export function mailboxSqlite() {
+export function mailboxSqlite(migrations = mailboxMigrations) {
 	const db = new DatabaseSync(":memory:");
 	const exec = (query: string, ...bindings: unknown[]) => {
 		const trimmed = query.trim();
@@ -46,7 +46,7 @@ export function mailboxSqlite() {
 			alarm = null;
 		},
 	};
-	applyMigrations(storage.sql as unknown as SqlStorage, mailboxMigrations, storage as never);
+	applyMigrations(storage.sql as unknown as SqlStorage, migrations, storage as never);
 	const ctx = { storage, waitUntil: () => {} } as unknown as DurableObjectState;
 
 	let seq = 0;

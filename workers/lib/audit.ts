@@ -202,6 +202,7 @@ export const AUDIT_ACTIONS = [
 	"licence.deactivate",
 	/** Settings → Licence: an admin opened the Solo → Unlimited upgrade checkout. */
 	"licence.upgrade_started",
+	"system.update_requested",
 	/**
 	 * Cloudflare onboarding apply changed a DNS record, catch-all rule, the
 	 * semantic search metadata index or the catch-all Worker name. `detail` has
@@ -422,6 +423,7 @@ export const AUDIT_CATEGORIES = {
 		"licence.activate",
 		"licence.deactivate",
 		"licence.upgrade_started",
+		"system.update_requested",
 		"cloudflare.dns_change",
 		"cloudflare.revert",
 		"webhook.create",

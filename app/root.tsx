@@ -20,6 +20,7 @@ import { DEMO } from "~/demo/flag";
 import { demoStorageScript } from "~/demo/storage-script";
 import { initThemeSync, themeInitScript } from "~/hooks/useThemeStore";
 import { registerServiceWorker } from "~/lib/service-worker";
+import { installChunkRecovery } from "~/lib/deployed-version";
 // Imported here for its listener: the browser's install prompt can arrive before any component mounts.
 import "~/lib/install-app";
 import { ApiError } from "~/services/api";
@@ -213,6 +214,8 @@ export default function App() {
 	// Keeps the "System" preference live: without this, the OS flipping to dark
 	// while the tab is open would not be picked up until a reload.
 	useEffect(() => initThemeSync(), []);
+	// After a deploy, an open tab's lazy chunks may be gone: reload once.
+	useEffect(() => installChunkRecovery(), []);
 	// Production only: a service worker in dev would cache Vite's modules and
 	// serve stale code across HMR reloads.
 	useEffect(() => {

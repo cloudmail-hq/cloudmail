@@ -124,6 +124,9 @@ export class DemoBackend {
 				return ok(this.licence());
 			case "/api/v1/system/status":
 				return ok(this.systemStatus());
+			case "/api/v1/system/updates/prepare":
+			case "/api/v1/system/updates/verify":
+				return refuse(READ_ONLY);
 			case "/api/v1/system/updates":
 				return ok(this.updates());
 			case "/api/v1/ai/semantic":

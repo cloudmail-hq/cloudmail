@@ -255,6 +255,8 @@ export const OPERATIONS = {
 	getHealth: { method: "GET", path: "/api/v1/health" },
 	getSystemStatus: { method: "GET", path: "/api/v1/system/status" },
 	getSystemUpdates: { method: "GET", path: "/api/v1/system/updates" },
+	prepareSystemUpdate: { method: "POST", path: "/api/v1/system/updates/prepare" },
+	verifySystemUpdate: { method: "POST", path: "/api/v1/system/updates/verify" },
 	listGroups: { method: "GET", path: "/api/v1/groups" },
 	putGroup: { method: "PUT", path: "/api/v1/groups/{address}" },
 	deleteGroup: { method: "DELETE", path: "/api/v1/groups/{address}" },

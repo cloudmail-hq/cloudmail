@@ -376,6 +376,18 @@ export function checkSafe(ours, result) {
 	const migrations = (cfg) => new Map((Array.isArray(cfg?.migrations) ? cfg.migrations : []).map((m) => [m?.tag, m]));
 	const before = migrations(ours);
 	const after = migrations(result);
+	for (const cfg of [ours, result]) {
+		const tags = (cfg?.migrations ?? []).map((m) => m?.tag);
+		if (tags.some((tag) => typeof tag !== "string" || !tag.trim()) || new Set(tags).size !== tags.length) {
+			problems.push("Durable Object migration tags must be present and unique.");
+			break;
+		}
+	}
+	for (const [tag, m] of after) {
+		if (!before.has(tag) && (m?.deleted_classes?.length || m?.renamed_classes?.length || m?.transferred_classes?.length)) {
+			problems.push(`Durable Object migration "${tag}" deletes, renames or transfers a class. Review it by hand.`);
+		}
+	}
 	for (const [tag, m] of before) {
 		if (!after.has(tag)) problems.push(`Durable Object migration "${tag}" would be removed.`);
 		else if (!eq(m, after.get(tag))) problems.push(`Durable Object migration "${tag}" would change.`);
@@ -389,9 +401,19 @@ export function checkSafe(ours, result) {
 	for (const tag of all.slice(0, lastOld + 1)) {
 		if (!before.has(tag)) problems.push(`Durable Object migration "${tag}" would come before ones this deployment already ran, so it would never be applied.`);
 	}
-	const classes = (cfg) => new Set((cfg?.durable_objects?.bindings ?? []).map((b) => b?.class_name));
-	for (const cls of classes(ours)) {
-		if (!classes(result).has(cls)) problems.push(`Durable Object class "${cls}" would lose its binding.`);
+	for (const binding of ours?.durable_objects?.bindings ?? []) {
+		const next = result?.durable_objects?.bindings?.filter((b) => b.name === binding.name) ?? [];
+		if (next.length !== 1 || ["class_name", "script_name", "environment"].some((key) => next[0][key] !== binding[key])) {
+			problems.push(`Durable Object binding "${binding.name}" would be removed or redirected.`);
+		}
+	}
+	for (const [key, field] of [["r2_buckets", "bucket_name"], ["kv_namespaces", "id"], ["vectorize", "index_name"]]) {
+		for (const binding of ours?.[key] ?? []) {
+			const next = result?.[key]?.filter((b) => b.binding === binding.binding) ?? [];
+			if (next.length !== 1 || next[0][field] !== binding[field]) {
+				problems.push(`Storage binding "${binding.binding}" would be removed or redirected.`);
+			}
+		}
 	}
 	if (ours?.name && result?.name !== ours.name) problems.push(`The Worker name would change from "${ours.name}" to "${result?.name}".`);
 	return problems;
@@ -430,7 +452,15 @@ export function mergeWrangler({ base, ours, theirs }) {
 	const text = applyEdits(theirs, list);
 	const reparsed = parseJsonc(text);
 	if (!eq(reparsed, value)) throw new Error("wrangler.jsonc: the merged file does not read back as the merged value");
-	return { text, value, conflicts, problems: checkSafe(o, value) };
+	const problems = checkSafe(o, value);
+	// A customer's tag may collide with a newly shipped one. Keeping theirs
+	// silently skips the release's class creation even if the merge looks clean.
+	for (const migration of t.migrations ?? []) {
+		if (!value.migrations?.some((m) => eq(m, migration))) {
+			problems.push(`Required migration "${migration.tag}" is missing or conflicts with a local migration.`);
+		}
+	}
+	return { text, value, conflicts, problems };
 }
 
 /**
@@ -705,10 +735,9 @@ function guardBranch(git, branch, commit) {
 	const sha = existing.status === 0 ? existing.stdout.trim() : "";
 	if (!sha || sha === commit) return;
 	if (git(["merge-base", "--is-ancestor", sha, commit], { allowFail: true }).status === 0) return;
-	// An earlier run's own commit, made before the branch it starts from moved: replace it.
-	const own = git(["rev-list", sha, "--not", `${commit}^@`]).split("\n").filter(Boolean);
-	const subject = own.length === 1 ? git(["log", "-1", "--format=%s", own[0]]) : "";
-	if (/^(Update cloudmail to |Bring in the workflow files cloudmail )/.test(subject)) return;
+	// A subject survives an amend. Only replace the exact tip we prepared.
+	const prior = git(["rev-parse", "--verify", "--quiet", `refs/cloudmail-prepared/${branch}`], { allowFail: true });
+	if (prior.status === 0 && prior.stdout.trim() === sha) return;
 	throw new Error(`Branch ${branch} already exists with commits this update doesn't contain. Merge it, or delete it (git branch -D ${branch}), then run the update again.`);
 }
 
@@ -746,6 +775,7 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 	}
 	const head = g(["rev-parse", "HEAD"]);
 	const pkg = readJsonAt(g, head, "package.json");
+	if (!pkg || (pkg.version !== undefined && !parseVersion(pkg.version))) throw new Error("Invalid package.json or version in the current checkout.");
 	// Copies made before releases had numbers carry no version: treat them as
 	// older than every release, with no known base.
 	const current = parseVersion(pkg?.version) ? pkg.version : "0.0.0";
@@ -811,14 +841,19 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 		const branch = `${branchPrefix}${base.tag}-workflows`;
 		guardBranch(g, branch, commit);
 		g(["branch", "--force", branch, commit]);
+		g(["update-ref", `refs/cloudmail-prepared/${branch}`, commit]);
 		return { ...result, status: "updated", target: current, branch, commit, workflowsBrought: [...pending.keys()] };
 	}
 	if (check) return { ...result, status: "available" };
 
 	// Fetch the releases we need.
-	const fetchRef = (tag) => g(["fetch", "--quiet", "--no-tags", upstream, `+refs/tags/${tag}:refs/cloudmail-releases/${tag}`]);
-	fetchRef(target.tag);
-	if (base) fetchRef(base.tag);
+	const fetchRef = ({ tag, sha }) => {
+		const ref = `refs/cloudmail-releases/${tag}`;
+		g(["fetch", "--quiet", "--no-tags", upstream, `+refs/tags/${tag}:${ref}`]);
+		if (g(["rev-parse", ref]) !== sha) throw new Error(`Tag ${tag} changed while updating. Check the release before retrying.`);
+	};
+	fetchRef(target);
+	if (base) fetchRef(base);
 	// Release tags are annotated: work with the commits they point at.
 	const targetRev = g(["rev-parse", `refs/cloudmail-releases/${target.tag}^{commit}`]);
 	// The base is the public commit this copy last took: what the customer
@@ -842,9 +877,7 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 	} else if (tagRev) {
 		baseRev = tagRev;
 	} else {
-		result.notes.push(
-			"This copy's starting point couldn't be found in the public repository, so your own code changes can't be told apart from the release's: the release's files replace them. wrangler.jsonc keeps your values (all but compatibility_date), and every value that differs from the release is listed. Later updates carry your changes over.",
-		);
+		return { ...result, status: "unsafe", problems: ["Cannot identify this copy’s starting point. Compare your changes with the release by hand before upgrading."] };
 	}
 
 	// Workflow files an earlier update had to leave behind: the release's
@@ -888,6 +921,7 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 
 	// 2. wrangler.jsonc: merged by value.
 	const ours = show(head);
+	if (!ours) return { ...result, status: "unsafe", problems: ["This checkout has no wrangler.jsonc. Check your deployment configuration before updating."] };
 	const theirs = show(targetRev);
 	if (!theirs) throw new Error(`Release ${target.version} has no ${CONFIG}.`);
 	let configText = theirs;
@@ -938,6 +972,10 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 		rmSync(tmp, { recursive: true, force: true });
 	}
 
+	if (readJsonAt(g, targetRev, PACKAGE)?.version !== target.version || readJsonAt(g, tree, PACKAGE)?.version !== target.version) {
+		return { ...result, status: "unsafe", problems: ["The tag, release and merged package versions must match."] };
+	}
+
 	// 3. A commit with both parents, on its own branch.
 	const message = [
 		`Update cloudmail to ${target.version}`,
@@ -960,6 +998,7 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 	const branch = `${branchPrefix}${target.tag}`;
 	guardBranch(g, branch, commit);
 	g(["branch", "--force", branch, commit]);
+	g(["update-ref", `refs/cloudmail-prepared/${branch}`, commit]);
 	return { ...result, status: "updated", branch, commit };
 }
 
@@ -1005,7 +1044,7 @@ function report(r) {
 			lines.push("Undo your change to them (or apply it again after updating), then run the update again.");
 			break;
 		case "unsafe":
-			lines.push(`Updating to ${r.target} was stopped, because deploying the result would lose data:`);
+			lines.push(`Updating to ${r.target} was stopped, because the result could not be verified:`);
 			lines.push(...r.problems.map((p) => `  ${p}`));
 			lines.push("Nothing was written. Ask on https://github.com/cloudmail-hq/cloudmail/discussions before going on.");
 			break;
@@ -1018,7 +1057,7 @@ function report(r) {
 			if (r.carried.length) lines.push(`Your changes carried over: ${r.carried.join(", ")}.`);
 			if (r.configConflicts.length) {
 				lines.push("wrangler.jsonc values where yours and the release's differ (yours kept unless marked):");
-				lines.push(...r.configConflicts.map((c) => `  ${c.path}: yours ${JSON.stringify(c.ours)}, release ${JSON.stringify(c.theirs)}${c.kept === "release" ? " (release's kept)" : ""}`));
+				lines.push(...r.configConflicts.map((c) => `  ${c.path}${c.kept === "release" ? " (release's kept)" : ""}`));
 			}
 			lines.push("Next: read the release notes, then merge the branch into the branch Workers Builds deploys:");
 			lines.push(`  git merge ${r.branch} && git push`);
@@ -1037,6 +1076,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.a
 		opts.skip = opts.skip.map((v) => v.trim().replace(/^v/, "")).filter(Boolean);
 		for (const v of opts.skip) if (!parseVersion(v)) throw new Error(`--skip needs versions like 1.2.3, got ${v}`);
 		const r = runUpdate({ cwd: process.cwd(), upstream: opts.upstream, to: opts.to, check: opts.check, keepWorkflows: opts.keepWorkflows, skip: opts.skip });
+		// Config values can contain secrets. Reports and PRs need only their paths.
+		r.configConflicts = r.configConflicts.map(({ path, kept }) => ({ path, kept }));
 		console.log(opts.json ? JSON.stringify(r, null, 2) : report(r));
 		process.exit(EXIT[r.status] ?? 1);
 	} catch (err) {

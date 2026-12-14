@@ -24,6 +24,41 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.20.0 - 2026-12-14
+
+### Added
+
+- **A notice for every new release.** Admins see a strip under the top bar
+  when a release is out, not only for security fixes. It says when the
+  release fixes a security problem or has a manual step, and links to
+  **Settings → Updates**. Dismissing it hides that release only; a later
+  release, or one that turns out to be a security fix, shows again.
+- **Update from Settings.** Settings → Updates lists every release between
+  yours and the newest, with their notes, and walks through backup, the update
+  pull request and the deploy. With `CLOUDMAIL_UPDATE_REPOSITORY` and a
+  `CLOUDMAIL_UPDATE_TOKEN` secret on the Worker, **Prepare update on GitHub**
+  runs your copy's update workflow for that exact release. See
+  [the upgrade guide](https://github.com/cloudmail-hq/cloudmail/blob/main/docs/upgrade.md).
+- **Migration check after an update.** Once the new version answers, the page
+  checks that the accounts database and every mailbox ran their migrations and
+  names any mailbox that didn't. **Verify migrations** runs it again on demand.
+- **Open tabs notice the new version.** A tab left open during an update shows
+  a **Reload** notice instead of running old code against the new Worker, and
+  reloads by itself once if a page part it needs is gone.
+
+### Changed
+
+- The updater stops, and changes nothing, when it can't find the public
+  commit your copy was made from, when a release tag doesn't match its
+  version, or when a release would delete, rename or transfer a Durable Object
+  class, reuse a migration tag, or point a storage binding elsewhere.
+  Automatic merging also waits for you when `wrangler.jsonc` values conflict.
+  Update pull requests no longer print `wrangler.jsonc` values, only their
+  names.
+- The update workflow file changed. Its own token can't update it, so the
+  pull request for this release says so: copy the file from the release into
+  the branch, or run `npm run update` on your computer after merging.
+
 ## 1.19.1 - 2026-12-14
 
 ### Fixed

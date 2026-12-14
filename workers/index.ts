@@ -155,6 +155,8 @@ import { openApiRoutes } from "./routes/openapi";
 import { suppressionRoutes } from "./routes/suppressions";
 import { approvalRoutes } from "./routes/approvals";
 import { CLI_VERSION, CLI_VERSION_HEADER } from "../shared/cli-version";
+import { APP_VERSION_HEADER } from "../shared/updates";
+import { APP_VERSION } from "../shared/app-version";
 import { analyticsRoutes } from "./routes/analytics";
 import { usageRoutes } from "./routes/usage";
 import { sendingHealthRoutes } from "./routes/sending-health";
@@ -628,6 +630,7 @@ app.use("/api/*", async (c, next) => {
 	await next();
 	try {
 		c.res.headers.set(CLI_VERSION_HEADER, CLI_VERSION);
+		c.res.headers.set(APP_VERSION_HEADER, APP_VERSION);
 	} catch {
 		/* immutable response (a proxied fetch); the hint is optional */
 	}

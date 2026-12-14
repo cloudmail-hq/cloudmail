@@ -367,6 +367,8 @@ var operationExclusions = map[string]string{
 	"activateLicence":            "the server requires a signed-in browser session (session_required)",
 	"deactivateLicence":          "the server requires a signed-in browser session (session_required)",
 	"startLicenceUpgrade":        "the server requires a signed-in browser session (session_required)",
+	"prepareSystemUpdate":        "the server requires a signed-in browser session (session_required)",
+	"verifySystemUpdate":         "the server requires a signed-in browser session (session_required)",
 	"deleteAccount":              "the server requires a browser session re-confirmed by password or passkey in the last 15 minutes",
 	"createAccountExport":        "the server requires a browser session re-confirmed by password or passkey in the last 15 minutes",
 	"putCloudflareConnection":    "the server requires a browser session re-confirmed by password or passkey in the last 15 minutes",

@@ -13,6 +13,7 @@
  * method over RPC.
  */
 
+import { APP_VERSION } from "../../shared/app-version";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../types";
 import { AuthStore } from "./store-core";
@@ -135,6 +136,14 @@ export class AuthDO extends DurableObject<Env> implements AuthStoreApi, Suppress
 			this.licence = new LicenceStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
 			this.domainSending = new DomainSendingStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
 		});
+	}
+
+	async claimUpdate(): Promise<boolean> {
+		return this.store.claimUpdate(Date.now());
+	}
+
+	async verifiedSchemaVersion(): Promise<string | null> {
+		return this.store.hasCurrentSchema() ? APP_VERSION : null;
 	}
 
 	// Usage and budget. See workers/lib/usage.ts.

@@ -440,6 +440,32 @@ describe("scripts/update.mjs", () => {
 		expect(run().status).toBe("updated");
 	});
 
+	it("never replaces an amended update commit even when its subject is unchanged", () => {
+		deployCopy(named);
+		release("1.1.0", { "app.ts": APP + "new" });
+		const first = run();
+		git(copy, "checkout", "-q", first.branch);
+		write(copy, { "app.ts": APP + "custom" });
+		git(copy, "commit", "-qam", "Update cloudmail to 1.1.0", "--amend");
+		const tip = git(copy, "rev-parse", "HEAD");
+		git(copy, "checkout", "-q", "main");
+		expect(() => run()).toThrow(/already exists/);
+		expect(git(copy, "rev-parse", first.branch)).toBe(tip);
+	});
+
+	it("refuses an unknown base instead of replacing local files", () => {
+		deployCopy(named, { "package.json": pkg("1.0.2"), ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => ["custom" + i, "local"])) });
+		release("1.1.0", { "app.ts": APP + "new" });
+		expect(run()).toMatchObject({ status: "unsafe", branch: null });
+		expect(git(copy, "branch", "--list", "cloudmail-update/*")).toBe("");
+	});
+
+	it("stops on a tag with the wrong package version", () => {
+		deployCopy(named);
+		git(up, "tag", "-a", "v2.0.0", "-m", "wrong");
+		expect(run()).toMatchObject({ status: "unsafe", branch: null });
+	});
+
 	it("refuses to run with uncommitted changes", () => {
 		deployCopy(named);
 		release("1.1.0", { "app.ts": APP + "x\n" });
@@ -475,6 +501,29 @@ describe("wrangler.jsonc merge", () => {
 		expect(r.problems).toEqual([]);
 		expect(r.value.migrations.at(-1)).toEqual({ tag: "v99", new_sqlite_classes: ["SyncDO"] });
 		expect(r.value.durable_objects.bindings.at(-1)).toEqual({ name: "SYNC", class_name: "SyncDO" });
+	});
+
+	it("detects a new tag that already means something different locally", () => {
+		const withTag = (name: string) => {
+			const cfg = parseJsonc(base);
+			cfg.migrations.push({ tag: "v99", new_sqlite_classes: [name] });
+			return JSON.stringify(cfg, null, 2);
+		};
+		const result = mergeWrangler({ base, ours: withTag("Local"), theirs: withTag("Remote") });
+		expect(result.problems.join(" ")).toMatch(/v99/);
+	});
+
+	it.each([
+		(cfg: any) => cfg.migrations.push({ tag: "v99", deleted_classes: ["MailboxDO"] }),
+		(cfg: any) => cfg.migrations.push(cfg.migrations[0]),
+		(cfg: any) => { cfg.durable_objects.bindings[0].script_name = "other"; },
+		(cfg: any) => { cfg.r2_buckets[0].bucket_name = "other"; },
+		(cfg: any) => { cfg.kv_namespaces[0].id = "other"; },
+		(cfg: any) => { cfg.vectorize[0].index_name = "other"; },
+	])("blocks destructive changes and storage redirects (%#)", (change) => {
+		const cfg = parseJsonc(base);
+		change(cfg);
+		expect(mergeWrangler({ base, ours: base, theirs: JSON.stringify(cfg) }).problems.length).toBeGreaterThan(0);
 	});
 
 	it("reports a value both changed and keeps the customer's", () => {

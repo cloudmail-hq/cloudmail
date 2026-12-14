@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Cloudflare, Inc. Licensed under the Apache License 2.0 (LICENSES/Apache-2.0.txt).
 // This file has been modified. This file as a whole is licensed under the Fair Core License (LICENSE).
 
+import { APP_VERSION } from "../../shared/app-version";
 import { DurableObject } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { eq, and, or, asc, desc, sql } from "drizzle-orm";
@@ -249,6 +250,12 @@ export class MailboxDO extends DurableObject<Env> {
 		super(state, env);
 		this.db = drizzle(this.ctx.storage, { schema });
 		applyMigrations(this.ctx.storage.sql, mailboxMigrations, this.ctx.storage);
+	}
+
+	/** Opening this object already ran pending migrations. Verify their receipts without reading mail. */
+	async verifiedSchemaVersion(): Promise<string | null> {
+		const applied = new Set(this.ctx.storage.sql.exec("SELECT name FROM d1_migrations").toArray().map((r) => r.name));
+		return mailboxMigrations.every(({ name }) => applied.has(name)) ? APP_VERSION : null;
 	}
 
 	/**

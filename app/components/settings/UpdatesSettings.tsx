@@ -1,16 +1,10 @@
-/**
- * Settings → Updates: the version this deployment runs, newer releases with
- * their notes, and how to install them. The app never updates itself: the
- * customer's copy of the repository does (the cloudmail-update workflow opens
- * a pull request; merging it deploys through Workers Builds).
- */
-
+import { PrepareUpdate, VerifyUpdate } from "./UpdateActions";
 import { CheckCircle2, CircleArrowUp, ExternalLink, ShieldAlert, TriangleAlert } from "lucide-react";
 import SafeMarkdown from "~/components/SafeMarkdown";
 import { useCheckForUpdates, useUpdates } from "~/queries/updates";
 import { InlineError, Pill, SECONDARY_BUTTON_CLASS, SectionHeading } from "./settings-ui";
 
-const UPGRADE_DOC = "https://github.com/cloudmail-hq/cloudmail/blob/main/docs/upgrade.md";
+
 
 function dateOf(iso: string): string {
 	const d = new Date(iso);
@@ -19,19 +13,21 @@ function dateOf(iso: string): string {
 
 export default function UpdatesSettings() {
 	const updates = useUpdates();
-	const { check, busy } = useCheckForUpdates();
+	const check = useCheckForUpdates();
+	const busy = updates.isFetching || check.isPending;
 	const data = updates.data;
 
 	return (
 		<section className="space-y-3">
-			<SectionHeading icon={CircleArrowUp} title="Updates" busy={updates.isFetching || busy}>
-				<button type="button" className={SECONDARY_BUTTON_CLASS} onClick={() => void check()} disabled={busy}>
+			<SectionHeading icon={CircleArrowUp} title="Updates" busy={busy}>
+				<button type="button" className={SECONDARY_BUTTON_CLASS} onClick={() => check.mutate()} disabled={busy}>
 					Check now
 				</button>
 			</SectionHeading>
 
 			<div className="space-y-4 rounded-[8px] bg-card p-5 ring-1 ring-border">
-				{updates.isError ? (
+				{(updates.isError || check.isError) && data && <InlineError message="Refresh failed. Showing the last result. Try again." />}
+				{updates.isError && !data ? (
 					<InlineError message="Couldn't load the update status." />
 				) : !data ? (
 					<p className="text-sm text-text-tertiary">Checking…</p>
@@ -58,44 +54,19 @@ export default function UpdatesSettings() {
 								) : data.error ? (
 									data.error
 								) : (
-									"This is the newest release."
+									data.latest === data.current ? "This is the newest release." : "No newer release was found."
 								)}
 							</span>
 						</div>
 
-						{data.updateAvailable ? (
-							<div className="space-y-2 rounded-[6px] bg-bg-muted p-4 text-sm text-text-secondary">
-								{data.security ? (
-									<p className="font-medium text-destructive">A newer release fixes a security problem. Update soon.</p>
-								) : null}
-								{data.manual ? (
-									<p className="font-medium text-warning-text">A newer release has a step to do by hand. Read its notes before you update.</p>
-								) : null}
-								<p className="font-medium text-text-primary">How to update</p>
-								<ol className="list-decimal space-y-1 pl-5">
-									<li>
-										Back up first: <span className="text-text-primary">Account &amp; security → Your data → Export</span>.
-									</li>
-									<li>
-										In your copy of the cloudmail repository on GitHub, open the pull request{" "}
-										<span className="text-text-primary">“Update cloudmail to {data.latest}”</span>. The{" "}
-										<span className="font-mono">cloudmail update</span> workflow opens it within a day of a release; to
-										get it now, run that workflow from the repository's Actions tab.
-									</li>
-									<li>Merge it. Workers Builds deploys the release in a few minutes.</li>
-								</ol>
-								<p>
-									On GitLab or deploying from your own computer? Run <span className="font-mono">npm run update</span> in
-									your copy, then merge the branch it makes.{" "}
-									<a href={UPGRADE_DOC} target="_blank" rel="noopener noreferrer" className="text-accent underline">
-										Upgrade guide
-									</a>
-								</p>
-							</div>
-						) : null}
+						{data.updateAvailable && data.error && <InlineError message={data.error} />}
+						{data.updateAvailable && data.latest && (
+							<PrepareUpdate key={data.latest} data={data} target={data.latest} />
+						)}
+						<VerifyUpdate data={data} />
 
 						{data.releases.length > 0 ? (
-							<ul className="space-y-4">
+							<ul aria-label="Release notes" className="space-y-4 break-words">
 								{data.releases.map((r) => (
 									<li key={r.version} className="space-y-2 border-t border-border/60 pt-4 first:border-t-0 first:pt-0">
 										<div className="flex flex-wrap items-center gap-2">
@@ -125,7 +96,7 @@ export default function UpdatesSettings() {
 						) : null}
 
 						<p className="text-xs text-text-tertiary">
-							Checked against cloudmail's release feed once an hour. Your licence covers every 1.x release.
+							{data.checkedAt ? `Last checked ${new Date(data.checkedAt).toLocaleString()}. ` : ""}Open dashboards check hourly. Your licence covers every 1.x release.
 						</p>
 					</>
 				)}

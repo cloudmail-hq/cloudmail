@@ -108,6 +108,17 @@ function appliedNames(db: DatabaseSync): string[] {
 }
 
 describe("schema", () => {
+	it("holds update requests across restarts and checks the actual migration receipts", () => {
+		expect(store.claimUpdate(T0)).toBe(true);
+		const { sql, tx } = adapter(db);
+		const reopened = new AuthStore(sql, tx);
+		expect(reopened.claimUpdate(T0 + 119_999)).toBe(false);
+		expect(reopened.claimUpdate(T0 + 120_000)).toBe(true);
+		expect(reopened.hasCurrentSchema()).toBe(true);
+		db.prepare("DELETE FROM applied_migrations WHERE name = ?").run(AUTH_MIGRATION_NAMES.at(-1)!);
+		expect(reopened.hasCurrentSchema()).toBe(false);
+	});
+
 	it("upgrades a database created by the first shipped migration", async () => {
 		// Recreate the v1 shape: run the current store, then roll the version and
 		// the v2 objects back, and reopen.

@@ -117,10 +117,10 @@ jobs:
           target=$(node -p 'require(process.argv[1]).target' "$r")
           current=$(node -p 'require(process.argv[1]).current' "$r")
           # The release's own notes and flags, from the CHANGELOG.md it ships.
-          git show "$branch:CHANGELOG.md" > "$RUNNER_TEMP/CHANGELOG.md"
+          git show "refs/cloudmail-releases/v$target:CHANGELOG.md" > "$RUNNER_TEMP/CHANGELOG.md"
           node scripts/release-notes.mjs --json "$RUNNER_TEMP/CHANGELOG.md" > "$RUNNER_TEMP/releases.json"
-          node - "$r" "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/body.md" <<'JS'
-          const [r, all] = process.argv.slice(2).map((f) => require(f));
+          node - "$r" "$RUNNER_TEMP/releases.json" "$RUNNER_TEMP/automerge" > "$RUNNER_TEMP/body.md" <<'JS'
+          const [r, all] = process.argv.slice(2, 4).map((f) => require(f));
           const cmp = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
           const between = all.filter((x) => cmp(x.version, r.current) > 0 && cmp(x.version, r.target) <= 0);
           const out = [`Updates cloudmail from **${r.current}** to **${r.target}**. Merging this deploys it.`, ""];
@@ -130,26 +130,27 @@ jobs:
           if (r.carried.length) out.push("Your own changes, carried over: " + r.carried.map((p) => "`" + p + "`").join(", "), "");
           if (r.configConflicts.length) {
             out.push("`wrangler.jsonc` values where yours and the release's differ. Yours were kept unless marked; check them:", "");
-            for (const c of r.configConflicts) out.push(`- \`${c.path}\`: yours \`${JSON.stringify(c.ours)}\`, the release's \`${JSON.stringify(c.theirs)}\`${c.kept === "release" ? " (the release's was kept)" : ""}`);
+            for (const c of r.configConflicts) out.push("- `" + c.path + "`" + (c.kept === "release" ? " (release value kept)" : ""));
             out.push("");
           }
           for (const n of r.notes) out.push(n, "");
+          const review = r.current.split(".")[0] !== r.target.split(".")[0] || r.workflowsKept.length || r.configConflicts.length ||
+            between.some((x) => x.security || x.manual || !x.notes) || !between.some((x) => x.version === r.target) ||
+            !all.some((x) => x.version === r.current) || new Set(between.map((x) => x.version)).size !== between.length;
+          require("node:fs").writeFileSync(process.argv[4], review ? "hold" : "ok");
+          if (review) out.push("Automatic merge is paused. Review the release notes, configuration and checks before merging.", "");
+          const start = out.length;
           for (const x of between) out.push(`## ${x.version} (${x.date})${x.security ? " · security" : ""}${x.manual ? " · manual step" : ""}`, "", x.notes, "");
-          out.push("---", "Prepared by `.github/workflows/cloudmail-update.yml`. To roll back after merging: your Worker → Deployments → the previous version → Rollback.");
+          if (Buffer.byteLength(out.join("\n")) > 55000) {
+            out.splice(start);
+            out.push("Read all release notes before merging: https://github.com/cloudmail-hq/cloudmail/blob/v" + r.target + "/CHANGELOG.md", "");
+          }
+          out.push("---", "After deployment, verify migrations in Settings → Updates. Check docs/upgrade.md before rolling back. A code rollback cannot undo schema changes.");
           // Kept in the description too, so a squash merge that uses it keeps
           // the record the next update reads.
           if (r.workflowsKept.length) out.push("", ...r.workflowsKept.map((p) => `Kept-workflow: ${p}`));
           console.log(out.join("\n"));
           JS
-          node -e '
-            const [r, all] = process.argv.slice(1).map((f) => require(f));
-            const cmp = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
-            const between = all.filter((x) => cmp(x.version, r.current) > 0 && cmp(x.version, r.target) <= 0);
-            const major = r.current.split(".")[0] !== r.target.split(".")[0];
-            // Workflow files the release changed and this job could not write: merging would deploy without them.
-            const kept = (r.workflowsKept || []).length > 0;
-            console.log(between.some((x) => x.security || x.manual) || major || kept ? "hold" : "ok");
-          ' "$r" "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/automerge"
           title="Update cloudmail to $target"
           # Commits on an update branch that this job didn't make (a workflow
           # file copied in, a fix, an amended commit, a local `npm run update`)
@@ -158,7 +159,7 @@ jobs:
           # the branch's "cloudmail-update-made" ref, which nobody else writes.
           # Anything else on the branch, amended commits included, is someone's.
           foreign() {
-            git fetch -q origin "refs/heads/$1" 2>/dev/null || return 1
+            git fetch -q origin "refs/heads/$1" 2>/dev/null || { echo "Could not verify the branch"; return 0; }
             local tip made
             tip="$(git rev-parse FETCH_HEAD)"
             made="$(git ls-remote origin "refs/cloudmail-update-made/$1" | cut -f1)"
@@ -168,7 +169,7 @@ jobs:
           # The branch as it is now (empty when it doesn't exist): the push below
           # replaces only this, so a commit pushed in between is never lost.
           remote_sha="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
-          if theirs="$(foreign "$branch")"; then
+          if [ -n "$remote_sha" ] && theirs="$(foreign "$branch")"; then
             echo "::notice::$branch has commits not made by this workflow; leaving it as it is."
             existing=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
             if [ -n "$existing" ]; then
@@ -259,6 +260,10 @@ jobs:
               done
             fi
             if [ "$conclusion" = "success" ]; then
+              if [ "$(git ls-remote origin "refs/heads/$BASE" | cut -f1)" != "$(git rev-parse HEAD)" ]; then
+                gh pr comment "$pr" --body "The deployment branch changed during CI. Run cloudmail update again to test the new base."
+                exit 0
+              fi
               gh pr merge "$pr" --merge --match-head-commit "$sha"
             else
               if [ -n "$conclusion" ]; then what="ended with \`$conclusion\`"; else what="did not finish"; fi
@@ -283,7 +288,7 @@ jobs:
             for (const p of r.conflicts) out.push(`- \`${p}\``);
             out.push("", "Undo your change to them (or apply it again after updating), then run this workflow again: Actions → cloudmail update → Run workflow. Or run `npm run update` locally and resolve it there.");
           } else {
-            out.push(`The update to cloudmail **${r.target}** was stopped, because deploying it would lose data:`, "");
+            out.push(`The update to cloudmail **${r.target}** was stopped, because the result could not be verified:`, "");
             for (const p of r.problems) out.push(`- ${p}`);
             out.push("", "Nothing was changed. Ask on https://github.com/cloudmail-hq/cloudmail/discussions.");
           }

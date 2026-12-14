@@ -45,6 +45,9 @@ export interface Env extends Cloudflare.Env {
 	APP_URL?: string;
 	/** Licence server base URL. Default https://licence.trycloudmail.com. */
 	LICENCE_SERVER_URL?: string;
+	/** Optional repository and repository-scoped Actions secret for guided updates. */
+	CLOUDMAIL_UPDATE_REPOSITORY?: string;
+	CLOUDMAIL_UPDATE_TOKEN?: string;
 	/**
 	 * From address for password reset emails, `Name <addr>` or a bare address.
 	 * Unset means `no-reply@<first configured domain>`. See

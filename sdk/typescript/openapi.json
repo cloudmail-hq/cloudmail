@@ -18258,6 +18258,18 @@
 												]
 											}
 										},
+										"incomplete": {
+											"type": "boolean"
+										},
+										"repository": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"canPrepare": {
+											"type": "boolean"
+										},
 										"checkedAt": {
 											"type": [
 												"integer",
@@ -18290,6 +18302,169 @@
 					},
 					"403": {
 						"$ref": "#/components/responses/Forbidden"
+					}
+				},
+				"x-token-scope": "admin"
+			}
+		},
+		"/api/v1/system/updates/prepare": {
+			"post": {
+				"operationId": "prepareSystemUpdate",
+				"tags": [
+					"Meta"
+				],
+				"summary": "Request a release in the configured GitHub repository (admin browser session only)",
+				"description": "Dispatches cloudmail-update.yml for the reviewed version. Acceptance does not mean the Worker has deployed.",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"version": {
+										"type": "string"
+									},
+									"confirmed": {
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"version",
+									"confirmed"
+								]
+							}
+						}
+					}
+				},
+				"responses": {
+					"202": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"version": {
+											"type": "string"
+										},
+										"runId": {
+											"type": [
+												"integer",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"version",
+										"runId"
+									]
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"502": {
+						"$ref": "#/components/responses/BadGateway"
+					}
+				},
+				"x-token-scope": "admin"
+			}
+		},
+		"/api/v1/system/updates/verify": {
+			"post": {
+				"operationId": "verifySystemUpdate",
+				"tags": [
+					"Meta"
+				],
+				"summary": "Open and verify the account store and one page of mailboxes (admin browser session only)",
+				"description": "Opening a mailbox runs outstanding migrations. Repeat with the returned cursor until null. Failed contains mailbox ids.",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"version": {
+										"type": "string"
+									},
+									"cursor": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"version"
+								]
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"version": {
+											"type": "string"
+										},
+										"checked": {
+											"type": "integer"
+										},
+										"failed": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"cursor": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"version",
+										"checked",
+										"failed",
+										"cursor"
+									]
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
 					}
 				},
 				"x-token-scope": "admin"

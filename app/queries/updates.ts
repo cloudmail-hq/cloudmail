@@ -1,54 +1,32 @@
-/** Is a newer cloudmail release out? Server side in `workers/lib/updates.ts`. */
-
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "~/services/api";
+import type { UpdateStatus } from "../../shared/updates";
+export type { ReleaseInfo, UpdateStatus } from "../../shared/updates";
 
-export interface ReleaseInfo {
-	version: string;
-	published_at: string;
-	security: boolean;
-	manual: boolean;
-	notes: string;
-	url: string;
-}
-
-export interface UpdateStatus {
-	current: string;
-	latest: string | null;
-	updateAvailable: boolean;
-	security: boolean;
-	manual: boolean;
-	releases: ReleaseInfo[];
-	checkedAt: number | null;
-	error: string | null;
-}
-
-const PATH = "/api/v1/system/updates";
+export const UPDATES_PATH = "/api/v1/system/updates";
 export const updatesKey = ["system-updates"] as const;
 
 export function useUpdates(enabled = true) {
 	return useQuery({
 		queryKey: updatesKey,
-		queryFn: ({ signal }) => request<UpdateStatus>(PATH, { method: "GET", signal }),
+		queryFn: ({ signal }) => request<UpdateStatus>(UPDATES_PATH, { signal }),
 		enabled,
-		// The server keeps the answer for an hour; asking it more often changes nothing.
 		staleTime: 30 * 60_000,
+		// staleTime alone never checks again in an inbox that stays open.
+		refetchInterval: (q) => q.state.error || q.state.data?.error ? 5 * 60_000 : 60 * 60_000,
+		refetchOnWindowFocus: true,
 		retry: false,
 	});
 }
 
-/** "Check now": asks the release feed again and replaces the cached answer. */
 export function useCheckForUpdates() {
 	const qc = useQueryClient();
-	const [busy, setBusy] = useState(false);
-	const check = async () => {
-		setBusy(true);
-		try {
-			qc.setQueryData(updatesKey, await request<UpdateStatus>(`${PATH}?refresh=1`, { method: "GET" }));
-		} finally {
-			setBusy(false);
-		}
-	};
-	return { check, busy };
+	return useMutation({
+		mutationFn: async () => {
+			await qc.cancelQueries({ queryKey: updatesKey });
+			return request<UpdateStatus>(UPDATES_PATH + "?refresh=1");
+		},
+		onSuccess: (data) => { qc.setQueryData(updatesKey, data); },
+		retry: false,
+	});
 }

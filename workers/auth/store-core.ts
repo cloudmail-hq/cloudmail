@@ -1195,6 +1195,21 @@ export class AuthStore implements AuthStoreApi, SuppressionStoreApi, PrivacyStor
 		return this.all(query, ...bindings)[0] ?? null;
 	}
 
+	/** One atomic claim across Worker isolates, including when GitHub times out after accepting the request. */
+	claimUpdate(now: number): boolean {
+		return this.one(
+			`INSERT INTO meta (key, value) VALUES ('update_dispatch_until', ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE CAST(meta.value AS INTEGER) <= ?
+			 RETURNING value`,
+			String(now + 120_000), now,
+		) !== null;
+	}
+
+	hasCurrentSchema(): boolean {
+		const applied = new Set(this.all("SELECT name FROM applied_migrations").map((row) => String(row.name)));
+		return AUTH_MIGRATION_NAMES.every((name) => applied.has(name));
+	}
+
 	/** Bring the schema up to date. Idempotent; each step commits atomically. */
 	private migrate(): void {
 		this.sql.exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);

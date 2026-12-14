@@ -13,6 +13,7 @@ import {
   Bell,
   Bot,
   Cloud,
+  CircleArrowUp,
   Contrast,
   Cpu,
   Eye,
@@ -130,6 +131,7 @@ export default function AppSettingsPage() {
     products: Package,
     privacy: Shield,
     status: Activity,
+    updates: CircleArrowUp,
     "agent-inboxes": Inbox,
     "ai-providers": Cpu,
   };
