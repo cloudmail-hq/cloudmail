@@ -551,7 +551,7 @@ describe("backfill of rows written before the index", () => {
 });
 
 describe("review fixes", () => {
-	it("stores the enrollment before its steps, so a due first step is never cancelled mid-enrolment", async () => {
+	it("stores the enrollment after its steps, and dispatch waits for it instead of cancelling a due step", async () => {
 		const h = harness();
 		markBackfillDone(h.bucket);
 		putTemplate(h.bucket);
@@ -562,10 +562,18 @@ describe("review fixes", () => {
 			order.push(key.split("/")[0]);
 			return put(key, value);
 		};
-		await enroll(h, "p1");
-		const firstRow = order.indexOf("sequence-emails");
-		expect(order.indexOf("sequence-enrollments")).toBeGreaterThanOrEqual(0);
-		expect(order.indexOf("sequence-enrollments")).toBeLessThan(firstRow);
+		const { enrollment, scheduledEmails } = await enroll(h, "p1");
+		expect(order.lastIndexOf("sequence-emails")).toBeLessThan(order.indexOf("sequence-enrollments"));
+		// A tick that lands before the enrollment exists leaves the due step pending.
+		h.bucket.put = put;
+		const enrollmentObj = h.bucket.store.get(`sequence-enrollments/${enrollment.id}.json`)!;
+		h.bucket.store.delete(`sequence-enrollments/${enrollment.id}.json`);
+		const early = await dispatchDueSequenceEmails(h.env, { limit: 5 });
+		expect(early.sent).toBe(0);
+		expect(JSON.parse(h.bucket.store.get(`sequence-emails/${scheduledEmails[0].id}.json`)!.value).status).toBe("pending");
+		h.bucket.store.set(`sequence-enrollments/${enrollment.id}.json`, enrollmentObj);
+		const later = await dispatchDueSequenceEmails(h.env, { limit: 5 });
+		expect(later.sent).toBe(1);
 	});
 
 	it("cancels every step of an enrollment even when marker cleanup fails", async () => {
@@ -586,7 +594,7 @@ describe("review fixes", () => {
 });
 
 describe("enrolment that fails part way", () => {
-	it("cancels the enrollment so a retry is not blocked as already enrolled", async () => {
+	it("leaves nothing active, so a retry is not blocked as already enrolled", async () => {
 		const h = harness();
 		markBackfillDone(h.bucket);
 		putTemplate(h.bucket);
@@ -598,9 +606,11 @@ describe("enrolment that fails part way", () => {
 			return put(key, value);
 		};
 		await expect(enroll(h, "p1")).rejects.toThrow("R2 put failed");
+		// Nothing active is left behind: no enrollment, and the written row is cancelled.
 		const enrollments = [...h.bucket.store.entries()].filter(([k]) => k.startsWith("sequence-enrollments/"));
-		expect(enrollments).toHaveLength(1);
-		expect(JSON.parse(enrollments[0][1].value).status).toBe("cancelled");
+		expect(enrollments).toHaveLength(0);
+		const written = [...h.bucket.store.entries()].filter(([k]) => k.startsWith("sequence-emails/"));
+		expect(written.every(([, v]) => JSON.parse(v.value).status === "cancelled")).toBe(true);
 		h.bucket.put = put;
 		await expect(enroll(h, "p1")).resolves.toBeTruthy();
 	});
@@ -742,5 +752,21 @@ describe("backfill budget with marker checks", () => {
 		const r = await sequences.ensureDueIndex(h.r2, { budget });
 		expect(h.bucket.total()).toBeLessThanOrEqual(budget);
 		expect(r.scanned).toBeGreaterThan(0);
+	});
+});
+
+describe("legacy detection on later backfill ticks", () => {
+	it("does not count this version's own sends as legacy rows", async () => {
+		const h = harness();
+		putTemplate(h.bucket);
+		putSequence(h.bucket, "seq-1", [0]);
+		for (let i = 0; i < 30; i++) await enroll(h, `p${i}`);
+		// Tick 1 scans part of the rows, then dispatch sends some due steps.
+		await sequences.ensureDueIndex(h.r2, { budget: 40 });
+		await dispatchDueSequenceEmails(h.env, { limit: 25 });
+		// Later ticks finish pass 1 over rows that now include this version's sends.
+		let r = { ready: false } as { ready: boolean };
+		for (let i = 0; i < 20 && !r.ready; i++) r = await sequences.ensureDueIndex(h.r2, { budget: 40 });
+		expect(r.ready).toBe(true);
 	});
 });

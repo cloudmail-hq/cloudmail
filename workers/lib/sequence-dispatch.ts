@@ -156,6 +156,12 @@ async function dispatchOne(
 	// re-check rather than trust it: cancellation writes one object per step, and a
 	// partial failure there would otherwise keep sending a sequence the user
 	// explicitly stopped.
+	// No enrollment yet: `enrollPerson` writes it after the rows, so a step
+	// that has only just come due may belong to one being written. Leave it
+	// pending for a while; past that it is an orphan and is cancelled.
+	if (!enrollment && Math.floor(Date.now() / 1000) - pending.scheduledAt < sequences.ENROLLING_GRACE_SECONDS) {
+		return "skipped";
+	}
 	if (!enrollment || enrollment.status !== "active") {
 		await sequences.cancelScheduledEmail(env.BUCKET, pending.id);
 		return "skipped";

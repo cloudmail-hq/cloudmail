@@ -109,6 +109,13 @@ const DUE_TIME_DIGITS = 12;
 const ORPHAN_MARKER_GRACE_MS = 15 * 60 * 1000;
 
 /**
+ * How long the dispatcher leaves a due step alone when its enrollment cannot
+ * be read: `enrollPerson` writes the enrollment after the rows, so a
+ * zero-delay step can be due a moment before its enrollment exists.
+ */
+export const ENROLLING_GRACE_SECONDS = ORPHAN_MARKER_GRACE_MS / 1000;
+
+/**
  * Due-index keys one dispatch tick may look at while paging past stale
  * markers. Each due key costs one row read, so this also bounds those reads.
  */
@@ -300,6 +307,7 @@ export async function ensureDueIndex(
   let after = state.after;
   let finished = false;
   let sawLegacy = state.sawLegacy === true;
+  const firstTick = state.pass === 1 && state.after === null;
   // Reserve one call for saving progress.
   while (budget > 1) {
     // One list call, then per row at most one read, one marker write (two keys
@@ -334,7 +342,12 @@ export async function ensureDueIndex(
         (row): row is SequenceEmail => indexable(row) && row.status === "pending",
       );
       if (state.pass === 1 && !sawLegacy) {
-        if (pending.length < chunk.length) sawLegacy = true;
+        // A row that is not pending can only have been made terminal by an
+        // older version on pass 1's first tick (this version's dispatch runs
+        // after the scan, and has not run yet). On later ticks it may be one
+        // of this version's own sends, so only a pending row without a marker
+        // (which this version never writes) counts then.
+        if (firstTick && pending.length < rows.filter(indexable).length) sawLegacy = true;
         else {
           const marked = await Promise.all(pending.map((row) => bucket.head(pendingKey(row))));
           budget -= pending.length;
@@ -640,35 +653,32 @@ export async function enrollPerson(
     scheduledEmails.push(scheduledEmail);
   }
 
-  // The enrollment goes first. The dispatcher cancels a due step whose
-  // enrollment it cannot read, so writing it last let a zero-delay first step
-  // be cancelled while later steps were still being written. A failed step
-  // write rolls the enrollment back (below); only a crash of the isolate
-  // itself can leave it active with fewer rows.
-  await bucket.put(enrollmentKey(enrollmentId), JSON.stringify(enrollment));
-
+  // Order: every step's markers, then every row, then the enrollment.
+  // - Markers before rows: a crash between them leaves a marker without a
+  //   pending row (cleaned up by the dispatcher), never a pending row the
+  //   dispatcher cannot find.
+  // - Enrollment last: a crash before it leaves no active enrollment, so the
+  //   person is not stuck as "already enrolled". The dispatcher leaves a due
+  //   step whose enrollment it cannot read alone for ENROLLING_GRACE_SECONDS
+  //   (see sequence-dispatch.ts), so a zero-delay first step waits for the
+  //   enrollment instead of being cancelled or sent before the rest of the
+  //   sequence exists; after that it is an orphan and is cancelled.
+  let rowsWritten = 0;
   try {
-    // Every step's markers first, then the rows. A crash in between leaves a
-    // marker without a pending row (cleaned up by the dispatcher), never a
-    // pending row the dispatcher cannot find. All markers before any row, so
-    // a zero-delay first step that is sent while later rows are still being
-    // written cannot complete the enrollment: the completion check counts a
-    // marker whose row is not there yet as a step being written.
     for (const scheduledEmail of scheduledEmails) await writeIndexMarkers(bucket, scheduledEmail);
     for (const scheduledEmail of scheduledEmails) {
       await bucket.put(scheduledEmailKey(scheduledEmail.id), JSON.stringify(scheduledEmail));
+      rowsWritten += 1;
     }
+    await bucket.put(enrollmentKey(enrollmentId), JSON.stringify(enrollment));
   } catch (e) {
-    // A step failed to write. Leaving the enrollment `active` would block a
-    // retry ("already enrolled") and, with no rows to send, never complete.
-    // Cancel it and whatever was written, best effort, then report the error
-    // so the caller can retry from scratch.
-    await cancelEnrollment(bucket, enrollmentId).catch((err) =>
-      console.error(`sequence enroll: could not roll back ${enrollmentId}:`, (err as Error).message),
-    );
-    // Markers of steps whose row was never written: the cancel keeps those
-    // for the grace window (they look like steps being written), and nothing
-    // lists this enrollment again afterwards.
+    // Nothing is active yet. Cancel the rows that were written and drop every
+    // marker, best effort, so a retry starts clean; then report the error.
+    for (const scheduledEmail of scheduledEmails.slice(0, rowsWritten)) {
+      await bucket
+        .put(scheduledEmailKey(scheduledEmail.id), JSON.stringify({ ...scheduledEmail, status: "cancelled" }))
+        .catch((err) => console.error(`sequence enroll: could not cancel ${scheduledEmail.id}:`, (err as Error).message));
+    }
     for (const scheduledEmail of scheduledEmails) await removeIndexMarkersQuietly(bucket, scheduledEmail);
     throw e;
   }

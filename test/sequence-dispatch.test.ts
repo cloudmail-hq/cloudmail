@@ -330,12 +330,23 @@ describe("cancellation and missing data", () => {
 	it("cancels a step whose enrollment has vanished", async () => {
 		const h = harness();
 		putTemplate(h, "welcome");
-		putStep(h, "step-1");
+		// Due long enough ago that it cannot be an enrolment still being written.
+		putStep(h, "step-1", { scheduledAt: now() - 2 * HOUR });
 
 		const result = await dispatchDueSequenceEmails(h.env);
 
 		expect(result.skipped).toBe(1);
 		expect(readStep(h, "step-1").status).toBe("cancelled");
+	});
+
+	it("leaves a just-due step alone while its enrollment may still be being written", async () => {
+		const h = harness();
+		putTemplate(h, "welcome");
+		putStep(h, "step-1", { scheduledAt: now() - 60 });
+
+		await dispatchDueSequenceEmails(h.env);
+
+		expect(readStep(h, "step-1").status).toBe("pending");
 	});
 
 	it("cancels a step whose template was deleted rather than retrying forever", async () => {
