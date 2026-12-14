@@ -89,10 +89,10 @@ const REMOTE_IMAGE_SAVE_HINT =
  * so no reading preference may hide part of it.
  */
 export function splitCardBody(
-	raw: string,
+	raw: string | null | undefined,
 	{ hideSignatures, wholeBody }: { hideSignatures: boolean; wholeBody: boolean },
 ): { visible: string; quoted: string; hasQuote: boolean } {
-	if (wholeBody) return { visible: raw, quoted: "", hasQuote: false };
+	if (wholeBody) return { visible: raw ?? "", quoted: "", hasQuote: false };
 	return splitQuotedBody(hideSignatures ? stripSignatureBlocks(raw) : raw);
 }
 
