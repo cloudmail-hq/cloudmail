@@ -356,7 +356,8 @@ function Detail({
 			</header>
 
 			<div className="min-h-0 flex-1 overflow-y-auto pb-6 smooth-scroll">
-				{conversation ? (
+				{/* A thread whose only message is the approved copy has nothing to show above the held card. */}
+				{conversation && !(thread.data?.length && layout.messages.length === 0) ? (
 					<ApprovalConversation
 						mailboxId={mailboxId}
 						threadId={conversation.threadId}

@@ -252,10 +252,16 @@ describe("buildEmailDocument blocked images", () => {
 	});
 });
 
-describe("buildEmailDocument viewport heights", () => {
-	it("ignores vh heights in a frame that sizes itself, so it cannot grow on every report", async () => {
-		const { buildEmailDocument } = await import("../app/lib/email-document");
-		expect(buildEmailDocument({ cleanBody: "<p>x</p>", autoSize: true, theme: "light" })).toContain('#tt-mail-body [style*="vh"]');
-		expect(buildEmailDocument({ cleanBody: "<p>x</p>", theme: "light" })).not.toContain('[style*="vh"]');
+describe("prepareEmailHtml viewport heights", () => {
+	it("drops height and min-height in vh, which would grow the frame on every report", () => {
+		const { html } = prepareEmailHtml('<div style="min-height:100vh;height: 50dvh;color:red">x</div>', options);
+		expect(html).not.toMatch(/vh/);
+		expect(html).toContain("color:red");
+	});
+
+	it("keeps a fixed height and other vh properties", () => {
+		const { html } = prepareEmailHtml('<div style="height:200px;max-height:40vh">x</div>', options);
+		expect(html).toContain("height:200px");
+		expect(html).toContain("max-height:40vh");
 	});
 });

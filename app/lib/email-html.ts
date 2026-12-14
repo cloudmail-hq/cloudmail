@@ -97,6 +97,13 @@ const REMOTE_URL = /^(https?:)?\/\//i;
 const PLACEHOLDER_GIF =
 	"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
+/**
+ * A `height` or `min-height` given in viewport units. The reader's frame is
+ * as tall as its content, so its viewport is the message itself: such a height
+ * grows with every height report. Only these declarations go.
+ */
+const STYLE_VIEWPORT_HEIGHT = /(^|;)\s*(?:min-)?height\s*:[^;]*\d\s*(?:s|l|d)?vh\b[^;]*/gi;
+
 /** Remote `url(...)` in an inline style: the CSS route to the same fetch. */
 const STYLE_REMOTE_URL = /url\(\s*(["']?)\s*(?:https?:)?\/\/[^)]*?\1\s*\)/gi;
 
@@ -191,7 +198,7 @@ export function prepareEmailHtml(
 	// Neither goes through the proxy, so neither may reach the network.
 	out = out.replace(/\ssrcset=(["']).*?\1/gi, "");
 	out = out.replace(/(\sstyle=)(["'])(.*?)\2/gi, (_m, attr: string, quote: string, css: string) =>
-		`${attr}${quote}${css.replace(STYLE_REMOTE_URL, "none")}${quote}`,
+		`${attr}${quote}${css.replace(STYLE_REMOTE_URL, "none").replace(STYLE_VIEWPORT_HEIGHT, "$1")}${quote}`,
 	);
 
 	let cleanedLinkCount = 0;
