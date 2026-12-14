@@ -115,7 +115,7 @@ export default function ApprovalConversation({ mailboxId, threadId, layout, isLo
 					email={msg}
 					mailboxId={mailboxId}
 					mailboxEmail={mailboxId}
-					expanded={expanded.has(msg.id)}
+					expanded={layout.messages.length === 1 || expanded.has(msg.id)}
 					onToggle={() => toggle(msg.id)}
 					// A lone message stays open: the header is not a keyboard control.
 					collapsible={layout.messages.length > 1}
