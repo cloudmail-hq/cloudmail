@@ -5,7 +5,7 @@
 // Do not import it from @cloudflare/workers-types - the two declarations are
 // structurally incompatible and every call site fails to typecheck.
 
-import { listAllKeys, listJsonUnderPrefix } from "./r2";
+import { listJsonUnderPrefix } from "./r2";
 
 export interface SequenceStep {
   order: number;
@@ -148,6 +148,13 @@ async function removeIndexMarkers(bucket: R2Bucket, email: SequenceEmail): Promi
   if (!indexable(email)) return;
   // One subrequest: R2 deletes up to 1000 keys per call.
   await bucket.delete([dueKey(email), pendingKey(email)]);
+}
+
+/** `removeIndexMarkers` after an authoritative row write: failures are logged, not thrown. */
+async function removeIndexMarkersQuietly(bucket: R2Bucket, email: SequenceEmail): Promise<void> {
+  await removeIndexMarkers(bucket, email).catch((e) =>
+    console.error(`sequence index: could not remove markers for ${email.id}:`, (e as Error).message),
+  );
 }
 
 async function readScheduledEmail(bucket: R2Bucket, id: string): Promise<SequenceEmail | null> {
@@ -339,28 +346,41 @@ export async function ensureDueIndex(
 /**
  * The pending steps of one enrollment, read through its markers.
  *
- * Markers whose row is gone or no longer pending are deleted on the way. A
- * missing row here can't be an enrollment still being written: the enrollment
- * object is stored after all of its rows, and callers have already read it.
+ * Markers whose row is no longer pending are deleted on the way. A marker
+ * whose row does not exist yet may belong to a row still being written
+ * (`enrollPerson` stores the enrollment first, then each step's markers and
+ * row), so within ORPHAN_MARKER_GRACE_MS it is kept and reported in
+ * `writing`; callers deciding "is anything left?" must count it as pending.
  */
 async function pendingEmailsOfEnrollment(
   bucket: R2Bucket,
   enrollmentId: string,
-): Promise<SequenceEmail[]> {
+): Promise<SequenceEmail[] & { writing?: number }> {
   const prefix = `${PENDING_PREFIX}${enrollmentId}/`;
-  const keys = await listAllKeys(bucket, prefix);
+  const objects: { key: string; uploaded?: Date }[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await bucket.list({ prefix, limit: 1000, cursor });
+    for (const o of page.objects) objects.push({ key: o.key, uploaded: o.uploaded });
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
   const rows = await Promise.all(
-    keys.map(async (key) => ({ key, row: await readScheduledEmail(bucket, key.slice(prefix.length)) })),
+    objects.map(async (o) => ({ ...o, row: await readScheduledEmail(bucket, o.key.slice(prefix.length)) })),
   );
 
-  const pending: SequenceEmail[] = [];
+  const nowMs = Date.now();
+  const pending: SequenceEmail[] & { writing?: number } = [];
+  let writing = 0;
   const stale: string[] = [];
-  for (const { key, row } of rows) {
+  for (const { key, uploaded, row } of rows) {
     if (row && row.status === "pending" && row.enrollmentId === enrollmentId) pending.push(row);
+    else if (!row && (uploaded ? nowMs - new Date(uploaded).getTime() : Infinity) <= ORPHAN_MARKER_GRACE_MS) writing += 1;
     else stale.push(key);
   }
   if (stale.length > 0) await bucket.delete(stale);
-  return pending.sort((a, b) => a.scheduledAt - b.scheduledAt);
+  pending.sort((a, b) => a.scheduledAt - b.scheduledAt);
+  pending.writing = writing;
+  return pending;
 }
 
 // ==================== Sequences CRUD ====================
@@ -578,14 +598,22 @@ export async function enrollPerson(
     };
     
     scheduledEmails.push(scheduledEmail);
+  }
+
+  // The enrollment goes first. The dispatcher cancels a due step whose
+  // enrollment it cannot read, so writing it last let a zero-delay first step
+  // be cancelled while later steps were still being written. A crash after
+  // this write leaves an active enrollment with fewer rows, which the
+  // completion check closes once those rows are sent.
+  await bucket.put(enrollmentKey(enrollmentId), JSON.stringify(enrollment));
+
+  for (const scheduledEmail of scheduledEmails) {
     // Markers first, then the row: a crash in between leaves a marker without a
     // pending row (cleaned up by the dispatcher), never a pending row the
     // dispatcher cannot find.
     await writeIndexMarkers(bucket, scheduledEmail);
     await bucket.put(scheduledEmailKey(scheduledEmail.id), JSON.stringify(scheduledEmail));
   }
-  
-  await bucket.put(enrollmentKey(enrollmentId), JSON.stringify(enrollment));
   
   return { enrollment, scheduledEmails };
 }
@@ -619,7 +647,11 @@ export async function cancelEnrollment(
         status: "cancelled",
       };
       await bucket.put(scheduledEmailKey(email.id), JSON.stringify(updatedEmail));
-      await removeIndexMarkers(bucket, email);
+      // Best effort: the row is the truth and now says cancelled. A marker
+      // left behind is removed by the dispatcher without sending, and a throw
+      // here would leave this enrollment's later rows (and the caller's later
+      // enrollments, for stop-on-reply) uncancelled.
+      await removeIndexMarkersQuietly(bucket, email);
     }
   }
   
@@ -651,7 +683,7 @@ export async function cancelScheduledEmail(
 
   const updated: SequenceEmail = { ...email, status: "cancelled" };
   await bucket.put(scheduledEmailKey(emailId), JSON.stringify(updated));
-  await removeIndexMarkers(bucket, email);
+  await removeIndexMarkersQuietly(bucket, email);
   return true;
 }
 
@@ -776,6 +808,14 @@ export async function markEmailSent(
     sentEmailId,
   };
 
+  // During the backfill the completion check is deferred (see below). Its
+  // marker goes BEFORE the row turns terminal: once the row says sent the step
+  // is never retried, so a recheck written after it and lost would leave the
+  // enrollment active for good. A recheck for a row that then fails to save is
+  // harmless (the check finds the step still pending).
+  const indexReady = await dueIndexReady(bucket);
+  if (!indexReady) await bucket.put(`${RECHECK_PREFIX}${email.enrollmentId}`, "");
+
   await bucket.put(scheduledEmailKey(emailId), JSON.stringify(updated));
   // Not fatal: the message has gone out and the row says so. A marker left
   // behind is deleted by `getPendingEmails` without sending, and throwing here
@@ -784,18 +824,13 @@ export async function markEmailSent(
     console.error(`sequence index: could not remove markers for ${emailId}:`, (e as Error).message),
   );
 
-  // Check if this was the last email in the sequence.
-  if (await dueIndexReady(bucket)) {
-    await completeIfNoPendingSteps(bucket, email.enrollmentId);
-  } else {
-    // Until the backfill is done, "no pending markers" does not prove "no
-    // pending rows", and the only exact answer is a scan of every row. That
-    // scan, once per send, is what pushed the old cron past the subrequest
-    // limit. Put the check off instead; `completeDeferredEnrollments` runs it
-    // once the index is complete. The enrollment stays `active` a little
-    // longer, which only delays re-enrolling the same person.
-    await bucket.put(`${RECHECK_PREFIX}${email.enrollmentId}`, "");
-  }
+  // Check if this was the last email in the sequence. Until the backfill is
+  // done, "no pending markers" does not prove "no pending rows", and the only
+  // exact answer is a scan of every row; that scan, once per send, is what
+  // pushed the old cron past the subrequest limit. So the check is deferred
+  // to `completeDeferredEnrollments` (marker written above). The enrollment
+  // stays `active` a little longer, which only delays re-enrolling the person.
+  if (indexReady) await completeIfNoPendingSteps(bucket, email.enrollmentId);
 
   return updated;
 }
@@ -808,7 +843,9 @@ export async function markEmailSent(
 async function completeIfNoPendingSteps(bucket: R2Bucket, enrollmentId: string): Promise<void> {
   const enrollment = await getEnrollment(bucket, enrollmentId);
   if (!enrollment || enrollment.status !== "active") return;
-  if ((await pendingEmailsOfEnrollment(bucket, enrollmentId)).length > 0) return;
+  const left = await pendingEmailsOfEnrollment(bucket, enrollmentId);
+  // A step still being written counts as left.
+  if (left.length > 0 || (left.writing ?? 0) > 0) return;
   const completedEnrollment: SequenceEnrollment = { ...enrollment, status: "completed" };
   await bucket.put(enrollmentKey(enrollment.id), JSON.stringify(completedEnrollment));
 }
@@ -826,7 +863,9 @@ export async function completeDeferredEnrollments(
   options: { limit?: number } = {},
 ): Promise<number> {
   if (!(await dueIndexReady(bucket))) return 0;
-  const page = await bucket.list({ prefix: RECHECK_PREFIX, limit: options.limit ?? 25 });
+  // Few per tick: each check reads every pending marker of its enrollment, so
+  // the cost follows sequence length, not this count. Run after the sends.
+  const page = await bucket.list({ prefix: RECHECK_PREFIX, limit: options.limit ?? 5 });
   for (const { key } of page.objects) {
     await completeIfNoPendingSteps(bucket, key.slice(RECHECK_PREFIX.length));
     await bucket.delete(key);

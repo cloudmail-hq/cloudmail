@@ -321,13 +321,17 @@ describe("dispatch reads only due steps", () => {
 		putSequence(h.bucket, "seq-1", [0]);
 		const enrolled = [];
 		for (let i = 0; i < 6; i++) enrolled.push(await enroll(h, `p${i}`));
-		// Make p5 the most overdue by rescheduling its row; its marker is now stale.
+		// Make p5 the most overdue, with a marker at its new time (what a
+		// reschedule writes), and the others a little overdue.
 		const target = enrolled[5].scheduledEmails[0];
-		h.bucket.set(`sequence-emails/${target.id}.json`, JSON.stringify({ ...target, scheduledAt: now() - 10 * HOUR }));
-		// The rescheduled time needs a marker of its own; dispatch writes it when it
-		// meets the old one. Do one tick with the default limit to settle the index.
+		const moved = { ...target, scheduledAt: now() - 10 * HOUR };
+		h.bucket.set(`sequence-emails/${target.id}.json`, JSON.stringify(moved));
+		h.bucket.set(`sequence-due/${String(Math.floor(moved.scheduledAt)).padStart(12, "0")}-${target.id}`, "");
 		const first = await dispatchDueSequenceEmails(h.env, { limit: 2 });
 		expect(first.sent).toBe(2);
+		// The most overdue step is in the first batch, whatever its id sorts as.
+		const sentRow = JSON.parse(h.bucket.store.get(`sequence-emails/${target.id}.json`)!.value);
+		expect(sentRow.status).toBe("sent");
 
 		const rest = await dispatchDueSequenceEmails(h.env, { limit: 10 });
 		expect(first.sent + rest.sent).toBe(6);
@@ -543,5 +547,40 @@ describe("backfill of rows written before the index", () => {
 
 	it("the default budget leaves room for dispatch under the 1,000-subrequest limit", () => {
 		expect(sequences.BACKFILL_SUBREQUEST_BUDGET).toBeLessThanOrEqual(400);
+	});
+});
+
+describe("review fixes", () => {
+	it("stores the enrollment before its steps, so a due first step is never cancelled mid-enrolment", async () => {
+		const h = harness();
+		markBackfillDone(h.bucket);
+		putTemplate(h.bucket);
+		putSequence(h.bucket, "seq-1", [0, 24]);
+		const order: string[] = [];
+		const put = h.bucket.put.bind(h.bucket);
+		h.bucket.put = async (key: string, value: string) => {
+			order.push(key.split("/")[0]);
+			return put(key, value);
+		};
+		await enroll(h, "p1");
+		const firstRow = order.indexOf("sequence-emails");
+		expect(order.indexOf("sequence-enrollments")).toBeGreaterThanOrEqual(0);
+		expect(order.indexOf("sequence-enrollments")).toBeLessThan(firstRow);
+	});
+
+	it("cancels every step of an enrollment even when marker cleanup fails", async () => {
+		const h = harness();
+		markBackfillDone(h.bucket);
+		putTemplate(h.bucket);
+		putSequence(h.bucket, "seq-1", [24, 48, 72]);
+		const { enrollment, scheduledEmails } = await enroll(h, "p1");
+		h.bucket.delete = async () => {
+			throw new Error("R2 delete failed");
+		};
+		await expect(sequences.cancelEnrollment(h.r2, enrollment.id)).resolves.toBe(true);
+		for (const step of scheduledEmails) {
+			const row = JSON.parse(h.bucket.store.get(`sequence-emails/${step.id}.json`)!.value);
+			expect(row.status).toBe("cancelled");
+		}
 	});
 });

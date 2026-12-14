@@ -111,13 +111,18 @@ export async function dispatchDueSequenceEmails(
 	// ascending so the most overdue go first.
 	const due = await sequences.getPendingEmails(env.BUCKET, { limit });
 
-	// Completion checks put off while the backfill ran. Costs one list call per
-	// tick once the backfill is done, nothing before.
-	await sequences.completeDeferredEnrollments(env.BUCKET).catch((e) =>
-		console.error("sequence completion recheck failed:", (e as Error).message),
-	);
+	// Completion checks put off while the backfill ran. After the sends, so
+	// they never use the subrequests a send needs; one list call per tick
+	// once the backfill is done, nothing before.
+	const completeDeferred = () =>
+		sequences.completeDeferredEnrollments(env.BUCKET).catch((e) =>
+			console.error("sequence completion recheck failed:", (e as Error).message),
+		);
 
-	if (due.length === 0) return result;
+	if (due.length === 0) {
+		await completeDeferred();
+		return result;
+	}
 
 	for (const pending of due) {
 		try {
@@ -134,6 +139,7 @@ export async function dispatchDueSequenceEmails(
 		}
 	}
 
+	await completeDeferred();
 	return result;
 }
 
