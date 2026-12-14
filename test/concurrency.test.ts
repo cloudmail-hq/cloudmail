@@ -19,3 +19,14 @@ it("keeps at most `limit` calls in flight and settles every item in order", asyn
 it("handles an empty list", async () => {
 	expect(await settleWithLimit([], 4, async () => 1)).toEqual([]);
 });
+
+it("starts nothing new once a call is rate limited", async () => {
+	const started: number[] = [];
+	const results = await settleWithLimit([1, 2, 3, 4, 5], 1, async (n) => {
+		started.push(n);
+		if (n === 2) throw Object.assign(new Error("slow down"), { status: 429 });
+		return n;
+	});
+	expect(started).toEqual([1, 2]);
+	expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected", "rejected", "rejected", "rejected"]);
+});

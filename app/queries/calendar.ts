@@ -160,14 +160,16 @@ export const BULK_CONTACT_DELETE_MAX = 100;
  * a time and at most `BULK_CONTACT_DELETE_MAX` per call, so a select-all on a
  * 500-contact page cannot spend the API's per-minute budget in one burst.
  * Settles every request before reporting, so a failure part way still
- * refreshes the list; resolves to how many failed.
+ * refreshes the list; resolves to the ids deleted and how many failed. A
+ * rate-limit refusal stops the rest (see `settleWithLimit`).
  */
 export function useDeleteContacts() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async ({ mailboxId, ids }: { mailboxId: string; ids: string[] }) => {
-			const results = await settleWithLimit(ids.slice(0, BULK_CONTACT_DELETE_MAX), 4, (id) => api.deleteContact(mailboxId, id));
-			return results.filter((r) => r.status === "rejected").length;
+			const batch = ids.slice(0, BULK_CONTACT_DELETE_MAX);
+			const results = await settleWithLimit(batch, 4, (id) => api.deleteContact(mailboxId, id));
+			return { deleted: batch.filter((_, i) => results[i].status === "fulfilled"), failed: results.filter((r) => r.status === "rejected").length };
 		},
 		onSettled: (_d, _e, v) => {
 			qc.invalidateQueries({ queryKey: calendarKeys.contactsAll(v.mailboxId) });

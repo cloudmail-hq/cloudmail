@@ -205,14 +205,16 @@ export default function ContactsPage() {
 		});
 		if (!ok) return;
 		const ids = batch.map((c) => c.id);
-		const failed = await deleteMany.mutateAsync({ mailboxId, ids }).catch(() => ids.length);
+		const { deleted, failed } = await deleteMany.mutateAsync({ mailboxId, ids }).catch(() => ({ deleted: [] as string[], failed: ids.length }));
+		// Only what was deleted leaves the selection; failures stay ticked to retry.
 		setChecked((prev) => {
 			const rest = new Set(prev);
-			for (const id of ids) rest.delete(id);
+			for (const id of deleted) rest.delete(id);
 			return rest;
 		});
-		// The panel as it is now: a form opened while the delete ran stays open.
-		setPanel((p) => ((p.kind === "view" || p.kind === "edit") && ids.includes(p.id) ? { kind: "none" } : p));
+		// The panel as it is now: a form opened while the delete ran, or one for
+		// a contact that failed to delete, stays open.
+		setPanel((p) => ((p.kind === "view" || p.kind === "edit") && deleted.includes(p.id) ? { kind: "none" } : p));
 		if (failed > 0) toast.error(failed === ids.length ? "Could not delete the contacts." : `Could not delete ${failed} of ${ids.length} contacts.`);
 	};
 
