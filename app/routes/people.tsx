@@ -234,13 +234,13 @@ export default function EnhancedInboxPage() {
   );
 
   const banner = error ? (
-    <div className="mx-3 mt-2 rounded-[8px] border border-destructive/50 bg-destructive/10 px-3 py-2 md:mx-4">
+    <div className="mx-3 mt-2 rounded-[8px] border border-destructive/50 bg-destructive/10 px-3 py-2 md:mx-2 md:mb-2 md:mt-0">
       <p className="text-xs text-destructive">
         {error instanceof Error ? error.message : "Could not load people."}
       </p>
     </div>
   ) : degraded.length > 0 ? (
-    <div className="mx-3 mt-2 flex items-start gap-1.5 rounded-[8px] border border-amber-300/60 bg-amber-50/80 px-3 py-2 md:mx-4 dark:bg-amber-500/10">
+    <div className="mx-3 mt-2 flex items-start gap-1.5 rounded-[8px] border border-amber-300/60 bg-amber-50/80 px-3 py-2 md:mx-2 md:mb-2 md:mt-0 dark:bg-amber-500/10">
       <AlertTriangle size={13} className="mt-0.5 shrink-0 text-amber-600" />
       <p className="text-xs text-amber-700 dark:text-amber-500">
         Some mailboxes did not respond, so this list may be incomplete:{" "}
@@ -283,14 +283,21 @@ export default function EnhancedInboxPage() {
         dividing the window. It was a 1600px inset card sized by a
         \`calc(100vh-7rem)\` guess at the chrome above it.
       */}
-      <div className="flex min-h-0 w-full flex-1 flex-col">
+      {/*
+        From `md`, the list and the person float as two rounded panels on
+        the page colour, 8px in from the window and 8px apart, like Mail's
+        list and reader. The toolbar sits on the page colour above them, its
+        search lined up with the list panel's edge. On a phone it stays one
+        flush surface: gutters there would only take width from the list.
+      */}
+      <div className="flex min-h-0 w-full flex-1 flex-col bg-card md:bg-background">
         {/* Phone: the same module bar every page has; the title for desktop's outline. */}
         <ModuleBar label="People" navLabel="People" icon={Users} />
         <h1 className="sr-only hidden md:block">People</h1>
         {!(view === "table" && selectedPerson) && (
           <div className={selectedPerson ? "hidden sm:block" : undefined}>
             {banner}
-            <div className="border-b border-border bg-card px-3 py-2 md:px-4">
+            <div className="border-b border-border bg-card px-3 py-2 md:border-b-0 md:bg-transparent md:px-2 md:pb-2 md:pt-0">
               <InboxToolbar
                 filters={filters}
                 onFiltersChange={handleFiltersChange}
@@ -313,11 +320,11 @@ export default function EnhancedInboxPage() {
           </div>
         )}
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:px-2 md:pb-2">
           {view === "table" ? (
             selectedPerson ? (
-              <div className="flex h-full min-h-0 flex-col">
-                <div className="flex shrink-0 items-center gap-3 border-b border-border bg-bg-subtle/60 px-4 py-2">
+              <div className="flex h-full min-h-0 flex-col bg-card md:overflow-hidden md:rounded-xl">
+                <div className="flex shrink-0 items-center gap-3 border-b border-border bg-bg-subtle/60 px-2 py-1.5">
                   <button
                     onClick={() => setSelectedPerson(null)}
                     className="inline-flex items-center gap-1.5 rounded-[6px] px-2 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-muted hover:text-text-primary"
@@ -337,15 +344,15 @@ export default function EnhancedInboxPage() {
                 </div>
               </div>
             ) : (
-              <div className="flex min-h-0 flex-1 overflow-hidden bg-card">
+              <div className="flex min-h-0 flex-1 overflow-hidden bg-card md:rounded-xl">
                 {personList}
               </div>
             )
           ) : (
-            <div className="flex h-full min-h-0">
+            <div className="flex h-full min-h-0 md:gap-2">
               <div
                 className={cn(
-                  "relative w-full shrink-0 border-r border-border bg-card md:w-[340px]",
+                  "relative w-full shrink-0 bg-card md:w-[340px] md:overflow-hidden md:rounded-xl",
                   selectedPerson ? "hidden md:block" : "block"
                 )}
               >
@@ -354,7 +361,7 @@ export default function EnhancedInboxPage() {
 
               <div
                 className={cn(
-                  "min-w-0 flex-1 bg-card",
+                  "min-w-0 flex-1 bg-card md:overflow-hidden md:rounded-xl",
                   selectedPerson ? "block" : "hidden md:block"
                 )}
               >

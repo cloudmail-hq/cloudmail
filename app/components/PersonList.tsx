@@ -235,9 +235,9 @@ export default function PersonList({
         {loading ? (
           // Skeleton rows in the shape of the real ones, so the list does not
           // jump when it fills.
-          <ul aria-busy="true" aria-label="Loading people" className="divide-y divide-border/60">
+          <ul aria-busy="true" aria-label="Loading people" className="space-y-px px-1.5 py-1">
             {Array.from({ length: 8 }, (_, i) => (
-              <li key={i} className="flex items-center gap-3 px-4 py-3">
+              <li key={i} className="flex items-center gap-2.5 px-3 py-2.5">
                 <span className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-bg-muted" />
                 <span className="min-w-0 flex-1 space-y-2">
                   <span className="block h-3 w-1/2 animate-pulse rounded bg-bg-muted" />
@@ -252,7 +252,9 @@ export default function PersonList({
             <p className="text-sm text-text-tertiary">Try a different search, or wait for new mail.</p>
           </div>
         ) : (
-          <ul className="divide-y divide-border/60" aria-label="People">
+          // Inset rounded rows with no lines between them, as in the mail list:
+          // 6px in from the panel, so the avatar sits 18px in like a sender's.
+          <ul className="space-y-px px-1.5 py-1" aria-label="People">
             {items.map((person) => {
               const isSelected = selectedPersonId === person.id;
               const isChecked = selectedIds?.has(person.id) ?? false;
@@ -277,7 +279,7 @@ export default function PersonList({
                 <li
                   key={person.id}
                   className={cn(
-                    "group relative flex items-start gap-2.5 px-3 py-2.5 transition-colors sm:py-2",
+                    "group relative flex items-start gap-2.5 rounded-lg px-3 py-2.5 transition-colors sm:py-2",
                     isSelected
                       ? "bg-text-primary/[0.04]"
                       : isChecked
