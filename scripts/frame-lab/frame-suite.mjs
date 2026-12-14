@@ -75,11 +75,17 @@ const js = bundle.outputFiles[0].text;
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font-family:sans-serif}#host{border:1px solid #ccc}iframe.block{display:block}iframe.w-full{width:100%}iframe.border-0{border:0}</style></head><body><div id="host"></div><script src="/bundle.js"></script></body></html>`;
 
+/** A query number, clamped: the server is local, but its inputs stay bounded. */
+const num = (url, key, fallback, max) => {
+	const n = Math.trunc(Number(url.searchParams.get(key) ?? fallback));
+	return Number.isFinite(n) ? Math.min(Math.max(n, 0), max) : fallback;
+};
+
 /** `/img/N?d=delay&w=W&h=H`: an image with no size in the markup, sent late. */
 function image(url, res) {
-	const d = Number(url.searchParams.get("d") ?? 0);
-	const w = Number(url.searchParams.get("w") ?? 600);
-	const h = Number(url.searchParams.get("h") ?? 300);
+	const d = num(url, "d", 0, 5000);
+	const w = num(url, "w", 600, 4000);
+	const h = num(url, "h", 300, 4000);
 	setTimeout(() => {
 		res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "no-store" });
 		res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="#8ab"/></svg>`);
