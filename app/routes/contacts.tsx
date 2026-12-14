@@ -181,9 +181,11 @@ export default function ContactsPage() {
 
 	const showDetail = panel.kind !== "none";
 
-	// Only ticks on loaded rows count; a search can hide ticked ones.
-	const ticked = contacts.filter((c) => checked.has(c.id));
-	const allTicked = contacts.length > 0 && ticked.length === contacts.length;
+	// Only ticks on loaded rows count; a search can hide ticked ones. Offset
+	// pages can repeat a contact at the boundary, so each id counts once.
+	const seen = new Set<string>();
+	const ticked = contacts.filter((c) => checked.has(c.id) && !seen.has(c.id) && (seen.add(c.id), true));
+	const allTicked = contacts.length > 0 && contacts.every((c) => checked.has(c.id));
 	const toggle = (id: string) =>
 		setChecked((prev) => {
 			const next = new Set(prev);
