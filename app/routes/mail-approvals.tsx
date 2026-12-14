@@ -369,7 +369,7 @@ function Detail({
 				) : null}
 
 				{/* The held message, as the next message in the thread, in a block that says it has not been sent. */}
-				<section aria-label="Held message" className="m-3 overflow-hidden rounded-[10px] bg-card ring-2 ring-accent max-sm:mx-0 max-sm:rounded-none max-sm:border-y-2 max-sm:border-accent max-sm:ring-0">
+				<section aria-label="Held message" className="m-3 overflow-clip rounded-[10px] bg-card ring-2 ring-accent max-sm:mx-0 max-sm:rounded-none max-sm:border-y-2 max-sm:border-accent max-sm:ring-0">
 					<div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 bg-accent-subtle px-4 py-2 text-[13px] text-accent-subtle-fg">
 						<span className="inline-flex items-center gap-1.5">
 							<who.Icon size={13} className="shrink-0 self-center" aria-hidden />
@@ -525,11 +525,12 @@ function Detail({
 					<p className="px-4 pb-2 text-xs text-text-tertiary">Open and click tracking is added when it is sent.</p>
 				) : null}
 
+				{/* Sticky, so the decision stays on screen however tall the message renders. */}
 				{pending ? (
-					<div className="flex flex-col gap-2 border-t border-border px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center">
+					<div className="sticky bottom-0 z-10 grid grid-cols-2 gap-2 border-t border-border bg-card px-4 py-3 sm:flex sm:flex-wrap sm:items-center">
 						{editing ? (
 							<>
-								<Button onClick={onSaveAndSend} disabled={busy || revisedUnderneath} className="max-sm:h-11 max-sm:w-full">
+								<Button onClick={onSaveAndSend} disabled={busy || revisedUnderneath} className="max-sm:col-span-2 max-sm:h-11">
 									<Send aria-hidden />
 									{approve.isPending ? "Sending…" : edit.isPending ? "Saving…" : unsaved ? "Save and send" : "Send"}
 								</Button>
@@ -540,11 +541,11 @@ function Detail({
 								<Button variant="ghost" onClick={discard} disabled={busy} className="max-sm:h-11 max-sm:w-full">
 									{unsaved ? "Discard changes" : "Close editor"}
 								</Button>
-								{unsaved ? <span className="text-xs text-text-tertiary">Unsaved changes</span> : null}
+								{unsaved ? <span className="text-xs text-text-tertiary max-sm:col-span-2">Unsaved changes</span> : null}
 							</>
 						) : (
 							<>
-								<Button onClick={onApprove} disabled={busy} className="max-sm:h-11 max-sm:w-full">
+								<Button onClick={onApprove} disabled={busy} className="max-sm:col-span-2 max-sm:h-11">
 									<Check aria-hidden />
 									{approve.isPending ? "Sending…" : approval.kind === "sequence_enroll" ? "Approve and enroll" : "Approve and send"}
 								</Button>
