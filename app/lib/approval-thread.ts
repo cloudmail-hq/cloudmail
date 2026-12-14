@@ -8,6 +8,8 @@
  */
 
 import { bareMessageId } from "shared/message-ids";
+import { Folders } from "shared/folders";
+import type { HeldMessage, SendApproval } from "~/services/api";
 import type { Email } from "~/types";
 
 /** Messages shown before the rest fold behind "Show N earlier". */
@@ -44,23 +46,43 @@ export function conversationLayout(thread: Email[], inReplyTo: string | null | u
 	return { messages, targetId: messages[index]!.id, hiddenCount };
 }
 
-/**
- * How the held message relates to its conversation. Only the reply and forward
- * kinds say which it is; a scheduled or plain send that joins a thread can be
- * either, so it gets wording that claims neither.
- */
-export type ConversationMode = "reply" | "forward" | "thread";
-
-const REPLY_KINDS: ReadonlySet<string> = new Set(["send_reply", "rest_reply"]);
-const FORWARD_KINDS: ReadonlySet<string> = new Set(["forward_email", "rest_forward"]);
-
-export function conversationMode(kind: string): ConversationMode {
-	return REPLY_KINDS.has(kind) ? "reply" : FORWARD_KINDS.has(kind) ? "forward" : "thread";
+function escapeHtml(text: string): string {
+	return text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 }
 
-/** Headings for the conversation and for the held message under it. */
-export const MODE_LABELS: Record<ConversationMode, { conversation: string; held: string }> = {
-	reply: { conversation: "Conversation it replies to", held: "Reply" },
-	forward: { conversation: "Message being forwarded", held: "Forward" },
-	thread: { conversation: "Conversation it belongs to", held: "Message" },
-};
+/** Exactly the stored body: what approve sends, minus tracking. Plain text stays as written, line for line. */
+export function heldBodyHtml(m: Pick<HeldMessage, "html" | "text">): string {
+	if (m.html) return m.html;
+	return m.text ? `<pre style="white-space:pre-wrap;font:inherit;margin:0">${escapeHtml(m.text)}</pre>` : "<p><em>(empty body)</em></p>";
+}
+
+/**
+ * A held message as an `Email`, so the approval page renders it with the same
+ * `MessageCard` as the thread above it. In the Drafts folder, because a draft
+ * body is shown exactly as written (no link cleaning). No attachments: a held
+ * attachment carries only its name and type, so the page lists the names.
+ */
+export function heldAsEmail(
+	approval: Pick<SendApproval, "id" | "created_at" | "revised_at" | "thread_id" | "in_reply_to">,
+	message: HeldMessage,
+	index: number,
+): Email {
+	const from = typeof message.from === "string" ? { email: message.from, name: null } : message.from;
+	return {
+		id: `held:${approval.id}:${index}`,
+		thread_id: approval.thread_id ?? null,
+		folder_id: Folders.DRAFT,
+		subject: message.subject,
+		sender: from.email,
+		sender_name: from.name || null,
+		recipient: message.to.join(", "),
+		cc: message.cc.length ? message.cc.join(", ") : undefined,
+		bcc: message.bcc.length ? message.bcc.join(", ") : undefined,
+		date: approval.revised_at || approval.created_at,
+		read: true,
+		starred: false,
+		body: heldBodyHtml(message),
+		in_reply_to: approval.in_reply_to ?? null,
+		attachments: [],
+	};
+}

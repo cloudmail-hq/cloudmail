@@ -2,46 +2,54 @@
  * Pending approval: sends by API tokens, connected (OAuth/MCP) apps and the
  * in-app agent that wait for the user before anything leaves.
  *
- * Each item shows who asked (the user, plus which API token or connected app)
- * and the message exactly as stored at hold time: templates rendered, the
+ * Laid out like the mailbox: a list column, and a reading pane that shows the
+ * held message inside the conversation it joins, as the next message. Each
+ * item says who asked (the user, plus which API token or connected app) and
+ * shows the message exactly as stored at hold time: templates rendered, the
  * agent draft already verified. Approving sends those bytes, once; only
- * tracking is added at send, and the preview says so. Editing saves first
- * (PATCH, re-verified) and the preview then shows the new stored message.
+ * tracking is added at send, and the pane says so. Editing saves first
+ * (PATCH, re-verified) and the pane then shows the new stored message.
  *
- * The preview renders through `EmailIframe` with remote images off, so a held
- * message cannot phone home just by being looked at.
+ * The held message renders through `MessageCard` with `blockRemoteImages`, so
+ * a held message cannot phone home just by being looked at, whatever the
+ * saved image rules say.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { AlertTriangle, Bot, Check, ChevronLeft, Code, KeyRound, Pencil, Plug, RotateCcw, Send, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Bot, Check, ChevronLeft, Code, Flag, KeyRound, Paperclip, Pencil, Plug, RotateCcw, Send, ShieldCheck, X } from "lucide-react";
 import type { Editor as TiptapEditor } from "@tiptap/core";
 import EmailIframe from "~/components/EmailIframe";
 import ApprovalConversation from "~/components/mail/ApprovalConversation";
 import LazyEditor from "~/components/mail/LazyEditor";
+import MessageCard from "~/components/mail/MessageCard";
 import { Button } from "~/components/ui/button";
 import { EmptyState } from "~/components/ui/page";
 import { draftFromMessage, draftProblem, editsFromDraft, needsHtmlMode, tabForStatus, type ApprovalDraft } from "~/lib/approval-edit";
-import { conversationMode, MODE_LABELS, type ConversationMode } from "~/lib/approval-thread";
+import { conversationLayout, heldAsEmail } from "~/lib/approval-thread";
 import { cn } from "~/lib/utils";
 import { errorMessage, showToast } from "~/lib/toast";
 import { confirmAction } from "~/lib/confirm";
 import { editorBodyHtml } from "~/lib/editor-html";
 import { useApproval, useApprovals, useApproveSend, useEditSend, useRejectSend, useRetrySend } from "~/queries/approvals";
+import { useThreadReplies } from "~/queries/emails";
+import { formatListDate } from "shared/dates";
+import { Folders } from "shared/folders";
 import type { HeldMessage, SendApproval, SendApprovalStatus } from "~/services/api";
 
+/** One word for the list row and the band: how the held message relates to mail. */
 const KIND_LABELS: Record<SendApproval["kind"], string> = {
 	send_email: "New email",
 	send_reply: "Reply",
 	forward_email: "Forward",
-	send_template: "Template send",
-	schedule_send: "Scheduled send",
-	rest_send: "New email (API)",
-	rest_reply: "Reply (API)",
-	rest_forward: "Forward (API)",
-	rest_schedule: "Scheduled send (API)",
-	rest_template: "Template send (API)",
-	sequence_enroll: "Sequence enrollment",
+	send_template: "Template",
+	schedule_send: "Scheduled",
+	rest_send: "New email",
+	rest_reply: "Reply",
+	rest_forward: "Forward",
+	rest_schedule: "Scheduled",
+	rest_template: "Template",
+	sequence_enroll: "Sequence",
 };
 
 const STATUS_TABS: { id: SendApprovalStatus | "all"; label: string }[] = [
@@ -62,85 +70,21 @@ export function requesterLabel(a: SendApproval["requested_by"]): { name: string;
 }
 
 /** The conversation a held message joins, when the mailbox holds one. */
-function conversationOf(a: SendApproval): { threadId: string; inReplyTo: string | null; mode: ConversationMode } | null {
+function conversationOf(a: SendApproval): { threadId: string; inReplyTo: string | null } | null {
 	if (!a.thread_id || a.enrollment) return null;
-	return { threadId: a.thread_id, inReplyTo: a.in_reply_to ?? null, mode: conversationMode(a.kind) };
+	return { threadId: a.thread_id, inReplyTo: a.in_reply_to ?? null };
 }
 
 function when(iso: string | null): string {
-	return iso ? new Date(iso).toLocaleString() : "";
-}
-
-function escape(text: string): string {
-	return text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-}
-
-/** Exactly the stored body: what approve sends, minus tracking. */
-function messageHtml(m: HeldMessage): string {
-	if (m.html) return m.html;
-	return m.text ? `<pre style="white-space:pre-wrap;font:inherit">${escape(m.text)}</pre>` : "<p><em>(empty body)</em></p>";
-}
-
-function fromLabel(from: HeldMessage["from"]): string {
-	return typeof from === "string" ? from : `${from.name} <${from.email}>`;
+	return iso ? new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 }
 
 const inputClass =
 	"h-11 w-full rounded-[6px] bg-card px-3 text-sm ring-1 ring-border focus:outline-none focus:ring-2 focus:ring-accent md:h-9";
 
-/** One stored message: header fields and a sandboxed preview of its exact body. */
-function MessagePreview({ message, index, total }: { message: HeldMessage; index: number; total: number }) {
-	return (
-		<section aria-label={total > 1 ? `Message ${index + 1} of ${total}` : "Message"} className="space-y-2">
-			<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-				<dt className="text-text-tertiary">From</dt>
-				<dd className="min-w-0 break-all text-text-primary">{fromLabel(message.from)}</dd>
-				<dt className="text-text-tertiary">To</dt>
-				<dd className="min-w-0 break-all text-text-primary">{message.to.join(", ") || "(none)"}</dd>
-				{message.cc.length ? (
-					<>
-						<dt className="text-text-tertiary">Cc</dt>
-						<dd className="min-w-0 break-all text-text-primary">{message.cc.join(", ")}</dd>
-					</>
-				) : null}
-				{message.bcc.length ? (
-					<>
-						<dt className="text-text-tertiary">Bcc</dt>
-						<dd className="min-w-0 break-all text-text-primary">{message.bcc.join(", ")}</dd>
-					</>
-				) : null}
-				{total > 1 ? (
-					<>
-						<dt className="text-text-tertiary">Subject</dt>
-						<dd className="min-w-0 break-words text-text-primary">{message.subject || "(no subject)"}</dd>
-					</>
-				) : null}
-				{message.send_at ? (
-					<>
-						<dt className="text-text-tertiary">Sends at</dt>
-						<dd className="text-text-primary">{when(message.send_at)}</dd>
-					</>
-				) : null}
-				{message.attachments.length ? (
-					<>
-						<dt className="text-text-tertiary">Attached</dt>
-						<dd className="min-w-0 break-all text-text-primary">{message.attachments.map((a) => a.filename).join(", ")}</dd>
-					</>
-				) : null}
-			</dl>
-			<div className="overflow-hidden rounded-[6px] ring-1 ring-border">
-				{/* Fixed height with its own scroll: a reviewer always sees the start of the body, and the frame does not depend on a height message arriving. */}
-				<div className="h-72 md:h-80">
-					<EmailIframe body={messageHtml(message)} allowRemoteImages={false} />
-				</div>
-			</div>
-		</section>
-	);
-}
-
 function EnrollmentPreview({ enrollment }: { enrollment: NonNullable<SendApproval["enrollment"]> }) {
 	return (
-		<section aria-label="Sequence" className="space-y-3">
+		<section aria-label="Sequence" className="space-y-3 px-4 py-3">
 			<p className="text-sm text-text-secondary">
 				Enrolls <strong className="font-medium text-text-primary">{enrollment.person}</strong> in{" "}
 				<strong className="font-medium text-text-primary">{enrollment.sequence_name}</strong>, sent from {enrollment.from}. Each step is
@@ -163,7 +107,53 @@ function EnrollmentPreview({ enrollment }: { enrollment: NonNullable<SendApprova
 	);
 }
 
-function Detail({ mailboxId, approval, onDone }: { mailboxId: string; approval: SendApproval; onDone: () => void }) {
+/** One held message as the next card in the thread: expanded, marked Draft, images off, no actions. */
+function HeldCard({ mailboxId, approval, message, index }: { mailboxId: string; approval: SendApproval; message: HeldMessage; index: number }) {
+	const email = useMemo(() => heldAsEmail(approval, message, index), [approval, message, index]);
+	const total = approval.messages.length;
+	const extras = [
+		message.bcc.length ? `Bcc ${message.bcc.join(", ")}` : null,
+		message.send_at ? `Sends ${when(message.send_at)}` : null,
+	].filter(Boolean);
+	return (
+		<div aria-label={total > 1 ? `Message ${index + 1} of ${total}` : "Held message"} className="[&>article]:border-b-0">
+			{/* No mailboxEmail: the card names the From the agent chose, not "You". */}
+			<MessageCard
+				email={email}
+				mailboxId={mailboxId}
+				expanded
+				onToggle={() => {}}
+				collapsible={false}
+				isDraft
+				blockRemoteImages
+				actions={null}
+			/>
+			{extras.length || message.attachments.length ? (
+				<div className="space-y-1 px-4 pb-3 text-xs text-text-secondary">
+					{extras.length ? <p>{extras.join(" · ")}</p> : null}
+					{message.attachments.length ? (
+						<p className="flex min-w-0 items-start gap-1">
+							<Paperclip size={12} className="mt-0.5 shrink-0 text-text-tertiary" aria-hidden />
+							<span className="min-w-0 break-words">Attached: {message.attachments.map((a) => a.filename).join(", ")}</span>
+						</p>
+					) : null}
+				</div>
+			) : null}
+		</div>
+	);
+}
+
+function Detail({
+	mailboxId,
+	approval,
+	onDone,
+	onBack,
+}: {
+	mailboxId: string;
+	approval: SendApproval;
+	onDone: () => void;
+	onBack: () => void;
+}) {
 	const approve = useApproveSend(mailboxId);
 	const edit = useEditSend(mailboxId);
 	const reject = useRejectSend(mailboxId);
@@ -197,7 +187,7 @@ function Detail({ mailboxId, approval, onDone }: { mailboxId: string; approval: 
 	useEffect(close, [approval.id, close]);
 
 	const who = requesterLabel(approval.requested_by);
-	const conversation = conversationOf(approval);
+	const conversation = useMemo(() => conversationOf(approval), [approval]);
 	const pending = approval.status === "pending";
 	const busy = approve.isPending || reject.isPending || retry.isPending || edit.isPending;
 	const unsaved = editing && base && draft ? editsFromDraft(base.message, draft, baselines.current) : null;
@@ -317,219 +307,290 @@ function Detail({ mailboxId, approval, onDone }: { mailboxId: string; approval: 
 		}
 	};
 
+
+	const thread = useThreadReplies(mailboxId, conversation?.threadId ?? null);
+	const layout = useMemo(() => conversationLayout(conversation ? (thread.data ?? []) : [], conversation?.inReplyTo), [conversation, thread.data]);
+	const target = layout.messages.find((m) => m.id === layout.targetId) ?? null;
+	const openHref = target
+		? `/mail/${encodeURIComponent(mailboxId)}/${encodeURIComponent(target.folder_id || Folders.INBOX)}?m=${encodeURIComponent(target.id)}`
+		: null;
+	const count = layout.messages.length ? layout.messages.length + 1 : 0;
+	const viaWord = approval.requested_by.via === "agent" ? "assistant" : who.via.split(",")[0];
+
 	return (
-		<article aria-labelledby="approval-subject" className="space-y-4 rounded-[8px] border border-border bg-card p-4 md:p-5">
-			<header className="space-y-2">
-				<div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
-					<span className="rounded-[4px] bg-bg-muted px-1.5 py-0.5 font-medium text-text-primary">{KIND_LABELS[approval.kind] ?? approval.kind}</span>
-					<span className="inline-flex items-center gap-1">
-						<who.Icon size={12} aria-hidden />
-						<span>
-							Requested by <strong className="font-medium text-text-primary">{who.name}</strong> ({who.via})
-							{approval.requested_by.user ? ` for ${approval.requested_by.user}` : ""}
-						</span>
-					</span>
-					<time dateTime={approval.created_at}>{when(approval.created_at)}</time>
-				</div>
-				<h2 id="approval-subject" className="break-words text-base font-semibold text-text-primary">
+		<article aria-labelledby="approval-subject" className="flex h-full min-h-0 flex-col bg-card">
+			<div className="shrink-0 border-b border-border px-2 lg:hidden">
+				<button type="button" onClick={onBack} className="inline-flex h-11 items-center gap-1 px-2 text-sm text-text-secondary hover:text-text-primary">
+					<ChevronLeft size={16} aria-hidden />
+					All approvals
+				</button>
+			</div>
+
+			{/* The reading pane's header: subject, the thread size in quiet brackets, and where to read it in mail. */}
+			<header className="flex shrink-0 flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-border px-4 py-2.5">
+				<h2
+					id="approval-subject"
+					className="min-w-0 flex-1 break-words text-lg font-medium leading-snug tracking-tight text-text-primary [overflow-wrap:anywhere]"
+				>
 					{(editing ? draft?.subject : approval.subject) || "(no subject)"}
+					{count > 1 ? (
+						<span className="ml-1.5 font-normal tabular-nums text-text-tertiary">
+							<span aria-hidden>[{count}]</span>
+							<span className="sr-only">{` (${count} messages)`}</span>
+						</span>
+					) : null}
 				</h2>
-				{approval.messages.length > 1 ? (
-					<p className="text-xs text-text-secondary">
-						{approval.messages.length} messages, one per recipient. {approval.note ?? ""}
-					</p>
-				) : null}
-				{approval.reason === "injection_suspected" ? (
-					<p role="alert" className="flex items-start gap-2 rounded-[6px] bg-warning-bg px-3 py-2 text-xs text-warning-text">
-						<AlertTriangle size={14} className="mt-px shrink-0" aria-hidden />
-						Held because the agent had just read an email that looked like it contained instructions for an AI. Check the
-						recipients and text carefully.
-					</p>
-				) : null}
-				{approval.revision > 1 && approval.revised_by ? (
-					<p className="text-xs text-text-secondary">
-						{approval.revised_by === "requester" ? `Revised by ${who.name}` : "Edited"}
-						{approval.revised_at ? ` ${when(approval.revised_at)}` : ""} · version {approval.revision}. This is the latest version.
-					</p>
-				) : null}
-				{approval.status === "sent_unconfirmed" ? (
-					<p role="alert" className="flex items-start gap-2 rounded-[6px] bg-warning-bg px-3 py-2 text-xs text-warning-text">
-						<AlertTriangle size={14} className="mt-px shrink-0" aria-hidden />
-						Not confirmed: the provider may have delivered this. It will not be sent again. Check Sent or the recipient's reply
-						before sending anything similar.
-					</p>
-				) : null}
-				{approval.error && approval.status !== "rejected" ? (
-					<p role="alert" className="rounded-[6px] bg-destructive-subtle px-3 py-2 text-xs text-destructive">
-						{approval.error}
-					</p>
+				{openHref ? (
+					<Link to={openHref} className="shrink-0 text-xs text-accent hover:underline max-sm:inline-flex max-sm:h-11 max-sm:items-center">
+						Open in mail
+					</Link>
 				) : null}
 			</header>
 
-			{conversation ? (
-				<>
+			<div className="min-h-0 flex-1 overflow-y-auto pb-6 smooth-scroll">
+				{conversation ? (
 					<ApprovalConversation
 						mailboxId={mailboxId}
 						threadId={conversation.threadId}
-						inReplyTo={conversation.inReplyTo}
-						mode={conversation.mode}
+						layout={layout}
+						isLoading={thread.isLoading}
+						isError={thread.isError}
+						onRetry={() => thread.refetch()}
 					/>
-					<h3 className="flex items-center gap-1.5 border-t border-border pt-4 text-xs font-medium text-text-secondary">
-						<who.Icon size={13} aria-hidden />
-						{MODE_LABELS[conversation.mode].held}
-						{pending ? " waiting for you" : ""}
-					</h3>
-				</>
-			) : null}
+				) : null}
 
-			{editing && first && draft ? (
-				<div className="space-y-3">
-					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-						<label className="block space-y-1">
-							<span className="text-xs text-text-tertiary">To</span>
-							<input aria-label="To" className={inputClass} value={draft.to} onChange={(e) => updateDraft({ to: e.target.value })} />
-						</label>
-						<label className="block space-y-1">
-							<span className="text-xs text-text-tertiary">Cc</span>
-							<input
-								aria-label="Cc"
-								className={inputClass}
-								value={draft.cc}
-								placeholder="Optional"
-								onChange={(e) => updateDraft({ cc: e.target.value })}
-							/>
-						</label>
+				{/* The held message, as the next message in the thread, in a block that says it has not been sent. */}
+				<section aria-label="Held message" className="m-3 overflow-hidden rounded-[10px] bg-card ring-2 ring-accent max-sm:mx-0 max-sm:rounded-none max-sm:border-y-2 max-sm:border-accent max-sm:ring-0">
+					<div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 bg-accent-subtle px-4 py-2 text-[13px] text-accent-subtle-fg">
+						<span className="inline-flex items-center gap-1.5">
+							<who.Icon size={13} className="shrink-0 self-center" aria-hidden />
+							{pending ? (
+								<span>
+									Not sent yet. Draft by <strong className="font-semibold">{who.name}</strong>
+								</span>
+							) : approval.status === "sent" ? (
+								<span>
+									Sent. Approved{approval.decided_by ? ` by ${approval.decided_by}` : ""}
+									{approval.decided_at ? `, ${when(approval.decided_at)}` : ""}
+								</span>
+							) : approval.status === "rejected" ? (
+								<span>Rejected. Not sent.</span>
+							) : approval.status === "failed" ? (
+								<span>Not sent. The provider refused it.</span>
+							) : approval.status === "sent_unconfirmed" ? (
+								<span>
+									Approved{approval.decided_by ? ` by ${approval.decided_by}` : ""}. Delivery not confirmed.
+								</span>
+							) : (
+								<span>Sending.</span>
+							)}
+						</span>
+						<span className="text-xs">
+							{KIND_LABELS[approval.kind] ?? approval.kind} · {viaWord}
+							{approval.requested_by.user ? ` for ${approval.requested_by.user}` : ""}
+							{pending ? ` · Expires ${when(approval.expires_at)}` : ""}
+						</span>
 					</div>
-					<label className="block space-y-1">
-						<span className="text-xs text-text-tertiary">Subject</span>
-						<input aria-label="Subject" className={inputClass} value={draft.subject} onChange={(e) => updateDraft({ subject: e.target.value })} />
-					</label>
-					<div className="space-y-1">
-						<div className="flex items-center justify-between gap-2">
-							<span className="text-xs text-text-tertiary">Message</span>
-							<button
-								type="button"
-								onClick={() => setHtmlMode((v) => !v)}
-								aria-pressed={htmlMode}
-								className="inline-flex h-8 items-center gap-1 rounded-[6px] px-2 text-xs text-text-secondary hover:bg-bg-muted max-sm:h-11"
-							>
-								{htmlMode ? <Pencil size={12} aria-hidden /> : <Code size={12} aria-hidden />}
-								{htmlMode ? "Visual editor" : "Edit HTML"}
-							</button>
+
+					{approval.reason === "injection_suspected" ||
+					(approval.revision > 1 && approval.revised_by) ||
+					approval.status === "sent_unconfirmed" ||
+					(approval.error && approval.status !== "rejected") ? (
+						<div className="space-y-2 px-4 pt-3">
+							{approval.reason === "injection_suspected" ? (
+								<p role="alert" className="flex items-start gap-2 rounded-[6px] bg-warning-bg px-3 py-2 text-xs text-warning-text">
+									<Flag size={13} className="mt-px shrink-0" aria-hidden />
+									Flagged: the agent had just read an email that looked like instructions for an AI. Check the recipients and the text.
+								</p>
+							) : null}
+							{approval.revision > 1 && approval.revised_by ? (
+								<p className="text-xs text-text-secondary">
+									{approval.revised_by === "requester" ? `Revised by ${who.name}` : "Edited"}
+									{approval.revised_at ? ` ${when(approval.revised_at)}` : ""} · version {approval.revision}, the latest.
+								</p>
+							) : null}
+							{approval.status === "sent_unconfirmed" ? (
+								<p role="alert" className="flex items-start gap-2 rounded-[6px] bg-warning-bg px-3 py-2 text-xs text-warning-text">
+									<AlertTriangle size={13} className="mt-px shrink-0" aria-hidden />
+									Not confirmed: the provider may have delivered it. It won't be sent again. Check Sent before sending anything similar.
+								</p>
+							) : null}
+							{approval.error && approval.status !== "rejected" ? (
+								<p role="alert" className="break-words rounded-[6px] bg-destructive-subtle px-3 py-2 text-xs text-destructive">
+									{approval.error}
+								</p>
+							) : null}
 						</div>
-						{htmlMode ? (
-							<textarea
-								aria-label="Message HTML"
-								className="min-h-[260px] w-full rounded-[6px] bg-card p-3 font-mono text-xs ring-1 ring-border focus:outline-none focus:ring-2 focus:ring-accent"
-								value={draft.html}
-								onChange={(e) => updateDraft({ html: e.target.value })}
-							/>
-						) : (
-							<LazyEditor
-								value={draft.html}
-								onChange={(html) => updateDraft({ html })}
-								onEditor={onEditor}
-								ariaLabel="Message"
-								placeholder="Write the message…"
-								autoFocus
-								className="min-h-[260px]"
-							/>
-						)}
-						{htmlMode && needsHtmlMode(draft.html) ? (
-							<p className="text-xs text-text-tertiary">
-								This message has layout or styling the visual editor would remove, so it opened as HTML.
+					) : null}
+
+					{approval.messages.length > 1 && !editing ? (
+						<p className="px-4 pt-3 text-xs text-text-secondary">
+							{approval.messages.length} messages, one per recipient.{approval.note ? ` ${approval.note}` : ""}
+						</p>
+					) : null}
+
+				{editing && first && draft ? (
+					<div className="space-y-3 px-4 py-3">
+						<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+							<label className="block space-y-1">
+								<span className="text-xs text-text-tertiary">To</span>
+								<input aria-label="To" className={inputClass} value={draft.to} onChange={(e) => updateDraft({ to: e.target.value })} />
+							</label>
+							<label className="block space-y-1">
+								<span className="text-xs text-text-tertiary">Cc</span>
+								<input
+									aria-label="Cc"
+									className={inputClass}
+									value={draft.cc}
+									placeholder="Optional"
+									onChange={(e) => updateDraft({ cc: e.target.value })}
+								/>
+							</label>
+						</div>
+						<label className="block space-y-1">
+							<span className="text-xs text-text-tertiary">Subject</span>
+							<input aria-label="Subject" className={inputClass} value={draft.subject} onChange={(e) => updateDraft({ subject: e.target.value })} />
+						</label>
+						<div className="space-y-1">
+							<div className="flex items-center justify-between gap-2">
+								<span className="text-xs text-text-tertiary">Message</span>
+								<button
+									type="button"
+									onClick={() => setHtmlMode((v) => !v)}
+									aria-pressed={htmlMode}
+									className="inline-flex h-8 items-center gap-1 rounded-[6px] px-2 text-xs text-text-secondary hover:bg-bg-muted max-sm:h-11"
+								>
+									{htmlMode ? <Pencil size={12} aria-hidden /> : <Code size={12} aria-hidden />}
+									{htmlMode ? "Visual editor" : "Edit HTML"}
+								</button>
+							</div>
+							{htmlMode ? (
+								<textarea
+									aria-label="Message HTML"
+									className="min-h-[260px] w-full rounded-[6px] bg-card p-3 font-mono text-xs ring-1 ring-border focus:outline-none focus:ring-2 focus:ring-accent"
+									value={draft.html}
+									onChange={(e) => updateDraft({ html: e.target.value })}
+								/>
+							) : (
+								<LazyEditor
+									value={draft.html}
+									onChange={(html) => updateDraft({ html })}
+									onEditor={onEditor}
+									ariaLabel="Message"
+									placeholder="Write the message…"
+									autoFocus
+									className="min-h-[260px]"
+								/>
+							)}
+							{htmlMode && needsHtmlMode(draft.html) ? (
+								<p className="text-xs text-text-tertiary">
+									This message has layout or styling the visual editor would remove, so it opened as HTML.
+								</p>
+							) : null}
+						</div>
+						{revisedUnderneath && !problem ? (
+							<p role="alert" className="flex items-start gap-2 rounded-[6px] bg-warning-bg px-3 py-2 text-xs text-warning-text">
+								<AlertTriangle size={14} className="mt-px shrink-0" aria-hidden />
+								The sender revised this message while you were editing. Discard your changes to see the new version before sending.
+							</p>
+						) : null}
+						{problem ? (
+							<p role="alert" className="rounded-[6px] bg-destructive-subtle px-3 py-2 text-xs text-destructive">
+								{problem}
 							</p>
 						) : null}
 					</div>
-					{revisedUnderneath && !problem ? (
-						<p role="alert" className="flex items-start gap-2 rounded-[6px] bg-warning-bg px-3 py-2 text-xs text-warning-text">
-							<AlertTriangle size={14} className="mt-px shrink-0" aria-hidden />
-							The sender revised this message while you were editing. Discard your changes to see the new version before sending.
-						</p>
-					) : null}
-					{problem ? (
-						<p role="alert" className="rounded-[6px] bg-destructive-subtle px-3 py-2 text-xs text-destructive">
-							{problem}
-						</p>
-					) : null}
-				</div>
-			) : approval.enrollment ? (
-				<EnrollmentPreview enrollment={approval.enrollment} />
-			) : (
-				<div className="space-y-5">
-					{approval.messages.map((m, i) => (
-						<MessagePreview key={i} message={m} index={i} total={approval.messages.length} />
-					))}
-				</div>
-			)}
+				) : approval.enrollment ? (
+					<EnrollmentPreview enrollment={approval.enrollment} />
+				) : (
+					<div className="divide-y divide-border">
+						{approval.messages.map((m, i) => (
+							<HeldCard key={i} mailboxId={mailboxId} approval={approval} message={m} index={i} />
+						))}
+					</div>
+				)}
 
-			{approval.tracking_added_at_send && !approval.enrollment ? (
-				<p className="text-xs text-text-tertiary">
-					This is exactly what will be sent. Open and click tracking will be added when it is sent, if the mailbox has it on.
-				</p>
-			) : null}
+				{approval.tracking_added_at_send && !approval.enrollment && pending ? (
+					<p className="px-4 pb-2 text-xs text-text-tertiary">Open and click tracking is added when it is sent.</p>
+				) : null}
 
-			{pending ? (
-				<div className="flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:flex-wrap sm:items-center">
-					{editing ? (
-						<>
-							<Button onClick={onSaveAndSend} disabled={busy || revisedUnderneath} className="max-sm:h-11 max-sm:w-full">
-								<Send aria-hidden />
-								{approve.isPending ? "Sending…" : edit.isPending ? "Saving…" : unsaved ? "Save and send" : "Send"}
-							</Button>
-							<Button variant="outline" onClick={onSave} disabled={busy || !unsaved || revisedUnderneath} className="max-sm:h-11 max-sm:w-full">
-								<Check aria-hidden />
-								Save changes
-							</Button>
-							<Button variant="ghost" onClick={discard} disabled={busy} className="max-sm:h-11 max-sm:w-full">
-								{unsaved ? "Discard changes" : "Close editor"}
-							</Button>
-							{unsaved ? <span className="text-xs text-text-tertiary">Unsaved changes</span> : null}
-						</>
-					) : (
-						<>
-							<Button onClick={onApprove} disabled={busy} className="max-sm:h-11 max-sm:w-full">
-								<Check aria-hidden />
-								{approve.isPending ? "Sending…" : approval.kind === "sequence_enroll" ? "Approve and enroll" : "Approve and send"}
-							</Button>
-							<Button variant="outline" onClick={onReject} disabled={busy} className="max-sm:h-11 max-sm:w-full">
-								<X aria-hidden />
-								Reject
-							</Button>
-							{approval.editable && first ? (
-								<Button variant="outline" onClick={startEditing} disabled={busy} className="max-sm:h-11 max-sm:w-full">
-									<Pencil aria-hidden />
-									Edit
+				{pending ? (
+					<div className="flex flex-col gap-2 border-t border-border px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center">
+						{editing ? (
+							<>
+								<Button onClick={onSaveAndSend} disabled={busy || revisedUnderneath} className="max-sm:h-11 max-sm:w-full">
+									<Send aria-hidden />
+									{approve.isPending ? "Sending…" : edit.isPending ? "Saving…" : unsaved ? "Save and send" : "Send"}
 								</Button>
-							) : null}
-						</>
-					)}
-					<span className="text-xs text-text-tertiary sm:ml-auto">Expires {when(approval.expires_at)}</span>
-				</div>
-			) : approval.status === "failed" ? (
-				<div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-					<p className="w-full text-xs text-text-secondary">The provider refused it before accepting, so it was not sent.</p>
-					<Button variant="outline" disabled={busy} className="max-sm:h-11" onClick={() => retry.mutate(approval.id)}>
-						<RotateCcw aria-hidden />
-						Put back in the queue
-					</Button>
-					<Button variant="ghost" disabled={busy} className="max-sm:h-11" onClick={onReject}>
-						Dismiss
-					</Button>
-				</div>
-			) : (
-				<p className="border-t border-border pt-4 text-xs text-text-secondary">
-					{approval.status === "sent"
-						? "Approved"
-						: approval.status === "rejected"
-							? "Rejected"
-							: approval.status === "sent_unconfirmed"
-								? "Approved, delivery not confirmed"
-								: "Sending"}
-					{approval.decided_by ? ` by ${approval.decided_by}` : ""} {approval.decided_at ? `· ${when(approval.decided_at)}` : ""}
-				</p>
-			)}
+								<Button variant="outline" onClick={onSave} disabled={busy || !unsaved || revisedUnderneath} className="max-sm:h-11 max-sm:w-full">
+									<Check aria-hidden />
+									Save changes
+								</Button>
+								<Button variant="ghost" onClick={discard} disabled={busy} className="max-sm:h-11 max-sm:w-full">
+									{unsaved ? "Discard changes" : "Close editor"}
+								</Button>
+								{unsaved ? <span className="text-xs text-text-tertiary">Unsaved changes</span> : null}
+							</>
+						) : (
+							<>
+								<Button onClick={onApprove} disabled={busy} className="max-sm:h-11 max-sm:w-full">
+									<Check aria-hidden />
+									{approve.isPending ? "Sending…" : approval.kind === "sequence_enroll" ? "Approve and enroll" : "Approve and send"}
+								</Button>
+								<Button variant="outline" onClick={onReject} disabled={busy} className="max-sm:h-11 max-sm:w-full">
+									<X aria-hidden />
+									Reject
+								</Button>
+								{approval.editable && first ? (
+									<Button variant="outline" onClick={startEditing} disabled={busy} className="max-sm:h-11 max-sm:w-full">
+										<Pencil aria-hidden />
+										Edit
+									</Button>
+								) : null}
+							</>
+						)}
+					</div>
+				) : approval.status === "failed" ? (
+					<div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
+						<Button variant="outline" disabled={busy} className="max-sm:h-11" onClick={() => retry.mutate(approval.id)}>
+							<RotateCcw aria-hidden />
+							Put back in the queue
+						</Button>
+						<Button variant="ghost" disabled={busy} className="max-sm:h-11" onClick={onReject}>
+							Dismiss
+						</Button>
+					</div>
+				) : null}
+				</section>
+			</div>
 		</article>
+	);
+}
+
+function ApprovalRow({ approval, active, onSelect }: { approval: SendApproval; active: boolean; onSelect: () => void }) {
+	const who = requesterLabel(approval.requested_by);
+	return (
+		<li className="border-b border-border">
+			<button
+				type="button"
+				onClick={onSelect}
+				aria-current={active ? "true" : undefined}
+				className={cn("block w-full space-y-0.5 px-4 py-2.5 text-left transition-colors", active ? "bg-accent-subtle" : "hover:bg-bg-muted")}
+			>
+				<span className="flex items-baseline gap-2">
+					<span className="min-w-0 truncate text-sm font-semibold text-text-primary">{who.name}</span>
+					<span className="shrink-0 text-[11px] text-text-tertiary">{KIND_LABELS[approval.kind] ?? approval.kind}</span>
+					{approval.reason === "injection_suspected" ? (
+						<Flag size={12} className="shrink-0 self-center text-warning-text" aria-label="Flagged" />
+					) : null}
+					<time dateTime={approval.created_at} className="ml-auto shrink-0 text-xs text-text-tertiary">
+						{formatListDate(approval.created_at)}
+					</time>
+				</span>
+				<span className="block truncate text-[13px] text-text-primary">{approval.subject || "(no subject)"}</span>
+				<span className="block truncate text-xs text-text-secondary">to {approval.recipients.join(", ")}</span>
+			</button>
+		</li>
 	);
 }
 
@@ -562,120 +623,94 @@ export default function MailApprovalsRoute() {
 		});
 
 	return (
-		<div className="h-full overflow-y-auto bg-bg-subtle">
-			<div className="mx-auto max-w-5xl space-y-4 px-4 py-5 md:px-6 md:py-6">
-				<header className="space-y-1">
-					<h1 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-text-primary">
-						<ShieldCheck size={18} className="text-accent" aria-hidden />
+		<div className="flex h-full min-h-0 bg-card">
+			{/* List column, like the mailbox list: flat rows divided by rules. */}
+			<div
+				className={cn(
+					"flex min-h-0 w-full min-w-0 flex-col lg:w-[360px] lg:shrink-0 lg:border-r lg:border-border",
+					selected && "max-lg:hidden",
+				)}
+			>
+				<header className="shrink-0 space-y-2 border-b border-border px-4 pb-2 pt-3">
+					{/* Below md the app bar already names the page, so the title is for screen readers only there. */}
+					<h1 className="flex items-center gap-2 text-base font-semibold tracking-tight text-text-primary max-md:sr-only">
+						<ShieldCheck size={16} className="shrink-0 text-accent" aria-hidden />
 						Pending approval
 					</h1>
-					<p className="text-sm text-text-secondary">
-						Messages that API tokens, connected apps and the assistant asked to send from {mailboxId}. Nothing here has left yet. Change
-						who needs approval in{" "}
-						<Link className="text-accent underline" to={`/mail/${encodeURIComponent(mailboxId)}/settings#agent-sends`}>
-							mailbox settings
-						</Link>
-						.
-					</p>
-				</header>
-
-				<div role="tablist" aria-label="Filter approvals" className="flex flex-wrap gap-2">
-					{STATUS_TABS.map((tab) => (
-						<button
-							key={tab.id}
-							type="button"
-							role="tab"
-							aria-selected={status === tab.id}
-							onClick={() => {
-								setStatus(tab.id);
-								select(null);
-							}}
-							className={cn(
-								"h-9 shrink-0 rounded-full px-3 text-[13px] font-medium ring-1 transition-colors max-sm:h-11",
-								status === tab.id
-									? "bg-accent-subtle text-accent-subtle-fg ring-accent/40"
-									: "bg-card text-text-secondary ring-border hover:bg-bg-muted",
-							)}
+					<p className="text-xs text-text-secondary">
+						Messages agents want to send. Nothing here is sent until you approve it.{" "}
+						<Link
+							to={`/mail/${encodeURIComponent(mailboxId)}/settings#agent-sends`}
+							className="whitespace-nowrap text-accent hover:underline"
 						>
-							{tab.label}
-						</button>
-					))}
-				</div>
-
-				{isLoading ? (
-					<div className="space-y-2" aria-busy="true" aria-label="Loading">
-						{[0, 1, 2].map((i) => (
-							<div key={i} className="h-16 animate-pulse rounded-[8px] bg-card ring-1 ring-border" />
+							Settings
+						</Link>
+					</p>
+					<div role="tablist" aria-label="Filter approvals" className="-mx-1 flex flex-wrap gap-0.5">
+						{STATUS_TABS.map((tab) => (
+							<button
+								key={tab.id}
+								type="button"
+								role="tab"
+								aria-selected={status === tab.id}
+								onClick={() => {
+									setStatus(tab.id);
+									select(null);
+								}}
+								className={cn(
+									"h-7 shrink-0 rounded-full px-2 text-xs font-medium transition-colors max-sm:h-9 max-sm:px-2.5",
+									status === tab.id ? "bg-accent-subtle text-accent-subtle-fg" : "text-text-secondary hover:bg-bg-muted",
+								)}
+							>
+								{tab.label}
+							</button>
 						))}
 					</div>
-				) : isError ? (
-					<div className="space-y-2 rounded-[8px] bg-card p-4 ring-1 ring-border">
-						<p className="text-sm text-destructive">Couldn't load the queue.</p>
-						<Button variant="outline" size="sm" onClick={() => refetch()}>
-							Try again
-						</Button>
-					</div>
-				) : approvals.length === 0 && !selected ? (
-					<EmptyState
-						icon={<ShieldCheck />}
-						title={status === "pending" ? "Nothing waiting" : "Nothing here"}
-						description={
-							status === "pending"
-								? "When an API token, connected app or the assistant asks to send from this mailbox, the message waits here for you."
-								: "No approvals with this status."
-						}
-					/>
-				) : (
-					<div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
-						<ul className={cn("min-w-0 space-y-3", selected && "max-lg:hidden")} aria-label="Approvals">
-							{approvals.map((a) => {
-								const who = requesterLabel(a.requested_by);
-								const active = a.id === selected?.id;
-								return (
-									<li key={a.id}>
-										<button
-											type="button"
-											onClick={() => select(a.id)}
-											aria-current={active ? "true" : undefined}
-											className={cn(
-												"w-full space-y-1 rounded-[8px] bg-card px-3 py-2.5 text-left ring-1 transition-colors",
-												active ? "ring-2 ring-accent" : "ring-border hover:bg-bg-muted",
-											)}
-										>
-											<span className="flex items-center gap-2 text-[11px] text-text-tertiary">
-												<span className="font-medium text-text-secondary">{KIND_LABELS[a.kind] ?? a.kind}</span>
-												<span className="truncate">· {who.name}</span>
-												{a.reason === "injection_suspected" ? (
-													<AlertTriangle size={12} className="ml-auto shrink-0 text-warning-text" aria-label="Flagged" />
-												) : null}
-											</span>
-											<span className="block truncate text-sm font-medium text-text-primary">{a.subject || "(no subject)"}</span>
-											<span className="block truncate text-xs text-text-secondary">to {a.recipients.join(", ")}</span>
-										</button>
-									</li>
-								);
-							})}
-						</ul>
-						<div className={cn("min-w-0", !selected && "max-lg:hidden")}>
-							{selected ? (
-								<div className="space-y-2">
-									<button
-										type="button"
-										onClick={() => select(null)}
-										className="inline-flex h-11 items-center gap-1 text-sm text-text-secondary lg:hidden"
-									>
-										<ChevronLeft size={16} aria-hidden />
-										All approvals
-									</button>
-									<Detail mailboxId={mailboxId} approval={selected} onDone={() => select(null)} />
+				</header>
+
+				<div className="min-h-0 flex-1 overflow-y-auto">
+					{isLoading ? (
+						<div aria-busy="true" aria-label="Loading">
+							{[0, 1, 2].map((i) => (
+								<div key={i} className="border-b border-border px-4 py-3">
+									<div className="h-10 animate-pulse rounded-[6px] bg-bg-muted" />
 								</div>
-							) : (
-								<p className="rounded-[8px] bg-card px-4 py-10 text-center text-sm text-text-secondary ring-1 ring-border">
-									Select a message to review it.
-								</p>
-							)}
+							))}
 						</div>
-					</div>
+					) : isError ? (
+						<div className="space-y-2 px-4 py-4">
+							<p className="text-sm text-destructive">Couldn't load the queue.</p>
+							<Button variant="outline" size="sm" onClick={() => refetch()}>
+								Try again
+							</Button>
+						</div>
+					) : approvals.length === 0 ? (
+						<EmptyState
+							icon={<ShieldCheck />}
+							title={status === "pending" ? "Nothing waiting" : "Nothing here"}
+							description={
+								status === "pending"
+									? "When an API token, connected app or the assistant asks to send from this mailbox, the message waits here."
+									: "No approvals with this status."
+							}
+							className="border-0 bg-transparent"
+						/>
+					) : (
+						<ul aria-label="Approvals">
+							{approvals.map((a) => (
+								<ApprovalRow key={a.id} approval={a} active={a.id === selected?.id} onSelect={() => select(a.id)} />
+							))}
+						</ul>
+					)}
+				</div>
+			</div>
+
+			{/* Reading pane. */}
+			<div className={cn("min-h-0 min-w-0 flex-1", !selected && "max-lg:hidden")}>
+				{selected ? (
+					<Detail mailboxId={mailboxId} approval={selected} onDone={() => select(null)} onBack={() => select(null)} />
+				) : (
+					<div className="flex h-full items-center justify-center px-4 text-sm text-text-secondary">Select a message to review it.</div>
 				)}
 			</div>
 		</div>

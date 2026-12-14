@@ -6,7 +6,7 @@
  */
 
 import { composerPreloadProps } from "~/components/lazy";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
 	Download,
 	EyeOff,
@@ -111,6 +111,18 @@ interface MessageCardProps {
 		filename: string;
 		mimetype: string;
 	}) => void;
+	/**
+	 * Replaces the per-message action row (Reply, Forward, Download, View
+	 * source) when given. `null` drops the row; leave it undefined for the
+	 * default row. Used by the approval page, where the thread is read-only.
+	 */
+	actions?: ReactNode;
+	/**
+	 * Remote images stay off whatever the saved rules say, and the "Show
+	 * images" bar is hidden. For a held message: looking at it must never load
+	 * anything from the addresses its author chose.
+	 */
+	blockRemoteImages?: boolean;
 }
 
 export default function MessageCard({
@@ -131,6 +143,8 @@ export default function MessageCard({
 	onViewSource,
 	repliesInActionBar = false,
 	onPreviewAttachment,
+	actions,
+	blockRemoteImages = false,
 }: MessageCardProps) {
 	/**
 	 * Remote images shown for this message only, from "Show once".
@@ -162,7 +176,7 @@ export default function MessageCard({
 		[trustedSenders, email.sender],
 	);
 	const trusted = applicableRules.length > 0;
-	const showRemoteImages = trusted || showOnce;
+	const showRemoteImages = !blockRemoteImages && (trusted || showOnce);
 
 	// Saved display preference. Read here rather than passed down: every message
 	// in every thread renders through this component, and threading one flag from
@@ -439,7 +453,7 @@ export default function MessageCard({
 							  made. Here it stays findable next to the other facts about
 							  the sender, and Settings → Remote images lists every rule.
 							*/}
-							{trusted && prepared.remoteImageCount > 0 && (
+							{trusted && !blockRemoteImages && prepared.remoteImageCount > 0 && (
 								<>
 									<dt className="font-semibold text-text-tertiary">Images</dt>
 									<dd className="flex min-w-0 flex-wrap items-center gap-x-2 text-text-secondary">
@@ -499,7 +513,7 @@ export default function MessageCard({
 					  scoped to this message so a single peek at an unknown sender does
 					  not become a standing permission.
 					*/}
-					{prepared.blockedRemoteCount > 0 && (
+					{prepared.blockedRemoteCount > 0 && !blockRemoteImages && (
 						<div className="@container mb-3 flex flex-wrap items-center gap-2 rounded-[8px] bg-bg-subtle px-3 py-2">
 							<ImageOff size={15} className="shrink-0 text-text-secondary" aria-hidden />
 							<span className="text-[13px] text-text-secondary">
@@ -736,6 +750,7 @@ export default function MessageCard({
 					)}
 
 					{/* Per-message actions */}
+					{actions !== undefined ? actions : (
 					<div className="mt-4 flex flex-wrap items-center gap-1.5">
 						{/*
 						  Draft actions are gated on the handlers, not on `isDraft` alone.
@@ -839,6 +854,7 @@ export default function MessageCard({
 							</button>
 						)}
 					</div>
+					)}
 				</div>
 			)}
 		</article>

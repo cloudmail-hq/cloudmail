@@ -24,6 +24,20 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.21.0 - 2026-12-14
+
+### Changed
+
+- **Approvals show the whole conversation.** Opening a message an agent
+  wants to send now shows it in its thread, the way the mailbox shows a
+  conversation: what the other side wrote, what you replied, and the held
+  message last. The held message has a blue border and a label that says it
+  is not sent yet and which agent wrote it. Approve and send, Reject and Edit
+  sit on it. The page now has a list on the left and the conversation on the
+  right, like the mailbox.
+- A held message never loads remote images, even from a sender whose images
+  you always show.
+
 ## 1.20.1 - 2026-12-14
 
 ### Fixed
@@ -69,6 +83,7 @@ a change to what a licence covers.
 - The update workflow file changed. Its own token can't update it, so the
   pull request for this release says so: copy the file from the release into
   the branch, or run `npm run update` on your computer after merging.
+
 ## 1.19.4 - 2026-12-14
 
 ### Fixed

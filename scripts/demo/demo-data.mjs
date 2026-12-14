@@ -908,7 +908,10 @@ export const APPROVALS = [
 		html: "<p>Hi Oskar,</p><p>Your Northwind Team plan (25 seats) renews on December 1 for another year at $5,700. It includes unlimited status pages, SMS and voice alerts, and priority support.</p><p>As an apology for last week's delayed alerts, we've added a second month of credit to your renewal.</p><p>Reply to this email if you'd like to change anything.</p><p>Northwind Sales</p>",
 	},
 	{
+		// A reply in the "Pricing for 60 seats" thread, answering Daniel's quote, so
+		// the approval page shows the conversation it joins.
 		tokenName: "Renewals assistant", mailbox: SALES.email, fromName: "Northwind Sales", to: ARJUN.email,
+		replyTo: "lantern-pricing",
 		subject: "Re: Pricing for 60 seats",
 		html: "<p>Hi Arjun,</p><p>Following up on the quote for 60 seats on the Team plan. If you confirm before December 15, we can hold this year's pricing and start onboarding in January.</p><p>Daniel</p>",
 	},
