@@ -28,21 +28,18 @@ a change to what a licence covers.
 
 ## Unreleased
 
+## 1.31.3 - 2026-12-21
+
 ### Fixed
 
-- **Images in a held message show on the Approvals page.** When an agent's
-  message draws an image it attached (a `cid:` image), the approval page now
-  shows that image instead of a broken one. Images from other sites stay
-  blocked. Pictures in the message no longer appear in the list of attached
-  files.
-
-### Added
-
-- The API returns each held attachment's `disposition` and `content_id`, and
-  `GET /api/v1/mailboxes/:mailbox/approvals/:id/messages/:m/attachments/:a`
-  downloads one while the approval is pending or failed.
-  `cloudmail approval attachment`, `client.approvals.attachment()` in the
-  TypeScript SDK and `approvals.attachment()` in the Python SDK do the same.
+- **A message can no longer grow without end in the reader.** A message
+  sized to the window (`height: 100vh` and every other way of writing it)
+  made the reader's frame grow, which made the message grow, on and on. The
+  frame now notices when a message's height follows its own, stops growing,
+  and lets the rest of the message scroll inside it. Ordinary mail, wide
+  newsletters and mail whose pictures load one by one keep their full
+  height as before. A frame is also never taller than 20,000px; a longer
+  message scrolls for the rest.
 
 ## 1.31.2 - 2026-12-21 [security]
 
