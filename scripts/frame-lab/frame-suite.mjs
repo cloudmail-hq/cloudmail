@@ -42,6 +42,10 @@ mkdirSync(OUT, { recursive: true });
 const MAX_FRAME_HEIGHT = 20000;
 /** Follow the frame at a slope below 1, so a height fits and must be found. */
 const SHALLOW = new Set(["60vh", "80vh", "min-50vh-short"]);
+/** In FOLLOWS, but fit without a hold: vmin/vw/vi follow the width, not the height. */
+const FITS = new Set(["vmin", "vw", "vi"]);
+/** The controller's floor for a held frame (HOLD_FLOOR in email-document.ts). */
+const HOLD_FLOOR = 640;
 
 // ── bundle ─────────────────────────────────────────────────────────────
 
@@ -158,15 +162,39 @@ async function inspect() {
 	});
 }
 
+/**
+ * Scroll the frame the way a reader does: pointer over it, then the wheel.
+ * Script scrolling works even under `overflow: hidden`, so it cannot tell
+ * whether the reader can scroll; this can.
+ */
+async function wheelScrolls() {
+	const box = await page.locator("iframe").boundingBox();
+	if (!box) return false;
+	const frame = page.frames().find((f) => f !== page.mainFrame());
+	await frame.evaluate(() => { document.scrollingElement.scrollTop = 0; });
+	await page.mouse.move(box.x + box.width / 2, box.y + Math.min(box.height / 2, 200));
+	await page.mouse.wheel(0, 400);
+	await page.waitForTimeout(250);
+	const top = await frame.evaluate(() => document.scrollingElement.scrollTop);
+	await frame.evaluate(() => { document.scrollingElement.scrollTop = 0; });
+	return top > 0;
+}
+
 async function runCase(kind, name, html) {
 	const out = { kind, name, steps: [] };
 	const steps = [640, 420];
 	// The details case gets a third step: open the second of the group, which
 	// closes the tall first one, and the frame must come back to full height.
 	if (name === "details-group") steps.push("open-two");
+	// Steep followers get three srcdoc reassignments (what a theme settling or
+	// "show images" does), each of which must leave the frame where it was.
+	const steep = kind === "follows" && !SHALLOW.has(name) && !FITS.has(name);
+	if (steep) steps.push("reassign", "reassign", "reassign");
+	let held = 0;
 	for (const step of steps) {
 		if (step === 640) await page.evaluate(([h, w]) => window.renderCase(h, w), [html, step]);
 		else if (step === 420) await page.evaluate((w) => { document.getElementById("host").style.width = `${w}px`; }, step);
+		else if (step === "reassign") await page.evaluate(() => window.reassign());
 		else await page.frames().find((f) => f !== page.mainFrame()).evaluate(() => { document.getElementById("two").open = true; });
 		const s = await settle();
 		const inside = await inspect();
@@ -174,6 +202,14 @@ async function runCase(kind, name, html) {
 		if (!s.settled) problems.push("frame height never settled");
 		if (s.height > MAX_FRAME_HEIGHT) problems.push(`frame ${s.height}px is over the cap`);
 		if (!inside.reachable) problems.push("end of message not reachable");
+		if (steep) {
+			// Held, with a scrollbar the reader can use, at the floor (or less when
+			// the column is so narrow the message needs less), and never above it.
+			if (step === 420) held = s.height;
+			if (s.height > HOLD_FLOOR) problems.push(`held at ${s.height}px, above the ${HOLD_FLOOR}px floor`);
+			if (step === "reassign" && s.height !== held) problems.push(`reassigning srcdoc moved the frame from ${held}px to ${s.height}px`);
+			if (inside.scrolls && !(await wheelScrolls())) problems.push("the wheel does not scroll the held frame");
+		}
 		// Ordinary mail, mail that fits once a following block is closed, and a
 		// shallow follower (a height fits) must all be shown whole, and without
 		// more than a small margin of blank frame under them.
@@ -198,7 +234,7 @@ for (const [kind, name, html] of all) {
 	const r = await runCase(kind, name, html);
 	results.push(r);
 	const steps = r.steps
-		.map((s) => `${s.width}px: ${s.settled ? "settled" : "RUNAWAY"} at ${s.height}px after ${s.changes} changes${s.scrolls ? ", scrolls" : ""}${s.reachable ? "" : ", END HIDDEN"}`)
+		.map((s) => `${typeof s.width === "number" ? s.width + "px" : s.width}: ${s.settled ? "settled" : "RUNAWAY"} at ${s.height}px after ${s.changes} changes${s.scrolls ? ", scrolls" : ""}${s.reachable ? "" : ", END HIDDEN"}`)
 		.join("; ");
 	console.log(`${r.pass ? "PASS" : "FAIL"} ${kind.padEnd(8)} ${name.padEnd(18)} ${steps}`);
 }
