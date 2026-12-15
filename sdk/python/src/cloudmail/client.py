@@ -881,6 +881,25 @@ class ApprovalsResource(_Resource):
         out = self._client._json("PATCH", f"{_mb(mailbox)}/approvals/{_seg(approval_id)}", json=body)
         return SendApproval.model_validate(out["approval"])
 
+    def attachment(
+        self,
+        mailbox: str,
+        approval_id: str,
+        message: int,
+        attachment: int,
+        *,
+        disposition: Optional[str] = None,
+        dest: Optional[Any] = None,
+    ) -> Optional[bytes]:
+        """getHeldAttachment: attachment `attachment` of held message `message`.
+
+        Positions start at 0, in `messages` and that message's `attachments`.
+        Returns the bytes, or streams them into the binary file `dest`. A sent
+        or rejected approval answers 404: its stored copy is gone.
+        """
+        path = f"{_mb(mailbox)}/approvals/{_seg(approval_id)}/messages/{_seg(str(message))}/attachments/{_seg(str(attachment))}"
+        return self._client._download(path, params={"disposition": disposition}, dest=dest)
+
     def revise(
         self,
         mailbox: str,
