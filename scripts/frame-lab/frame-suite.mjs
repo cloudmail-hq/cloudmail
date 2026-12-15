@@ -40,6 +40,8 @@ const BASELINE = flag("--baseline");
 mkdirSync(OUT, { recursive: true });
 
 const MAX_FRAME_HEIGHT = 20000;
+/** Follow the frame at a slope below 1, so a height fits and must be found. */
+const SHALLOW = new Set(["60vh", "80vh", "min-50vh-short"]);
 
 // ── bundle ─────────────────────────────────────────────────────────────
 
@@ -81,9 +83,12 @@ const num = (url, key, fallback, max) => {
 	return Number.isFinite(n) ? Math.min(Math.max(n, 0), max) : fallback;
 };
 
-/** `/img/N?d=delay&w=W&h=H`: an image with no size in the markup, sent late. */
+/** How late an image arrives, by `d` step: a fixed table, never a raw number. */
+const DELAYS = [0, 300, 600, 950, 1300, 1650, 2000];
+
+/** `/img/N?d=step&w=W&h=H`: an image with no size in the markup, sent late. */
 function image(url, res) {
-	const d = num(url, "d", 0, 5000);
+	const d = DELAYS[num(url, "d", 0, DELAYS.length - 1)];
 	const w = num(url, "w", 600, 4000);
 	const h = num(url, "h", 300, 4000);
 	setTimeout(() => {
@@ -144,26 +149,38 @@ async function inspect() {
 		const end = document.getElementById("end");
 		const r = end ? end.getBoundingClientRect() : null;
 		const reachable = !!r && r.height > 0 && r.top >= -1 && r.bottom <= innerHeight + 1;
+		// Frame left empty below the message, with the message scrolled to its end.
+		const body = document.getElementById("tt-mail-body");
+		const pad = parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
+		const blank = body ? Math.max(0, Math.round(innerHeight - body.getBoundingClientRect().bottom - pad)) : 0;
 		se.scrollTop = 0;
-		return { scrolls, reachable, scrollHeight: se.scrollHeight, viewport: innerHeight };
+		return { scrolls, reachable, blank, scrollHeight: se.scrollHeight, viewport: innerHeight };
 	});
 }
 
 async function runCase(kind, name, html) {
 	const out = { kind, name, steps: [] };
-	for (const width of [640, 420]) {
-		if (width === 640) await page.evaluate(([h, w]) => window.renderCase(h, w), [html, width]);
-		else await page.evaluate((w) => { document.getElementById("host").style.width = `${w}px`; }, width);
+	const steps = [640, 420];
+	// The details case gets a third step: open the second of the group, which
+	// closes the tall first one, and the frame must come back to full height.
+	if (name === "details-group") steps.push("open-two");
+	for (const step of steps) {
+		if (step === 640) await page.evaluate(([h, w]) => window.renderCase(h, w), [html, step]);
+		else if (step === 420) await page.evaluate((w) => { document.getElementById("host").style.width = `${w}px`; }, step);
+		else await page.frames().find((f) => f !== page.mainFrame()).evaluate(() => { document.getElementById("two").open = true; });
 		const s = await settle();
 		const inside = await inspect();
 		const problems = [];
 		if (!s.settled) problems.push("frame height never settled");
 		if (s.height > MAX_FRAME_HEIGHT) problems.push(`frame ${s.height}px is over the cap`);
 		if (!inside.reachable) problems.push("end of message not reachable");
-		if (kind === "ordinary") {
-			if (inside.scrolls) problems.push(`scrolls inside the frame (${inside.scrollHeight} > ${inside.viewport})`);
-		}
-		out.steps.push({ width, ...s, ...inside, problems });
+		// Ordinary mail, mail that fits once a following block is closed, and a
+		// shallow follower (a height fits) must all be shown whole, and without
+		// more than a small margin of blank frame under them.
+		const whole = kind === "ordinary" || step === "open-two" || SHALLOW.has(name);
+		if (whole && inside.scrolls) problems.push(`scrolls inside the frame (${inside.scrollHeight} > ${inside.viewport})`);
+		if (whole && inside.blank > 0.04 * inside.viewport + 12) problems.push(`${inside.blank}px of blank frame under the message`);
+		out.steps.push({ width: step, ...s, ...inside, problems });
 	}
 	out.pass = out.steps.every((s) => s.problems.length === 0);
 	// Viewport only: a runaway page is too tall to capture whole.
