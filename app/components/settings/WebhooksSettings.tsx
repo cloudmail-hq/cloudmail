@@ -128,6 +128,8 @@ export default function WebhooksSettings({ isAdmin }: { isAdmin: boolean }) {
 				</Link>
 				{hooks.isLoading ? (
 					<div className="h-24 animate-pulse rounded-[8px] bg-bg-muted" aria-busy="true" aria-label="Loading webhook" />
+				) : unavailable && !current ? (
+					<p className="text-sm text-text-secondary">{(hooks.error as ApiError).message}</p>
 				) : hooks.isError && !current ? (
 					<div className="flex items-center gap-3 text-sm text-text-secondary">
 						Couldn't load webhooks.

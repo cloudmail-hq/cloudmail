@@ -89,7 +89,7 @@ import {
  */
 export default function AppSettingsPage() {
   const user = useDashboardUser();
-  const { section } = useParams();
+  const { section, sub } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -176,6 +176,12 @@ export default function AppSettingsPage() {
   }
   if (ready && section && current && current.id !== section) {
     return <Navigate to={`/settings/${current.id}`} replace />;
+  }
+  // Only these sections have pages of their own under them; any other
+  // `/settings/<section>/<sub>` is a stale link, so drop the extra segment.
+  const accountSub = current?.id === "account" && (sub === "tokens" || sub === "sessions");
+  if (ready && current && sub && !accountSub && current.id !== "webhooks") {
+    return <Navigate to={`/settings/${current.id}${location.search}`} replace />;
   }
 
   return (
