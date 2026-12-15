@@ -151,16 +151,29 @@ function HeldCard({ mailboxId, approval, message, index }: { mailboxId: string; 
 	);
 }
 
+/** Asks whether to throw away unsaved edits to a held message. */
+function confirmDiscard(): Promise<boolean> {
+	return confirmAction({
+		title: "Discard your changes?",
+		description: "Your edits to this message are lost. The held message stays as it was.",
+		confirmLabel: "Discard changes",
+		cancelLabel: "Keep editing",
+	});
+}
+
 function Detail({
 	mailboxId,
 	approval,
 	onDone,
 	onBack,
+	onUnsavedChange,
 }: {
 	mailboxId: string;
 	approval: SendApproval;
 	onDone: () => void;
 	onBack: () => void;
+	/** Told whether there are unsaved edits, so leaving for another approval can ask first. */
+	onUnsavedChange: (unsaved: boolean) => void;
 }) {
 	const approve = useApproveSend(mailboxId);
 	const edit = useEditSend(mailboxId);
@@ -202,6 +215,12 @@ function Detail({
 	// The agent revised the message after this edit started.
 	const revisedUnderneath = editing && base !== null && approval.revision !== base.revision;
 
+	const hasUnsaved = !!unsaved;
+	useEffect(() => {
+		onUnsavedChange(hasUnsaved);
+		return () => onUnsavedChange(false);
+	}, [hasUnsaved, onUnsavedChange]);
+
 	// Leaving the page with unsaved edits asks first.
 	useEffect(() => {
 		if (!unsaved) return;
@@ -238,18 +257,12 @@ function Detail({
 		setProblem(null);
 		setDraft((d) => (d ? { ...d, ...patch } : d));
 	};
-	const discard = async () => {
-		if (unsaved) {
-			const ok = await confirmAction({
-				title: "Discard your changes?",
-				description: "Your edits to this message are lost. The held message stays as it was.",
-				confirmLabel: "Discard changes",
-				cancelLabel: "Keep editing",
-			});
-			if (!ok) return;
-		}
-		close();
+	/** Runs `go` once unsaved edits, if any, are confirmed lost. */
+	const leave = async (go: () => void) => {
+		if (unsaved && !(await confirmDiscard())) return;
+		go();
 	};
+	const discard = () => leave(close);
 
 	/** Saves the edit and returns the revision now stored, or null when it failed. */
 	const save = async (): Promise<number | null> => {
@@ -333,7 +346,7 @@ function Detail({
 	return (
 		<article aria-labelledby="approval-subject" className="flex h-full min-h-0 flex-col bg-card">
 			<div className="shrink-0 border-b border-border px-2 lg:hidden">
-				<button type="button" onClick={onBack} className="inline-flex h-11 items-center gap-1 px-2 text-sm text-text-secondary hover:text-text-primary">
+				<button type="button" onClick={() => void leave(onBack)} className="inline-flex h-11 items-center gap-1 px-2 text-sm text-text-secondary hover:text-text-primary">
 					<ChevronLeft size={16} aria-hidden />
 					All approvals
 				</button>
@@ -615,6 +628,7 @@ export default function MailApprovalsRoute() {
 	const { mailboxId } = useParams<{ mailboxId: string }>();
 	const [params, setParams] = useSearchParams();
 	const [status, setStatus] = useState<SendApprovalStatus | "all">("pending");
+	const [detailUnsaved, setDetailUnsaved] = useState(false);
 	const { data, isLoading, isError, refetch } = useApprovals(mailboxId, status);
 	const approvals = useMemo(() => data?.approvals ?? [], [data]);
 	const selectedId = params.get("id");
@@ -638,6 +652,13 @@ export default function MailApprovalsRoute() {
 			else next.delete("id");
 			return next;
 		});
+	// Opening another approval or tab unmounts the editor, so unsaved edits are confirmed lost first.
+	const leaveTo = async (id: string | null, then?: () => void) => {
+		if (id === selected?.id && !then) return;
+		if (detailUnsaved && !(await confirmDiscard())) return;
+		then?.();
+		select(id);
+	};
 
 	return (
 		<div className="flex h-full min-h-0 bg-card">
@@ -670,10 +691,7 @@ export default function MailApprovalsRoute() {
 								type="button"
 								role="tab"
 								aria-selected={status === tab.id}
-								onClick={() => {
-									setStatus(tab.id);
-									select(null);
-								}}
+								onClick={() => void leaveTo(null, () => setStatus(tab.id))}
 								className={cn(
 									"h-7 shrink-0 rounded-full px-2 text-xs font-medium transition-colors max-sm:h-9 max-sm:px-2.5",
 									status === tab.id ? "bg-accent-subtle text-accent-subtle-fg" : "text-text-secondary hover:bg-bg-muted",
@@ -715,7 +733,7 @@ export default function MailApprovalsRoute() {
 					) : (
 						<ul aria-label="Approvals">
 							{approvals.map((a) => (
-								<ApprovalRow key={a.id} approval={a} active={a.id === selected?.id} onSelect={() => select(a.id)} />
+								<ApprovalRow key={a.id} approval={a} active={a.id === selected?.id} onSelect={() => void leaveTo(a.id)} />
 							))}
 						</ul>
 					)}
@@ -726,7 +744,14 @@ export default function MailApprovalsRoute() {
 			<div className={cn("min-h-0 min-w-0 flex-1", !selected && "max-lg:hidden")}>
 				{/* Detail is keyed so another approval opens at the top of its conversation. */}
 				{selected ? (
-					<Detail key={selected.id} mailboxId={mailboxId} approval={selected} onDone={() => select(null)} onBack={() => select(null)} />
+					<Detail
+						key={selected.id}
+						mailboxId={mailboxId}
+						approval={selected}
+						onDone={() => select(null)}
+						onBack={() => select(null)}
+						onUnsavedChange={setDetailUnsaved}
+					/>
 				) : (
 					<div className="flex h-full items-center justify-center px-4 text-sm text-text-secondary">Select a message to review it.</div>
 				)}
