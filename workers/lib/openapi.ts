@@ -1520,7 +1520,15 @@ const schemas: Record<string, SchemaObject> = {
 					subject: str(),
 					html: nullable(str()),
 					text: nullable(str()),
-					attachments: arr(loose({ filename: str(), type: str() })),
+					attachments: arr(
+						loose({
+							filename: str(),
+							type: str(),
+							disposition: strEnum(["attachment", "inline"]),
+							content_id: nullable(str({ description: "For an inline part, the Content-ID the HTML shows as `cid:`." })),
+						}),
+						{ description: "In order: the bytes of attachment `a` of message `m` are at `GET …/approvals/:id/messages/:m/attachments/:a`." },
+					),
 					send_at: nullable(str({ format: "date-time" })),
 					bulk: bool(),
 					track: nullable(bool({ description: "false: the sender asked for no open/click tracking. Null follows the mailbox." })),
@@ -4802,6 +4810,18 @@ const routes: RouteDef[] = [
 		summary: "One held send, with its full payload",
 		capability: ["read"],
 		responses: { 200: json(obj({ approval: ref("SendApproval") }, ["approval"])) },
+	},
+	{
+		method: "GET",
+		path: `${MB}/approvals/:id/messages/:m/attachments/:a`,
+		operationId: "getHeldAttachment",
+		tag: "Approvals",
+		summary: "Download an attachment of a held message",
+		description:
+			"`m` and `a` are positions in the approval's `messages` and that message's `attachments`, from 0. Available while the approval is pending or failed; once it is sent or rejected the stored copy is removed and this returns 404.",
+		capability: ["read"],
+		query: [q("disposition", strEnum(["inline", "attachment"]), "Ask for inline display (honoured for safe types only).")],
+		responses: { 200: binary("application/octet-stream", "Attachment bytes") },
 	},
 	{
 		method: "POST",

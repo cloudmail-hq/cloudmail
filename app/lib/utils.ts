@@ -49,6 +49,22 @@ export function getAttachmentUrl(
 }
 
 /**
+ * A held (not yet sent) message's attachment, by its position in the approval:
+ * message `messageIndex`, attachment `attachmentIndex`.
+ */
+export function getHeldAttachmentUrl(
+  mailboxId: string,
+  approvalId: string,
+  messageIndex: number,
+  attachmentIndex: number,
+  options: { inline?: boolean } = {},
+): string {
+  if (DEMO && demoHooks.heldAttachmentUrl) return demoHooks.heldAttachmentUrl(mailboxId, approvalId, messageIndex, attachmentIndex);
+  const base = `/api/v1/mailboxes/${encodeURIComponent(mailboxId)}/approvals/${encodeURIComponent(approvalId)}/messages/${messageIndex}/attachments/${attachmentIndex}`;
+  return options.inline ? `${base}?disposition=inline` : base;
+}
+
+/**
  * Filter out inline attachments (images embedded in HTML), returning only regular attachments
  */
 export function getNonInlineAttachments(attachments?: Attachment[]): Attachment[] {
