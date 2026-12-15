@@ -30,7 +30,8 @@ import {
 } from "~/queries/auth";
 import { authErrorCode, authErrorMessage, needsSecondFactorStepUp } from "~/services/auth-api";
 import RecoveryCodesBox from "./RecoveryCodesBox";
-import StepUpPrompt, { type StepUpInput } from "./StepUpPrompt";
+import { cn } from "~/lib/utils";
+import StepUpPrompt, { INSET_CLASS, type StepUpInput } from "./StepUpPrompt";
 import {
 	CopyButton,
 	DANGER_BUTTON_CLASS,
@@ -224,30 +225,24 @@ export default function TwoFactorSettings({ enabled }: { enabled: boolean }) {
 					: null));
 
 	return (
-		<div id="two-factor" className="scroll-mt-24 space-y-4 p-5">
+		<div id="two-factor" className="flex scroll-mt-24 flex-col gap-4 py-4 first:pt-0 last:pb-0 [&>div:empty]:hidden">
 			<div className="flex flex-wrap items-start justify-between gap-3">
 				<div className="min-w-0">
-					<h3 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+					<p className="flex flex-wrap items-center gap-2 text-sm font-medium text-text-primary">
 						Two-factor sign-in
 						<Pill tone={status.tone}>{status.label}</Pill>
-					</h3>
-					<p className="mt-1 text-sm text-text-secondary">{status.detail}</p>
-					{!enabled ? (
-						<p className="mt-1 text-sm text-text-tertiary">
-							Set up an authenticator app (1Password, Google Authenticator, Authy…) to get a
-							6-digit code after your password{passkeyCount > 0 ? ", as a backup to your passkeys" : ""}.
-						</p>
-					) : null}
-					{twoFactorOn && codesLeft !== null ? (
-						<p className="mt-1 text-sm text-text-tertiary">{codesLeft} of 10 recovery codes left.</p>
-					) : null}
+					</p>
+					<p className="mt-0.5 text-[13px] text-text-secondary">
+						{enabled ? status.detail : passkeyCount > 0 ? "Add an authenticator app as a backup." : "Ask for a code from an authenticator app."}
+						{twoFactorOn && codesLeft !== null ? ` ${codesLeft} of 10 recovery codes left.` : ""}
+					</p>
 				</div>
 				{mode.kind === "idle" ? (
 					<div className="flex flex-wrap gap-2">
 						{twoFactorOn ? (
 							<button type="button" onClick={() => reset({ kind: "regenerate" })} className={SECONDARY_BUTTON_CLASS}>
 								<KeyRound size={13} aria-hidden />
-								New recovery codes
+								New codes
 							</button>
 						) : null}
 						{enabled ? (
@@ -278,8 +273,8 @@ export default function TwoFactorSettings({ enabled }: { enabled: boolean }) {
 			{twoFactor?.totpSuspended ? (
 				<p role="alert" className="flex items-start gap-2 rounded-[6px] bg-destructive-subtle p-3 text-sm text-destructive">
 					<AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden />
-					Authenticator codes are paused after too many wrong guesses. Sign in once with a passkey or a recovery
-					code to turn them back on, and change your password: someone may know it.
+					Codes are paused after too many wrong guesses. Sign in with a passkey or recovery code to resume, and
+					change your password.
 				</p>
 			) : lowCodes && mode.kind === "idle" ? (
 				<p role="status" className="flex items-start gap-2 rounded-[6px] bg-warning-bg p-3 text-sm text-warning-text">
@@ -308,7 +303,7 @@ export default function TwoFactorSettings({ enabled }: { enabled: boolean }) {
 			) : null}
 
 			{mode.kind === "regenerate" ? (
-				<form onSubmit={confirmRegenerate} className="space-y-3 rounded-[6px] bg-bg-subtle/60 p-4 ring-1 ring-border">
+				<form onSubmit={confirmRegenerate} className={INSET_CLASS}>
 					<p className="text-sm text-text-secondary">
 						Making new codes invalidates every old one. Save the new set somewhere safe.
 					</p>
@@ -326,7 +321,7 @@ export default function TwoFactorSettings({ enabled }: { enabled: boolean }) {
 			) : null}
 
 			{mode.kind === "setup-password" ? (
-				<form onSubmit={startSetup} className="space-y-3 rounded-[6px] bg-bg-subtle/60 p-4 ring-1 ring-border">
+				<form onSubmit={startSetup} className={INSET_CLASS}>
 					<p className="text-sm text-text-secondary">Confirm your password to start.</p>
 					<SettingsField
 						label="Current password"
@@ -353,7 +348,7 @@ export default function TwoFactorSettings({ enabled }: { enabled: boolean }) {
 			) : null}
 
 			{mode.kind === "setup-scan" ? (
-				<form onSubmit={confirmSetup} className="space-y-4 rounded-[6px] bg-bg-subtle/60 p-4 ring-1 ring-border">
+				<form onSubmit={confirmSetup} className={cn(INSET_CLASS, "space-y-4")}>
 					<div className="flex flex-col gap-4 sm:flex-row">
 						<QrCode value={mode.otpauthUrl} />
 						<div className="min-w-0 space-y-3">
@@ -398,7 +393,7 @@ export default function TwoFactorSettings({ enabled }: { enabled: boolean }) {
 			) : null}
 
 			{mode.kind === "codes" ? (
-				<div className="rounded-[6px] bg-bg-subtle/60 p-4 ring-1 ring-border">
+				<div className={INSET_CLASS}>
 					<RecoveryCodesBox
 						codes={mode.codes}
 						onDone={() => {
@@ -410,11 +405,11 @@ export default function TwoFactorSettings({ enabled }: { enabled: boolean }) {
 			) : null}
 
 			{mode.kind === "disable" ? (
-				<form onSubmit={confirmDisable} className="space-y-3 rounded-[6px] bg-bg-subtle/60 p-4 ring-1 ring-border">
+				<form onSubmit={confirmDisable} className={INSET_CLASS}>
 					<p className="text-sm text-text-secondary">
 						{passkeyCount > 0
-							? "Password sign-ins will ask for a passkey instead. Enter your password and a code from your app (or a recovery code)."
-							: "Your account will be protected by your password alone. Enter your password and a code from your app (or a recovery code)."}
+							? "Password sign-ins will ask for a passkey instead. Enter your password and a code or recovery code."
+							: "Your password alone will protect this account. Enter it and a code or recovery code."}
 					</p>
 					<div className="grid max-w-md gap-3 sm:grid-cols-2">
 						<SettingsField

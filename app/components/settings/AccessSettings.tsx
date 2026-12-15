@@ -19,18 +19,17 @@
  */
 
 import { useState } from "react";
+import { AlertTriangle, Check, Loader2, Lock, Plus, Trash2, X } from "lucide-react";
 import {
-	AlertTriangle,
-	Bot,
-	Check,
-	Loader2,
-	Lock,
-	Plus,
-	ShieldCheck,
-	Trash2,
-	User as UserIcon,
-	X,
-} from "lucide-react";
+	ListRow,
+	PRIMARY_BUTTON_CLASS,
+	Pill,
+	ROW_ACTION_CLASS,
+	ROW_ICON_ACTION_CLASS,
+	SettingsCard,
+	SettingsPageHeader,
+} from "~/components/settings/settings-ui";
+import { cn } from "~/lib/utils";
 import {
 	useAccess,
 	useDeleteAccessGrant,
@@ -223,246 +222,161 @@ export default function AccessSettings() {
 
 	function renderGrants(grants: AccessGrant[], emptyNote: string) {
 		if (grants.length === 0) {
-			return (
-				<p className="rounded-[6px] bg-bg-subtle px-3 py-2.5 text-sm text-text-secondary">
-					{emptyNote}
-				</p>
-			);
+			return <p className="text-sm text-text-secondary">{emptyNote}</p>;
 		}
 
 		return (
 			<ul className="space-y-1.5">
 				{grants.map((grant) => (
-					<li
+					<ListRow
 						key={`${grant.kind}:${grant.id}`}
-						className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[6px] bg-bg-subtle px-3 py-2"
-					>
-						<span className="truncate font-mono text-xs text-text-primary">
-							{grant.id}
-						</span>
-						{grant.label ? (
-							<span className="shrink-0 text-xs text-text-secondary">
-								{grant.label}
-							</span>
-						) : null}
-						{grant.kind === me?.kind && grant.id === me?.email ? (
-							<span className="shrink-0 text-xs font-medium text-text-secondary">
-								you
-							</span>
-						) : null}
-						<span
-							className={
-								grant.role === "admin"
-									? "shrink-0 rounded-[4px] bg-destructive-subtle px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-destructive"
-									: "shrink-0 rounded-[4px] bg-bg-muted px-1.5 py-0.5 text-xs font-medium text-text-secondary"
-							}
-						>
-							{grant.role}
-						</span>
-						<span className="min-w-0 flex-1 truncate text-xs text-text-secondary">
-							{grant.role === "admin"
+						title={grant.id}
+						badges={
+							<>
+								{grant.label ? <Pill>{grant.label}</Pill> : null}
+								{grant.kind === me?.kind && grant.id === me?.email ? <Pill>You</Pill> : null}
+								{grant.role === "admin" ? <Pill tone="admin">Admin</Pill> : null}
+							</>
+						}
+						note={
+							grant.role === "admin"
 								? "Every mailbox"
-								: summariseAccess(grant, defaultRole) || "No mailboxes"}
-						</span>
-						<div className="ml-auto flex shrink-0 items-center gap-1">
-							<button
-								type="button"
-								onClick={() => editExisting(grant)}
-								disabled={busy}
-								className="rounded-[4px] px-2 py-1 text-xs font-medium text-text-secondary hover:bg-bg-muted hover:text-text-primary disabled:opacity-50"
-							>
-								Edit
-							</button>
-							<button
-								type="button"
-								onClick={() => onDelete(grant)}
-								disabled={busy}
-								aria-label={`Remove access for ${grant.id}`}
-								className="rounded-[4px] p-1.5 text-text-tertiary hover:bg-bg-muted hover:text-destructive disabled:opacity-50"
-							>
-								<Trash2 size={13} />
-							</button>
-						</div>
-					</li>
+								: summariseAccess(grant, defaultRole) || "No mailboxes"
+						}
+						actions={
+							<>
+								<button
+									type="button"
+									onClick={() => editExisting(grant)}
+									disabled={busy}
+									className={ROW_ACTION_CLASS}
+								>
+									Edit
+								</button>
+								<button
+									type="button"
+									onClick={() => onDelete(grant)}
+									disabled={busy}
+									aria-label={`Remove access for ${grant.id}`}
+									className={cn(ROW_ICON_ACTION_CLASS, "hover:text-destructive")}
+								>
+									<Trash2 size={13} />
+								</button>
+							</>
+						}
+					/>
 				))}
 			</ul>
 		);
 	}
 
+	const choiceClass = (on: boolean) =>
+		`flex cursor-pointer items-center gap-2 rounded-[6px] px-3 py-2 text-xs ring-1 ${on ? CHIP_ON : CHIP_OFF}`;
+
 	return (
-		<section className="space-y-3">
-			<div className="flex items-center gap-2">
-				<ShieldCheck size={14} className="text-text-tertiary" />
-				<h2 className="text-base font-semibold text-text-primary">Access</h2>
-			</div>
+		<div className="space-y-6">
+			<SettingsPageHeader
+				title="Mailbox access"
+				description={
+					passwordMode
+						? "Which mailboxes each person can open."
+						: "Which mailboxes each person or service token can open."
+				}
+			/>
 
-			<div className="space-y-5 rounded-[8px] bg-card p-5 ring-1 ring-border">
-				<p className="text-sm text-text-secondary">
-					{passwordMode
-						? "People sign in with their email and password. This decides which mailboxes they reach once they have. Invite new people from Users & invites above."
-						: "Cloudflare Access decides who can sign in. This decides which mailboxes they reach once they have."}
-				</p>
-
-				{/* The state of enforcement is the headline, not a footnote: a grant list
-				    shown while enforcement is off would imply a boundary that is not
-				    being applied. */}
-				{data && !data.enforced ? (
-					<div className="flex items-start gap-2.5 rounded-[6px] bg-warning-bg px-3 py-2.5 ring-1 ring-warning-border">
-						<AlertTriangle
-							size={14}
-							className="mt-0.5 shrink-0 text-warning-text"
-							aria-hidden
-						/>
-						<div className="space-y-1">
-							<p className="text-xs font-medium text-text-primary">
-								Not enforced yet
-							</p>
-							<p className="text-xs text-text-secondary">
-								Everyone who passes your Cloudflare Access policy is currently an
-								administrator of every mailbox. Set the{" "}
-								<code className="rounded-[3px] bg-bg-subtle px-1 py-0.5 font-mono text-[10px]">
-									ADMIN_EMAILS
-								</code>{" "}
-								Worker variable to a comma-separated list of addresses to switch
-								this on. Those addresses stay administrators no matter what is
-								saved here, so you cannot lock yourself out.
-							</p>
-						</div>
-					</div>
-				) : null}
-
-				{isError ? (
-					<div className="flex items-center justify-between gap-3 rounded-[6px] bg-bg-subtle px-3 py-2">
+			{/* The state of enforcement is the headline, not a footnote: a grant list
+			    shown while enforcement is off would imply a boundary that is not
+			    being applied. */}
+			{data && !data.enforced ? (
+				<div className="flex items-start gap-2.5 rounded-[8px] bg-warning-bg px-3 py-2.5 ring-1 ring-warning-border">
+					<AlertTriangle size={14} className="mt-0.5 shrink-0 text-warning-text" aria-hidden />
+					<div className="space-y-1">
+						<p className="text-sm font-medium text-text-primary">Not enforced yet</p>
 						<p className="text-xs text-text-secondary">
-							Couldn't load the access list.
-						</p>
-						<button
-							type="button"
-							onClick={() => refetch()}
-							className="text-xs font-medium text-text-primary hover:underline"
-						>
-							Retry
-						</button>
-					</div>
-				) : null}
-
-				{/* ----------------------- Configured administrators ------------------ */}
-				{data?.configuredAdmins.length ? (
-					<div className="space-y-2">
-						<h3 className="text-xs font-medium uppercase tracking-wider text-text-tertiary">
-							Administrators from configuration
-						</h3>
-						<ul className="space-y-1.5">
-							{data.configuredAdmins.map((address) => (
-								<li
-									key={address}
-									className="flex items-center gap-2 rounded-[6px] bg-bg-subtle px-3 py-2"
-								>
-									<Lock size={12} className="shrink-0 text-text-tertiary" aria-hidden />
-									<span className="truncate text-sm text-text-primary">{address}</span>
-									<span className="ml-auto shrink-0 font-mono text-[10px] uppercase tracking-wider text-text-tertiary">
-										ADMIN_EMAILS
-									</span>
-								</li>
-							))}
-						</ul>
-						<p className="text-xs text-text-tertiary">
-							Set in the Worker configuration, so they can't be changed or revoked
-							here. That is deliberate: it is what guarantees a way back in.
+							Everyone who signs in is an admin of every mailbox. Set the{" "}
+							<code className="rounded-[3px] bg-bg-subtle px-1 py-0.5 font-mono text-[11px]">
+								ADMIN_EMAILS
+							</code>{" "}
+							Worker variable to turn this on.
 						</p>
 					</div>
-				) : null}
+				</div>
+			) : null}
 
-				{isLoading ? (
-					<div className="flex items-center gap-2 px-3 py-2 text-xs text-text-secondary">
-						<Loader2 size={12} className="animate-spin" aria-hidden />
-						Loading
-					</div>
-				) : (
-					<>
-						{/* -------------------------------- People ------------------------ */}
-						<div className="space-y-2">
-							<h3 className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-text-tertiary">
-								<UserIcon size={11} aria-hidden />
-								People
-							</h3>
-							{renderGrants(
-								data?.users ?? [],
-								"Nobody has been granted a mailbox yet. Anyone who signs in and is not listed above reaches nothing until you add them.",
-							)}
-						</div>
+			{isError ? (
+				<div className="flex items-center justify-between gap-3">
+					<p className="text-sm text-destructive">Couldn't load the access list.</p>
+					<button type="button" onClick={() => refetch()} className={ROW_ACTION_CLASS}>
+						Retry
+					</button>
+				</div>
+			) : null}
 
-						{/* ------------------------------ Machines ----------------------- */}
-						{passwordMode ? null : (
-						<div className="space-y-2">
-							<h3 className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-text-tertiary">
-								<Bot size={11} aria-hidden />
-								Service tokens
-							</h3>
-							{renderGrants(
-								data?.services ?? [],
-								"No service tokens have been granted a mailbox. Create one in Cloudflare Zero Trust, add its Client ID to your Access policy, then grant it here.",
-							)}
-						</div>
-						)}
-					</>
-				)}
+			{data?.configuredAdmins.length ? (
+				<SettingsCard title="Fixed admins" description="Set in ADMIN_EMAILS, so they can't be changed here.">
+					<ul className="space-y-1.5">
+						{data.configuredAdmins.map((address) => (
+							<ListRow key={address} icon={<Lock size={13} />} title={address} />
+						))}
+					</ul>
+				</SettingsCard>
+			) : null}
 
-				{/* -------------------------------- Editor ---------------------------- */}
-				<div className="space-y-3 border-t border-border pt-4">
-					<h3 className="text-xs font-medium uppercase tracking-wider text-text-tertiary">
-						Add or update
-					</h3>
+			{isLoading ? (
+				<div className="flex items-center gap-2 text-sm text-text-secondary">
+					<Loader2 size={13} className="animate-spin" aria-hidden />
+					Loading…
+				</div>
+			) : (
+				<>
+					<SettingsCard title="People">
+						{renderGrants(data?.users ?? [], "No one has access yet.")}
+					</SettingsCard>
 
 					{passwordMode ? null : (
-					<fieldset className="space-y-2">
-						<legend className="text-xs text-text-secondary">
-							Who is this for
-						</legend>
-						<div className="flex flex-wrap gap-2">
-							{(
-								[
-									["user", "A person", "signs in through your identity provider"],
-									["service", "A service token", "for scripts, CI and AI clients"],
-								] as const
-							).map(([option, title, hint]) => (
-								<label
-									key={option}
-									className={`flex cursor-pointer items-center gap-2 rounded-[6px] px-3 py-2 text-xs ring-1 ${
-										kind === option ? CHIP_ON : CHIP_OFF
-									}`}
-								>
-									<input
-										type="radio"
-										name="access-kind"
-										value={option}
-										checked={kind === option}
-										onChange={() => {
-											setKind(option);
-											setError(null);
-										}}
-										disabled={busy}
-										className="sr-only"
-									/>
-									{kind === option ? <Check size={12} aria-hidden /> : null}
-									<span className="font-medium">{title}</span>
-									<span className="font-light text-text-tertiary">{hint}</span>
-								</label>
-							))}
-						</div>
-					</fieldset>
+						<SettingsCard title="Service tokens">
+							{renderGrants(data?.services ?? [], "No service tokens yet.")}
+						</SettingsCard>
+					)}
+				</>
+			)}
+
+			<SettingsCard title="Add or update">
+				<div className="space-y-4">
+					{passwordMode ? null : (
+						<fieldset className="space-y-2">
+							<legend className="mb-2 text-xs font-medium text-text-secondary">Who</legend>
+							<div className="flex flex-wrap gap-2">
+								{(
+									[
+										["user", "Person"],
+										["service", "Service token"],
+									] as const
+								).map(([option, title]) => (
+									<label key={option} className={choiceClass(kind === option)}>
+										<input
+											type="radio"
+											name="access-kind"
+											value={option}
+											checked={kind === option}
+											onChange={() => {
+												setKind(option);
+												setError(null);
+											}}
+											disabled={busy}
+											className="sr-only"
+										/>
+										{kind === option ? <Check size={12} aria-hidden /> : null}
+										<span className="font-medium">{title}</span>
+									</label>
+								))}
+							</div>
+						</fieldset>
 					)}
 
-					<div className="space-y-2">
-						<label
-							htmlFor="access-id"
-							className="block text-xs text-text-secondary"
-						>
-							{kind === "user"
-								? passwordMode
-									? "The email address of their account"
-									: "The address they sign in to Cloudflare Access with"
-								: "The service token Client ID, from Zero Trust → Access → Service auth"}
+					<div className="space-y-1.5">
+						<label htmlFor="access-id" className="block text-xs font-medium text-text-secondary">
+							{kind === "user" ? "Email" : "Client ID"}
 						</label>
 						<input
 							id="access-id"
@@ -484,12 +398,9 @@ export default function AccessSettings() {
 					{/* Client IDs are opaque hex, so without a note an operator cannot tell
 					    which row to revoke six months later. */}
 					{kind === "service" ? (
-						<div className="space-y-2">
-							<label
-								htmlFor="access-label"
-								className="block text-xs text-text-secondary"
-							>
-								Label, so you can recognise it later
+						<div className="space-y-1.5">
+							<label htmlFor="access-label" className="block text-xs font-medium text-text-secondary">
+								Label
 							</label>
 							<input
 								id="access-label"
@@ -504,16 +415,11 @@ export default function AccessSettings() {
 						</div>
 					) : null}
 
-					<fieldset className="space-y-2">
-						<legend className="text-xs text-text-secondary">Role</legend>
+					<fieldset>
+						<legend className="mb-2 text-xs font-medium text-text-secondary">Role</legend>
 						<div className="flex flex-wrap gap-2">
 							{(["member", "admin"] as const).map((option) => (
-								<label
-									key={option}
-									className={`flex cursor-pointer items-center gap-2 rounded-[6px] px-3 py-2 text-xs ring-1 ${
-										role === option ? CHIP_ON : CHIP_OFF
-									}`}
-								>
+								<label key={option} className={choiceClass(role === option)}>
 									<input
 										type="radio"
 										name="access-role"
@@ -525,10 +431,8 @@ export default function AccessSettings() {
 									/>
 									{role === option ? <Check size={12} aria-hidden /> : null}
 									<span className="font-medium capitalize">{option}</span>
-									<span className="font-light text-text-tertiary">
-										{option === "admin"
-											? "every mailbox, and can manage access"
-											: "only the mailboxes you pick"}
+									<span className="text-text-secondary">
+										{option === "admin" ? "all mailboxes and access" : "picked mailboxes"}
 									</span>
 								</label>
 							))}
@@ -536,14 +440,10 @@ export default function AccessSettings() {
 					</fieldset>
 
 					{role === "member" ? (
-						<fieldset className="space-y-2">
-							<legend className="text-xs text-text-secondary">
-								Mailboxes, and how far each reaches
-							</legend>
+						<fieldset>
+							<legend className="mb-2 text-xs font-medium text-text-secondary">Mailboxes</legend>
 							{addresses.length === 0 ? (
-								<p className="text-sm text-text-tertiary">
-									No mailboxes exist yet. Create one first.
-								</p>
+								<p className="text-sm text-text-secondary">No mailboxes yet.</p>
 							) : (
 								<div className="space-y-1.5">
 									{addresses.map((address) => {
@@ -551,11 +451,7 @@ export default function AccessSettings() {
 										const on = granted !== undefined;
 										return (
 											<div key={address} className="flex flex-wrap items-center gap-2">
-												<label
-													className={`flex cursor-pointer items-center gap-2 rounded-[6px] px-3 py-2 text-xs ring-1 ${
-														on ? CHIP_ON : CHIP_OFF
-													}`}
-												>
+												<label className={cn(choiceClass(on), "min-w-0 max-w-full [overflow-wrap:anywhere]")}>
 													<input
 														type="checkbox"
 														checked={on}
@@ -564,11 +460,11 @@ export default function AccessSettings() {
 														className="sr-only"
 													/>
 													{on ? (
-														<Check size={12} aria-hidden />
+														<Check size={12} className="shrink-0" aria-hidden />
 													) : (
-														<Plus size={12} aria-hidden />
+														<Plus size={12} className="shrink-0" aria-hidden />
 													)}
-													{address}
+													<span className="min-w-0">{address}</span>
 												</label>
 
 												{/* Only meaningful once the mailbox is granted, and the options
@@ -577,9 +473,7 @@ export default function AccessSettings() {
 												{on ? (
 													<select
 														value={granted}
-														onChange={(e) =>
-															setMailboxRole(address, e.target.value as MailboxRole)
-														}
+														onChange={(e) => setMailboxRole(address, e.target.value as MailboxRole)}
 														disabled={busy || roleOptions.length === 0}
 														aria-label={`Role for ${address}`}
 														className="h-8 rounded-[6px] border border-border bg-card px-2 text-xs text-text-primary focus:outline-none focus:ring-2 focus:ring-text-primary/30 disabled:opacity-60"
@@ -593,7 +487,7 @@ export default function AccessSettings() {
 												) : null}
 
 												{on && granted !== defaultRole ? (
-													<span className="text-xs text-text-tertiary">
+													<span className="text-xs text-text-secondary">
 														{describeRole(granted, roleOptions)}
 													</span>
 												) : null}
@@ -612,23 +506,16 @@ export default function AccessSettings() {
 					) : null}
 
 					<div className="flex items-center gap-2">
-						<button
-							type="button"
-							onClick={onSave}
-							disabled={busy}
-							className="inline-flex h-9 items-center gap-1.5 rounded-[6px] bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-accent-hover disabled:opacity-50"
-						>
-							{saveGrant.isPending ? (
-								<Loader2 size={13} className="animate-spin" aria-hidden />
-							) : null}
-							Save access
+						<button type="button" onClick={onSave} disabled={busy} className={PRIMARY_BUTTON_CLASS}>
+							{saveGrant.isPending ? <Loader2 size={13} className="animate-spin" aria-hidden /> : null}
+							Save
 						</button>
 						{id || Object.keys(selected).length > 0 || label ? (
 							<button
 								type="button"
 								onClick={resetForm}
 								disabled={busy}
-								className="inline-flex h-9 items-center gap-1.5 rounded-[6px] px-3 text-xs font-medium text-text-secondary hover:text-text-primary disabled:opacity-50"
+								className="inline-flex h-9 items-center gap-1.5 rounded-[6px] px-3 text-[13px] font-medium text-text-secondary hover:text-text-primary disabled:opacity-50"
 							>
 								<X size={13} aria-hidden />
 								Clear
@@ -636,7 +523,7 @@ export default function AccessSettings() {
 						) : null}
 					</div>
 				</div>
-			</div>
-		</section>
+			</SettingsCard>
+		</div>
 	);
 }

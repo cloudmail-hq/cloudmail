@@ -8,6 +8,7 @@
 
 import {
 	AlertTriangle,
+	ArrowLeft,
 	Check,
 	ChevronDown,
 	ChevronRight,
@@ -16,9 +17,9 @@ import {
 	Plus,
 	RefreshCw,
 	Send,
-	Webhook,
 } from "lucide-react";
 import { useId, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
 import {
 	Dialog,
 	DialogContent,
@@ -67,8 +68,9 @@ import {
 	PRIMARY_BUTTON_CLASS,
 	SecretBox,
 	SECONDARY_BUTTON_CLASS,
-	SectionHeading,
+	SettingsCard,
 	SettingsField,
+	SettingsPageHeader,
 } from "./settings-ui";
 
 function errorMessage(e: unknown, fallback: string): string {
@@ -81,45 +83,109 @@ const TOUCH = "max-sm:h-11 max-sm:min-w-11";
 
 export default function WebhooksSettings({ isAdmin }: { isAdmin: boolean }) {
 	const hooks = useWebhooks();
+	const { sub } = useParams();
 	const [editing, setEditing] = useState<WebhookEndpoint | "new" | null>(null);
 	const [shownSecret, setShownSecret] = useState<{ name: string; secret: string } | null>(null);
 
 	const unavailable = hooks.error instanceof ApiError && (hooks.error.status === 503 || hooks.error.status === 403);
+	const list = hooks.data ?? [];
+	const current = sub ? list.find((h) => h.id === sub) : undefined;
+
+	const secretBox = shownSecret ? (
+		<SecretBox
+			label={`Signing secret for ${shownSecret.name}`}
+			value={shownSecret.secret}
+			what="Secret copied"
+			note="Shown once. Rotate it if you lose it."
+		>
+			<div className="flex justify-end">
+				<button type="button" onClick={() => setShownSecret(null)} className={cn(PRIMARY_BUTTON_CLASS, "h-8", TOUCH)}>
+					<Check size={13} aria-hidden />
+					Done
+				</button>
+			</div>
+		</SecretBox>
+	) : null;
+
+	const dialog = editing ? (
+		<WebhookDialog
+			hook={editing === "new" ? null : editing}
+			isAdmin={isAdmin}
+			onClose={() => setEditing(null)}
+			onCreated={(name, secret) => setShownSecret({ name, secret })}
+		/>
+	) : null;
+
+	if (sub) {
+		return (
+			<div className="space-y-6">
+				<Link
+					to="/settings/webhooks"
+					className="inline-flex items-center gap-1 rounded-[6px] text-sm font-medium text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet/50 max-sm:min-h-11"
+				>
+					<ArrowLeft size={14} aria-hidden />
+					Webhooks
+				</Link>
+				{hooks.isLoading ? (
+					<div className="h-24 animate-pulse rounded-[8px] bg-bg-muted" aria-busy="true" aria-label="Loading webhook" />
+				) : unavailable && !current ? (
+					<p className="text-sm text-text-secondary">{(hooks.error as ApiError).message}</p>
+				) : hooks.isError && !current ? (
+					<div className="flex items-center gap-3 text-sm text-text-secondary">
+						Couldn't load webhooks.
+						<button type="button" onClick={() => hooks.refetch()} className={SECONDARY_BUTTON_CLASS}>
+							Retry
+						</button>
+					</div>
+				) : !current ? (
+					<p className="text-sm text-text-secondary">This webhook no longer exists.</p>
+				) : (
+					<>
+						<SettingsPageHeader title={current.name} description={<span className="break-all font-mono text-xs">{current.url}</span>} />
+						{secretBox}
+						<SettingsCard>
+							<ul>
+								<WebhookRow
+									hook={current}
+									isAdmin={isAdmin}
+									onEdit={() => setEditing(current)}
+									onSecret={(secret) => setShownSecret({ name: current.name, secret })}
+									detail
+								/>
+							</ul>
+						</SettingsCard>
+						<SettingsCard title="Recent deliveries">
+							<DeliveryLog webhookId={current.id} />
+						</SettingsCard>
+					</>
+				)}
+				{dialog}
+			</div>
+		);
+	}
 
 	return (
-		<section className="space-y-3">
-			<SectionHeading icon={Webhook} title="Webhooks" busy={hooks.isFetching && !hooks.isLoading}>
-				{!unavailable ? (
-					<button type="button" onClick={() => setEditing("new")} className={cn(PRIMARY_BUTTON_CLASS, TOUCH)}>
-						<Plus size={14} aria-hidden />
-						Add endpoint
-					</button>
-				) : null}
-			</SectionHeading>
+		<div className="space-y-6">
+			<SettingsPageHeader
+				title="Webhooks"
+				description="Signed POSTs to your backend when mail events happen."
+				status={hooks.isFetching && !hooks.isLoading ? <Loader2 size={14} className="animate-spin text-text-tertiary" aria-label="Working" /> : null}
+				actions={
+					!unavailable ? (
+						<button type="button" onClick={() => setEditing("new")} className={cn(PRIMARY_BUTTON_CLASS, TOUCH)}>
+							<Plus size={14} aria-hidden />
+							Add endpoint
+						</button>
+					) : null
+				}
+			/>
 
-			<div className="space-y-4 rounded-[8px] bg-card p-4 ring-1 ring-border sm:p-5">
-				<p className="text-sm text-text-secondary">
-					Send a signed HTTPS POST to your backend when mail arrives, is sent, fails, bounces, or is opened or
-					clicked. Failed deliveries retry for about three days, and you get an email if one keeps failing.
-					{isAdmin ? null : " You can add webhooks for the mailboxes whose settings you manage."}
-				</p>
+			{secretBox}
 
-				{shownSecret ? (
-					<SecretBox
-						label={`Signing secret for ${shownSecret.name}`}
-						value={shownSecret.secret}
-						what="Secret copied"
-						note="Store it with your backend now. It is not shown again; rotate it if you lose it."
-					>
-						<div className="flex justify-end">
-							<button type="button" onClick={() => setShownSecret(null)} className={cn(PRIMARY_BUTTON_CLASS, "h-8", TOUCH)}>
-								<Check size={13} aria-hidden />
-								Done
-							</button>
-						</div>
-					</SecretBox>
-				) : null}
-
+			<SettingsCard
+				title="Endpoints"
+				description={isAdmin ? undefined : "Only for mailboxes whose settings you manage."}
+			>
 				{hooks.isLoading ? (
 					<div className="space-y-2" aria-busy="true" aria-label="Loading webhooks">
 						{[0, 1].map((i) => (
@@ -135,16 +201,11 @@ export default function WebhooksSettings({ isAdmin }: { isAdmin: boolean }) {
 							Retry
 						</button>
 					</div>
-				) : (hooks.data ?? []).length === 0 ? (
-					<div className="rounded-[6px] border border-dashed border-border px-4 py-8 text-center">
-						<p className="text-sm font-medium text-text-primary">No webhooks yet</p>
-						<p className="mt-1 text-sm text-text-secondary">
-							Add an endpoint to let your SaaS backend or an agent react to mail.
-						</p>
-					</div>
+				) : list.length === 0 ? (
+					<p className="text-sm text-text-secondary">No webhooks yet.</p>
 				) : (
-					<ul className="divide-y divide-border/60 rounded-[6px] ring-1 ring-border">
-						{hooks.data!.map((hook) => (
+					<ul className="divide-y divide-border">
+						{list.map((hook) => (
 							<WebhookRow
 								key={hook.id}
 								hook={hook}
@@ -155,19 +216,14 @@ export default function WebhooksSettings({ isAdmin }: { isAdmin: boolean }) {
 						))}
 					</ul>
 				)}
+			</SettingsCard>
 
+			<SettingsCard title="Verify signatures" description="Check each request with your signing secret.">
 				<VerifySnippet />
-			</div>
+			</SettingsCard>
 
-			{editing ? (
-				<WebhookDialog
-					hook={editing === "new" ? null : editing}
-					isAdmin={isAdmin}
-					onClose={() => setEditing(null)}
-					onCreated={(name, secret) => setShownSecret({ name, secret })}
-				/>
-			) : null}
-		</section>
+			{dialog}
+		</div>
 	);
 }
 
@@ -178,25 +234,27 @@ function WebhookRow({
 	isAdmin,
 	onEdit,
 	onSecret,
+	detail = false,
 }: {
 	hook: WebhookEndpoint;
 	isAdmin: boolean;
 	onEdit: () => void;
 	onSecret: (secret: string) => void;
+	/** On the hook's own page: no link to itself, and the name is the page title. */
+	detail?: boolean;
 }) {
-	const [open, setOpen] = useState(false);
 	const [confirm, setConfirm] = useState<"delete" | "rotate" | "adopt" | null>(null);
+	const navigate = useNavigate();
 	const update = useUpdateWebhook();
 	const remove = useDeleteWebhook();
 	const rotate = useRotateWebhookSecret();
 	const adopt = useAdoptWebhook();
 	const test = useTestWebhook();
-	const logId = useId();
+	const pageUrl = `/settings/webhooks/${encodeURIComponent(hook.id)}`;
 
 	async function sendTest() {
 		try {
 			const delivery = await test.mutateAsync(hook.id);
-			setOpen(true);
 			if (delivery?.status === "delivered") {
 				toast.success(`Test delivered (HTTP ${delivery.lastStatusCode})`);
 			} else {
@@ -215,28 +273,45 @@ function WebhookRow({
 		}
 	}
 
+	const pills = (
+		<>
+			{hook.enabled ? (
+				hook.pausedReason ? (
+					<Pill tone="warning">Needs an admin</Pill>
+				) : null
+			) : hook.disabledReason ? (
+				<Pill tone="warning">Auto-disabled</Pill>
+			) : (
+				<Pill>Paused</Pill>
+			)}
+			{hook.enabled && !hook.pausedReason && hook.consecutiveFailures > 0 ? (
+				<Pill tone="warning">{hook.consecutiveFailures} failing</Pill>
+			) : null}
+		</>
+	);
+
 	return (
-		<li className="p-4">
+		<li className={detail ? undefined : "py-4 first:pt-0 last:pb-0"}>
 			<div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
 				<div className="min-w-0 flex-1">
 					<div className="flex flex-wrap items-center gap-2">
-						<span className="truncate text-sm font-medium text-text-primary">{hook.name}</span>
-						{hook.enabled ? (
-							hook.pausedReason ? (
-								<Pill tone="warning">Needs an admin</Pill>
-							) : null
-						) : hook.disabledReason ? (
-							<Pill tone="warning">Auto-disabled</Pill>
+						{detail ? (
+							<span className="text-sm font-medium text-text-primary">Status</span>
 						) : (
-							<Pill>Paused</Pill>
+							<Link
+								to={pageUrl}
+								className="min-w-0 truncate rounded-[4px] text-sm font-medium text-text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet/50"
+							>
+								{hook.name}
+							</Link>
 						)}
-						{hook.enabled && !hook.pausedReason && hook.consecutiveFailures > 0 ? (
-							<Pill tone="warning">{hook.consecutiveFailures} failing</Pill>
-						) : null}
+						{pills}
 					</div>
-					<p className="mt-0.5 truncate font-mono text-xs text-text-secondary" title={hook.url}>
-						{hook.url}
-					</p>
+					{detail ? null : (
+						<p className="mt-0.5 truncate font-mono text-xs text-text-secondary" title={hook.url}>
+							{hook.url}
+						</p>
+					)}
 					<ul className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-text-tertiary" aria-label="Webhook details">
 						<li>
 							{hook.events.length === WEBHOOK_EVENT_TYPES.length
@@ -245,6 +320,9 @@ function WebhookRow({
 						</li>
 						<li className="break-all">{hook.mailboxes === null ? "Every mailbox" : hook.mailboxes.join(", ")}</li>
 						<li className="whitespace-nowrap">Secret …{hook.secretHint}</li>
+						{hook.lastSuccessAt ? (
+							<li className="whitespace-nowrap">Last success {formatRelativeTime(hook.lastSuccessAt)}</li>
+						) : null}
 					</ul>
 					{hook.disabledReason ? (
 						<p className="mt-2 flex items-start gap-1.5 text-xs text-warning-text">
@@ -261,6 +339,15 @@ function WebhookRow({
 							</span>
 						</p>
 					) : null}
+					{detail ? null : (
+						<Link
+							to={pageUrl}
+							className="mt-2 inline-flex items-center gap-1 rounded-[6px] text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet/50 max-sm:min-h-11"
+						>
+							Deliveries
+							<ChevronRight size={13} aria-hidden />
+						</Link>
+					)}
 				</div>
 
 				<div className="flex shrink-0 items-center gap-1">
@@ -310,29 +397,11 @@ function WebhookRow({
 				</div>
 			</div>
 
-			<button
-				type="button"
-				aria-expanded={open}
-				aria-controls={logId}
-				onClick={() => setOpen((v) => !v)}
-				className={cn(
-					"mt-3 inline-flex items-center gap-1 rounded-[6px] px-1 py-1 text-xs font-medium text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet/50",
-					"max-sm:h-11",
-				)}
-			>
-				{open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
-				Recent deliveries
-				{hook.lastSuccessAt ? (
-					<span className="font-normal text-text-tertiary">· last success {formatRelativeTime(hook.lastSuccessAt)}</span>
-				) : null}
-			</button>
-			<div id={logId}>{open ? <DeliveryLog webhookId={hook.id} /> : null}</div>
-
 			<ConfirmDialog
 				open={confirm === "delete"}
 				onOpenChange={(o) => !o && setConfirm(null)}
 				title={`Delete ${hook.name}?`}
-				description="It stops receiving events immediately, and its delivery log is deleted with it."
+				description="It stops at once, and its delivery log is deleted."
 				confirmLabel="Delete webhook"
 				pending={remove.isPending}
 				onConfirm={async () => {
@@ -340,6 +409,7 @@ function WebhookRow({
 						await remove.mutateAsync(hook.id);
 						setConfirm(null);
 						toast.success("Webhook deleted");
+						if (detail) navigate("/settings/webhooks");
 					} catch (e) {
 						toast.error(errorMessage(e, "Couldn't delete it."));
 					}
@@ -349,7 +419,7 @@ function WebhookRow({
 				open={confirm === "rotate"}
 				onOpenChange={(o) => !o && setConfirm(null)}
 				title="Rotate the signing secret?"
-				description="The old secret stops working at once, so deliveries fail verification until your backend has the new one."
+				description="The old secret stops working at once. Deliveries fail until your backend has the new one."
 				confirmLabel="Rotate secret"
 				destructive={false}
 				pending={rotate.isPending}
@@ -367,7 +437,7 @@ function WebhookRow({
 				open={confirm === "adopt"}
 				onOpenChange={(o) => !o && setConfirm(null)}
 				title={`Adopt ${hook.name}?`}
-				description={`From now on it runs on your access${hook.createdBy ? ` instead of ${hook.createdBy}'s` : ""}. If it is paused, it resumes and held deliveries go out.`}
+				description={`It will run on your access${hook.createdBy ? ` instead of ${hook.createdBy}'s` : ""}. If paused, it resumes and held deliveries go out.`}
 				confirmLabel="Adopt webhook"
 				destructive={false}
 				pending={adopt.isPending}
@@ -417,23 +487,23 @@ function DeliveryLog({ webhookId }: { webhookId: string }) {
 
 	if (deliveries.isLoading) {
 		return (
-			<p className="mt-2 flex items-center gap-2 text-xs text-text-tertiary">
+			<p className="flex items-center gap-2 text-xs text-text-tertiary">
 				<Loader2 size={12} className="animate-spin" aria-hidden /> Loading deliveries…
 			</p>
 		);
 	}
 	if (deliveries.isError) {
-		return <p className="mt-2 text-xs text-destructive">Couldn't load deliveries.</p>;
+		return <p className="text-xs text-destructive">Couldn't load deliveries.</p>;
 	}
 	const list = deliveries.data ?? [];
 	if (list.length === 0) {
-		return <p className="mt-2 text-xs text-text-tertiary">Nothing sent yet. Use "Send test" to try it.</p>;
+		return <p className="text-sm text-text-secondary">Nothing sent yet.</p>;
 	}
 
 	return (
-		<ul className="mt-2 divide-y divide-border/50 sm:rounded-[6px] sm:bg-bg-subtle/50 sm:ring-1 sm:ring-border/70">
+		<ul className="divide-y divide-border">
 			{list.map((d) => (
-				<li key={d.id} className="py-2 sm:px-3">
+				<li key={d.id} className="py-3 first:pt-0 last:pb-0">
 					<div className="flex flex-wrap items-center gap-2">
 						<StatusChip delivery={d} />
 						<span className="font-mono text-xs text-text-primary">{d.eventType}</span>
@@ -578,7 +648,7 @@ function WebhookDialog({
 					<DialogHeader className="pr-8 text-left">
 						<DialogTitle className="text-base">{hook ? "Edit webhook" : "Add webhook"}</DialogTitle>
 						<DialogDescription className="text-xs">
-							Deliveries are signed with a secret you will see once, after saving.
+							You see the signing secret once, after saving.
 						</DialogDescription>
 					</DialogHeader>
 
@@ -592,7 +662,7 @@ function WebhookDialog({
 						onBlur={() => setTouchedUrl(true)}
 						placeholder="https://api.example.com/hooks/cloudmail"
 						error={urlError}
-						hint="HTTPS only. Private and internal addresses are refused."
+						hint="HTTPS only. No private addresses."
 						spellCheck={false}
 					/>
 
@@ -660,7 +730,7 @@ function WebhookDialog({
 							))}
 						</div>
 						{!isAdmin ? (
-							<p className="text-[11px] text-text-tertiary">Only an administrator can add a webhook for every mailbox.</p>
+							<p className="text-[11px] text-text-tertiary">Only an admin can pick every mailbox.</p>
 						) : null}
 						{scope === "some" ? (
 							<div className="max-h-48 space-y-1 overflow-y-auto rounded-[6px] p-1 ring-1 ring-border">
@@ -754,12 +824,12 @@ function VerifySnippet() {
 	const [lang, setLang] = useState<"node" | "go">("node");
 	const code = lang === "node" ? NODE_SNIPPET : GO_SNIPPET;
 	return (
-		<details className="group min-w-0 max-w-full rounded-[6px] ring-1 ring-border">
-			<summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 px-3 text-xs font-medium text-text-secondary hover:text-text-primary sm:min-h-9">
+		<details className="group min-w-0 max-w-full">
+			<summary className="-mx-1 inline-flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-[6px] px-1 text-sm font-medium text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet/50 sm:min-h-8">
 				<ChevronRight size={14} className="transition-transform group-open:rotate-90" aria-hidden />
-				Verifying the signature
+				Show headers and code
 			</summary>
-			<div className="space-y-3 border-t border-border px-3 pb-3 pt-3">
+			<div className="mt-3 space-y-3">
 				<p className="text-xs text-text-secondary [overflow-wrap:anywhere]">
 					Each request carries <code className="font-mono">X-Cloudmail-Event</code>,{" "}
 					<code className="font-mono">X-Cloudmail-Delivery</code>, <code className="font-mono">X-Cloudmail-Timestamp</code>{" "}
@@ -787,7 +857,7 @@ function VerifySnippet() {
 					</div>
 					<CopyButton text={code} what="Snippet copied" className="ml-auto max-sm:h-11" />
 				</div>
-				<pre className="max-h-80 max-w-full min-w-0 overflow-x-auto overflow-y-auto rounded-[6px] bg-bg-subtle p-3 font-mono text-[11px] leading-relaxed text-text-primary ring-1 ring-border/70">
+				<pre className="max-h-80 max-w-full min-w-0 overflow-x-auto overflow-y-auto rounded-[6px] bg-bg-subtle p-3 font-mono text-[11px] leading-relaxed text-text-primary">
 					<code>{code}</code>
 				</pre>
 			</div>

@@ -12,7 +12,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Boxes, ImageIcon, Loader2, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
+import { ImageIcon, Loader2, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { LazyEditor } from "~/components/lazy";
 import {
 	ConfirmDialog,
@@ -21,8 +21,9 @@ import {
 	PRIMARY_BUTTON_CLASS,
 	SECONDARY_BUTTON_CLASS,
 	SETTINGS_INPUT_CLASS,
-	SectionHeading,
+	SettingsCard,
 	SettingsField,
+	SettingsPageHeader,
 } from "~/components/settings/settings-ui";
 import {
 	useCreateProduct,
@@ -133,28 +134,29 @@ export default function ProductsSettings() {
 	}
 
 	return (
-		<section className="space-y-3">
-			<SectionHeading icon={Boxes} title="Products" busy={isPending}>
-				<button type="button" onClick={() => setCreating((v) => !v)} className={SECONDARY_BUTTON_CLASS}>
-					<Plus size={13} aria-hidden />
-					New product
-				</button>
-			</SectionHeading>
-			<p className="text-sm text-text-secondary">
-				A product is the identity your domains send as: name, colours, logo, signature and the agent's voice.
-				Mail from an alias or domain uses its product automatically, in the composer, auto-drafts and the
-				unsubscribe page. Each domain starts as its own product.
-			</p>
+		<div className="space-y-6">
+			<SettingsPageHeader
+				title="Products"
+				description="The name, logo, signature and voice your domains send with."
+				status={isPending ? <Loader2 size={14} className="animate-spin text-text-tertiary" aria-label="Working" /> : null}
+				actions={
+					<button type="button" onClick={() => setCreating((v) => !v)} className={SECONDARY_BUTTON_CLASS}>
+						<Plus size={13} aria-hidden />
+						New product
+					</button>
+				}
+			/>
 
 			{creating && (
-				<div className="flex flex-wrap items-end gap-2 rounded-[8px] bg-card p-4 ring-1 ring-border">
+				<SettingsCard title="New product">
+				<div className="flex flex-wrap items-end gap-2">
 					<SettingsField
 						label="Product name"
 						value={newName}
 						onChange={(e) => setNewName(e.target.value)}
 						maxLength={PRODUCT_NAME_MAX}
 						placeholder="Acme Analytics"
-						className="min-w-[220px] flex-1"
+						className="min-w-0 flex-1 basis-56"
 						autoFocus
 						onKeyDown={(e) => e.key === "Enter" && void onCreate()}
 					/>
@@ -163,6 +165,7 @@ export default function ProductsSettings() {
 						Create
 					</button>
 				</div>
+				</SettingsCard>
 			)}
 			<InlineError message={error} />
 
@@ -176,9 +179,9 @@ export default function ProductsSettings() {
 			) : null}
 
 			{products.length === 0 && !isPending && !isError ? (
-				<p className="rounded-[8px] bg-card p-5 text-sm text-text-secondary ring-1 ring-border">
-					No products yet. Add a domain in Settings → Domains and it gets one automatically, or create one here.
-				</p>
+				<SettingsCard>
+					<p className="text-sm text-text-secondary">No products yet. Adding a domain creates one.</p>
+				</SettingsCard>
 			) : null}
 
 			{products.length > 0 && (
@@ -210,7 +213,7 @@ export default function ProductsSettings() {
 					{selected && <ProductEditor key={selected.id} product={selected} />}
 				</div>
 			)}
-		</section>
+		</div>
 	);
 }
 
@@ -287,8 +290,10 @@ function ProductEditor({ product }: { product: ProductView }) {
 	const shownName = draft.displayName.trim() || draft.name.trim() || "Untitled";
 
 	return (
-		<div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
-			<div className="min-w-0 space-y-5 rounded-[8px] bg-card p-4 ring-1 ring-border sm:p-5">
+		<div className="grid grid-cols-[minmax(0,1fr)] gap-6">
+			<div className="min-w-0 space-y-6">
+				<SettingsCard title="Identity">
+				<div className="space-y-5">
 				<div className="grid gap-4 sm:grid-cols-2">
 					<SettingsField label="Name" value={draft.name} onChange={(e) => set("name", e.target.value)} maxLength={PRODUCT_NAME_MAX} />
 					<SettingsField
@@ -297,7 +302,7 @@ function ProductEditor({ product }: { product: ProductView }) {
 						onChange={(e) => set("displayName", e.target.value)}
 						maxLength={PRODUCT_NAME_MAX}
 						placeholder={draft.name}
-						hint="Shown to recipients. Defaults to the name."
+						hint="Shown to recipients."
 					/>
 				</div>
 
@@ -308,8 +313,8 @@ function ProductEditor({ product }: { product: ProductView }) {
 					placeholder="acme.com, mail.acme.com"
 					hint={
 						unknownDomains.length
-							? `Not a domain this deployment serves yet: ${unknownDomains.join(", ")}.`
-							: "Comma-separated. Subdomains inherit the product."
+							? `Not set up here yet: ${unknownDomains.join(", ")}.`
+							: "Comma-separated. Subdomains are included."
 					}
 				/>
 				<SettingsField
@@ -317,7 +322,7 @@ function ProductEditor({ product }: { product: ProductView }) {
 					value={draft.aliases}
 					onChange={(e) => set("aliases", e.target.value)}
 					placeholder="hello@shared.dev"
-					hint="Addresses on other domains that should still sign as this product."
+					hint="Addresses on other domains that use this product."
 				/>
 
 				<div className="space-y-1.5">
@@ -349,7 +354,7 @@ function ProductEditor({ product }: { product: ProductView }) {
 					</div>
 					{contrast !== null && contrast < MIN_UI_CONTRAST && (
 						<p role="status" className="text-xs text-warning-text">
-							{draft.accentColor.toUpperCase()} is {contrast.toFixed(2)}:1 on white; buttons on the unsubscribe page switch to dark text.
+							{draft.accentColor.toUpperCase()} is {contrast.toFixed(2)}:1 on white, so buttons use dark text.
 						</p>
 					)}
 				</div>
@@ -387,19 +392,17 @@ function ProductEditor({ product }: { product: ProductView }) {
 							</button>
 						)}
 					</div>
-					<p className="text-xs text-text-tertiary">
-						PNG, JPEG, WebP or GIF up to 512 KB. Public: it appears on the unsubscribe page and in templates.
-					</p>
+				<p className="text-xs text-text-tertiary">Up to 512 KB. Public on the unsubscribe page.</p>
 				</div>
+				</div>
+				</SettingsCard>
 
-				<div className="space-y-1.5">
-					<span className="block text-[11px] font-medium text-text-secondary">Default signature</span>
+				<SettingsCard title="Signature" description="Added to mail sent from this product's addresses.">
 					<LazyEditor value={draft.signatureHtml} onChange={(html: string) => set("signatureHtml", html)} ariaLabel="Default signature" />
-					<p className="text-xs text-text-tertiary">
-						Added when a message is written from this product's addresses, and swapped when From changes.
-					</p>
-				</div>
+				</SettingsCard>
 
+				<SettingsCard title="Agent">
+				<div className="space-y-5">
 				<div className="space-y-1.5">
 					<label htmlFor={`tone-${product.id}`} className="block text-[11px] font-medium text-text-secondary">
 						Reply tone for the agent
@@ -413,9 +416,7 @@ function ProductEditor({ product }: { product: ProductView }) {
 						placeholder="Friendly and brief. Sign off as the Acme team. Never promise refunds; link to the billing page instead."
 						className={cn(SETTINGS_INPUT_CLASS, "h-auto py-2")}
 					/>
-					<p className="text-xs text-text-tertiary">
-						Added after the agent's own rules, so it shapes voice but can't turn off draft-only or injection checks.
-					</p>
+				<p className="text-xs text-text-tertiary">It can't override the agent's safety rules.</p>
 					<p className="text-right text-[11px] tabular-nums text-text-tertiary" aria-live="polite">
 						{draft.agentPrompt.length}/{AGENT_PROMPT_MAX}
 					</p>
@@ -441,7 +442,7 @@ function ProductEditor({ product }: { product: ProductView }) {
 							value={draft.knowledgeUrl}
 							onChange={(e) => set("knowledgeUrl", e.target.value)}
 							placeholder="https://acme.com/faq"
-							className="min-w-[220px] flex-1"
+						className="min-w-0 flex-1 basis-56"
 						/>
 						<button
 							type="button"
@@ -456,13 +457,16 @@ function ProductEditor({ product }: { product: ProductView }) {
 					<p className="text-xs text-text-tertiary">
 						{product.knowledgeFetchedAt
 							? `Last fetched ${new Date(product.knowledgeFetchedAt).toLocaleString()}.`
-							: "Fetched pages are stored as text for the agent, up to 8,000 characters."}
+							: "Stored as text, up to 8,000 characters."}
 					</p>
 				</div>
+				</div>
+				</SettingsCard>
 
 				{templates.length > 0 && (
-					<fieldset className="space-y-1.5">
-						<legend className="text-[11px] font-medium text-text-secondary">Default templates</legend>
+					<SettingsCard title="Default templates" description="Listed first in the composer for this product.">
+					<fieldset>
+						<legend className="sr-only">Default templates</legend>
 						<div className="flex flex-wrap gap-1.5">
 							{templates.slice(0, 30).map((t) => {
 								const on = draft.defaultTemplates.includes(t.slug);
@@ -487,13 +491,13 @@ function ProductEditor({ product }: { product: ProductView }) {
 								);
 							})}
 						</div>
-						<p className="text-xs text-text-tertiary">Listed first in the composer's template menu for this product.</p>
-					</fieldset>
+				</fieldset>
+					</SettingsCard>
 				)}
 
 				<InlineError message={error} />
 
-				<div className="flex flex-wrap items-center gap-3 border-t border-border/60 pt-4">
+				<div className="flex flex-wrap items-center gap-3">
 					<button type="button" onClick={() => void onSave()} disabled={!dirty || update.isPending} className={PRIMARY_BUTTON_CLASS}>
 						{update.isPending && <Loader2 size={13} className="animate-spin" aria-hidden />}
 						{update.isPending ? "Saving…" : "Save"}
@@ -524,7 +528,7 @@ function ProductEditor({ product }: { product: ProductView }) {
 				open={confirmDelete}
 				onOpenChange={setConfirmDelete}
 				title={`Delete ${product.name}?`}
-				description="Its domains and aliases go back to the deployment's own branding and no signature. Mail is not touched. Domains do not get a new default product."
+				description="Its domains and aliases go back to the default branding with no signature. Mail is not touched."
 				confirmLabel="Delete product"
 				pending={remove.isPending}
 				onConfirm={() =>
@@ -559,9 +563,11 @@ function ProductPreview({
 }) {
 	const onAccent = (contrastRatio(accent, "#FFFFFF") ?? 0) >= 4.5 ? "#ffffff" : "#111113";
 	return (
-		<aside aria-label="Preview" className="min-w-0 space-y-3 xl:sticky xl:top-20 xl:self-start">
-			<div className="rounded-[8px] bg-card p-4 ring-1 ring-border">
-				<p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-text-tertiary">Message</p>
+		<aside aria-label="Preview" className="min-w-0">
+			<SettingsCard title="Preview">
+			<div className="grid gap-4 sm:grid-cols-2">
+			<div className="min-w-0">
+				<p className="mb-2 text-xs font-medium text-text-secondary">Message</p>
 				{/* The email body is shown on white, as most mail clients render it. */}
 				<div className="rounded-[6px] bg-white p-3 text-[13px] leading-relaxed text-[#1f2937] ring-1 ring-black/5">
 					<p>Hi Sam,</p>
@@ -577,8 +583,8 @@ function ProductPreview({
 					)}
 				</div>
 			</div>
-			<div className="rounded-[8px] bg-card p-4 ring-1 ring-border">
-				<p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-text-tertiary">Unsubscribe page</p>
+			<div className="min-w-0">
+				<p className="mb-2 text-xs font-medium text-text-secondary">Unsubscribe page</p>
 				<div className="rounded-[6px] bg-[#f7f7f8] p-3 dark:bg-[#111113]">
 					<div className="rounded-[8px] border border-[#e5e7eb] bg-white p-4 dark:border-[#2e2e33] dark:bg-[#1c1c1f]" style={{ borderTop: `4px solid ${accent}` }}>
 						{logoUrl ? (
@@ -599,6 +605,8 @@ function ProductPreview({
 					</div>
 				</div>
 			</div>
+			</div>
+			</SettingsCard>
 		</aside>
 	);
 }

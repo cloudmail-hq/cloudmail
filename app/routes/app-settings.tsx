@@ -15,7 +15,6 @@ import {
   Cloud,
   Contrast,
   Cpu,
-  Eye,
   Globe,
   Inbox,
   KeyRound,
@@ -54,7 +53,13 @@ import PrivacySettingsSection from "~/components/settings/PrivacySettings";
 import WebhooksSettings from "~/components/settings/WebhooksSettings";
 import AgentInboxesSettings from "~/components/settings/AgentInboxesSettings";
 import AiProvidersSettings from "~/components/settings/AiProvidersSettings";
-import { SaveStatus } from "~/components/settings/settings-ui";
+import {
+  SaveStatus,
+  SettingRow,
+  SettingRows,
+  SettingsCard,
+  SettingsPageHeader,
+} from "~/components/settings/settings-ui";
 import AssistantSettings from "~/components/settings/AssistantSettings";
 import NotificationSettings from "~/components/settings/NotificationSettings";
 import { useCurrentUser } from "~/queries/people";
@@ -84,7 +89,7 @@ import {
  */
 export default function AppSettingsPage() {
   const user = useDashboardUser();
-  const { section } = useParams();
+  const { section, sub } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -172,6 +177,12 @@ export default function AppSettingsPage() {
   if (ready && section && current && current.id !== section) {
     return <Navigate to={`/settings/${current.id}`} replace />;
   }
+  // Only these sections have pages of their own under them; any other
+  // `/settings/<section>/<sub>` is a stale link, so drop the extra segment.
+  const accountSub = current?.id === "account" && (sub === "tokens" || sub === "sessions");
+  if (ready && current && sub && !accountSub && current.id !== "webhooks") {
+    return <Navigate to={`/settings/${current.id}${location.search}`} replace />;
+  }
 
   return (
     <DashboardLayout>
@@ -214,25 +225,6 @@ function usePreferenceSaver() {
   return { save, status: updatePreferences.status };
 }
 
-/** Page heading for the autosave pages, with the one save status beside it. */
-function AutosaveHeading({
-  icon: Icon,
-  title,
-  status,
-}: {
-  icon: React.ElementType;
-  title: string;
-  status: "idle" | "pending" | "success" | "error";
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      <Icon size={14} className="text-text-tertiary" aria-hidden />
-      <h2 className="text-base font-semibold text-text-primary">{title}</h2>
-      <SaveStatus status={status} className="ml-auto" />
-    </div>
-  );
-}
-
 /* ----------------------------------- Appearance --------------------------------- */
 /**
  * Theme choice.
@@ -244,25 +236,17 @@ function AutosaveHeading({
  */
 function AppearanceCard() {
   return (
-    <div className="space-y-3">
-      <div className="rounded-[8px] bg-card p-5 ring-1 ring-border">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <h3 className="text-sm font-medium text-text-primary">Theme</h3>
-            <p className="mt-1 text-sm text-text-secondary">
-              <span className="font-medium">System</span> follows your operating
-              system and updates as it changes. Saved on this device.
-            </p>
-          </div>
+    <SettingsCard title="This device">
+      <SettingRows>
+        <SettingRow
+          title="Theme"
+          description="System follows your device setting."
+        >
           <ThemePicker />
-        </div>
-
-        <p className="mt-4 text-sm text-text-tertiary">
-          Messages that specify their own colours keep them, so newsletters and
-          other richly styled mail still render the way the sender intended.
-        </p>
-      </div>
-    </div>
+        </SettingRow>
+        <PowerToolsRow />
+      </SettingRows>
+    </SettingsCard>
   );
 }
 
@@ -273,29 +257,25 @@ function AppearanceCard() {
 function PreferencesSection({ isAdmin }: { isAdmin: boolean }) {
   const { save, status } = usePreferenceSaver();
   return (
-    <section className="space-y-6">
-      <AutosaveHeading icon={Contrast} title="Appearance & display" status={status} />
+    <div className="space-y-6">
+      <SettingsPageHeader title="Appearance" status={<SaveStatus status={status} />} />
       <AppearanceCard />
-      <PowerToolsCard />
       {isAdmin ? <DisplayPreferencesSection save={save} /> : null}
-      <p className="text-sm text-text-tertiary">Changes on this page save as you make them.</p>
-    </section>
+    </div>
   );
 }
 
 /** Show or hide Templates, Sequences and Analytics in the navigation (this device). */
-function PowerToolsCard() {
+function PowerToolsRow() {
   const on = useShowPowerTools();
   const setChoice = usePowerToolsStore((s) => s.setChoice);
   return (
-    <div className="rounded-[8px] bg-card ring-1 ring-border">
-      <ToggleRow
-        title="Show sending tools"
-        description="Templates, Sequences and Analytics in the top bar. Handy for outreach and newsletters; most people only need Mail and People. This device only."
-        checked={on}
-        onChange={setChoice}
-      />
-    </div>
+    <ToggleRow
+      title="Show sending tools"
+      description="Templates, Sequences and Analytics in the top bar."
+      checked={on}
+      onChange={setChoice}
+    />
   );
 }
 
@@ -316,36 +296,35 @@ function ToggleRow({
   disabled,
 }: {
   title: string;
-  description: string;
+  description?: string;
   checked: boolean;
   onChange: (next: boolean) => void;
   busy?: boolean;
   disabled?: boolean;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 p-5">
-      <div className="min-w-0">
-        <h3 className="text-sm font-medium text-text-primary">{title}</h3>
-        <p className="mt-1 text-sm text-text-secondary">
-          {description}
-        </p>
-      </div>
-      <Switch
-        checked={checked}
-        onCheckedChange={onChange}
-        busy={busy}
-        disabled={disabled}
-        aria-label={title}
-      />
-    </div>
+    <SettingRow
+      title={title}
+      description={description}
+      control={
+        <Switch
+          checked={checked}
+          onCheckedChange={onChange}
+          busy={busy}
+          disabled={disabled}
+          aria-label={title}
+        />
+      }
+    />
   );
 }
 
 /**
  * A segmented choice between a small fixed set of options.
  *
- * Radio semantics via `role="radiogroup"`, not a `<select>`: each option carries
- * a one-line explanation of what it does, which a native select cannot show.
+ * Radio semantics via `role="radiogroup"`, not a `<select>`, so every option
+ * is visible at once. A row of equal segments from `sm` up; stacked on a phone,
+ * where three labels side by side would not fit at 320px.
  */
 function SegmentedChoice<T extends string>({
   label,
@@ -356,12 +335,16 @@ function SegmentedChoice<T extends string>({
 }: {
   label: string;
   value: T;
-  options: { value: T; label: string; hint: string }[];
+  options: { value: T; label: string; hint?: string }[];
   onChange: (next: T) => void;
   disabled?: boolean;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex flex-col gap-1.5">
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="flex flex-col gap-1 rounded-[8px] bg-bg-subtle p-1 sm:inline-flex sm:flex-row"
+    >
       {options.map((option) => {
         const active = option.value === value;
         return (
@@ -373,25 +356,18 @@ function SegmentedChoice<T extends string>({
             disabled={disabled}
             onClick={() => onChange(option.value)}
             className={cn(
-              "flex items-baseline gap-2 rounded-[6px] border px-3 py-2 text-left transition-colors",
+              "flex min-h-8 flex-col justify-center rounded-[6px] px-3 py-1.5 text-left transition-colors touch:min-h-11 sm:flex-1 sm:text-center",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet/60",
               active
-                ? "border-violet bg-violet/[0.07]"
-                : "border-border hover:bg-bg-subtle/70",
+                ? "bg-card text-text-primary shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-border"
+                : "text-text-secondary hover:text-text-primary",
               disabled && "cursor-not-allowed opacity-60",
             )}
           >
-            <span
-              className={cn(
-                "text-xs font-semibold",
-                active ? "text-text-primary" : "text-text-secondary",
-              )}
-            >
-              {option.label}
-            </span>
-            <span className="text-xs text-text-tertiary">
-              {option.hint}
-            </span>
+            <span className="whitespace-nowrap text-[13px] font-medium">{option.label}</span>
+            {option.hint ? (
+              <span className="text-xs text-text-secondary">{option.hint}</span>
+            ) : null}
           </button>
         );
       })}
@@ -399,20 +375,19 @@ function SegmentedChoice<T extends string>({
   );
 }
 
-const DENSITY_OPTIONS: { value: Density; label: string; hint: string }[] = [
-  { value: "comfortable", label: "Comfortable", hint: "Roomy rows, easiest to scan" },
-  { value: "cozy", label: "Cozy", hint: "The default balance" },
-  { value: "compact", label: "Compact", hint: "Most messages per screen" },
+const DENSITY_OPTIONS: { value: Density; label: string }[] = [
+  { value: "comfortable", label: "Comfortable" },
+  { value: "cozy", label: "Cozy" },
+  { value: "compact", label: "Compact" },
 ];
 
 const READING_PANE_OPTIONS: {
   value: ReadingPanePosition;
   label: string;
-  hint: string;
 }[] = [
-  { value: "right", label: "Right", hint: "List beside the message" },
-  { value: "bottom", label: "Bottom", hint: "List above the message" },
-  { value: "off", label: "No pane", hint: "Opening a message fills the width" },
+  { value: "right", label: "Right" },
+  { value: "bottom", label: "Bottom" },
+  { value: "off", label: "No pane" },
 ];
 
 /**
@@ -424,10 +399,10 @@ const READING_PANE_OPTIONS: {
  * strings because `SegmentedChoice` is keyed on a string union; the caller
  * converts before saving.
  */
-const UNDO_WINDOW_OPTIONS: { value: string; label: string; hint: string }[] = [
-  { value: "10", label: "10 seconds", hint: "Barely a pause" },
-  { value: "30", label: "30 seconds", hint: "The default" },
-  { value: "60", label: "60 seconds", hint: "Time to reread it" },
+const UNDO_WINDOW_OPTIONS: { value: string; label: string }[] = [
+  { value: "10", label: "10 seconds" },
+  { value: "30", label: "30 seconds" },
+  { value: "60", label: "60 seconds" },
 ];
 
 
@@ -461,16 +436,18 @@ function NotificationsCard({ save }: { save: SavePreferences }) {
   };
 
   return (
-    <div className="space-y-3">
-      <h3 className="flex items-center gap-2 text-sm font-semibold text-text-primary">
-        <Bell size={14} className="text-text-tertiary" aria-hidden />
-        Notifications
-      </h3>
-
-      <div className="divide-y divide-border/60 rounded-[8px] bg-card ring-1 ring-border">
+    <SettingsCard
+      title="In-tab alerts"
+      description="Sound and importance apply to everyone on this deployment."
+    >
+      <SettingRows>
         <ToggleRow
           title="Desktop notifications"
-          description="Show a browser notification when new mail arrives while this tab is in the background."
+          description={
+            desktopNotify.state === "blocked"
+              ? "Blocked by this browser. Allow them in its site settings."
+              : "New mail while this tab is in the background. This browser only."
+          }
           checked={desktopOn}
           onChange={(next) => void toggleDesktop(next)}
           disabled={desktopNotify.state === "unsupported"}
@@ -479,7 +456,7 @@ function NotificationsCard({ save }: { save: SavePreferences }) {
         {/* Disabled rather than hidden while alerts are off, so the options stay discoverable. */}
         <ToggleRow
           title="Only important mail"
-          description="Notify only for messages the sender flagged high priority."
+          description="Only mail the sender marked high priority."
           checked={notifications?.onlyImportant ?? false}
           onChange={(next) => save({ notifications: { onlyImportant: next } })}
           disabled={isLoading || !desktopOn}
@@ -487,7 +464,6 @@ function NotificationsCard({ save }: { save: SavePreferences }) {
 
         <ToggleRow
           title="Play a sound"
-          description="Sound a short tone alongside the notification."
           checked={notifications?.playSound ?? false}
           onChange={(next) => {
             // Played from this click: WebAudio needs a gesture to start.
@@ -496,16 +472,8 @@ function NotificationsCard({ save }: { save: SavePreferences }) {
           }}
           disabled={isLoading || !desktopOn}
         />
-      </div>
-
-      <p className="text-sm text-text-tertiary">
-        {desktopNotify.state === "blocked"
-          ? "This browser has blocked notifications for this site. Allow them in the browser's site settings, then turn this on."
-          : desktopNotify.state === "needs-permission"
-            ? "Turn this on to let this browser ask for permission."
-            : "Desktop notifications are saved for you on this browser only. Sound and importance apply to everyone on this deployment."}
-      </p>
-    </div>
+      </SettingRows>
+    </SettingsCard>
   );
 }
 
@@ -521,21 +489,9 @@ function DisplayPreferencesSection({ save }: { save: SavePreferences }) {
   const display = preferences?.display;
 
   return (
-    <div className="space-y-3">
-      <h3 className="flex items-center gap-2 text-sm font-semibold text-text-primary">
-        <Eye size={14} className="text-text-tertiary" aria-hidden />
-        Mail layout
-        <span className="font-normal text-text-tertiary">· everyone on this deployment</span>
-      </h3>
-
-      <div className="divide-y divide-border/60 rounded-[8px] bg-card ring-1 ring-border">
-        <div className="space-y-3 p-5">
-          <div>
-            <h4 className="text-sm font-medium text-text-primary">List density</h4>
-            <p className="mt-1 text-sm text-text-secondary">
-              How much room each conversation takes in the message list.
-            </p>
-          </div>
+    <SettingsCard title="Mail layout" description="Applies to everyone on this deployment.">
+      <SettingRows>
+        <SettingRow title="List density">
           <SegmentedChoice
             label="List density"
             value={display?.density ?? "cozy"}
@@ -543,16 +499,9 @@ function DisplayPreferencesSection({ save }: { save: SavePreferences }) {
             onChange={(density) => save({ display: { density } })}
             disabled={isLoading}
           />
-        </div>
+        </SettingRow>
 
-        <div className="space-y-3 p-5">
-          <div>
-            <h4 className="text-sm font-medium text-text-primary">Reading pane</h4>
-            <p className="mt-1 text-sm text-text-secondary">
-              Where the open message sits relative to the list. On narrow screens
-              the message always takes the full width.
-            </p>
-          </div>
+        <SettingRow title="Reading pane" description="Phones always show the message full width.">
           <SegmentedChoice
             label="Reading pane position"
             value={display?.readingPanePosition ?? "right"}
@@ -562,35 +511,35 @@ function DisplayPreferencesSection({ save }: { save: SavePreferences }) {
             }
             disabled={isLoading}
           />
-        </div>
-
-        <ToggleRow
-          title="Remove tracking from links"
-          description="Strip utm_, fbclid, gclid, mc_eid and similar parameters from links in mail you receive. They tell the site who clicked and do nothing for you."
-          checked={display?.cleanTrackingLinks ?? true}
-          onChange={(cleanTrackingLinks) => save({ display: { cleanTrackingLinks } })}
-          disabled={isLoading}
-        />
+        </SettingRow>
 
         <ToggleRow
           title="Preview text"
-          description="Show the first line of each message under its subject in the list."
+          description="First line of each message under its subject."
           checked={display?.previewText ?? true}
           onChange={(previewText) => save({ display: { previewText } })}
           disabled={isLoading}
         />
 
         <ToggleRow
+          title="Remove tracking from links"
+          description="Strips utm_, fbclid and similar parameters from links."
+          checked={display?.cleanTrackingLinks ?? true}
+          onChange={(cleanTrackingLinks) => save({ display: { cleanTrackingLinks } })}
+          disabled={isLoading}
+        />
+
+        <ToggleRow
           title="Hide signatures"
-          description="Strip the signature block from message bodies in the reading pane to keep threads short."
+          description="Hide signature blocks in the reading pane."
           checked={display?.hideSignaturesInChat ?? false}
           onChange={(hideSignaturesInChat) =>
             save({ display: { hideSignaturesInChat } })
           }
           disabled={isLoading}
         />
-      </div>
-    </div>
+      </SettingRows>
+    </SettingsCard>
   );
 }
 
@@ -607,15 +556,14 @@ function SendingSection() {
   const enabled = sending?.undoWindowEnabled ?? true;
 
   return (
-    <section className="space-y-6">
-      <AutosaveHeading icon={Send} title="Sending & notifications" status={status} />
+    <div className="space-y-6">
+      <SettingsPageHeader title="Undo send & alerts" status={<SaveStatus status={status} />} />
 
-      <div className="space-y-3">
-        <h3 className="text-sm font-semibold text-text-primary">Undo send</h3>
-        <div className="divide-y divide-border/60 rounded-[8px] bg-card ring-1 ring-border">
+      <SettingsCard title="Undo send">
+        <SettingRows>
           <ToggleRow
             title="Delay sending"
-            description="Hold each message briefly so you can pull it back. Turn this off to send immediately, with no undo."
+            description="Off sends immediately, with no undo."
             checked={enabled}
             onChange={(undoWindowEnabled) =>
               save({ sending: { undoWindowEnabled } })
@@ -623,14 +571,7 @@ function SendingSection() {
             disabled={isLoading}
           />
 
-          <div className="space-y-3 p-5">
-            <div>
-              <h4 className="text-sm font-medium text-text-primary">How long to wait</h4>
-              <p className="mt-1 text-sm text-text-secondary">
-                The window stays open even if you close the tab. The message waits
-                on the server, not in this browser.
-              </p>
-            </div>
+          <SettingRow title="Delay" description="Keeps counting if you close the tab.">
             <SegmentedChoice
               label="Undo window length"
               value={String(sending?.undoWindowSeconds ?? 30)}
@@ -640,15 +581,11 @@ function SendingSection() {
               }
               disabled={isLoading || !enabled}
             />
-          </div>
-        </div>
-        <p className="text-sm text-text-tertiary">
-          While a message is waiting you can send it immediately, or pull it back
-          into Drafts, from the notification that appears after sending.
-        </p>
-      </div>
+          </SettingRow>
+        </SettingRows>
+      </SettingsCard>
 
       <NotificationsCard save={save} />
-    </section>
+    </div>
   );
 }

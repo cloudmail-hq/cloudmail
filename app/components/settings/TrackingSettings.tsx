@@ -6,50 +6,12 @@
  * and signatures, so it sits outside the page's Save button.
  */
 
-import { Eye } from "lucide-react";
+import { Switch } from "~/components/ui/switch";
+import { SettingRow, SettingRows, SettingsCard } from "./settings-ui";
 import { useEffect, useId, useState } from "react";
 import { DEFAULT_TRACKING_DISCLOSURE } from "shared/privacy";
 import { errorMessage, showToast } from "~/lib/toast";
 import { useTrackingSettings, useUpdateTrackingSettings, type TrackingSettings } from "~/queries/privacy";
-
-function Switch({
-	checked,
-	onChange,
-	labelledBy,
-	describedBy,
-	disabled,
-}: {
-	checked: boolean;
-	onChange: (next: boolean) => void;
-	labelledBy: string;
-	describedBy?: string;
-	disabled?: boolean;
-}) {
-	return (
-		<button
-			type="button"
-			role="switch"
-			aria-checked={checked}
-			aria-labelledby={labelledBy}
-			aria-describedby={describedBy}
-			disabled={disabled}
-			onClick={() => onChange(!checked)}
-			// The base layer gives buttons a 44px floor on touch; the track stays compact.
-			className="relative inline-flex shrink-0 items-center justify-center rounded-full disabled:opacity-50"
-		>
-			<span
-				aria-hidden
-				className={`relative block h-5 w-9 rounded-full transition-colors ${checked ? "bg-accent" : "bg-bg-muted"}`}
-			>
-				<span
-					className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
-						checked ? "translate-x-[18px]" : "translate-x-0.5"
-					}`}
-				/>
-			</span>
-		</button>
-	);
-}
 
 function Row({
 	title,
@@ -57,32 +19,33 @@ function Row({
 	checked,
 	onChange,
 	disabled,
+	children,
 }: {
 	title: string;
 	hint: string;
 	checked: boolean;
 	onChange: (next: boolean) => void;
 	disabled?: boolean;
+	children?: React.ReactNode;
 }) {
 	const id = useId();
 	return (
-		<div className="flex items-start justify-between gap-3 py-2.5">
-			<div className="min-w-0">
-				<p id={`${id}-label`} className="text-sm font-medium text-text-primary">
-					{title}
-				</p>
-				<p id={`${id}-hint`} className="mt-0.5 text-[12px] text-text-secondary">
-					{hint}
-				</p>
-			</div>
-			<Switch
-				checked={checked}
-				onChange={onChange}
-				labelledBy={`${id}-label`}
-				describedBy={`${id}-hint`}
-				disabled={disabled}
-			/>
-		</div>
+		<SettingRow
+			id={`${id}-label`}
+			title={title}
+			description={<span id={`${id}-hint`}>{hint}</span>}
+			control={
+				<Switch
+					checked={checked}
+					onCheckedChange={onChange}
+					aria-labelledby={`${id}-label`}
+					aria-describedby={`${id}-hint`}
+					disabled={disabled}
+				/>
+			}
+		>
+			{children}
+		</SettingRow>
 	);
 }
 
@@ -104,55 +67,47 @@ export default function TrackingSettingsSection({ mailboxId }: { mailboxId: stri
 	const anyTracking = !!data && (data.openTracking || data.clickTracking);
 
 	return (
-		<section className="rounded-[8px] border border-border bg-card p-5" aria-busy={isPending}>
-			<div className="mb-2">
-				<h2 className="flex items-center gap-2 text-base font-semibold text-text-primary">
-					<Eye size={15} className="text-text-tertiary" aria-hidden />
-					Tracking & privacy
-				</h2>
-				<p className="mt-1 text-sm text-text-secondary">
-					Measures whether recipients open your mail or click its links. Your own Sent copy is never
-					instrumented. Recipients who opt out on the unsubscribe page are never tracked, and you can switch it
-					off for a single message in the composer.
-				</p>
-			</div>
-
+		<SettingsCard
+			id="tracking"
+			title="Tracking"
+			description="See when recipients open your mail or click its links."
+		>
+			<div aria-busy={isPending}>
 			{isPending || !data ? (
 				<div className="h-28 animate-pulse rounded-[6px] bg-bg-muted" />
 			) : (
-				<div className="divide-y divide-border/60">
+				<SettingRows>
 					<Row
 						title="Open tracking"
-						hint="Adds an invisible image. Privacy proxies (Apple Mail, Gmail) can report opens that never happened."
+						hint="Some mail apps report opens that never happened."
 						checked={data.openTracking}
 						onChange={(openTracking) => save({ openTracking })}
 						disabled={update.isPending}
 					/>
 					<Row
 						title="Click tracking"
-						hint="Links go through this server first, then on to where you pointed them."
+						hint="Links pass through this server first."
 						checked={data.clickTracking}
 						onChange={(clickTracking) => save({ clickTracking })}
 						disabled={update.isPending}
 					/>
 					<Row
 						title="Attachment tracking"
-						hint="Records downloads of attachments shared by link."
+						hint="Records downloads of linked attachments."
 						checked={data.attachmentTracking}
 						onChange={(attachmentTracking) => save({ attachmentTracking })}
 						disabled={update.isPending}
 					/>
-					<div className="py-2.5">
-						<Row
-							title="Add a tracking disclosure"
-							hint="A small line at the end of tracked messages, telling recipients that opens and clicks may be measured."
-							checked={data.disclosureEnabled}
-							onChange={(disclosureEnabled) => save({ disclosureEnabled })}
-							disabled={update.isPending}
-						/>
+					<Row
+						title="Tracking disclosure"
+						hint="Adds a line to tracked messages saying they may be measured."
+						checked={data.disclosureEnabled}
+						onChange={(disclosureEnabled) => save({ disclosureEnabled })}
+						disabled={update.isPending}
+					>
 						{data.disclosureEnabled && (
 							<form
-								className="mt-1 flex flex-wrap items-end gap-2"
+								className="flex flex-wrap items-end gap-2"
 								onSubmit={(e) => {
 									e.preventDefault();
 									save({ disclosureText: text.trim() || null });
@@ -177,14 +132,15 @@ export default function TrackingSettingsSection({ mailboxId }: { mailboxId: stri
 								</button>
 								{!anyTracking && (
 									<p className="w-full text-[11px] text-text-tertiary">
-										Only added while open or click tracking is on.
+										Added only while open or click tracking is on.
 									</p>
 								)}
 							</form>
 						)}
-					</div>
-				</div>
+					</Row>
+				</SettingRows>
 			)}
-		</section>
+			</div>
+		</SettingsCard>
 	);
 }

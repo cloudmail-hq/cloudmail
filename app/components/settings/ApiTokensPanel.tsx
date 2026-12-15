@@ -7,7 +7,7 @@
  * the Worker enforces. This screen only describes it.
  */
 
-import { Check, Loader2, Plus, Terminal, Trash2 } from "lucide-react";
+import { Check, Loader2, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import {
 	TOKEN_SCOPE_DESCRIPTIONS,
@@ -33,8 +33,11 @@ import {
 	SecretBox,
 	SECONDARY_BUTTON_CLASS,
 	SETTINGS_INPUT_CLASS,
+	SettingsCard,
 	SettingsField,
 } from "./settings-ui";
+import { INSET_CLASS } from "./StepUpPrompt";
+import { Link } from "react-router";
 
 const EXPIRY_OPTIONS: { value: string; label: string; days: number | null }[] = [
 	{ value: "30", label: "30 days", days: 30 },
@@ -42,6 +45,18 @@ const EXPIRY_OPTIONS: { value: string; label: string; days: number | null }[] = 
 	{ value: "365", label: "1 year", days: 365 },
 	{ value: "never", label: "No expiry", days: null },
 ];
+
+/** Rows shown inline on Account & security before a list moves to its own page. */
+export const INLINE_LIST_LIMIT = 5;
+
+/** "View all (N)" under a list cut to its newest rows. */
+export function ViewAllLink({ to, count }: { to: string; count: number }) {
+	return (
+		<Link to={to} className="mt-3 inline-flex text-sm font-medium text-accent hover:underline">
+			View all ({count})
+		</Link>
+	);
+}
 
 /** 44px on touch screens, the compact settings size from `sm` up. */
 const TOUCH = "max-sm:min-h-11";
@@ -75,7 +90,7 @@ export function customTokenScopes(token: Pick<ApiTokenInfo, "scopes">): string |
 	return token.scopes.map((s) => TOKEN_SCOPE_LABELS[s] ?? s).join(", ");
 }
 
-export default function ApiTokensPanel({ canCreate }: { canCreate: boolean }) {
+export default function ApiTokensPanel({ canCreate, full = false }: { canCreate: boolean; full?: boolean }) {
 	const { data: tokens, isLoading, isError, refetch } = useApiTokens();
 	const revoke = useRevokeApiToken();
 
@@ -106,30 +121,28 @@ export default function ApiTokensPanel({ canCreate }: { canCreate: boolean }) {
 	}
 
 	const now = Date.now();
+	// Newest first; the account page shows the first few and links to the rest.
+	const sorted = (tokens ?? []).slice().sort((a, b) => b.createdAt - a.createdAt);
+	const shown = full ? sorted : sorted.slice(0, INLINE_LIST_LIMIT);
 	const childCount = confirmRevoke
 		? (tokens ?? []).filter((t) => t.parentId === confirmRevoke.id).length
 		: 0;
 
 	return (
-		<div
+		<SettingsCard
 			id="api-tokens"
-			className="scroll-mt-20 space-y-3 rounded-[8px] bg-card p-4 ring-1 ring-border max-sm:scroll-mt-36 sm:p-5"
-		>
-			<div className="flex flex-wrap items-start justify-between gap-3">
-				<div className="min-w-0">
-					<h3 className="flex items-center gap-1.5 text-sm font-medium text-text-primary">
-						<Terminal size={13} className="text-text-tertiary" aria-hidden />
-						API tokens
-					</h3>
-					<p className="mt-1 text-sm text-text-secondary">
-						For scripts, the <code className="font-mono">cloudmail</code> CLI and AI clients over MCP.
-						A token can only do what you can do, narrowed further by its scopes and mailboxes.{" "}
-						<a href="/docs" className="font-medium text-accent hover:underline">
-							API docs
-						</a>
-					</p>
-				</div>
-				{!creating && canCreate ? (
+			className="scroll-mt-20 max-sm:scroll-mt-36"
+			title={full ? `API tokens (${sorted.length})` : "API tokens"}
+			description={
+				<>
+					For scripts, the CLI and MCP clients.{" "}
+					<a href="/docs" className="font-medium text-accent hover:underline">
+						API docs
+					</a>
+				</>
+			}
+			action={
+				!creating && canCreate ? (
 					<button
 						type="button"
 						onClick={() => {
@@ -141,12 +154,14 @@ export default function ApiTokensPanel({ canCreate }: { canCreate: boolean }) {
 						<Plus size={13} aria-hidden />
 						New token
 					</button>
-				) : null}
-			</div>
+				) : null
+			}
+		>
+		<div className="space-y-3">
 
 			{!canCreate ? (
-				<p className="text-xs text-text-tertiary">
-					New tokens can only be created from a signed-in browser session.
+				<p className="text-sm text-text-secondary">
+					Create tokens from a signed-in browser session.
 				</p>
 			) : null}
 
@@ -155,7 +170,7 @@ export default function ApiTokensPanel({ canCreate }: { canCreate: boolean }) {
 					label={`Your new token “${secret.name}”`}
 					value={secret.value}
 					what="Token copied"
-					note="Copy it now. It won't be shown again; if you lose it, revoke it and create another."
+					note="Copy it now. It won't be shown again."
 				>
 					<div className="space-y-1.5 pt-1">
 						<p className="text-[11px] font-medium text-text-secondary">Use it</p>
@@ -206,10 +221,11 @@ export CLOUDMAIL_TOKEN=${secret.value}`}
 					</button>
 				</p>
 			) : (tokens ?? []).length === 0 ? (
-				<p className="rounded-[6px] bg-bg-subtle px-3 py-2.5 text-sm text-text-secondary">No tokens yet.</p>
+				<p className="text-sm text-text-secondary">No tokens yet.</p>
 			) : (
+				<>
 				<ul className="space-y-1.5" aria-label="Your API tokens">
-					{(tokens ?? []).map((token) => {
+					{shown.map((token) => {
 						const expired = token.expiresAt != null && token.expiresAt < now;
 						return (
 							<ListRow
@@ -255,6 +271,10 @@ export CLOUDMAIL_TOKEN=${secret.value}`}
 						);
 					})}
 				</ul>
+				{!full && sorted.length > INLINE_LIST_LIMIT ? (
+					<ViewAllLink to="/settings/account/tokens" count={sorted.length} />
+				) : null}
+				</>
 			)}
 
 			<ConfirmDialog
@@ -273,6 +293,7 @@ export CLOUDMAIL_TOKEN=${secret.value}`}
 				pending={revoke.isPending}
 			/>
 		</div>
+		</SettingsCard>
 	);
 }
 
@@ -341,7 +362,7 @@ function CreateTokenForm({
 	const pending = create.isPending;
 
 	return (
-		<form onSubmit={onSubmit} className="space-y-4 rounded-[6px] bg-bg-subtle/60 p-3 ring-1 ring-border sm:p-4">
+		<form onSubmit={onSubmit} className={cn(INSET_CLASS, "space-y-4")}>
 			<div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
 				<SettingsField
 					label="Name"

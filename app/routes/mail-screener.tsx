@@ -71,7 +71,7 @@ export default function MailScreenerRoute() {
 					<div role="status" className="flex items-center gap-2 border-b border-border bg-bg-subtle px-3 py-2 text-xs text-text-secondary">
 						<span className="min-w-0 flex-1">The Screener is off, so new senders go straight to the Inbox.</span>
 						<Link
-							to={`/mail/${encodeURIComponent(mailboxId)}/settings#triage`}
+							to={`/mail/${encodeURIComponent(mailboxId)}/settings/filtering#screener`}
 							className="inline-flex shrink-0 items-center gap-1 rounded-[6px] px-2 py-1 font-medium text-accent hover:bg-accent-subtle touch:min-h-11"
 						>
 							<Settings2 size={12} aria-hidden /> Turn on

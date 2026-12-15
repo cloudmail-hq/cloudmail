@@ -4,7 +4,7 @@
  * (support@), a shared mailbox is the better fit; the help text says so.
  */
 
-import { Check, Plus, Trash2, UsersRound } from "lucide-react";
+import { Check, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { errorMessage, toast } from "~/lib/toast";
 import { confirmAction } from "~/lib/confirm";
@@ -12,10 +12,13 @@ import { useMailboxes } from "~/queries/mailboxes";
 import { type MailGroup, useDeleteGroup, useGroups, useSaveGroup } from "~/queries/groups";
 import {
 	InlineError,
+	ListRow,
 	PRIMARY_BUTTON_CLASS,
+	ROW_ICON_ACTION_CLASS,
 	SECONDARY_BUTTON_CLASS,
 	SETTINGS_INPUT_CLASS,
-	SectionHeading,
+	SettingsCard,
+	SettingsPageHeader,
 } from "./settings-ui";
 
 const CHIP_ON = "bg-bg-muted text-text-primary ring-primary/50";
@@ -26,21 +29,36 @@ export default function GroupsSettings() {
 	const [editing, setEditing] = useState<MailGroup | "new" | null>(null);
 
 	return (
-		<section className="space-y-3">
-			<SectionHeading icon={UsersRound} title="Groups" busy={groups.isFetching} />
-			<div className="space-y-4 rounded-[8px] bg-card p-5 ring-1 ring-border">
-				<p className="text-sm text-text-secondary">
-					A group address, like team@ or founders@, delivers a copy of each message into every member's own inbox.
-					Members reply from their own address. For one inbox that several people work from, like support@, create a
-					mailbox and share it in Mailbox access instead.
-				</p>
+		<div className="space-y-6">
+			<SettingsPageHeader
+				title="Groups"
+				description="An address like team@ that copies mail to each member's inbox."
+				actions={
+					editing ? null : (
+						<button type="button" onClick={() => setEditing("new")} className={`${SECONDARY_BUTTON_CLASS} h-8`}>
+							<Plus size={13} aria-hidden /> New group
+						</button>
+					)
+				}
+			/>
 
+			{editing ? (
+				<SettingsCard title={editing === "new" ? "New group" : "Edit group"}>
+					<GroupForm
+						initial={editing === "new" ? null : editing}
+						existing={(groups.data ?? []).map((g) => g.address)}
+						onDone={() => setEditing(null)}
+					/>
+				</SettingsCard>
+			) : null}
+
+			<SettingsCard>
 				{groups.isLoading ? (
-					<p className="text-sm text-text-tertiary">Loading…</p>
+					<p className="text-sm text-text-secondary">Loading…</p>
 				) : groups.isError ? (
 					<InlineError message="Couldn't load groups." />
-				) : (groups.data ?? []).length === 0 && editing === null ? (
-					<p className="text-sm text-text-tertiary">No groups yet.</p>
+				) : (groups.data ?? []).length === 0 ? (
+					<p className="text-sm text-text-secondary">No groups yet.</p>
 				) : (
 					<ul className="space-y-1.5">
 						{(groups.data ?? []).map((g) => (
@@ -48,57 +66,50 @@ export default function GroupsSettings() {
 						))}
 					</ul>
 				)}
-
-				{editing ? (
-					<GroupForm
-						initial={editing === "new" ? null : editing}
-						existing={(groups.data ?? []).map((g) => g.address)}
-						onDone={() => setEditing(null)}
-					/>
-				) : (
-					<button type="button" onClick={() => setEditing("new")} className={`${SECONDARY_BUTTON_CLASS} h-8`}>
-						<Plus size={13} aria-hidden /> New group
-					</button>
-				)}
-			</div>
-		</section>
+				<p className="mt-4 text-xs text-text-secondary">
+					For one shared inbox, like support@, share a mailbox in Mailbox access.
+				</p>
+			</SettingsCard>
+		</div>
 	);
 }
 
 function GroupRow({ group, onEdit }: { group: MailGroup; onEdit: () => void }) {
 	const remove = useDeleteGroup();
 	return (
-		<li className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[6px] bg-bg-subtle px-3 py-2 text-xs">
-			<button type="button" onClick={onEdit} className="min-w-0 truncate text-left font-mono font-medium text-text-primary hover:underline">
-				{group.address}
-			</button>
-			{group.name ? <span className="text-text-secondary">{group.name}</span> : null}
-			<span className="min-w-0 flex-1 truncate text-text-tertiary">
-				{group.members.length} {group.members.length === 1 ? "member" : "members"}: {group.members.join(", ")}
-			</span>
-			<button
-				type="button"
-				aria-label={`Delete group ${group.address}`}
-				disabled={remove.isPending}
-				onClick={async () => {
-					const ok = await confirmAction({
-						title: `Delete ${group.address}?`,
-						description: "Mail to it will no longer be delivered.",
-						confirmLabel: "Delete group",
-					});
-					if (!ok) return;
-					try {
-						await remove.mutateAsync(group.address);
-						toast.success(`Deleted ${group.address}`);
-					} catch (e) {
-						toast.error(errorMessage(e, "Couldn't delete the group."));
-					}
-				}}
-				className="rounded-[4px] p-1.5 text-text-tertiary hover:bg-bg-muted hover:text-destructive disabled:opacity-50"
-			>
-				<Trash2 size={13} />
-			</button>
-		</li>
+		<ListRow
+			title={
+				<button type="button" onClick={onEdit} className="text-left hover:underline [overflow-wrap:anywhere]">
+					{group.address}
+				</button>
+			}
+			badges={group.name ? <span className="text-xs text-text-secondary">{group.name}</span> : null}
+			note={`${group.members.length} ${group.members.length === 1 ? "member" : "members"}: ${group.members.join(", ")}`}
+			actions={
+				<button
+					type="button"
+					aria-label={`Delete group ${group.address}`}
+					disabled={remove.isPending}
+					onClick={async () => {
+						const ok = await confirmAction({
+							title: `Delete ${group.address}?`,
+							description: "Mail to it will no longer be delivered.",
+							confirmLabel: "Delete group",
+						});
+						if (!ok) return;
+						try {
+							await remove.mutateAsync(group.address);
+							toast.success(`Deleted ${group.address}`);
+						} catch (e) {
+							toast.error(errorMessage(e, "Couldn't delete the group."));
+						}
+					}}
+					className={`${ROW_ICON_ACTION_CLASS} hover:text-destructive`}
+				>
+					<Trash2 size={13} />
+				</button>
+			}
+		/>
 	);
 }
 
@@ -128,9 +139,9 @@ function GroupForm({ initial, existing, onDone }: { initial: MailGroup | null; e
 	}
 
 	return (
-		<form onSubmit={onSubmit} className="space-y-3 rounded-[6px] bg-bg-subtle/60 p-4 ring-1 ring-border">
+		<form onSubmit={onSubmit} className="space-y-4">
 			<div className="flex flex-wrap gap-3">
-				<label className="space-y-1.5 text-[11px] font-medium text-text-secondary">
+				<label className="min-w-0 flex-1 space-y-1.5 text-[11px] font-medium text-text-secondary sm:max-w-64">
 					Address
 					<input
 						type="email"
@@ -138,24 +149,24 @@ function GroupForm({ initial, existing, onDone }: { initial: MailGroup | null; e
 						onChange={(e) => setAddress(e.target.value)}
 						disabled={!!initial || save.isPending}
 						placeholder="team@example.com"
-						className={`${SETTINGS_INPUT_CLASS} block w-64`}
+						className={`${SETTINGS_INPUT_CLASS} block`}
 					/>
 				</label>
-				<label className="space-y-1.5 text-[11px] font-medium text-text-secondary">
+				<label className="min-w-0 flex-1 space-y-1.5 text-[11px] font-medium text-text-secondary sm:max-w-48">
 					Name (optional)
 					<input
 						value={name}
 						onChange={(e) => setName(e.target.value)}
 						disabled={save.isPending}
 						placeholder="Everyone"
-						className={`${SETTINGS_INPUT_CLASS} block w-48`}
+						className={`${SETTINGS_INPUT_CLASS} block`}
 					/>
 				</label>
 			</div>
 			<fieldset className="space-y-2">
 				<legend className="text-[11px] font-medium text-text-secondary">Members</legend>
 				{addresses.length === 0 ? (
-					<p className="text-sm text-text-tertiary">No mailboxes yet. Create one first.</p>
+					<p className="text-sm text-text-secondary">No mailboxes yet.</p>
 				) : (
 					<div className="flex flex-wrap gap-1.5">
 						{addresses.map((a) => {
@@ -163,7 +174,7 @@ function GroupForm({ initial, existing, onDone }: { initial: MailGroup | null; e
 							return (
 								<label
 									key={a}
-									className={`flex cursor-pointer items-center gap-2 rounded-[6px] px-3 py-2 text-xs ring-1 focus-within:ring-2 focus-within:ring-violet/50 ${on ? CHIP_ON : CHIP_OFF}`}
+									className={`flex cursor-pointer items-center gap-2 rounded-[6px] px-3 py-2 text-xs ring-1 focus-within:ring-2 focus-within:ring-violet/50 max-w-full [overflow-wrap:anywhere] ${on ? CHIP_ON : CHIP_OFF}`}
 								>
 									<input
 										type="checkbox"

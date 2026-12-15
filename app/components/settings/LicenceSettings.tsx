@@ -9,14 +9,13 @@
  * a few times until the plan shows Unlimited.
  */
 
-import { AlertTriangle, ArrowUpCircle, BadgeCheck, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowUpCircle, Loader2, RefreshCw } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
 	BUY_URL,
 	LicenceGraceBanner,
 	LicenceMovedBanner,
 	LicenceKeyForm,
-	TRIAL_EXPLAINED,
 	TRIAL_NOT_STARTED,
 	ManageLink,
 	PAUSED_WHILE_LOCKED,
@@ -34,14 +33,15 @@ import {
 	Pill,
 	PRIMARY_BUTTON_CLASS,
 	SECONDARY_BUTTON_CLASS,
-	SectionHeading,
+	SettingsCard,
 	SettingsField,
+	SettingsPageHeader,
 } from "./settings-ui";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
 	return (
-		<div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:items-baseline sm:gap-4">
-			<dt className="w-40 shrink-0 text-xs text-text-tertiary">{label}</dt>
+		<div className="flex flex-col gap-0.5 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-baseline sm:gap-4">
+			<dt className="w-44 shrink-0 text-[13px] text-text-secondary">{label}</dt>
 			<dd className="min-w-0 break-words text-sm text-text-primary">{children}</dd>
 		</div>
 	);
@@ -118,32 +118,36 @@ export default function LicenceSettings() {
 	const onTrial = data?.status === "trial" || data?.status === "trial_ended";
 
 	return (
-		<section className="space-y-3">
-			<SectionHeading icon={BadgeCheck} title="Licence" busy={isLoading} />
-			<p className="text-sm text-text-secondary">
-				{PRODUCT_NAME} is licensed per deployment, as a one-time purchase.
-				{data && (data.locked || data.status === "trial") ? (
-					<>
-						{" "}
-						<a href={BUY_URL} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-2 hover:text-accent-hover sm:min-h-0">
+		<div className="space-y-6">
+			<SettingsPageHeader
+				title="Licence"
+				description={`One-time ${PRODUCT_NAME} licence per deployment.`}
+				status={isLoading ? <Loader2 size={13} className="animate-spin text-text-tertiary" aria-label="Loading" /> : null}
+				actions={
+					data && (data.locked || data.status === "trial") ? (
+						<a href={BUY_URL} target="_blank" rel="noopener noreferrer" className={cn(PRIMARY_BUTTON_CLASS, "min-h-11 sm:min-h-9")}>
 							Buy a licence
 						</a>
-					</>
-				) : null}
-			</p>
+					) : null
+				}
+			/>
 			{loadError ? <InlineError message={authErrorMessage(loadError, "Couldn't load the licence.")} /> : null}
 			{data ? <LicenceGraceBanner view={data} /> : null}
 			{data ? <LicenceMovedBanner view={data} /> : null}
 
 			{data ? (
-				<div className="space-y-4 rounded-[8px] bg-card p-5 ring-1 ring-border">
-					<div className="flex flex-wrap items-center gap-2">
-						<span className="text-sm font-medium text-text-primary">{statusLabel(data)}</span>
-						{data.locked ? <Pill tone="warning">App locked</Pill> : null}
-					</div>
+				<SettingsCard
+					title={
+						<span className="flex flex-wrap items-center gap-2">
+							{statusLabel(data)}
+							{data.locked ? <Pill tone="warning">App locked</Pill> : null}
+						</span>
+					}
+				>
+				<div className="space-y-5">
 
 					{data.status === "off" ? (
-						<p className="text-sm text-text-secondary">This is a development build, so the licence check is off. A deployed build needs an active licence.</p>
+						<p className="text-sm text-text-secondary">Development build: the licence check is off.</p>
 					) : null}
 
 					{data.locked ? <p className="text-sm text-text-secondary">{PAUSED_WHILE_LOCKED}</p> : null}
@@ -157,7 +161,6 @@ export default function LicenceSettings() {
 							<Row label="Trial started">{formatDay(data.trial.startedAt)}</Row>
 							<Row label={data.status === "trial" ? "Trial ends" : "Trial ended"}>
 								{formatDay(data.trial.endsAt)}
-								<span className="block text-xs text-text-secondary">{TRIAL_EXPLAINED}</span>
 							</Row>
 							{data.host ? <Row label="Deployment">{data.host}</Row> : null}
 						</dl>
@@ -191,12 +194,10 @@ export default function LicenceSettings() {
 							{data.lockAt ? (
 								<Row label="Works offline until">
 									{formatDay(data.lockAt)}
-									<span className="block text-xs text-text-secondary">The app checks in daily and moves this date forward. Nothing to renew.</span>
 								</Row>
 							) : data.locked ? null : (
 								<Row label="If the licence server is down">
 									The app keeps working
-									<span className="block text-xs text-text-secondary">It checks in once a day. A check-in that fails never locks this deployment. Nothing to renew.</span>
 								</Row>
 							)}
 							<Row label="Last checked">
@@ -208,7 +209,7 @@ export default function LicenceSettings() {
 					) : null}
 
 					{data.domains?.notCovered.length ? (
-						<div role="status" className="flex items-start gap-3 rounded-[8px] bg-warning-bg px-3 py-2.5 text-sm text-warning-text ring-1 ring-border">
+						<div role="status" className="flex items-start gap-3 rounded-[8px] bg-warning-bg px-3 py-2.5 text-sm text-warning-text">
 							<AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
 							<p className="min-w-0 flex-1">
 								Your {planLabel(data.planName) ?? ""} licence covers {data.maxDomains === 1 ? "one mail domain" : `${data.maxDomains} mail domains`}.{" "}
@@ -218,8 +219,8 @@ export default function LicenceSettings() {
 					) : null}
 
 					{data.upgradeAvailable ? (
-						<div className="flex flex-col gap-2 rounded-[6px] bg-bg-subtle p-4 ring-1 ring-border sm:flex-row sm:items-center sm:justify-between">
-							<p className="text-sm text-text-secondary">Need more than one domain? Upgrade to Unlimited: same key, same deployment, every domain you add.</p>
+						<div className="flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
+							<p className="text-sm text-text-secondary">Unlimited covers every domain, with the same key.</p>
 							<button type="button" onClick={() => void startUpgrade()} disabled={upgrade.isPending} className={cn(PRIMARY_BUTTON_CLASS, "min-h-11 shrink-0 justify-center sm:min-h-9")}>
 								{upgrade.isPending ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <ArrowUpCircle size={14} aria-hidden />}
 								Upgrade to Unlimited
@@ -240,7 +241,7 @@ export default function LicenceSettings() {
 					) : null}
 					{hasToken && !deactivating ? (
 						<div className="flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
-							<p className="text-xs text-text-secondary">Moving to another address or account? Deactivate here to free this deployment's slot first.</p>
+							<p className="text-sm text-text-secondary">Frees this deployment's slot to move the licence.</p>
 							<button type="button" onClick={() => setDeactivating(true)} className={cn(DANGER_BUTTON_CLASS, "min-h-11 shrink-0 justify-center sm:min-h-9")}>
 								Deactivate
 							</button>
@@ -250,9 +251,9 @@ export default function LicenceSettings() {
 					{error && !deactivating ? <InlineError message={error} /> : null}
 
 					{deactivating ? (
-						<form onSubmit={submitDeactivate} className="space-y-3 rounded-[6px] bg-bg-subtle p-4 ring-1 ring-border">
+						<form onSubmit={submitDeactivate} className="space-y-3 border-t border-border pt-4">
 							<p className="text-sm text-text-secondary">
-								Deactivating frees this deployment's slot so you can use the licence elsewhere. This deployment then locks, unless its free trial is still running. Paste the licence key to confirm; it isn't stored.
+								This deployment locks unless its trial is still running. Paste the key to confirm.
 							</p>
 							<SettingsField label="Licence key" type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} disabled={deactivate.isPending} inputClassName="min-h-11 sm:min-h-9 font-mono" />
 							<div className="flex flex-wrap gap-2">
@@ -268,7 +269,8 @@ export default function LicenceSettings() {
 						</form>
 					) : null}
 				</div>
+				</SettingsCard>
 			) : null}
-		</section>
+		</div>
 	);
 }

@@ -28,7 +28,7 @@ import {
 import { useMailboxes } from "~/queries/mailboxes";
 import type { AppPasswordInfo } from "~/services/auth-api";
 import { authErrorCode, authErrorMessage, needsSecondFactorStepUp } from "~/services/auth-api";
-import StepUpPrompt, { type StepUpInput } from "./StepUpPrompt";
+import StepUpPrompt, { INSET_CLASS, type StepUpInput } from "./StepUpPrompt";
 import {
 	ConfirmDialog,
 	InlineError,
@@ -39,6 +39,7 @@ import {
 	SecretBox,
 	SECONDARY_BUTTON_CLASS,
 	SETTINGS_INPUT_CLASS,
+	SettingsCard,
 	SettingsField,
 } from "./settings-ui";
 
@@ -163,27 +164,13 @@ export default function AppPasswordsPanel({ totpEnabled, canManage }: { totpEnab
 	const pending = create.isPending;
 
 	return (
-		<div
+		<SettingsCard
 			id="app-passwords"
-			className="scroll-mt-20 space-y-3 rounded-[8px] bg-card p-4 ring-1 ring-border max-sm:scroll-mt-36 sm:p-5"
-		>
-			<div className="flex flex-wrap items-start justify-between gap-3">
-				<div className="min-w-0">
-					<h3 className="flex items-center gap-1.5 text-sm font-medium text-text-primary">
-						<Smartphone size={13} className="text-text-tertiary" aria-hidden />
-						App passwords
-					</h3>
-					<p className="mt-1 text-sm text-text-secondary">
-						Sign in to one mailbox from the mail app on an iPhone, iPad or Android phone (Exchange
-						ActiveSync), or from a calendar or contacts app such as Apple Calendar, Apple Contacts,
-						Thunderbird or DAVx⁵ (CalDAV and CardDAV). An app password skips two-factor, reaches that
-						mailbox's mail, calendars and contacts only, and can be removed any time.
-						{imap
-							? " Apple Mail on a Mac, Outlook and Thunderbird can read and file mail over IMAP."
-							: " Apple Mail on a Mac, the new Outlook and Thunderbird can fetch mail only when an administrator turns on IMAP."}
-					</p>
-				</div>
-				{mode.kind === "idle" && canManage && allowed && data ? (
+			className="scroll-mt-20 max-sm:scroll-mt-36"
+			title="App passwords"
+			description="For phone mail apps (Exchange ActiveSync) and calendar apps. Each skips two-factor."
+			action={
+				mode.kind === "idle" && canManage && allowed && data ? (
 					<button
 						type="button"
 						onClick={() => {
@@ -195,17 +182,22 @@ export default function AppPasswordsPanel({ totpEnabled, canManage }: { totpEnab
 						<Plus size={13} aria-hidden />
 						New app password
 					</button>
-				) : null}
-			</div>
+				) : null
+			}
+		>
+		<div className="space-y-3">
+			{canManage && data && !imap ? (
+				<p className="text-[13px] text-text-secondary">IMAP for desktop mail apps is off.</p>
+			) : null}
 
 			{!canManage ? (
-				<p className="text-xs text-text-tertiary">
+				<p className="text-sm text-text-secondary">
 					App passwords can only be managed from a signed-in browser session.
 				</p>
 			) : null}
 
 			{canManage && data && !allowed ? (
-				<p className="rounded-[6px] bg-bg-subtle px-3 py-2.5 text-sm text-text-secondary" role="status">
+				<p className="text-sm text-text-secondary" role="status">
 					An administrator has turned app passwords off.
 					{list.length > 0 ? " The ones below don't work until they are turned back on." : ""}
 				</p>
@@ -250,13 +242,12 @@ export default function AppPasswordsPanel({ totpEnabled, canManage }: { totpEnab
 									))}
 								</dl>
 								<p className="text-[11px] text-text-tertiary">
-									Send mail from the web app for now: these apps can read and file mail, not send it.
+									These apps can read and file mail, not send it.
 								</p>
 							</>
 						) : null}
 						<p className="text-[11px] text-text-tertiary">
-							For a calendar or contacts app, add a CalDAV or CardDAV account with the same username and
-							password, and the server <span className="select-all font-mono">{`https://${server}/dav/`}</span>.
+							Calendar and contacts apps: same username and password, server <span className="select-all font-mono">{`https://${server}/dav/`}</span>.
 						</p>
 						<div className="flex justify-end">
 							<button
@@ -295,7 +286,7 @@ export default function AppPasswordsPanel({ totpEnabled, canManage }: { totpEnab
 						e.preventDefault();
 						void submit();
 					}}
-					className="space-y-4 rounded-[6px] bg-bg-subtle/60 p-3 ring-1 ring-border sm:p-4"
+					className={cn(INSET_CLASS, "space-y-4")}
 				>
 					<div className="grid gap-3 sm:grid-cols-2">
 						<SettingsField
@@ -355,7 +346,7 @@ export default function AppPasswordsPanel({ totpEnabled, canManage }: { totpEnab
 				</p>
 			) : list.length === 0 ? (
 				allowed ? (
-					<p className="rounded-[6px] bg-bg-subtle px-3 py-2.5 text-sm text-text-secondary">No app passwords yet.</p>
+					<p className="text-sm text-text-secondary">No app passwords yet.</p>
 				) : null
 			) : (
 				<ul className="space-y-1.5" aria-label="Your app passwords">
@@ -401,5 +392,6 @@ export default function AppPasswordsPanel({ totpEnabled, canManage }: { totpEnab
 				pending={revoke.isPending}
 			/>
 		</div>
+		</SettingsCard>
 	);
 }

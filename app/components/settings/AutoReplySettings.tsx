@@ -7,7 +7,8 @@
  * in a few days.
  */
 
-import { Plane } from "lucide-react";
+import { Switch } from "~/components/ui/switch";
+import { SettingsCard } from "./settings-ui";
 import type { AutoReplySettings as AutoReply } from "shared/auto-reply";
 
 interface AutoReplySettingsProps {
@@ -46,37 +47,18 @@ export default function AutoReplySettings({
 		Date.parse(value.endsAt) <= Date.parse(value.startsAt);
 
 	return (
-		<section className="rounded-[10px] border border-border bg-card p-4">
-			<div className="mb-3 flex items-start justify-between gap-3">
-				<div className="min-w-0">
-					<h2 className="flex items-center gap-1.5 text-sm font-bold text-text-primary">
-						<Plane size={14} className="text-text-tertiary" />
-						Vacation auto-reply
-					</h2>
-					<p className="mt-1 text-sm text-text-secondary">
-						Answers people who write while you are away. Mailing lists, bounces
-						and other auto-replies are never answered, and each person hears from
-						it at most once every few days.
-					</p>
-				</div>
-				<button
-					type="button"
-					role="switch"
-					aria-checked={enabled}
+		<SettingsCard
+			id="auto-reply"
+			title="Vacation auto-reply"
+			description="Replies while you are away. Skips lists, bounces and repeat senders."
+			action={
+				<Switch
+					checked={enabled}
+					onCheckedChange={(next) => onChange({ ...value, enabled: next })}
 					aria-label="Vacation auto-reply"
-					onClick={() => onChange({ ...value, enabled: !enabled })}
-					className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-						enabled ? "bg-violet" : "bg-bg-muted"
-					}`}
-				>
-					<span
-						className={`absolute left-0 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
-							enabled ? "translate-x-[18px]" : "translate-x-0.5"
-						}`}
-					/>
-				</button>
-			</div>
-
+				/>
+			}
+		>
 			{enabled && (
 				<div className="space-y-2.5">
 					<label className="block">
@@ -86,7 +68,7 @@ export default function AutoReplySettings({
 						<input
 							value={value.subject ?? ""}
 							onChange={(e) => onChange({ ...value, subject: e.target.value })}
-							placeholder="Leave empty to reply with “Automatic reply: <their subject>”"
+							placeholder="Automatic reply: <their subject>"
 							className={inputClass}
 						/>
 					</label>
@@ -99,12 +81,12 @@ export default function AutoReplySettings({
 							value={value.message ?? ""}
 							onChange={(e) => onChange({ ...value, message: e.target.value })}
 							rows={5}
-							placeholder={"Thanks for your note — I'm away until Monday and will reply when I'm back."}
+							placeholder={"I'm away until Monday and will reply when I'm back."}
 							className={`${inputClass} resize-y`}
 						/>
 						{!(value.message ?? "").trim() && (
 							<p className="mt-1 text-[11px] text-warning-text">
-								The responder stays off until there is a message to send.
+								Add a message to turn it on.
 							</p>
 						)}
 					</label>
@@ -140,16 +122,10 @@ export default function AutoReplySettings({
 					</div>
 
 					{windowInvalid ? (
-						<p className="text-[11px] text-destructive">
-							The end of the window is before its start, so nothing would be sent.
-						</p>
-					) : (
-						<p className="text-xs text-text-tertiary">
-							Leave both empty to reply for as long as this is switched on.
-						</p>
-					)}
+						<p className="text-[11px] text-destructive">The end is before the start.</p>
+					) : null}
 				</div>
 			)}
-		</section>
+		</SettingsCard>
 	);
 }

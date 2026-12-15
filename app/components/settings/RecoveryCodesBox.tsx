@@ -70,14 +70,13 @@ export default function RecoveryCodesBox({
 			<div>
 				<h4 className="text-sm font-medium text-text-primary">Save your recovery codes</h4>
 				<p className="mt-1 text-sm text-text-secondary">
-					{intro ??
-						"If you lose your passkeys or your authenticator, each of these codes signs you in once."}{" "}
-					They won't be shown again, so store them somewhere safe, like a password manager.
+					{intro ?? "Each code signs you in once if you lose your passkeys or authenticator."} They
+					won't be shown again.
 				</p>
 			</div>
 			<ul
 				aria-label="Recovery codes"
-				className="grid grid-cols-1 gap-x-6 gap-y-1 rounded-[6px] bg-bg-subtle p-3 font-mono text-xs text-text-primary ring-1 ring-border sm:grid-cols-2"
+				className="grid grid-cols-1 gap-x-6 gap-y-1 rounded-[6px] bg-bg-subtle p-3 font-mono text-xs text-text-primary sm:bg-card sm:grid-cols-2"
 			>
 				{codes.map((code) => (
 					<li key={code}>{code}</li>

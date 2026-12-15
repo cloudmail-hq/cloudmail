@@ -11,7 +11,7 @@
  * A `CF_API_TOKEN` Worker secret always wins; the page then only shows it.
  */
 
-import { Cloud, ExternalLink, Loader2 } from "lucide-react";
+import { ExternalLink, Loader2 } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { CF_CAPABILITY_LABELS, type CfCapability } from "../../../shared/cf-connection";
@@ -26,8 +26,9 @@ import {
 	Pill,
 	PRIMARY_BUTTON_CLASS,
 	SECONDARY_BUTTON_CLASS,
-	SectionHeading,
+	SettingsCard,
 	SettingsField,
+	SettingsPageHeader,
 } from "./settings-ui";
 
 
@@ -53,29 +54,36 @@ export default function CloudflareSettings() {
 	const fromEnv = data?.source === "env";
 
 	return (
-		<section className="space-y-3">
-			<SectionHeading icon={Cloud} title="Cloudflare connection" busy={isLoading} />
-			<p className="text-sm text-text-secondary">
-				One API token lets this app set up your domains, routing and sending, and read analytics.{" "}
-				<Link to="/onboarding" className="font-medium text-text-primary underline-offset-2 hover:underline">
-					Run guided setup
-				</Link>
-			</p>
+		<div className="space-y-6">
+			<SettingsPageHeader
+				title="Cloudflare"
+				description="One API token for domains, routing, sending and analytics."
+				status={isLoading ? <Loader2 size={14} className="animate-spin text-text-tertiary" aria-label="Working" /> : null}
+				actions={
+					<Link to="/onboarding" className={SECONDARY_BUTTON_CLASS}>
+						Guided setup
+					</Link>
+				}
+			/>
 
 			{loadError ? <InlineError message={authErrorMessage(loadError, "Couldn't load the connection.")} /> : null}
 
 			{data ? (
-				<div className="space-y-4 rounded-[8px] bg-card p-5 ring-1 ring-border">
-					<div className="flex flex-wrap items-center gap-2">
-						<span className="text-sm font-medium text-text-primary">
-							{data.connected ? "Connected" : data.state === "reconnect_required" ? "Reconnect needed" : "Not connected"}
-						</span>
-						{data.connected ? <Pill tone="success">{fromEnv ? "CF_API_TOKEN secret" : "Saved token"}</Pill> : null}
-						{data.state === "reconnect_required" ? <Pill tone="warning">Paste the token again</Pill> : null}
-					</div>
+				<>
+				<SettingsCard
+					title={data.connected ? "Connected" : data.state === "reconnect_required" ? "Reconnect needed" : "Not connected"}
+					action={
+						data.connected ? (
+							<Pill tone="success">{fromEnv ? "CF_API_TOKEN secret" : "Saved token"}</Pill>
+						) : data.state === "reconnect_required" ? (
+							<Pill tone="warning">Paste the token again</Pill>
+						) : null
+					}
+				>
+				<div className="space-y-4">
 
 					{data.connected || data.state === "reconnect_required" ? (
-						<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+						<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
 							{data.accountName || data.accountId ? (
 								<>
 									<dt className="text-text-tertiary">Account</dt>
@@ -101,36 +109,22 @@ export default function CloudflareSettings() {
 
 					{data.state === "reconnect_required" ? (
 						<p className="text-sm text-text-secondary">
-							The saved token can't be read since AUTH_SECRET changed. Paste a token below.
+							AUTH_SECRET changed, so the saved token can't be read. Paste it again.
 						</p>
 					) : null}
 
 					{fromEnv ? (
 						<p className="text-xs text-text-tertiary">
-							Set as the CF_API_TOKEN Worker secret, which always wins. Remove that secret to use a token saved here.
+							The CF_API_TOKEN Worker secret overrides a saved token.
 						</p>
 					) : null}
 
-					{data.capabilities.length > 0 ? (
-						<ul className="divide-y divide-border/60 rounded-[6px] ring-1 ring-border" aria-label="What the token can do">
-							{data.capabilities.map((cap) => (
-								<li key={cap.name} className="flex items-center gap-3 px-3 py-2 text-sm">
-									<span className="min-w-0 flex-1 text-text-primary">
-										{CF_CAPABILITY_LABELS[cap.name] ?? cap.name}
-										{cap.detail ? <span className="ml-2 text-xs text-text-tertiary">{cap.detail}</span> : null}
-									</span>
-									<Pill tone={STATUS_TONE[cap.status]}>{STATUS_LABEL[cap.status]}</Pill>
-								</li>
-							))}
-						</ul>
-					) : null}
-
 					{!fromEnv && !canManage ? (
-						<p className="text-xs text-text-tertiary">Changing the connection needs a signed-in browser session.</p>
+						<p className="text-xs text-text-tertiary">Sign in with a browser to change the connection.</p>
 					) : null}
 
 					{!fromEnv && canManage ? (
-						<div className="space-y-3 border-t border-border/60 pt-4">
+						<div className="space-y-3 border-t border-border pt-4">
 							<div className="flex flex-wrap items-center gap-2">
 								<a href={data.templateUrl} target="_blank" rel="noopener noreferrer" className={SECONDARY_BUTTON_CLASS}>
 									<ExternalLink size={13} aria-hidden />
@@ -174,7 +168,7 @@ export default function CloudflareSettings() {
 
 							{accounts ? (
 								<div className="space-y-2">
-									<p className="text-sm text-text-secondary">This token reaches more than one account. Choose one:</p>
+									<p className="text-sm text-text-secondary">Choose an account:</p>
 									<div className="flex flex-wrap gap-2">
 										{accounts.map((a) => (
 											<button
@@ -195,7 +189,7 @@ export default function CloudflareSettings() {
 
 					{pending ? (
 						<ReauthPrompt
-							message="Changing the Cloudflare connection needs your password or a passkey."
+							message="Enter your password or use a passkey."
 							busy={busy}
 							pending={flow.reauthPending}
 							onConfirm={confirmReauth}
@@ -206,17 +200,35 @@ export default function CloudflareSettings() {
 
 					<InlineError message={error} />
 				</div>
+				</SettingsCard>
+
+				{data.capabilities.length > 0 ? (
+					<SettingsCard title="Permissions">
+						<ul className="divide-y divide-border" aria-label="What the token can do">
+							{data.capabilities.map((cap) => (
+								<li key={cap.name} className="flex items-start gap-3 py-2.5 text-sm first:pt-0 last:pb-0">
+									<span className="min-w-0 flex-1 text-text-primary">
+										{CF_CAPABILITY_LABELS[cap.name] ?? cap.name}
+										{cap.detail ? <span className="block break-words text-xs text-text-tertiary">{cap.detail}</span> : null}
+									</span>
+									<Pill tone={STATUS_TONE[cap.status]}>{STATUS_LABEL[cap.status]}</Pill>
+								</li>
+							))}
+						</ul>
+					</SettingsCard>
+				) : null}
+				</>
 			) : null}
 
 			<ConfirmDialog
 				open={confirmDisconnect}
 				onOpenChange={setConfirmDisconnect}
 				title="Disconnect Cloudflare?"
-				description="The saved token is deleted. Domain setup and Cloudflare analytics stop until you connect again. Nothing in your Cloudflare account changes."
+				description="The saved token is deleted, and domain setup and analytics stop. Your Cloudflare account is not changed."
 				confirmLabel="Disconnect"
 				pending={flow.disconnectPending}
 				onConfirm={() => void run({ kind: "disconnect" }).then((ok) => ok && setConfirmDisconnect(false))}
 			/>
-		</section>
+		</div>
 	);
 }

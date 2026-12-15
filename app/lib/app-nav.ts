@@ -122,8 +122,9 @@ export function mailboxFromPath(pathname: string): string | null {
 export function isMailWorkspacePath(pathname: string): boolean {
 	const mailbox = mailboxFromPath(pathname);
 	if (!mailbox) return false;
-	// Mailbox settings is a form under the same layout, with no list or composer.
-	return !/^\/mail\/[^/]+\/settings\/?$/.test(pathname);
+	// Mailbox settings (every tab and sub-page) is a form under the same layout,
+	// with no list or composer.
+	return !/^\/mail\/[^/]+\/settings(?:\/|$)/.test(pathname);
 }
 
 export type SearchScope = { kind: "mailbox"; mailboxId: string } | { kind: "all" };

@@ -32,7 +32,7 @@ import {
 } from "../../../../shared/workers-ai";
 import { ApiError } from "~/services/api";
 import { ROLE_NEEDS, type RoleNeed } from "../../../../shared/ai-gateway";
-import { ConfirmDialog, SECONDARY_BUTTON_CLASS, SETTINGS_INPUT_CLASS } from "../settings-ui";
+import { ConfirmDialog, SECONDARY_BUTTON_CLASS, SETTINGS_INPUT_CLASS, SettingsCard } from "../settings-ui";
 import { errorMessage, SELECT_CLASS, TOUCH } from "./shared";
 
 const CUSTOM = "__custom__";
@@ -50,11 +50,13 @@ export function WorkersAiCard({ data, active }: { data: ProvidersResponse; activ
 	const rows = [...data.workersAi.roles].sort((a, b) => Number(a.locked) - Number(b.locked));
 
 	return (
-		<div className="space-y-3 rounded-[8px] bg-card p-4 ring-1 ring-border sm:p-5">
-			<div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-				<h3 className="text-sm font-semibold text-text-primary">
+		<SettingsCard
+			title={
+				<>
 					Models <span className="font-normal text-text-tertiary">· Cloudflare Workers AI</span>
-				</h3>
+				</>
+			}
+			action={
 				<span className="text-xs text-text-secondary">
 					{catalogue.isLoading
 						? "Loading catalogue…"
@@ -64,17 +66,17 @@ export function WorkersAiCard({ data, active }: { data: ProvidersResponse; activ
 								? "Built-in list"
 								: null}
 				</span>
-			</div>
-			{!active ? (
-				<p className="text-xs text-text-secondary">Used for roles that run on Workers AI: exceptions and fallback.</p>
-			) : null}
+			}
+			description={!active ? "Used for exceptions and fallback." : undefined}
+		>
+		<div className="space-y-3">
 			{catalogue.data?.source === "fallback" && catalogue.data.detail ? (
 				<p className="flex items-start gap-1.5 text-xs text-text-secondary">
 					<AlertTriangle size={12} className="mt-px shrink-0 text-warning-text" aria-hidden />
 					{catalogue.data.detail}
 				</p>
 			) : null}
-			<ul className="divide-y divide-border/60 rounded-[6px] ring-1 ring-border">
+			<ul className="divide-y divide-border sm:rounded-[6px] sm:ring-1 sm:ring-border">
 				{rows.map((r) => (
 					<RoleRow
 						key={r.role}
@@ -87,6 +89,7 @@ export function WorkersAiCard({ data, active }: { data: ProvidersResponse; activ
 				))}
 			</ul>
 		</div>
+		</SettingsCard>
 	);
 }
 
@@ -165,7 +168,7 @@ function RoleRow({
 	}
 
 	return (
-		<li className="space-y-2 p-3">
+		<li className="space-y-2 py-3 sm:px-3">
 			<div className="grid gap-1.5 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)] sm:items-start sm:gap-3">
 				<span className="text-sm text-text-primary sm:pt-2">{label}</span>
 				<div className="min-w-0 space-y-1.5">
@@ -188,7 +191,7 @@ function RoleRow({
 									// Save exactly what was chosen. Reset is the separate button: it can mean SUMMARY_MODEL.
 									if (v !== row.modelId) void pick(v);
 								}}
-								className={cn(SELECT_CLASS, "text-[13px] sm:flex-1 sm:font-mono sm:text-xs")}
+								className={cn(SELECT_CLASS, "min-w-0 flex-1 text-[13px] sm:font-mono sm:text-xs")}
 							>
 								{options.some((m) => m.id === row.modelId) ? null : (
 									<option value={row.modelId}>
@@ -212,7 +215,7 @@ function RoleRow({
 									className={cn(SECONDARY_BUTTON_CLASS, "h-8 px-2.5", TOUCH)}
 								>
 									{test.isPending ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Play size={13} aria-hidden />}
-									{candidate ? <span>Test {shortId(candidate).split("/").pop()}</span> : "Test"}
+									{candidate ? <span className="max-w-[12rem] truncate">Test {shortId(candidate).split("/").pop()}</span> : "Test"}
 								</button>
 								{row.source === "admin" ? (
 									<button
@@ -224,7 +227,7 @@ function RoleRow({
 										className={cn(SECONDARY_BUTTON_CLASS, "h-8 px-2.5", TOUCH)}
 									>
 										<RotateCcw size={13} aria-hidden />
-										<span className="sm:sr-only">Reset</span>
+										<span className="sr-only">Reset</span>
 									</button>
 								) : null}
 							</div>
@@ -299,7 +302,7 @@ function RoleRow({
 				open={confirm !== null}
 				onOpenChange={(o) => !o && setConfirm(null)}
 				title="Change the embeddings model?"
-				description="Every mailbox's search index is rebuilt with the new model, under the daily embedding cap. Search keeps working with full-text meanwhile."
+				description="Every search index is rebuilt with the new model. Full-text search works meanwhile."
 				confirmLabel="Change and re-index"
 				destructive={false}
 				pending={save.isPending}

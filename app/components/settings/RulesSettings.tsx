@@ -10,7 +10,6 @@ import { useMemo, useState } from "react";
 import {
 	ArrowDown,
 	ArrowUp,
-	Filter,
 	Pencil,
 	Plus,
 	Trash2,
@@ -31,6 +30,14 @@ import { getFolderDisplayName } from "shared/folders";
 import { errorMessage, showToast } from "~/lib/toast";
 import { confirmAction } from "~/lib/confirm";
 import { cn } from "~/lib/utils";
+import { Switch } from "~/components/ui/switch";
+import {
+	Pill,
+	PRIMARY_BUTTON_CLASS,
+	ROW_ICON_ACTION_CLASS,
+	SECONDARY_BUTTON_CLASS,
+	SettingsCard,
+} from "./settings-ui";
 import { useFolders } from "~/queries/folders";
 import { useLabels } from "~/queries/labels";
 import {
@@ -200,38 +207,28 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 	};
 
 	return (
-		<section className="rounded-[10px] border border-border bg-card p-4">
-			<div className="mb-3 flex items-start justify-between gap-3">
-				<div className="min-w-0">
-					<h2 className="flex items-center gap-1.5 text-sm font-bold text-text-primary">
-						<Filter size={14} className="text-text-tertiary" />
-						Filter rules
-					</h2>
-					<p className="mt-1 text-sm text-text-secondary">
-						Applied to mail as it arrives, top to bottom. Rules do not touch mail
-						already in the mailbox.
-					</p>
-				</div>
+		<SettingsCard
+			id="rules"
+			title="Filter rules"
+			description="Run top to bottom on new mail only."
+			action={
 				<button
 					type="button"
 					onClick={() => setDraft(emptyDraft())}
-					className="inline-flex shrink-0 items-center gap-1 rounded-[6px] border border-border px-2 py-1 text-[11px] font-medium text-text-secondary hover:bg-bg-muted"
+					className={SECONDARY_BUTTON_CLASS}
 				>
-					<Plus size={12} />
+					<Plus size={13} aria-hidden />
 					New rule
 				</button>
-			</div>
-
-			<ul className="space-y-2">
+			}
+		>
+			<ul className="divide-y divide-border">
 				{rules.map((rule, index) => (
 					<li
 						key={rule.id}
-						className={cn(
-							"rounded-[8px] border border-border bg-bg-subtle/50 px-2.5 py-2",
-							!rule.enabled && "opacity-60",
-						)}
+						className={cn("py-2 first:pt-0", !rule.enabled && "opacity-60")}
 					>
-						<div className="flex items-start gap-2">
+						<div className="flex items-center gap-2">
 							<div className="flex shrink-0 flex-col">
 								<button
 									type="button"
@@ -254,53 +251,47 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 							</div>
 
 							<div className="min-w-0 flex-1">
-								<div className="flex flex-wrap items-baseline gap-x-2">
-									<span className="truncate text-xs font-semibold text-text-primary">
+								<div className="flex min-w-0 items-center gap-x-2">
+									<span className="min-w-0 truncate text-sm font-medium text-text-primary">
 										{rule.name}
 									</span>
 									{!rule.enabled && (
-										<span className="rounded-[4px] bg-bg-muted px-1.5 text-[10px] font-semibold text-text-tertiary">
-											Off
-										</span>
+										<Pill>Off</Pill>
 									)}
 									{rule.stop_processing && (
-										<span className="rounded-[4px] bg-accent-subtle px-1.5 text-[11px] font-semibold text-accent-subtle-fg">
-											Stops here
-										</span>
+										<Pill tone="violet">Stops here</Pill>
 									)}
 								</div>
-								<p className="mt-0.5 text-xs text-text-secondary">
+								<p className="mt-0.5 truncate text-xs text-text-secondary">
 									{rule.match_type === "any" ? "Any of: " : ""}
 									{rule.conditions.map(describeCondition).join(
 										rule.match_type === "any" ? " or " : " and ",
 									)}
-								</p>
-								<p className="mt-0.5 text-[11px] font-medium text-text-secondary">
-									→ {rule.actions.map(describeStoredAction).join(", ")}
+									{" → "}
+									{rule.actions.map(describeStoredAction).join(", ")}
 								</p>
 							</div>
 
 							<div className="flex shrink-0 items-center gap-1">
-								<button
-									type="button"
-									onClick={() =>
+								<Switch
+									checked={rule.enabled}
+									onCheckedChange={(enabled) =>
 										updateRule.mutate({
 											mailboxId,
 											ruleId: rule.id,
-											patch: { enabled: !rule.enabled },
+											patch: { enabled },
 										})
 									}
-									className="rounded-[6px] border border-border bg-card px-2 py-0.5 text-[10px] font-medium text-text-secondary hover:bg-bg-muted"
-								>
-									{rule.enabled ? "Disable" : "Enable"}
-								</button>
+									aria-label={`${rule.name} enabled`}
+									className="mr-1"
+								/>
 								<button
 									type="button"
 									onClick={() => setDraft(toDraft(rule))}
 									aria-label={`Edit ${rule.name}`}
-									className="rounded-[6px] p-1 text-text-tertiary hover:bg-bg-muted hover:text-text-primary"
+									className={ROW_ICON_ACTION_CLASS}
 								>
-									<Pencil size={12} />
+									<Pencil size={13} />
 								</button>
 								<button
 									type="button"
@@ -313,9 +304,9 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 										if (ok) deleteRule.mutate({ mailboxId, ruleId: rule.id });
 									}}
 									aria-label={`Delete ${rule.name}`}
-									className="rounded-[6px] p-1 text-text-tertiary hover:bg-destructive/10 hover:text-destructive"
+									className={cn(ROW_ICON_ACTION_CLASS, "hover:text-destructive")}
 								>
-									<Trash2 size={12} />
+									<Trash2 size={13} />
 								</button>
 							</div>
 						</div>
@@ -325,16 +316,13 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 					<li aria-busy="true" className="h-10 animate-pulse rounded-[6px] bg-bg-muted" />
 				)}
 				{rules.length === 0 && !draft && !rulesPending && (
-					<li className="text-sm text-text-tertiary">
-						No rules yet. A rule can file, label, flag or silence mail before you
-						ever see it.
-					</li>
+					<li className="text-sm text-text-tertiary">No rules yet.</li>
 				)}
 			</ul>
 
 			{draft && (
 				<form
-					className="mt-3 space-y-3 rounded-[8px] border border-border bg-card p-3"
+					className="mt-4 space-y-3 border-t border-border pt-4"
 					onSubmit={(e) => {
 						e.preventDefault();
 						save();
@@ -345,7 +333,7 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 							autoFocus
 							value={draft.name}
 							onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-							placeholder="Rule name — e.g. File invoices"
+							placeholder="Rule name, e.g. File invoices"
 							aria-label="Rule name"
 							className="min-w-0 flex-1 rounded-[6px] border border-border bg-card px-2 py-1.5 text-xs text-text-primary outline-none focus:ring-2 focus:ring-text-primary/15"
 						/>
@@ -620,27 +608,27 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 							}
 							className="h-3.5 w-3.5 accent-violet"
 						/>
-						Stop processing further rules when this one matches
+						Stop here if this rule matches
 					</label>
 
 					<div className="flex justify-end gap-2">
 						<button
 							type="button"
 							onClick={() => setDraft(null)}
-							className="rounded-[6px] border border-border px-2.5 py-1.5 text-[11px] font-medium text-text-secondary"
+							className={SECONDARY_BUTTON_CLASS}
 						>
 							Cancel
 						</button>
 						<button
 							type="submit"
 							disabled={createRule.isPending || updateRule.isPending}
-							className="inline-flex h-9 shrink-0 items-center rounded-[6px] bg-accent px-3.5 text-[13px] font-semibold text-accent-foreground hover:bg-accent-hover disabled:opacity-50"
+							className={PRIMARY_BUTTON_CLASS}
 						>
 							{draft.id ? "Save rule" : "Create rule"}
 						</button>
 					</div>
 				</form>
 			)}
-		</section>
+		</SettingsCard>
 	);
 }

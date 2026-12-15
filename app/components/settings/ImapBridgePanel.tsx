@@ -7,13 +7,14 @@
  * that program needs; it is shown once, with the command to start it.
  */
 
-import { Check, KeyRound, Loader2, Monitor } from "lucide-react";
+import { Check, KeyRound, Loader2 } from "lucide-react";
+import { Switch } from "~/components/ui/switch";
 import { useEffect, useId, useState } from "react";
 import { toast } from "~/lib/toast";
 import { cn } from "~/lib/utils";
 import { useImapBridge, useSetImapBridge } from "~/queries/auth";
 import { authErrorMessage } from "~/services/auth-api";
-import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS, SETTINGS_INPUT_CLASS, SecretBox } from "./settings-ui";
+import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS, SETTINGS_INPUT_CLASS, SecretBox, SettingRow, SettingsCard } from "./settings-ui";
 
 /** The command that starts the bridge, for the key just made. */
 export function bridgeRunCommand(input: { appUrl: string; host: string; key: string }): string {
@@ -55,35 +56,24 @@ export default function ImapBridgePanel() {
 	}
 
 	return (
-		<div className="space-y-3 rounded-[6px] bg-bg-subtle/60 p-3 ring-1 ring-border">
-			<div className="flex items-start gap-3">
-				<input
-					id={`${id}-on`}
-					type="checkbox"
-					checked={on}
-					disabled={busy}
-					onChange={(e) => {
-						const enabled = e.target.checked;
-						void apply({ enabled }, enabled ? "IMAP is on" : "IMAP is off");
-					}}
-					className="mt-0.5 size-4 accent-[var(--color-accent)]"
-				/>
-				<label htmlFor={`${id}-on`} className="min-w-0 text-sm">
-					<span className="flex items-center gap-1.5 font-medium text-text-primary">
-						<Monitor size={13} className="text-text-tertiary" aria-hidden />
-						Mail apps on a computer (IMAP)
-					</span>
-					<span className="block text-xs text-text-secondary">
-						Lets Apple Mail on a Mac, Outlook and Thunderbird read and file mail with an app password. It
-						needs the IMAP bridge, a small program you run on a server or as a Cloudflare Container. Off
-						until you turn it on; turning it off stops every IMAP connection.
-					</span>
-				</label>
-			</div>
+		<SettingsCard>
+			<SettingRow
+				id={`${id}-title`}
+				title="Desktop mail apps (IMAP)"
+				description="Needs the IMAP bridge running on your server."
+				control={
+					<Switch
+						checked={on}
+						busy={busy}
+						aria-labelledby={`${id}-title`}
+						onCheckedChange={(enabled) => void apply({ enabled }, enabled ? "IMAP is on" : "IMAP is off")}
+					/>
+				}
+			/>
 
 			{on ? (
 				<form
-					className="flex flex-wrap items-end gap-2 pl-7"
+					className="mt-4 flex flex-wrap items-end gap-2"
 					onSubmit={(e) => {
 						e.preventDefault();
 						void apply({ host: host.trim() || null }, "IMAP server saved");
@@ -91,7 +81,7 @@ export default function ImapBridgePanel() {
 				>
 					<div className="min-w-0 flex-1 space-y-1.5">
 						<label htmlFor={`${id}-host`} className="block text-[11px] font-medium text-text-secondary">
-							IMAP server name (where the bridge runs)
+							IMAP server name
 						</label>
 						<input
 							id={`${id}-host`}
@@ -119,7 +109,7 @@ export default function ImapBridgePanel() {
 			) : null}
 
 			{confirmRotate ? (
-				<div className="space-y-2 pl-7 text-sm text-text-secondary" role="alertdialog" aria-label="Make a new bridge key">
+				<div className="mt-3 space-y-2 text-sm text-text-secondary" role="alertdialog" aria-label="Make a new bridge key">
 					<p>The bridge stops working until you restart it with the new key.</p>
 					<div className="flex gap-2">
 						<button
@@ -141,15 +131,14 @@ export default function ImapBridgePanel() {
 			) : null}
 
 			{shownKey ? (
-				<div className="pl-7">
+				<div className="mt-3">
 					<SecretBox label="Bridge key" value={shownKey} what="Bridge key copied" note="Copy it now. It won't be shown again.">
 						<p className="pt-1 text-[11px] font-medium text-text-secondary">Start the bridge on your server</p>
 						<pre className="overflow-x-auto rounded-[6px] bg-card p-3 font-mono text-[11px] leading-5 text-text-primary ring-1 ring-border">
 							{bridgeRunCommand({ appUrl, host: config.data?.host || host.trim() || "imap.example.com", key: shownKey })}
 						</pre>
 						<p className="text-[11px] text-text-tertiary">
-							Point a DNS record for the IMAP server name at that server (DNS only, not proxied) and open ports
-							993 and 443. The bridge gets its certificate itself; Let's Encrypt checks it on 443. To run it as a Cloudflare Container instead, see the IMAP guide in the docs.
+							Point the server name at it (DNS only) and open ports 993 and 443.
 						</p>
 						<div className="flex justify-end">
 							<button type="button" onClick={() => setShownKey(null)} className={cn(PRIMARY_BUTTON_CLASS, "h-8")}>
@@ -160,6 +149,6 @@ export default function ImapBridgePanel() {
 					</SecretBox>
 				</div>
 			) : null}
-		</div>
+		</SettingsCard>
 	);
 }

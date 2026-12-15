@@ -27,7 +27,9 @@ import {
 	PRIMARY_BUTTON_CLASS,
 	SECONDARY_BUTTON_CLASS,
 	SettingsField,
+	SettingsCard,
 } from "./settings-ui";
+import { INSET_CLASS } from "./StepUpPrompt";
 
 type Pending = "export" | "delete" | null;
 
@@ -106,20 +108,20 @@ export default function YourDataPanel({
 	const busy = startExport.isPending || deleteAccount.isPending || reauth.isPending;
 
 	return (
-		<div className="space-y-5 p-5">
-			<div>
-				<h3 className="text-sm font-medium text-text-primary">Your data</h3>
-				<p className="mt-1 text-sm text-text-secondary">
-					Download a copy of your account and the mailboxes you own, or delete your account. See the{" "}
+		<SettingsCard
+			title="Your data"
+			description={
+				<>
+					Export or delete your account.{" "}
 					<Link to="/privacy" reloadDocument className="font-medium text-accent underline-offset-2 hover:underline">
-						privacy notice
-					</Link>{" "}
-					for what is kept and for how long.
-				</p>
-			</div>
-
+						Privacy notice
+					</Link>
+				</>
+			}
+		>
+		<div className="space-y-4">
 			{!canManage ? (
-				<p className="text-xs text-text-tertiary">Export and deletion are only available from a signed-in browser session.</p>
+				<p className="text-sm text-text-secondary">Export and deletion are only available from a signed-in browser session.</p>
 			) : (
 				<>
 					<div className="space-y-2">
@@ -144,18 +146,18 @@ export default function YourDataPanel({
 								</a>
 							) : null}
 						</div>
-						<p className="text-xs text-text-tertiary" aria-live="polite">
+						<p className="text-[13px] text-text-secondary" aria-live="polite">
 							{latest?.status === "ready"
 								? `Ready. The link works until ${formatDate(latest.expiresAt)}.`
 								: latest?.status === "failed"
 									? `The last export failed${latest.error ? `: ${latest.error}` : ""}. Try again.`
-									: "A ZIP with account.json (profile, sessions, token metadata, settings) and one mbox file per mailbox you own."}
+									: "A ZIP of your account and the mailboxes you own."}
 						</p>
 					</div>
 
-					<div className="space-y-2 border-t border-border/60 pt-4">
+					<div className="space-y-2 border-t border-border pt-4">
 						{deletion.data?.pending ? (
-							<div className="flex flex-wrap items-center gap-3 rounded-[6px] bg-destructive-subtle px-3 py-2.5 text-sm text-destructive ring-1 ring-destructive/30">
+							<div className="flex flex-wrap items-center gap-3 rounded-[6px] bg-destructive-subtle px-3 py-2.5 text-sm text-destructive">
 								<ShieldAlert size={14} aria-hidden />
 								<span className="min-w-0 flex-1">
 									Deletion scheduled. Everything is removed after {formatDate(deletion.data.purgeAfter!)}.
@@ -175,9 +177,8 @@ export default function YourDataPanel({
 								</button>
 							</div>
 						) : isOwner ? (
-							<p className="text-xs text-text-tertiary">
-								You're the owner of this deployment. The owner can't delete their own account while they are the only
-								owner.
+							<p className="text-[13px] text-text-secondary">
+								The only owner of this deployment can't delete their account.
 							</p>
 						) : (
 							<>
@@ -189,16 +190,15 @@ export default function YourDataPanel({
 								>
 									Delete my account
 								</button>
-								<p className="text-xs text-text-tertiary">
-									Signs you out everywhere and revokes your API tokens now. After 7 days your account is deleted. Your
-									mailboxes stay with the organization for an administrator to manage. Sign in before then to cancel.
+								<p className="text-[13px] text-text-secondary">
+									Signs you out and revokes your tokens now. Deleted after 7 days unless you sign in.
 								</p>
 							</>
 						)}
 					</div>
 
 					{needsReauth ? (
-						<div className="space-y-3 rounded-[6px] bg-bg-subtle/60 p-4 ring-1 ring-border">
+						<div className={INSET_CLASS}>
 							<div>
 								<h4 className="text-sm font-medium text-text-primary">Confirm it's you</h4>
 								<p className="mt-1 text-sm text-text-secondary">
@@ -260,11 +260,12 @@ export default function YourDataPanel({
 				open={confirmDelete}
 				onOpenChange={setConfirmDelete}
 				title="Delete your account?"
-				description="You'll be signed out on every device and your API tokens stop working now. In 7 days your account is deleted for good. Your mailboxes and their mail are kept for an administrator to reassign or delete. Export your data first if you want a copy."
+				description="You'll be signed out everywhere and your API tokens stop working now. In 7 days your account is deleted for good; your mailboxes stay for an administrator. Export first if you want a copy."
 				confirmLabel="Delete my account"
 				pending={deleteAccount.isPending}
 				onConfirm={() => void run("delete")}
 			/>
 		</div>
+		</SettingsCard>
 	);
 }

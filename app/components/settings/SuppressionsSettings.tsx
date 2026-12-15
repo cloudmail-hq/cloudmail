@@ -9,7 +9,7 @@
  * Administrator-only: it decides who the whole deployment may mail.
  */
 
-import { Ban, Loader2, Search, Trash2, Upload } from "lucide-react";
+import { Loader2, Search, Trash2, Upload } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import {
 	SUPPRESSION_REASONS,
@@ -29,13 +29,13 @@ import {
 import {
 	ConfirmDialog,
 	InlineError,
-	ListRow,
 	Pill,
 	PRIMARY_BUTTON_CLASS,
 	ROW_ICON_ACTION_CLASS,
 	SECONDARY_BUTTON_CLASS,
-	SectionHeading,
 	SETTINGS_INPUT_CLASS,
+	SettingsCard,
+	SettingsPageHeader,
 } from "./settings-ui";
 
 const PAGE_SIZE = 25;
@@ -85,19 +85,24 @@ export default function SuppressionsSettings() {
 	const reasonId = useId();
 
 	return (
-		<section className="space-y-3">
-			<SectionHeading icon={Ban} title="Suppressions" busy={isFetching && !isLoading} />
-			<p className="text-sm text-text-secondary">
-				Sequences, template sends and API sends marked non-transactional skip these
-				addresses. Unsubscribe links and hard bounces add to it automatically.
-				Replies you write yourself are never blocked; the composer warns instead.
-			</p>
+		<div className="space-y-6">
+			<SettingsPageHeader
+				title="Suppressions"
+				description="Bulk and sequence mail skips these addresses. Your own replies are not blocked."
+				status={
+					isFetching && !isLoading ? (
+						<Loader2 size={14} className="animate-spin text-text-tertiary" aria-label="Working" />
+					) : null
+				}
+			/>
 
-			<AddSuppressionForm />
-			<ImportSuppressions />
+			<SettingsCard title="Add addresses">
+				<AddSuppressionForm />
+				<ImportSuppressions />
+			</SettingsCard>
 
-			<div className="rounded-[8px] bg-card ring-1 ring-border">
-				<div className="flex flex-col gap-2 border-b border-border p-3 sm:flex-row sm:items-center">
+			<SettingsCard title="Suppressed addresses" action={total > 0 ? <span className="text-xs text-text-tertiary">{total}</span> : null}>
+				<div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
 					<label htmlFor={searchId} className="sr-only">
 						Search suppressed addresses
 					</label>
@@ -138,36 +143,37 @@ export default function SuppressionsSettings() {
 				</div>
 
 				{error ? (
-					<p role="alert" className="p-4 text-sm text-destructive">
+					<p role="alert" className="text-sm text-destructive">
 						{errorText(error)}
 					</p>
 				) : isLoading ? (
-					<div className="space-y-2 p-4" aria-busy="true" aria-label="Loading suppressions">
+					<div className="space-y-2" aria-busy="true" aria-label="Loading suppressions">
 						{[0, 1, 2].map((i) => (
 							<div key={i} className="h-10 animate-pulse rounded-[6px] bg-bg-muted" />
 						))}
 					</div>
 				) : items.length === 0 ? (
-					<p className="p-6 text-center text-sm text-text-secondary">
-						{debounced || reason ? "No suppressed addresses match." : "Nobody is suppressed yet."}
+					<p className="py-4 text-sm text-text-secondary">
+						{debounced || reason ? "No matches." : "No suppressed addresses."}
 					</p>
 				) : (
-					<ul className="space-y-1.5 p-2 sm:p-3">
+					<ul className="divide-y divide-border border-t border-border">
 						{items.map((item) => (
-							<ListRow
-								key={item.id}
-								title={item.address}
-								badges={
-									<Pill tone={reasonTone(item.reason)}>
-										{describeSuppressionReason(item.reason as SuppressionReason)}
-									</Pill>
-								}
-								details={[
-									item.scope === "global" ? "All domains" : item.scope,
-									`added ${formatRelativeTime(item.created_at)}`,
-									item.source,
-								]}
-								actions={
+							<li key={item.id} className="flex items-start gap-3 py-2.5">
+								<div className="min-w-0 flex-1">
+									<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+										<span className="min-w-0 break-all text-sm font-medium text-text-primary">{item.address}</span>
+										<Pill tone={reasonTone(item.reason)}>
+											{describeSuppressionReason(item.reason as SuppressionReason)}
+										</Pill>
+									</div>
+									<p className="mt-0.5 break-words text-xs text-text-secondary">
+										{[item.scope === "global" ? "All domains" : item.scope, `added ${formatRelativeTime(item.created_at)}`, item.source]
+											.filter(Boolean)
+											.join(" · ")}
+									</p>
+								</div>
+								<div className="-my-1 shrink-0">
 									<button
 										type="button"
 										onClick={() => setPendingDelete(item)}
@@ -177,14 +183,14 @@ export default function SuppressionsSettings() {
 									>
 										<Trash2 size={14} aria-hidden />
 									</button>
-								}
-							/>
+								</div>
+							</li>
 						))}
 					</ul>
 				)}
 
 				{total > PAGE_SIZE ? (
-					<div className="flex items-center justify-between gap-2 border-t border-border p-3 text-xs text-text-secondary">
+					<div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-3 text-xs text-text-secondary">
 						<span aria-live="polite">
 							{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}
 						</span>
@@ -208,7 +214,7 @@ export default function SuppressionsSettings() {
 						</div>
 					</div>
 				) : null}
-			</div>
+			</SettingsCard>
 
 			<ConfirmDialog
 				open={pendingDelete !== null}
@@ -232,7 +238,7 @@ export default function SuppressionsSettings() {
 					});
 				}}
 			/>
-		</section>
+		</div>
 	);
 }
 
@@ -267,7 +273,7 @@ function AddSuppressionForm() {
 	return (
 		<form
 			onSubmit={onSubmit}
-			className="space-y-2 rounded-[8px] bg-card p-3 ring-1 ring-border sm:p-4"
+			className="space-y-2"
 			aria-label="Add a suppressed address"
 		>
 			<div className="flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -289,7 +295,7 @@ function AddSuppressionForm() {
 				</div>
 				<div className="space-y-1.5 sm:w-48">
 					<label htmlFor={scopeId} className="block text-[11px] font-medium text-text-secondary">
-						Sending domain (blank for all)
+						Domain (optional)
 					</label>
 					<input
 						id={scopeId}
@@ -342,12 +348,11 @@ function ImportSuppressions() {
 	};
 
 	return (
-		<div className="flex flex-col gap-2 rounded-[8px] bg-card p-3 ring-1 ring-border sm:flex-row sm:items-center sm:p-4">
+		<div className="mt-4 flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:items-center">
 			<div className="min-w-0 flex-1">
 				<p className="text-sm font-medium text-text-primary">Import a CSV</p>
 				<p className="text-xs text-text-tertiary">
-					One address per line, or columns <code>address,scope,reason</code>. Exports with an{" "}
-					<code>email</code> column work too.
+					One address per line, or <code>address,scope,reason</code> columns.
 				</p>
 				{summary ? (
 					<p className="mt-1 text-xs text-text-secondary" aria-live="polite">

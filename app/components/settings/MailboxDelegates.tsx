@@ -19,7 +19,8 @@
  */
 
 import { useState } from "react";
-import { Check, Loader2, ShieldCheck, Trash2, UserPlus, X } from "lucide-react";
+import { Check, Loader2, Trash2, UserPlus, X } from "lucide-react";
+import { Pill, SettingsCard } from "./settings-ui";
 import {
 	useDeleteMailboxDelegate,
 	useMailboxDelegates,
@@ -116,20 +117,11 @@ export default function MailboxDelegates({ mailboxId }: { mailboxId: string }) {
 	const others = (data?.delegates ?? []).filter((d) => d.id !== me?.email);
 
 	return (
-		<section className="rounded-[10px] border border-border bg-card p-4">
-			<div className="mb-3 flex items-start gap-2">
-				<ShieldCheck size={14} className="mt-0.5 shrink-0 text-text-tertiary" />
-				<div>
-					<h2 className="text-sm font-semibold text-text-primary">
-						Who else can use this mailbox
-					</h2>
-					<p className="text-xs text-text-secondary">
-						They sign in as themselves and reach this mailbox alongside their own.
-						Replies they send are attributed to them unless you grant Manager.
-					</p>
-				</div>
-			</div>
-
+		<SettingsCard
+			id="delegates"
+			title="Who else can use this mailbox"
+			description="They sign in as themselves. Their replies show their name unless they are Manager."
+		>
 			{isLoading ? (
 				<div className="flex items-center gap-2 text-sm text-text-secondary">
 					<Loader2 size={13} className="animate-spin" aria-hidden />
@@ -144,17 +136,15 @@ export default function MailboxDelegates({ mailboxId }: { mailboxId: string }) {
 			{data ? (
 				<div className="space-y-4">
 					{others.length === 0 ? (
-						<p className="rounded-[6px] bg-bg-subtle px-3 py-2.5 text-sm text-text-secondary">
-							Nobody else has been given access.
-						</p>
+						<p className="text-sm text-text-tertiary">Nobody else has access.</p>
 					) : (
-						<ul className="space-y-1.5">
+						<ul className="divide-y divide-border">
 							{others.map((delegate) => (
 								<li
 									key={`${delegate.kind}:${delegate.id}`}
-									className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[6px] bg-bg-subtle px-3 py-2"
+									className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 first:pt-0"
 								>
-									<span className="truncate font-mono text-xs text-text-primary">
+									<span className="min-w-0 break-all text-sm text-text-primary">
 										{delegate.id}
 									</span>
 									{delegate.label ? (
@@ -162,12 +152,10 @@ export default function MailboxDelegates({ mailboxId }: { mailboxId: string }) {
 											{delegate.label}
 										</span>
 									) : null}
-									<span className="shrink-0 rounded-[4px] bg-bg-muted px-1.5 py-0.5 text-xs font-medium text-text-secondary">
-										{delegate.role}
-									</span>
+									<Pill>{delegate.role}</Pill>
 									{delegate.viaAdminRole ? (
 										<span className="text-xs text-text-tertiary">
-											administrator — managed in Settings → Access
+											Administrator, managed in Settings → Access
 										</span>
 									) : null}
 
@@ -200,8 +188,7 @@ export default function MailboxDelegates({ mailboxId }: { mailboxId: string }) {
 
 					{!data.enforced ? (
 						<p className="rounded-[6px] bg-warning-bg px-3 py-2 text-[11px] text-warning-text ring-1 ring-warning-border">
-							Per-mailbox access is not being enforced on this deployment, so
-							everyone who can sign in already reaches every mailbox. Set
+							Not enforced: everyone who signs in can open every mailbox. Set
 							ADMIN_EMAILS to turn it on.
 						</p>
 					) : null}
@@ -269,7 +256,7 @@ export default function MailboxDelegates({ mailboxId }: { mailboxId: string }) {
 								onChange={(e) => setLabel(e.target.value)}
 								disabled={busy}
 								maxLength={80}
-								placeholder="What is it — e.g. CI deploy bot"
+								placeholder="Label, e.g. CI deploy bot"
 								aria-label="Label"
 								className={INPUT_CLASS}
 							/>
@@ -318,6 +305,6 @@ export default function MailboxDelegates({ mailboxId }: { mailboxId: string }) {
 					</div>
 				</div>
 			) : null}
-		</section>
+		</SettingsCard>
 	);
 }

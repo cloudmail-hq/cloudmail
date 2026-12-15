@@ -9,13 +9,12 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import {
   AlertCircle,
-  Check,
   Loader2,
   RotateCcw,
   Settings2,
   ShieldCheck,
 } from "lucide-react";
-import { AutoDraftIcon } from "~/components/ai-icons";
+import { SettingsCard, SettingsPageHeader } from "~/components/settings/settings-ui";
 import { Switch } from "~/components/ui/switch";
 import { Badge } from "~/components/ui/badge";
 import { useMailboxesWithSettings, useSetAutoDraft } from "~/queries/mailboxes";
@@ -48,7 +47,7 @@ function InboxRow({ mailbox }: { mailbox: Mailbox }) {
   }
 
   return (
-    <div className="flex items-center gap-3 px-5 py-3.5">
+    <div className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
       <span
         aria-hidden
         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold"
@@ -58,56 +57,43 @@ function InboxRow({ mailbox }: { mailbox: Mailbox }) {
       </span>
 
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <span
-            id={labelId}
-            className="truncate text-sm font-medium text-text-primary"
-          >
-            {label}
-          </span>
-          {label !== mailbox.email && (
-            <span className="truncate text-sm text-text-tertiary">
-              {mailbox.email}
-            </span>
-          )}
-        </div>
-
-        <p className="mt-0.5 text-sm text-text-tertiary">
+        <span
+          id={labelId}
+          className="block truncate text-sm font-medium text-text-primary"
+        >
+          {label}
+        </span>
+        <p className="mt-0.5 truncate text-[13px] text-text-secondary">
           {failed ? (
             <span className="inline-flex items-center gap-1 text-destructive">
-              <AlertCircle size={11} />
-              Couldn&apos;t save — the inbox is unchanged.
+              <AlertCircle size={11} aria-hidden />
+              Not saved.
               <button
                 type="button"
                 onClick={() => apply(!enabled)}
                 className="inline-flex items-center gap-1 font-medium underline hover:no-underline"
               >
-                <RotateCcw size={10} />
+                <RotateCcw size={10} aria-hidden />
                 Retry
               </button>
             </span>
           ) : setAutoDraft.isPending ? (
             <span className="inline-flex items-center gap-1">
-              <Loader2 size={11} className="animate-spin" />
+              <Loader2 size={11} className="animate-spin" aria-hidden />
               Saving…
             </span>
-          ) : enabled ? (
-            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-500">
-              <Check size={11} />
-              Drafting replies to new mail
-            </span>
-          ) : (
-            "Not drafting — new mail is stored only"
-          )}
+          ) : label !== mailbox.email ? (
+            mailbox.email
+          ) : null}
         </p>
       </div>
 
       <Link
-        to={`/mailbox/${encodeURIComponent(mailbox.id)}/settings`}
-        className="hidden shrink-0 items-center gap-1 rounded-[6px] px-2 py-1 text-xs font-medium text-text-tertiary transition-colors hover:bg-bg-muted hover:text-text-primary sm:inline-flex"
+        to={`/mail/${encodeURIComponent(mailbox.id)}/settings/ai#agent-prompt`}
+        className="hidden shrink-0 items-center gap-1 rounded-[6px] px-2 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-muted hover:text-text-primary sm:inline-flex"
         title="Edit this inbox's agent prompt and other settings"
       >
-        <Settings2 size={12} />
+        <Settings2 size={12} aria-hidden />
         Configure
       </Link>
 
@@ -152,123 +138,100 @@ export default function AutoDraftSettings() {
     }
   }
 
+  const bulkButton =
+    "rounded-[6px] px-2 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent";
+
+  // Enable all / Disable all touch every inbox on the deployment. With several
+  // domains they go in the page header, so they don't read as one domain's.
+  const bulkActions = (
+    <div className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={() => applyAll(true)}
+        disabled={enabledCount === mailboxes.length}
+        className={bulkButton}
+      >
+        Enable all{groups.length > 1 ? " inboxes" : ""}
+      </button>
+      <button
+        type="button"
+        onClick={() => applyAll(false)}
+        disabled={enabledCount === 0}
+        className={bulkButton}
+      >
+        Disable all{groups.length > 1 ? " inboxes" : ""}
+      </button>
+    </div>
+  );
+
   return (
-    <section className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <AutoDraftIcon size={14} style={{ color: "#7c5cfc" }} />
-        <h2 className="text-base font-semibold text-text-primary">
-          Automatic draft replies
-        </h2>
-        {!isLoading && !error && mailboxes.length > 0 && (
-          <Badge variant={enabledCount > 0 ? "success" : "secondary"}>
-            On for {enabledCount} of {mailboxes.length}{" "}
-            {mailboxes.length === 1 ? "inbox" : "inboxes"}
-          </Badge>
-        )}
-      </div>
+    <div className="space-y-6">
+      <SettingsPageHeader
+        title="Auto drafts"
+        description="The agent drafts replies to new mail. Nothing is sent automatically."
+        actions={
+          !isLoading && !error && groups.length > 1 && mailboxes.length > 1 ? bulkActions : undefined
+        }
+        status={
+          !isLoading && !error && mailboxes.length > 0 ? (
+            <Badge variant={enabledCount > 0 ? "success" : "secondary"}>
+              On for {enabledCount} of {mailboxes.length}{" "}
+              {mailboxes.length === 1 ? "inbox" : "inboxes"}
+            </Badge>
+          ) : null
+        }
+      />
 
-      <div className="overflow-hidden rounded-[8px] bg-card ring-1 ring-border">
-        {/* Explanation */}
-        <div className="border-b border-border px-5 py-4">
-          <p className="text-xs font-light leading-relaxed text-text-secondary">
-            When mail arrives, the agent reads the thread and leaves a reply
-            waiting in that inbox&apos;s Drafts folder.{" "}
-            <span className="font-medium text-text-primary">
-              Nothing is ever sent automatically
-            </span>{" "}
-            — you review and send every draft yourself.
-          </p>
-          <p className="mt-2 flex items-start gap-1.5 text-sm text-text-tertiary">
-            <ShieldCheck size={12} className="mt-0.5 shrink-0" />
-            <span>
-              Incoming mail is always screened for prompt injection first, and
-              drafting is skipped when anything suspicious is found. That check
-              cannot be turned off.
-            </span>
-          </p>
-          <p className="mt-2 text-sm text-text-tertiary">
-            This is set per inbox, so you can let the agent draft for support
-            while leaving another address untouched.
-          </p>
-        </div>
-
-        {/* Bulk actions */}
-        {!isLoading && !error && mailboxes.length > 1 && (
-          <div className="flex items-center justify-between gap-3 border-b border-border bg-bg-subtle/40 px-5 py-2">
-            <span className="text-xs font-medium text-text-secondary">
-              {mailboxes.length} inboxes
-            </span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => applyAll(true)}
-                disabled={enabledCount === mailboxes.length}
-                className="rounded-[6px] px-2 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-              >
-                Enable all
-              </button>
-              <button
-                type="button"
-                onClick={() => applyAll(false)}
-                disabled={enabledCount === 0}
-                className="rounded-[6px] px-2 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-              >
-                Disable all
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Rows */}
-        {isLoading ? (
-          <ul className="divide-y divide-border/60">
+      {isLoading ? (
+        <SettingsCard title="Inboxes">
+          <ul className="divide-y divide-border">
             {[0, 1, 2].map((i) => (
-              <li key={i} className="flex items-center gap-3 px-5 py-3.5">
+              <li key={i} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
                 <span className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-bg-muted" />
                 <span className="flex-1 space-y-1.5">
-                  <span className="block h-3 w-40 animate-pulse rounded bg-bg-muted" />
-                  <span className="block h-2.5 w-56 animate-pulse rounded bg-bg-muted" />
+                  <span className="block h-3 w-40 max-w-full animate-pulse rounded bg-bg-muted" />
+                  <span className="block h-2.5 w-56 max-w-full animate-pulse rounded bg-bg-muted" />
                 </span>
                 <span className="h-5 w-9 shrink-0 animate-pulse rounded-full bg-bg-muted" />
               </li>
             ))}
           </ul>
-        ) : error ? (
-          <div className="px-5 py-4">
-            <p className="flex items-center gap-1.5 text-sm text-destructive">
-              <AlertCircle size={13} />
-              {error instanceof Error
-                ? error.message
-                : "Could not load your inboxes."}
-            </p>
-          </div>
-        ) : mailboxes.length === 0 ? (
-          <div className="px-5 py-10 text-center">
-            <p className="text-sm font-medium text-text-primary">No inboxes yet</p>
-            <p className="mx-auto mt-1 max-w-sm text-sm text-text-tertiary">
-              Once Email Routing delivers mail to an address, its inbox appears
-              here with its own auto-draft switch.
-            </p>
-          </div>
-        ) : (
-          groups.map(([domain, list]) => (
-            <div key={domain}>
-              {groups.length > 1 && (
-                <div className="bg-bg-subtle/40 px-5 py-1.5">
-                  <h3 className="text-xs font-medium text-text-secondary">
-                    {domain}
-                  </h3>
-                </div>
-              )}
-              <div className="divide-y divide-border/60">
-                {list.map((mailbox) => (
-                  <InboxRow key={mailbox.id} mailbox={mailbox} />
-                ))}
-              </div>
+        </SettingsCard>
+      ) : error ? (
+        <SettingsCard title="Inboxes">
+          <p className="flex items-center gap-1.5 text-sm text-destructive">
+            <AlertCircle size={13} aria-hidden />
+            {error instanceof Error
+              ? error.message
+              : "Could not load your inboxes."}
+          </p>
+        </SettingsCard>
+      ) : mailboxes.length === 0 ? (
+        <SettingsCard title="Inboxes">
+          <p className="text-sm text-text-secondary">No inboxes yet.</p>
+        </SettingsCard>
+      ) : (
+        groups.map(([domain, list], index) => (
+          <SettingsCard
+            key={domain}
+            title={groups.length > 1 ? domain : "Inboxes"}
+            action={
+              index === 0 && groups.length === 1 && mailboxes.length > 1 ? bulkActions : null
+            }
+          >
+            <div className="divide-y divide-border">
+              {list.map((mailbox) => (
+                <InboxRow key={mailbox.id} mailbox={mailbox} />
+              ))}
             </div>
-          ))
-        )}
-      </div>
-    </section>
+          </SettingsCard>
+        ))
+      )}
+
+      <p className="flex items-start gap-1.5 text-[13px] text-text-secondary">
+        <ShieldCheck size={13} className="mt-0.5 shrink-0" aria-hidden />
+        <span>Mail that looks like prompt injection is never drafted for.</span>
+      </p>
+    </div>
   );
 }

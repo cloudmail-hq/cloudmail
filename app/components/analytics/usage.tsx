@@ -67,7 +67,7 @@ export function usageTiles(d: UsageResponse): TileData[] {
 			info:
 				e.source === "cloudflare"
 					? "Cloudflare's count for the whole account, per recipient. 3,000 a month are included on Workers Paid, then $0.35 per 1,000."
-					: "This app's sent messages. Connect Cloudflare (Settings → Cloudflare connection) for Cloudflare's billed count.",
+					: "This app's sent messages. Connect Cloudflare (Settings → Cloudflare) for Cloudflare's billed count.",
 		},
 		{
 			key: "ai",
@@ -122,7 +122,7 @@ export function UsagePanel({ data }: { data: UsageResponse }) {
 							key="setup"
 							tone="neutral"
 							title="Connect Cloudflare for neurons, storage and billed sends"
-							info="Settings → Cloudflare connection, or a CF_ANALYTICS_TOKEN secret with Account Analytics Read. Without it this tab shows this app's own counts."
+							info="Settings → Cloudflare, or a CF_ANALYTICS_TOKEN secret with Account Analytics Read. Without it this tab shows this app's own counts."
 							action={{ label: "Connect", to: "/settings/cloudflare" }}
 						/>
 					),

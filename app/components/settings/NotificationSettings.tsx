@@ -7,7 +7,7 @@
  * chime stay under Sending & notifications.
  */
 
-import { BellRing, Loader2, Smartphone, Trash2 } from "lucide-react";
+import { Loader2, Smartphone, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Switch } from "~/components/ui/switch";
 import { showToast } from "~/lib/toast";
@@ -31,23 +31,18 @@ import {
 	type PushDevice,
 } from "~/queries/push";
 import { DEFAULT_PUSH_PREFS, type PushMailboxMode, type PushMailMode, type PushPrefsPatch } from "shared/push-policy";
-import { ListRow, PRIMARY_BUTTON_CLASS, ROW_ICON_ACTION_CLASS, SaveStatus, SECONDARY_BUTTON_CLASS, SETTINGS_INPUT_CLASS } from "./settings-ui";
-
-function Row({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
-	return (
-		<div className="flex items-start justify-between gap-4 p-5">
-			<div className="min-w-0">
-				<h4 className="text-sm font-medium text-text-primary">{title}</h4>
-				<p className="mt-1 text-sm text-text-secondary">{description}</p>
-			</div>
-			<div className="shrink-0">{children}</div>
-		</div>
-	);
-}
-
-function Card({ children }: { children: React.ReactNode }) {
-	return <div className="divide-y divide-border/60 rounded-[8px] bg-card ring-1 ring-border">{children}</div>;
-}
+import {
+	ListRow,
+	PRIMARY_BUTTON_CLASS,
+	ROW_ICON_ACTION_CLASS,
+	SaveStatus,
+	SECONDARY_BUTTON_CLASS,
+	SETTINGS_INPUT_CLASS,
+	SettingRow,
+	SettingRows,
+	SettingsCard,
+	SettingsPageHeader,
+} from "./settings-ui";
 
 /** What to tell someone whose device cannot subscribe from here. */
 function SupportNotice({ support }: { support: PushSupport }) {
@@ -80,7 +75,7 @@ function SupportNotice({ support }: { support: PushSupport }) {
 	};
 	const { title, body } = text[support];
 	return (
-		<div role="note" className="rounded-[8px] bg-bg-subtle p-4 text-sm text-text-secondary ring-1 ring-border">
+		<div role="note" className="rounded-[8px] bg-bg-subtle p-4 text-sm text-text-secondary">
 			<p className="font-medium text-text-primary">{title}</p>
 			<div className="mt-1">{body}</div>
 		</div>
@@ -99,9 +94,9 @@ function relative(iso: string | null): string | null {
 }
 
 const MODE_OPTIONS: { value: PushMailMode; label: string; hint: string }[] = [
-	{ value: "all", label: "All new mail", hint: "Every message that lands in an Inbox" },
-	{ value: "important", label: "Needs reply or VIP", hint: "Threads you wrote in, urgent mail, and VIP senders" },
-	{ value: "products", label: "Only some products", hint: "Mail addressed to the products you pick" },
+	{ value: "all", label: "All new mail", hint: "Everything that lands in an Inbox" },
+	{ value: "important", label: "Needs reply or VIP", hint: "Your threads, urgent mail and VIP senders" },
+	{ value: "products", label: "Only some products", hint: "Mail to the products you pick" },
 ];
 
 const MAILBOX_OPTIONS: { value: PushMailboxMode; label: string }[] = [
@@ -193,44 +188,31 @@ export default function NotificationSettings() {
 	};
 
 	return (
-		<section className="space-y-6" aria-labelledby="notifications-heading">
-			<div className="flex items-center gap-2">
-				<BellRing size={14} className="text-text-tertiary" aria-hidden />
-				<h2 id="notifications-heading" className="text-base font-semibold text-text-primary">
-					Notifications
-				</h2>
-				<SaveStatus status={update.status} className="ml-auto" />
-			</div>
-
-			<p className="text-sm text-text-secondary">
-				Push notifications reach your devices even when cloudmail is closed. They show the sender and subject
-				unless you hide them below, and never mail in Spam, the Screener, muted threads or mail filed away by
-				rules or triage.
-			</p>
+		<div className="space-y-6">
+			<SettingsPageHeader
+				title="Push notifications"
+				description="Alerts on your devices, even when cloudmail is closed."
+				status={<SaveStatus status={update.status} />}
+			/>
 
 			{/* This device */}
-			<div className="space-y-3">
-				<h3 className="text-sm font-semibold text-text-primary">This device</h3>
-				<SupportNotice support={support} />
-				{support === "supported" ? (
-					<Card>
-						<div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
-							<div className="min-w-0">
-								<h4 className="text-sm font-medium text-text-primary">
-									{enabledHere ? "Notifications are on here" : "Get notifications on this device"}
-								</h4>
-								<p className="mt-1 text-sm text-text-secondary">
-									{permission === "denied"
-										? "This browser has blocked notifications for this site. Allow them in the browser's site settings, then turn them on."
-										: enabledHere
-											? "New mail, approvals and reminders will appear here."
-											: "Your browser will ask for permission."}
-								</p>
-							</div>
-							<div className="flex shrink-0 gap-2">
-								{enabledHere ? (
+			<SettingsCard title="This device">
+				<div className="space-y-4">
+					<SupportNotice support={support} />
+					{support === "supported" ? (
+						<SettingRow
+							title={enabledHere ? "On for this device" : "Off for this device"}
+							description={
+								permission === "denied"
+									? "Blocked by this browser. Allow them in its site settings."
+									: enabledHere
+										? "New mail, approvals and reminders appear here."
+										: "Your browser will ask for permission."
+							}
+							control={
+								enabledHere ? (
 									<button type="button" className={SECONDARY_BUTTON_CLASS} onClick={() => void onDisableHere()}>
-										Turn off here
+										Turn off
 									</button>
 								) : (
 									<button
@@ -240,27 +222,28 @@ export default function NotificationSettings() {
 										disabled={enabling || !signedIn || permission === "denied"}
 									>
 										{enabling ? <Loader2 size={14} className="animate-spin" aria-hidden /> : null}
-										Turn on notifications
+										Turn on
 									</button>
-								)}
-							</div>
-						</div>
-					</Card>
-				) : null}
-				{!signedIn ? (
-					<p className="text-sm text-text-tertiary">Sign in as a person (not with an API token) to use notifications.</p>
-				) : null}
-			</div>
+								)
+							}
+						/>
+					) : null}
+					{!signedIn ? (
+						<p className="text-sm text-text-secondary">Sign in as a person, not with an API token.</p>
+					) : null}
+				</div>
+			</SettingsCard>
 
 			{/* Devices */}
-			<div className="space-y-3">
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<h3 className="text-sm font-semibold text-text-primary">Your devices</h3>
-					<button type="button" className={SECONDARY_BUTTON_CLASS} onClick={onTest} disabled={!hasDevices || test.isPending}>
+			<SettingsCard
+				title="Your devices"
+				action={
+					<button type="button" className={cn(SECONDARY_BUTTON_CLASS, "h-8")} onClick={onTest} disabled={!hasDevices || test.isPending}>
 						{test.isPending ? <Loader2 size={14} className="animate-spin" aria-hidden /> : null}
-						Send test notification
+						Send test
 					</button>
-				</div>
+				}
+			>
 				{devices.isLoading ? (
 					<div aria-busy="true" aria-label="Loading devices" className="h-14 animate-pulse rounded-[8px] bg-bg-muted" />
 				) : hasDevices ? (
@@ -290,22 +273,22 @@ export default function NotificationSettings() {
 						))}
 					</ul>
 				) : (
-					<p className="text-sm text-text-tertiary">No devices yet. Turn on notifications on each device you want them on.</p>
+					<p className="text-sm text-text-secondary">No devices yet.</p>
 				)}
-			</div>
+			</SettingsCard>
 
 			{/* What to notify about */}
-			<div className="space-y-3">
-				<h3 className="text-sm font-semibold text-text-primary">What to notify about</h3>
-				<Card>
-					<Row title="New mail" description="Mail that lands in an Inbox you can read.">
-						<Switch checked={prefs.newMail} onCheckedChange={(newMail) => save({ newMail })} aria-label="New mail" disabled={!signedIn} />
-					</Row>
-					<div className="space-y-3 p-5">
-						<h4 id="push-mode-label" className="text-sm font-medium text-text-primary">
+			<SettingsCard title="What to notify about">
+				<SettingRows>
+					<SettingRow
+						title="New mail"
+						description="Mail that lands in an Inbox you can read."
+						control={<Switch checked={prefs.newMail} onCheckedChange={(newMail) => save({ newMail })} aria-label="New mail" disabled={!signedIn} />}
+					>
+						<p id="push-mode-label" className="sr-only">
 							Which new mail
-						</h4>
-						<div role="radiogroup" aria-labelledby="push-mode-label" className="flex flex-col gap-1.5">
+						</p>
+						<div role="radiogroup" aria-labelledby="push-mode-label" className="divide-y divide-border">
 							{MODE_OPTIONS.map((o) => {
 								const active = prefs.mode === o.value;
 								return (
@@ -316,22 +299,30 @@ export default function NotificationSettings() {
 										aria-checked={active}
 										disabled={!signedIn || !prefs.newMail}
 										onClick={() => save({ mode: o.value })}
-										className={cn(
-											"flex min-h-11 flex-wrap items-baseline gap-x-2 rounded-[6px] border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet/60 disabled:opacity-50",
-											active ? "border-violet bg-violet/[0.07]" : "border-border hover:bg-bg-subtle/70",
-										)}
+										className="flex min-h-11 w-full items-center gap-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet/60 disabled:opacity-50"
 									>
-										<span className="text-sm font-medium text-text-primary">{o.label}</span>
-										<span className="text-xs text-text-tertiary">{o.hint}</span>
+										<span
+											aria-hidden
+											className={cn(
+												"flex h-4 w-4 shrink-0 items-center justify-center rounded-full ring-1",
+												active ? "bg-accent ring-accent" : "bg-card ring-border",
+											)}
+										>
+											{active ? <span className="h-1.5 w-1.5 rounded-full bg-white" /> : null}
+										</span>
+										<span className="min-w-0">
+											<span className="block text-sm text-text-primary">{o.label}</span>
+											<span className="block text-xs text-text-secondary">{o.hint}</span>
+										</span>
 									</button>
 								);
 							})}
 						</div>
 						{prefs.mode === "products" ? (
-							<fieldset className="space-y-1.5 pt-1">
+							<fieldset className="space-y-1.5 pt-2">
 								<legend className="text-xs font-medium text-text-secondary">Products</legend>
 								{products.length === 0 ? (
-									<p className="text-sm text-text-tertiary">No products yet.</p>
+									<p className="text-sm text-text-secondary">No products yet.</p>
 								) : (
 									products.map((p) => {
 										const checked = prefs.products.includes(p.id);
@@ -353,7 +344,7 @@ export default function NotificationSettings() {
 							</fieldset>
 						) : null}
 						{prefs.mode === "important" ? (
-							<div className="space-y-2 pt-1">
+							<div className="space-y-2 pt-2">
 								<label htmlFor="push-vip" className="block text-xs font-medium text-text-secondary">
 									VIP senders
 								</label>
@@ -378,8 +369,8 @@ export default function NotificationSettings() {
 								{prefs.vipSenders.length > 0 ? (
 									<ul className="flex flex-wrap gap-1.5" aria-label="VIP senders">
 										{prefs.vipSenders.map((v) => (
-											<li key={v} className="inline-flex items-center gap-1 rounded-full bg-bg-subtle px-2.5 py-1 text-xs text-text-primary ring-1 ring-border">
-												{v}
+											<li key={v} className="inline-flex max-w-full items-center gap-1 rounded-full bg-bg-subtle px-2.5 py-1 text-xs text-text-primary">
+												<span className="min-w-0 break-all">{v}</span>
 												<button
 													type="button"
 													className="rounded-full p-0.5 text-text-tertiary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet/50"
@@ -394,34 +385,41 @@ export default function NotificationSettings() {
 								) : null}
 							</div>
 						) : null}
-					</div>
-					<Row title="Pending approval" description="An agent or API send is waiting for you to approve it.">
-						<Switch checked={prefs.approvals} onCheckedChange={(approvals) => save({ approvals })} aria-label="Pending approval" disabled={!signedIn} />
-					</Row>
-					<Row title="Email me when approval is needed" description="Also send an email when an API or MCP send waits for you. Off by default.">
-						<Switch
-							checked={prefs.approvalEmails}
-							onCheckedChange={(approvalEmails) => save({ approvalEmails })}
-							aria-label="Email me when approval is needed"
-							disabled={!signedIn}
-						/>
-					</Row>
-					<Row title="Follow-up reminders" description="Sent mail you asked to be reminded about got no reply.">
-						<Switch checked={prefs.followups} onCheckedChange={(followups) => save({ followups })} aria-label="Follow-up reminders" disabled={!signedIn} />
-					</Row>
-				</Card>
-			</div>
+					</SettingRow>
+					<SettingRow
+						title="Pending approval"
+						description="An agent or API send waits for your approval."
+						control={<Switch checked={prefs.approvals} onCheckedChange={(approvals) => save({ approvals })} aria-label="Pending approval" disabled={!signedIn} />}
+					/>
+					<SettingRow
+						title="Approval emails"
+						description="Also email me when an API or MCP send waits."
+						control={
+							<Switch
+								checked={prefs.approvalEmails}
+								onCheckedChange={(approvalEmails) => save({ approvalEmails })}
+								aria-label="Email me when approval is needed"
+								disabled={!signedIn}
+							/>
+						}
+					/>
+					<SettingRow
+						title="Follow-up reminders"
+						description="A sent message you flagged got no reply."
+						control={<Switch checked={prefs.followups} onCheckedChange={(followups) => save({ followups })} aria-label="Follow-up reminders" disabled={!signedIn} />}
+					/>
+				</SettingRows>
+			</SettingsCard>
 
 			{/* Per mailbox */}
 			{mailboxes.length > 1 ? (
-				<div className="space-y-3">
-					<h3 className="text-sm font-semibold text-text-primary">Per mailbox</h3>
-					<Card>
+				<SettingsCard title="Per mailbox">
+					<SettingRows>
 						{mailboxes.map((m) => {
 							const id = m.email.toLowerCase();
 							const value: PushMailboxMode = prefs.mailboxes[id] ?? "inherit";
 							return (
-								<div key={id} className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between">
+								<div key={id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
 									<label htmlFor={`push-mb-${id}`} className="min-w-0 break-all text-sm text-text-primary">
 										{m.email}
 									</label>
@@ -441,60 +439,61 @@ export default function NotificationSettings() {
 								</div>
 							);
 						})}
-					</Card>
-				</div>
+					</SettingRows>
+				</SettingsCard>
 			) : null}
 
 			{/* Privacy and quiet hours */}
-			<div className="space-y-3">
-				<h3 className="text-sm font-semibold text-text-primary">Privacy and quiet hours</h3>
-				<Card>
-					<Row title="Hide message content" description={'Show only "New mail in support@…", with no sender or subject, on the lock screen.'}>
-						<Switch checked={prefs.hideContent} onCheckedChange={(hideContent) => save({ hideContent })} aria-label="Hide message content" disabled={!signedIn} />
-					</Row>
-					<Row title="Quiet hours" description="Hold notifications overnight. Mail still arrives; you just are not woken by it.">
-						<Switch
-							checked={prefs.quietHours.enabled}
-							onCheckedChange={(enabled) => save({ quietHours: { enabled } })}
-							aria-label="Quiet hours"
-							disabled={!signedIn}
-						/>
-					</Row>
-					<div className="grid grid-cols-2 gap-3 p-5 sm:grid-cols-3">
-						<div className="space-y-1.5">
-							<label htmlFor="push-quiet-start" className="block text-[11px] font-medium text-text-secondary">
-								From
-							</label>
-							<input
-								id="push-quiet-start"
-								type="time"
-								className={SETTINGS_INPUT_CLASS}
-								value={prefs.quietHours.start}
-								disabled={!signedIn || !prefs.quietHours.enabled}
-								onChange={(e) => e.target.value && save({ quietHours: { start: e.target.value } })}
+			<SettingsCard title="Privacy and quiet hours">
+				<SettingRows>
+					<SettingRow
+						title="Hide message content"
+						description="No sender or subject on the lock screen."
+						control={<Switch checked={prefs.hideContent} onCheckedChange={(hideContent) => save({ hideContent })} aria-label="Hide message content" disabled={!signedIn} />}
+					/>
+					<SettingRow
+						title="Quiet hours"
+						description={`Hold notifications between these times, in ${prefs.quietHours.timeZone || "the daily brief's time zone (UTC until you set one)"}.`}
+						control={
+							<Switch
+								checked={prefs.quietHours.enabled}
+								onCheckedChange={(enabled) => save({ quietHours: { enabled } })}
+								aria-label="Quiet hours"
+								disabled={!signedIn}
 							/>
+						}
+					>
+						<div className="grid max-w-sm grid-cols-2 gap-3">
+							<div className="space-y-1.5">
+								<label htmlFor="push-quiet-start" className="block text-[11px] font-medium text-text-secondary">
+									From
+								</label>
+								<input
+									id="push-quiet-start"
+									type="time"
+									className={SETTINGS_INPUT_CLASS}
+									value={prefs.quietHours.start}
+									disabled={!signedIn || !prefs.quietHours.enabled}
+									onChange={(e) => e.target.value && save({ quietHours: { start: e.target.value } })}
+								/>
+							</div>
+							<div className="space-y-1.5">
+								<label htmlFor="push-quiet-end" className="block text-[11px] font-medium text-text-secondary">
+									Until
+								</label>
+								<input
+									id="push-quiet-end"
+									type="time"
+									className={SETTINGS_INPUT_CLASS}
+									value={prefs.quietHours.end}
+									disabled={!signedIn || !prefs.quietHours.enabled}
+									onChange={(e) => e.target.value && save({ quietHours: { end: e.target.value } })}
+								/>
+							</div>
 						</div>
-						<div className="space-y-1.5">
-							<label htmlFor="push-quiet-end" className="block text-[11px] font-medium text-text-secondary">
-								Until
-							</label>
-							<input
-								id="push-quiet-end"
-								type="time"
-								className={SETTINGS_INPUT_CLASS}
-								value={prefs.quietHours.end}
-								disabled={!signedIn || !prefs.quietHours.enabled}
-								onChange={(e) => e.target.value && save({ quietHours: { end: e.target.value } })}
-							/>
-						</div>
-						<p className="col-span-2 self-end text-xs text-text-tertiary sm:col-span-1">
-							{prefs.quietHours.timeZone
-								? `In ${prefs.quietHours.timeZone}.`
-								: "In the time zone from AI assistant settings (UTC if none is set)."}
-						</p>
-					</div>
-				</Card>
-			</div>
-		</section>
+					</SettingRow>
+				</SettingRows>
+			</SettingsCard>
+		</div>
 	);
 }

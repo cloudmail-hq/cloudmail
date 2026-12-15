@@ -18,7 +18,6 @@ import {
 	Plus,
 	ShieldOff,
 	Trash2,
-	Users,
 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -28,6 +27,7 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
+import { Switch } from "~/components/ui/switch";
 import { formatRelativeTime, looksLikeEmail } from "~/lib/auth-helpers";
 import { toast } from "~/lib/toast";
 import {
@@ -53,13 +53,18 @@ import ImapBridgePanel from "./ImapBridgePanel";
 import {
 	ConfirmDialog,
 	InlineError,
+	ListRow,
 	Pill,
 	PRIMARY_BUTTON_CLASS,
+	ROW_ICON_ACTION_CLASS,
 	SecretBox,
 	SECONDARY_BUTTON_CLASS,
-	SectionHeading,
 	SETTINGS_INPUT_CLASS,
+	SettingRow,
+	SettingRows,
+	SettingsCard,
 	SettingsField,
+	SettingsPageHeader,
 } from "./settings-ui";
 
 const CHIP_ON = "bg-bg-muted text-text-primary ring-primary/50";
@@ -74,31 +79,30 @@ function SecurityPolicyToggle({ canTurnOn }: { canTurnOn: boolean }) {
 	const on = policy.data?.requireMfa === true;
 	const blocked = !on && !canTurnOn;
 	return (
-		<div className="flex items-start gap-3 rounded-[6px] bg-bg-subtle/60 p-3 ring-1 ring-border">
-			<input
-				id="require-mfa"
-				type="checkbox"
-				checked={on}
-				disabled={policy.isLoading || save.isPending || blocked}
-				onChange={async (e) => {
-					try {
-						await save.mutateAsync({ requireMfa: e.target.checked });
-						toast.success(e.target.checked ? "Two-factor is now required for everyone" : "Two-factor is now optional");
-					} catch (err) {
-						toast.error(authErrorMessage(err, "Couldn't change the sign-in policy."));
-					}
-				}}
-				className="mt-0.5 size-4 accent-[var(--color-accent)]"
-			/>
-			<label htmlFor="require-mfa" className="min-w-0 text-sm">
-				<span className="font-medium text-text-primary">Require two-factor sign-in for everyone</span>
-				<span className="block text-xs text-text-secondary">
-					{blocked
-						? "Set up a passkey or authenticator app on your own account first (Account & security)."
-						: "People without a passkey or authenticator app are asked to add one the next time they open the app, and can't read mail until they do. API tokens keep working."}
-				</span>
-			</label>
-		</div>
+		<SettingRow
+			id="require-mfa"
+			title="Require two-factor"
+			description={
+				blocked
+					? "Add two-factor to your own account first."
+					: "Everyone must add a passkey or authenticator app before reading mail."
+			}
+			control={
+				<Switch
+					checked={on}
+					disabled={policy.isLoading || save.isPending || blocked}
+					aria-labelledby="require-mfa"
+					onCheckedChange={async (next) => {
+						try {
+							await save.mutateAsync({ requireMfa: next });
+							toast.success(next ? "Two-factor is now required for everyone" : "Two-factor is now optional");
+						} catch (err) {
+							toast.error(authErrorMessage(err, "Couldn't change the sign-in policy."));
+						}
+					}}
+				/>
+			}
+		/>
 	);
 }
 
@@ -112,32 +116,26 @@ function AppPasswordsPolicyToggle() {
 	// On until the policy says otherwise, which is also what the Worker assumes.
 	const on = policy.data?.allowAppPasswords !== false;
 	return (
-		<div className="flex items-start gap-3 rounded-[6px] bg-bg-subtle/60 p-3 ring-1 ring-border">
-			<input
-				id="allow-app-passwords"
-				type="checkbox"
-				checked={on}
-				disabled={policy.isLoading || save.isPending}
-				onChange={async (e) => {
-					// Read before the await: by then the checkbox shows the saved value again.
-					const allow = e.target.checked;
-					try {
-						await save.mutateAsync({ allowAppPasswords: allow });
-						toast.success(allow ? "App passwords are now allowed" : "App passwords are now off");
-					} catch (err) {
-						toast.error(authErrorMessage(err, "Couldn't change the sign-in policy."));
-					}
-				}}
-				className="mt-0.5 size-4 accent-[var(--color-accent)]"
-			/>
-			<label htmlFor="allow-app-passwords" className="min-w-0 text-sm">
-				<span className="font-medium text-text-primary">Allow app passwords</span>
-				<span className="block text-xs text-text-secondary">
-					People can connect the mail app on their phone or tablet with a password that skips two-factor. Turning
-					this off stops every app password from working at once.
-				</span>
-			</label>
-		</div>
+		<SettingRow
+			id="allow-app-passwords"
+			title="Allow app passwords"
+			description="Mail apps can sign in without two-factor. Off stops all of them."
+			control={
+				<Switch
+					checked={on}
+					disabled={policy.isLoading || save.isPending}
+					aria-labelledby="allow-app-passwords"
+					onCheckedChange={async (allow) => {
+						try {
+							await save.mutateAsync({ allowAppPasswords: allow });
+							toast.success(allow ? "App passwords are now allowed" : "App passwords are now off");
+						} catch (err) {
+							toast.error(authErrorMessage(err, "Couldn't change the sign-in policy."));
+						}
+					}}
+				/>
+			}
+		/>
 	);
 }
 
@@ -167,47 +165,41 @@ export default function UsersSettings() {
 	const [shownLink, setShownLink] = useState<{ label: string; url: string; note: string } | null>(null);
 
 	return (
-		<section className="space-y-3">
-			<SectionHeading icon={Users} title="Users & invites" />
+		<div className="space-y-6">
+			<SettingsPageHeader title="Users" description="Accounts that sign in with email and password." />
 
-			<div className="space-y-5 rounded-[8px] bg-card p-5 ring-1 ring-border">
-				<p className="text-sm text-text-secondary">
-					Everyone with an account here signs in with their email and password. Invite people with
-					a link; choose which mailboxes they reach below, in Access.
-				</p>
+			{shownLink ? (
+				<SecretBox label={shownLink.label} value={shownLink.url} what="Link copied" note={shownLink.note}>
+					<div className="flex justify-end">
+						<button type="button" onClick={() => setShownLink(null)} className={`${PRIMARY_BUTTON_CLASS} h-8`}>
+							<Check size={13} aria-hidden />
+							Done
+						</button>
+					</div>
+				</SecretBox>
+			) : null}
 
-				{shownLink ? (
-					<SecretBox label={shownLink.label} value={shownLink.url} what="Link copied" note={shownLink.note}>
-						<div className="flex justify-end">
-							<button type="button" onClick={() => setShownLink(null)} className={`${PRIMARY_BUTTON_CLASS} h-8`}>
-								<Check size={13} aria-hidden />
-								Done
-							</button>
-						</div>
-					</SecretBox>
-				) : null}
+			<UserList
+				users={users.data ?? []}
+				loading={users.isLoading}
+				error={users.isError}
+				retry={() => users.refetch()}
+				selfId={me?.userId ?? null}
+				callerIsOwner={me?.isOwner === true}
+				onLink={setShownLink}
+			/>
 
-				<SecurityPolicyToggle canTurnOn={Boolean(me?.totpEnabled || me?.hasPasskey)} />
-				<AppPasswordsPolicyToggle />
-				<ImapBridgePanel />
+			<InviteSection invites={invites.data ?? []} loading={invites.isLoading} onLink={setShownLink} />
 
-				<UserList
-					users={users.data ?? []}
-					loading={users.isLoading}
-					error={users.isError}
-					retry={() => users.refetch()}
-					selfId={me?.userId ?? null}
-					callerIsOwner={me?.isOwner === true}
-					onLink={setShownLink}
-				/>
+			<SettingsCard title="Sign-in rules">
+				<SettingRows>
+					<SecurityPolicyToggle canTurnOn={Boolean(me?.totpEnabled || me?.hasPasskey)} />
+					<AppPasswordsPolicyToggle />
+				</SettingRows>
+			</SettingsCard>
 
-				<InviteSection
-					invites={invites.data ?? []}
-					loading={invites.isLoading}
-					onLink={setShownLink}
-				/>
-			</div>
-		</section>
+			<ImapBridgePanel />
+		</div>
 	);
 }
 
@@ -267,7 +259,7 @@ function UserList({
 			onLink({
 				label: `Password reset link for ${user.email}`,
 				url,
-				note: `Send it to them directly. It works once and expires ${formatRelativeTime(expiresAt)}. Using it signs them out everywhere.`,
+				note: `Works once, expires ${formatRelativeTime(expiresAt)}. Using it signs them out everywhere.`,
 			});
 		} catch (err) {
 			toast.error(authErrorMessage(err, "Couldn't create a reset link."));
@@ -297,8 +289,8 @@ function UserList({
 	}
 
 	return (
-		<div className="space-y-2">
-			<h3 className="text-xs font-medium uppercase tracking-wider text-text-tertiary">Users</h3>
+		<SettingsCard title="Users">
+			<div className="space-y-3">
 			{reauthFor ? (
 				<>
 					<ReauthPrompt
@@ -326,8 +318,8 @@ function UserList({
 				</>
 			) : null}
 			{loading ? (
-				<p className="flex items-center gap-2 px-3 py-2 text-xs text-text-secondary">
-					<Loader2 size={12} className="animate-spin" aria-hidden /> Loading
+				<p className="flex items-center gap-2 text-sm text-text-secondary">
+					<Loader2 size={13} className="animate-spin" aria-hidden /> Loading…
 				</p>
 			) : error ? (
 				<p className="text-xs text-text-secondary">
@@ -342,34 +334,29 @@ function UserList({
 						const self = user.id === selfId;
 						const protectedAccount = user.isOwner || self;
 						return (
-							<li
+							<ListRow
 								key={user.id}
-								className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[6px] bg-bg-subtle px-3 py-2 ${user.disabled ? "opacity-70" : ""}`}
-							>
-								<div className="min-w-0">
-									<p className="truncate text-xs font-medium text-text-primary">
-										{user.name || user.email}
-									</p>
-									{user.name ? (
-										<p className="truncate text-xs text-text-secondary">{user.email}</p>
-									) : null}
-								</div>
-								<div className="flex flex-wrap items-center gap-1">
-									{self ? <Pill>You</Pill> : null}
-									{user.isOwner ? <Pill tone="violet">Owner</Pill> : null}
-									{user.isAdmin ? <Pill tone="admin">Admin</Pill> : <Pill>Member</Pill>}
-									{user.totpEnabled || user.hasPasskey ? <Pill tone="success">2FA</Pill> : null}
-									{user.disabled ? <Pill tone="warning">Disabled</Pill> : null}
-								</div>
-								<span className="min-w-0 flex-1 truncate text-right text-xs text-text-tertiary">
-									{user.lastLoginAt ? `last sign-in ${formatRelativeTime(user.lastLoginAt)}` : "never signed in"}
-								</span>
+								title={<span className={user.disabled ? "opacity-70" : undefined}>{user.name || user.email}</span>}
+								badges={
+									<>
+										{self ? <Pill>You</Pill> : null}
+										{user.isOwner ? <Pill tone="violet">Owner</Pill> : null}
+										{user.isAdmin ? <Pill tone="admin">Admin</Pill> : null}
+										{user.totpEnabled || user.hasPasskey ? <Pill tone="success">2FA</Pill> : null}
+										{user.disabled ? <Pill tone="warning">Disabled</Pill> : null}
+									</>
+								}
+								note={user.name ? <span className="break-all">{user.email}</span> : null}
+								details={[
+									user.lastLoginAt ? `signed in ${formatRelativeTime(user.lastLoginAt)}` : "never signed in",
+								]}
+								actions={
 								<DropdownMenu>
 									<DropdownMenuTrigger asChild>
 										<button
 											type="button"
 											aria-label={`Actions for ${user.email}`}
-											className="rounded-[4px] p-1.5 text-text-tertiary hover:bg-bg-muted hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet/50"
+											className={ROW_ICON_ACTION_CLASS}
 										>
 											<MoreHorizontal size={14} aria-hidden />
 										</button>
@@ -402,7 +389,8 @@ function UserList({
 										) : null}
 									</DropdownMenuContent>
 								</DropdownMenu>
-							</li>
+								}
+							/>
 						);
 					})}
 				</ul>
@@ -412,7 +400,7 @@ function UserList({
 				open={confirmReset2fa !== null}
 				onOpenChange={(open) => !open && setConfirmReset2fa(null)}
 				title={`Reset two-factor for ${confirmReset2fa?.email ?? "this account"}?`}
-				description="Their passkeys, authenticator app and recovery codes are removed and they're signed out everywhere. They sign in with their password and set two-factor up again. Only do this after checking who's asking."
+				description="Removes their passkeys, authenticator app and recovery codes, and signs them out everywhere. Check who's asking first."
 				confirmLabel="Reset two-factor"
 				onConfirm={() => (confirmReset2fa ? doReset2fa(confirmReset2fa) : undefined)}
 				pending={resetTwoFactor.isPending}
@@ -427,7 +415,8 @@ function UserList({
 				onConfirm={onDelete}
 				pending={deleteUser.isPending}
 			/>
-		</div>
+			</div>
+		</SettingsCard>
 	);
 }
 
@@ -488,7 +477,7 @@ function InviteSection({
 			onLink({
 				label: `Invite link for ${invite.email}`,
 				url,
-				note: `Send it to them directly. It works once and expires ${formatRelativeTime(invite.expiresAt)}.`,
+				note: `Works once, expires ${formatRelativeTime(invite.expiresAt)}.`,
 			});
 			close();
 		} catch (err) {
@@ -506,19 +495,22 @@ function InviteSection({
 	}
 
 	return (
-		<div className="space-y-2 border-t border-border pt-4">
-			<div className="flex items-center justify-between gap-2">
-				<h3 className="text-xs font-medium uppercase tracking-wider text-text-tertiary">Pending invites</h3>
-				{!open ? (
+		<SettingsCard
+			title="Invites"
+			description="Invite links are shown once. Send them yourself."
+			action={
+				!open ? (
 					<button type="button" onClick={() => setOpen(true)} className={`${SECONDARY_BUTTON_CLASS} h-8`}>
 						<MailPlus size={13} aria-hidden />
-						Invite someone
+						Invite
 					</button>
-				) : null}
-			</div>
+				) : null
+			}
+		>
+			<div className="space-y-4">
 
 			{open ? (
-				<form onSubmit={onCreate} className="space-y-3 rounded-[6px] bg-bg-subtle/60 p-4 ring-1 ring-border">
+				<form onSubmit={onCreate} className="space-y-4 border-b border-border pb-5">
 					<div className="flex flex-wrap items-end gap-3">
 						<SettingsField
 							label="Email"
@@ -534,7 +526,7 @@ function InviteSection({
 						/>
 						<div className="space-y-1.5">
 							<label htmlFor="invite-expiry" className="block text-[11px] font-medium text-text-secondary">
-								Link expires after
+								Expires after
 							</label>
 							<select
 								id="invite-expiry"
@@ -571,8 +563,8 @@ function InviteSection({
 									/>
 									{role === option ? <Check size={12} aria-hidden /> : null}
 									<span className="font-medium capitalize">{option}</span>
-									<span className="font-light text-text-tertiary">
-										{option === "admin" ? "every mailbox, and can manage people" : "only the mailboxes you pick"}
+									<span className="text-text-secondary">
+										{option === "admin" ? "all mailboxes and people" : "picked mailboxes"}
 									</span>
 								</label>
 							))}
@@ -583,7 +575,7 @@ function InviteSection({
 						<fieldset className="space-y-2">
 							<legend className="text-[11px] font-medium text-text-secondary">Mailboxes</legend>
 							{addresses.length === 0 ? (
-								<p className="text-sm text-text-tertiary">No mailboxes exist yet. Create one first.</p>
+								<p className="text-sm text-text-secondary">No mailboxes yet.</p>
 							) : (
 								<div className="flex flex-wrap gap-1.5">
 									{addresses.map((address) => {
@@ -591,7 +583,7 @@ function InviteSection({
 										return (
 											<label
 												key={address}
-												className={`flex cursor-pointer items-center gap-2 rounded-[6px] px-3 py-2 text-xs ring-1 focus-within:ring-2 focus-within:ring-violet/50 ${on ? CHIP_ON : CHIP_OFF}`}
+												className={`flex max-w-full cursor-pointer items-center gap-2 rounded-[6px] px-3 py-2 text-xs ring-1 [overflow-wrap:anywhere] focus-within:ring-2 focus-within:ring-violet/50 ${on ? CHIP_ON : CHIP_OFF}`}
 											>
 												<input
 													type="checkbox"
@@ -615,7 +607,7 @@ function InviteSection({
 								<ul className="space-y-1.5">
 									{selected.map((address) => (
 										<li key={address} className="flex flex-wrap items-center gap-2 text-xs">
-											<span className="min-w-0 truncate font-mono text-text-primary">{address}</span>
+											<span className="min-w-0 truncate text-text-primary">{address}</span>
 											<label className="sr-only" htmlFor={`invite-role-${address}`}>
 												Access to {address}
 											</label>
@@ -638,10 +630,6 @@ function InviteSection({
 									))}
 								</ul>
 							) : null}
-							<p className="text-xs text-text-tertiary">
-								Owner: everything, including who else gets in. Manager: runs the mailbox but can't share it. Can reply:
-								reads and sends. Read only: reads. You can change this later in Access.
-							</p>
 						</fieldset>
 					) : null}
 
@@ -649,7 +637,7 @@ function InviteSection({
 					<div className="flex gap-2">
 						<button type="submit" disabled={create.isPending} className={PRIMARY_BUTTON_CLASS}>
 							{create.isPending ? <Loader2 size={13} className="animate-spin" aria-hidden /> : null}
-							Create invite link
+							Create link
 						</button>
 						<button type="button" onClick={close} className={SECONDARY_BUTTON_CLASS}>
 							Cancel
@@ -659,43 +647,42 @@ function InviteSection({
 			) : null}
 
 			{loading ? (
-				<p className="flex items-center gap-2 px-3 py-2 text-xs text-text-secondary">
-					<Loader2 size={12} className="animate-spin" aria-hidden /> Loading
+				<p className="flex items-center gap-2 text-sm text-text-secondary">
+					<Loader2 size={13} className="animate-spin" aria-hidden /> Loading…
 				</p>
 			) : invites.length === 0 ? (
-				<p className="rounded-[6px] bg-bg-subtle px-3 py-2.5 text-sm text-text-secondary">
-					No pending invites.
-				</p>
+				<p className="text-sm text-text-secondary">No pending invites.</p>
 			) : (
 				<ul className="space-y-1.5">
 					{invites.map((invite) => (
-						<li
+						<ListRow
 							key={invite.id}
-							className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[6px] bg-bg-subtle px-3 py-2"
-						>
-							<span className="truncate text-xs font-medium text-text-primary">{invite.email}</span>
-							<Pill tone={invite.role === "admin" ? "admin" : "muted"}>{invite.role}</Pill>
-							<span className="min-w-0 flex-1 truncate text-xs text-text-secondary">
-								{invite.role === "admin"
+							title={invite.email}
+							badges={invite.role === "admin" ? <Pill tone="admin">Admin</Pill> : null}
+							note={
+								invite.role === "admin"
 									? "Every mailbox"
 									: (invite.access ?? invite.mailboxes.map((id) => ({ id, role: "owner" as const })))
 											.map((a) => `${a.id} (${INVITE_ROLE_LABELS[a.role].toLowerCase()})`)
-											.join(", ") || "No mailboxes"}
-								{" · "}expires {formatRelativeTime(invite.expiresAt)}
-							</span>
-							<button
-								type="button"
-								onClick={() => onRevoke(invite)}
-								disabled={revoke.isPending}
-								aria-label={`Revoke invite for ${invite.email}`}
-								className="rounded-[4px] p-1.5 text-text-tertiary hover:bg-bg-muted hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet/50 disabled:opacity-50"
-							>
-								<Trash2 size={13} aria-hidden />
-							</button>
-						</li>
+											.join(", ") || "No mailboxes"
+							}
+							details={[`expires ${formatRelativeTime(invite.expiresAt)}`]}
+							actions={
+								<button
+									type="button"
+									onClick={() => onRevoke(invite)}
+									disabled={revoke.isPending}
+									aria-label={`Revoke invite for ${invite.email}`}
+									className={`${ROW_ICON_ACTION_CLASS} hover:text-destructive`}
+								>
+									<Trash2 size={13} aria-hidden />
+								</button>
+							}
+						/>
 					))}
 				</ul>
 			)}
-		</div>
+			</div>
+		</SettingsCard>
 	);
 }

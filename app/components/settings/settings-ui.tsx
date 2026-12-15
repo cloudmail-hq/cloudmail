@@ -108,6 +108,127 @@ export function ListRow({
 	);
 }
 
+/**
+ * The heading of a settings page: its title, at most one short line under it,
+ * and the page's save status or main action on the right.
+ */
+export function SettingsPageHeader({
+	title,
+	description,
+	status,
+	actions,
+}: {
+	title: string;
+	description?: React.ReactNode;
+	/** A `SaveStatus` for autosave pages. */
+	status?: React.ReactNode;
+	actions?: React.ReactNode;
+}) {
+	return (
+		<header className="mb-6 flex flex-wrap items-start gap-x-4 gap-y-2">
+			<div className="min-w-0 flex-1">
+				<h2 className="text-lg font-semibold tracking-tight text-text-primary">{title}</h2>
+				{description ? <p className="mt-1 text-sm text-text-secondary">{description}</p> : null}
+			</div>
+			{status || actions ? (
+				<div className="flex shrink-0 items-center gap-3 pt-1">
+					{status}
+					{actions}
+				</div>
+			) : null}
+		</header>
+	);
+}
+
+/**
+ * One group of settings. A card from `sm` up; on a phone a plain block with a
+ * rule above it, so a list inside it is never a card inside a card.
+ */
+export function SettingsCard({
+	title,
+	description,
+	action,
+	id,
+	className,
+	children,
+}: {
+	title?: React.ReactNode;
+	description?: React.ReactNode;
+	/** A button or switch at the right of the title. */
+	action?: React.ReactNode;
+	id?: string;
+	className?: string;
+	children?: React.ReactNode;
+}) {
+	const headingId = useId();
+	return (
+		<section
+			id={id}
+			aria-labelledby={title ? headingId : undefined}
+			className={cn(
+				"border-t border-border pt-5 first:border-t-0 first:pt-0",
+				"sm:rounded-[10px] sm:border-t-0 sm:bg-card sm:p-6 sm:ring-1 sm:ring-border sm:first:p-6",
+				className,
+			)}
+		>
+			{title || action ? (
+				<div className={cn("flex items-start justify-between gap-4", children ? "mb-4" : null)}>
+					<div className="min-w-0">
+						{title ? (
+							<h3 id={headingId} className="text-[15px] font-semibold text-text-primary">
+								{title}
+							</h3>
+						) : null}
+						{description ? <p className="mt-1 text-sm text-text-secondary">{description}</p> : null}
+					</div>
+					{action ? <div className="shrink-0">{action}</div> : null}
+				</div>
+			) : null}
+			{children}
+		</section>
+	);
+}
+
+/** Rows inside a `SettingsCard`, with a hairline between them. */
+export function SettingRows({ children, className }: { children: React.ReactNode; className?: string }) {
+	return <div className={cn("divide-y divide-border", className)}>{children}</div>;
+}
+
+/**
+ * One setting: a name, an optional one-line description, and its control on
+ * the right (a switch, a select, a button).
+ */
+export function SettingRow({
+	title,
+	description,
+	control,
+	id,
+	children,
+}: {
+	title: React.ReactNode;
+	description?: React.ReactNode;
+	control?: React.ReactNode;
+	/** Id of the title, for the control's `aria-labelledby`. */
+	id?: string;
+	/** More controls under the row (a choice list, a field). */
+	children?: React.ReactNode;
+}) {
+	return (
+		<div className="py-4 first:pt-0 last:pb-0">
+			<div className="flex items-start justify-between gap-4">
+				<div className="min-w-0">
+					<p id={id} className="text-sm font-medium text-text-primary">
+						{title}
+					</p>
+					{description ? <p className="mt-0.5 text-[13px] text-text-secondary">{description}</p> : null}
+				</div>
+				{control ? <div className="shrink-0">{control}</div> : null}
+			</div>
+			{children ? <div className="mt-3">{children}</div> : null}
+		</div>
+	);
+}
+
 /** Section heading row, matching the other settings sections. */
 export function SectionHeading({
 	icon: Icon,

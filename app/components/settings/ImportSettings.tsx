@@ -10,6 +10,7 @@
 
 import { Pause, Play, Upload, X } from "lucide-react";
 import { useId, useRef, useState } from "react";
+import { SettingsCard } from "./settings-ui";
 import { isTerminalImportStatus, type ImportJobView } from "shared/mail-import";
 import { errorMessage, showToast } from "~/lib/toast";
 import { sourceForFile, uploadImportFile, useImportAction, useImports, useStartImapImport } from "~/queries/import";
@@ -173,7 +174,7 @@ function FileImport({ mailboxId, onStarted }: { mailboxId: string; onStarted: ()
 				<p id={`${id}-file-hint`} className={`mt-1 text-[11px] ${unsupported ? "text-destructive" : "text-text-tertiary"}`}>
 					{unsupported
 						? "Choose an .mbox, .zip or .eml file."
-						: "An .mbox (Google Takeout's Mail export is one; unzip it first), a .zip of .eml files, or a single .eml. Up to 50 GB."}
+						: ".mbox, .zip of .eml, or .eml. Up to 50 GB."}
 				</p>
 			</div>
 			<fieldset>
@@ -209,7 +210,7 @@ function FileImport({ mailboxId, onStarted }: { mailboxId: string; onStarted: ()
 					</div>
 					<div className="flex items-center justify-between gap-2">
 						<p className="text-[12px] text-text-secondary" aria-live="polite">
-							Uploading {formatBytes(progress.sent)} of {formatBytes(progress.total)}. Keep this tab open until the upload finishes.
+							Uploading {formatBytes(progress.sent)} of {formatBytes(progress.total)}. Keep this tab open.
 						</p>
 						<button type="button" className={SECONDARY} onClick={() => abortRef.current?.abort()}>
 							Stop upload
@@ -271,9 +272,7 @@ function ImapImport({ mailboxId }: { mailboxId: string }) {
 				</label>
 			</div>
 			<p id={`${id}-imap-hint`} className="text-[11px] text-text-tertiary">
-				Connects over TLS on port 993 and only reads: nothing on the old account is changed or deleted. Use an app
-				password (Gmail, iCloud and Outlook require one). It is stored encrypted while the import runs and deleted when it
-				ends. Folders become labels; Inbox, Sent, Spam and Trash keep their place. Drafts are not imported.
+				Read-only. The password is deleted when the import ends.
 			</p>
 			<button type="submit" className={PRIMARY} disabled={startImap.isPending || !host || !username || !password}>
 				Start IMAP import
@@ -288,18 +287,11 @@ export default function ImportSettingsSection({ mailboxId }: { mailboxId: string
 	const jobs = data?.imports ?? [];
 	const tabId = useId();
 	return (
-		<section className="rounded-[8px] border border-border bg-card p-5" aria-labelledby={`${tabId}-title`}>
-			<div className="mb-3">
-				<h2 id={`${tabId}-title`} className="flex items-center gap-2 text-base font-semibold text-text-primary">
-					<Upload size={15} className="text-text-tertiary" aria-hidden />
-					Import
-				</h2>
-				<p className="mt-1 text-sm text-text-secondary">
-					Bring in old mail. Dates, threads, read and starred state, and Gmail labels are kept, and messages already here are
-					skipped. Imported mail never sends auto-replies, forwards, webhooks or notifications.
-				</p>
-			</div>
-
+		<SettingsCard
+			id="import"
+			title="Import"
+			description="Bring in old mail. Messages already here are skipped."
+		>
 			<div role="tablist" aria-label="Import source" className="mb-3 inline-flex rounded-[6px] border border-border p-0.5">
 				{(
 					[
@@ -331,7 +323,7 @@ export default function ImportSettingsSection({ mailboxId }: { mailboxId: string
 			{isPending ? (
 				<div className="mt-4 h-12 animate-pulse rounded-[6px] bg-bg-muted" />
 			) : jobs.length > 0 ? (
-				<div className="mt-4 border-t border-border/60 pt-1">
+				<div className="mt-4 border-t border-border pt-1">
 					<h3 className="sr-only">Recent imports</h3>
 					<ul className="divide-y divide-border/60">
 						{jobs.map((job) => (
@@ -340,6 +332,6 @@ export default function ImportSettingsSection({ mailboxId }: { mailboxId: string
 					</ul>
 				</div>
 			) : null}
-		</section>
+		</SettingsCard>
 	);
 }

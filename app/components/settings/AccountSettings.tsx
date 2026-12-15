@@ -19,6 +19,7 @@ import {
 	UserCircle,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router";
 import {
 	describeUserAgent,
 	formatRelativeTime,
@@ -45,9 +46,10 @@ import { useCurrentUser } from "~/queries/people";
 import type { ApiTokenInfo, OAuthGrantInfo, SessionInfo, TrustedBrowserInfo } from "~/services/auth-api";
 import { authErrorCode, authErrorMessage } from "~/services/auth-api";
 import { PasswordStrengthMeter } from "~/components/auth/AuthShell";
-import ApiTokensPanel from "./ApiTokensPanel";
+import ApiTokensPanel, { INLINE_LIST_LIMIT, ViewAllLink } from "./ApiTokensPanel";
 import AppPasswordsPanel from "./AppPasswordsPanel";
 import PasskeySettings from "./PasskeySettings";
+import { INSET_CLASS } from "./StepUpPrompt";
 import TwoFactorSettings from "./TwoFactorSettings";
 import YourDataPanel from "./YourDataPanel";
 import {
@@ -60,36 +62,62 @@ import {
 	ROW_ICON_ACTION_CLASS,
 	SecretBox,
 	SECONDARY_BUTTON_CLASS,
-	SectionHeading,
 	SETTINGS_INPUT_CLASS,
+	SettingRow,
+	SettingRows,
+	SettingsCard,
 	SettingsField,
+	SettingsPageHeader,
 } from "./settings-ui";
 import { cn } from "~/lib/utils";
 
 export default function AccountSettings() {
 	const { data: me } = useCurrentUser();
+	const { sub } = useParams();
 	if (!me) return null;
 
-	return (
-		<section className="space-y-3">
-			<SectionHeading icon={UserCircle} title="Account & security" />
-
-			<div className="divide-y divide-border/60 rounded-[8px] bg-card ring-1 ring-border">
-				<ProfileForm name={me.name} email={me.email ?? ""} isOwner={me.isOwner ?? false} />
-				<PasswordForm email={me.email ?? ""} name={me.name} />
-				<TwoFactorSettings enabled={me.totpEnabled ?? false} />
-				<PasskeySettings totpEnabled={me.totpEnabled ?? false} canManage={me.authMethod === "session"} />
+	// `/settings/account/tokens` and `/settings/account/sessions`: the full list.
+	if (sub === "tokens" || sub === "sessions") {
+		return (
+			<div className="space-y-6">
+				<BackToAccount />
+				{sub === "tokens" ? <ApiTokensPanel canCreate={me.authMethod !== "token"} full /> : <SessionsPanel full />}
 			</div>
+		);
+	}
+
+	return (
+		<div className="space-y-6">
+			<SettingsPageHeader title="Account & security" />
+
+			<ProfileForm name={me.name} email={me.email ?? ""} isOwner={me.isOwner ?? false} />
+
+			<SettingsCard title="Sign-in">
+				<SettingRows>
+					<PasswordForm email={me.email ?? ""} name={me.name} />
+					<TwoFactorSettings enabled={me.totpEnabled ?? false} />
+					<PasskeySettings totpEnabled={me.totpEnabled ?? false} canManage={me.authMethod === "session"} />
+				</SettingRows>
+			</SettingsCard>
 
 			<SessionsPanel />
 			{me.totpEnabled || me.hasPasskey ? <TrustedBrowsersPanel /> : null}
 			<ApiTokensPanel canCreate={me.authMethod !== "token"} />
 			<AppPasswordsPanel totpEnabled={me.totpEnabled ?? false} canManage={me.authMethod === "session"} />
 			<ConnectedAppsPanel />
-			<div className="rounded-[8px] bg-card ring-1 ring-border">
-				<YourDataPanel isOwner={me.isOwner ?? false} canManage={me.authMethod === "session"} />
-			</div>
-		</section>
+			<YourDataPanel isOwner={me.isOwner ?? false} canManage={me.authMethod === "session"} />
+		</div>
+	);
+}
+
+function BackToAccount() {
+	return (
+		<Link
+			to="/settings/account"
+			className="inline-flex items-center gap-1 text-sm font-medium text-text-secondary hover:text-text-primary"
+		>
+			<span aria-hidden>←</span> Account & security
+		</Link>
 	);
 }
 
@@ -116,17 +144,20 @@ function ProfileForm({ name, email, isOwner }: { name: string; email: string; is
 	}
 
 	return (
-		<form onSubmit={onSubmit} className="space-y-3 p-5">
-			<div>
-				<h3 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+		<SettingsCard
+			title={
+				<span className="flex items-center gap-2">
 					Profile
 					{isOwner ? <Pill tone="violet">Owner</Pill> : null}
-				</h3>
-				<p className="mt-1 text-sm text-text-secondary">
-					Signed in as <span className="font-medium text-text-primary">{email}</span>. You sign in
-					with this address; it can't be changed.
-				</p>
-			</div>
+				</span>
+			}
+			description={
+				<>
+					Signed in as <span className="break-all font-medium text-text-primary">{email}</span>
+				</>
+			}
+		>
+		<form onSubmit={onSubmit} className="space-y-3">
 			<div className="flex flex-wrap items-end gap-2">
 				<SettingsField
 					label="Display name"
@@ -144,6 +175,7 @@ function ProfileForm({ name, email, isOwner }: { name: string; email: string; is
 			</div>
 			<InlineError message={error} />
 		</form>
+		</SettingsCard>
 	);
 }
 
@@ -192,23 +224,20 @@ function PasswordForm({ email, name }: { email: string; name: string }) {
 	}
 
 	return (
-		<div className="space-y-3 p-5">
-			<div className="flex flex-wrap items-start justify-between gap-3">
-				<div className="min-w-0">
-					<h3 className="text-sm font-medium text-text-primary">Password</h3>
-					<p className="mt-1 text-sm text-text-secondary">
-						Changing it signs you out everywhere except this browser.
-					</p>
-				</div>
-				{!open ? (
+		<SettingRow
+			title="Password"
+			description="Changing it signs you out everywhere else."
+			control={
+				!open ? (
 					<button type="button" onClick={() => setOpen(true)} className={SECONDARY_BUTTON_CLASS}>
 						<KeyRound size={13} aria-hidden />
-						Change password
+						Change
 					</button>
-				) : null}
-			</div>
+				) : null
+			}
+		>
 			{open ? (
-				<form onSubmit={onSubmit} className="space-y-3 rounded-[6px] bg-bg-subtle/60 p-4 ring-1 ring-border">
+				<form onSubmit={onSubmit} className={INSET_CLASS}>
 					{/* Lets password managers file the new password under the right account. */}
 					<input type="text" name="username" autoComplete="username" value={email} readOnly hidden />
 					<SettingsField
@@ -256,17 +285,21 @@ function PasswordForm({ email, name }: { email: string; name: string }) {
 					</div>
 				</form>
 			) : null}
-		</div>
+		</SettingRow>
 	);
 }
 
 /* --------------------------------- Sessions -------------------------------- */
 
-function SessionsPanel() {
+function SessionsPanel({ full = false }: { full?: boolean }) {
 	const { data: sessions, isLoading, isError, refetch } = useSessions();
 	const revoke = useRevokeSession();
 	const revokeOthers = useRevokeOtherSessions();
 	const others = (sessions ?? []).filter((s) => !s.current);
+	// This browser first, then the most recently active.
+	const sorted = (sessions ?? [])
+		.slice()
+		.sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeenAt - a.lastSeenAt);
 
 	async function onRevoke(session: SessionInfo) {
 		try {
@@ -287,15 +320,11 @@ function SessionsPanel() {
 	}
 
 	return (
-		<div className="space-y-3 rounded-[8px] bg-card p-5 ring-1 ring-border">
-			<div className="flex flex-wrap items-start justify-between gap-3">
-				<div>
-					<h3 className="text-sm font-medium text-text-primary">Active sessions</h3>
-					<p className="mt-1 text-sm text-text-secondary">
-						Browsers signed in to your account. Sessions end after 14 days without use.
-					</p>
-				</div>
-				{others.length > 0 ? (
+		<SettingsCard
+			title="Active sessions"
+			description="Sessions end after 14 days without use."
+			action={
+				others.length > 0 ? (
 					<button
 						type="button"
 						onClick={onRevokeOthers}
@@ -307,10 +336,11 @@ function SessionsPanel() {
 						) : (
 							<LogOut size={13} aria-hidden />
 						)}
-						Sign out all others
+						Sign out others
 					</button>
-				) : null}
-			</div>
+				) : null
+			}
+		>
 
 			{isLoading ? (
 				<p className="flex items-center gap-2 text-xs text-text-secondary">
@@ -324,10 +354,10 @@ function SessionsPanel() {
 					</button>
 				</p>
 			) : (
+				<>
 				<ul className="space-y-1.5">
-					{(sessions ?? [])
-						.slice()
-						.sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeenAt - a.lastSeenAt)
+					{sorted
+						.slice(0, full ? undefined : INLINE_LIST_LIMIT)
 						.map((session) => (
 							<ListRow
 								key={session.id}
@@ -354,8 +384,12 @@ function SessionsPanel() {
 							/>
 						))}
 				</ul>
+				{!full && sorted.length > INLINE_LIST_LIMIT ? (
+					<ViewAllLink to="/settings/account/sessions" count={sorted.length} />
+				) : null}
+				</>
 			)}
-		</div>
+		</SettingsCard>
 	);
 }
 
@@ -391,23 +425,18 @@ function TrustedBrowsersPanel() {
 	}
 
 	return (
-		<div className="space-y-3 rounded-[8px] bg-card p-5 ring-1 ring-border">
-			<div className="flex flex-wrap items-start justify-between gap-3">
-				<div>
-					<h3 className="text-sm font-medium text-text-primary">Trusted browsers</h3>
-					<p className="mt-1 text-sm text-text-secondary">
-						Signing in with your password on these browsers skips the passkey or code step for 30 days
-						after you trusted them. Signing out keeps a browser trusted. Forget it here, or sign its
-						session out under Active sessions.
-					</p>
-				</div>
-				{list.length > 1 ? (
+		<SettingsCard
+			title="Trusted browsers"
+			description="These skip the second sign-in step for 30 days."
+			action={
+				list.length > 1 ? (
 					<button type="button" onClick={onRevokeAll} disabled={revokeAll.isPending} className={SECONDARY_BUTTON_CLASS}>
 						{revokeAll.isPending ? <Loader2 size={13} className="animate-spin" aria-hidden /> : null}
 						Forget all
 					</button>
-				) : null}
-			</div>
+				) : null
+			}
+		>
 
 			{isLoading ? (
 				<p className="flex items-center gap-2 text-xs text-text-secondary">
@@ -421,9 +450,7 @@ function TrustedBrowsersPanel() {
 					</button>
 				</p>
 			) : list.length === 0 ? (
-				<p className="text-xs text-text-tertiary">
-					None. Tick "Trust this browser for 30 days" when you next sign in to skip the second step there.
-				</p>
+				<p className="text-sm text-text-secondary">No trusted browsers.</p>
 			) : (
 				<ul className="space-y-1.5">
 					{list.map((browser) => (
@@ -452,7 +479,7 @@ function TrustedBrowsersPanel() {
 					))}
 				</ul>
 			)}
-		</div>
+		</SettingsCard>
 	);
 }
 
@@ -498,17 +525,7 @@ function ConnectedAppsPanel() {
 	}
 
 	return (
-		<div className="space-y-3 rounded-[8px] bg-card p-5 ring-1 ring-border">
-			<div className="min-w-0">
-				<h3 className="flex items-center gap-1.5 text-sm font-medium text-text-primary">
-					<AppWindow size={13} className="text-text-tertiary" aria-hidden />
-					Connected apps
-				</h3>
-				<p className="mt-1 text-sm text-text-secondary">
-					AI clients you signed in to over MCP, like Claude Code or Cursor. Each acts as you, with
-					your mailbox access. Signing out all other sessions also disconnects them.
-				</p>
-			</div>
+		<SettingsCard title="Connected apps" description="MCP clients that act as you, with your mailbox access.">
 
 			{isLoading ? (
 				<p className="flex items-center gap-2 text-xs text-text-secondary">
@@ -522,9 +539,8 @@ function ConnectedAppsPanel() {
 					</button>
 				</p>
 			) : (grants ?? []).length === 0 ? (
-				<p className="rounded-[6px] bg-bg-subtle px-3 py-2.5 text-sm text-text-secondary">
-					No apps connected. Add this mailbox to an MCP client with its{" "}
-					<code className="font-mono">/mcp</code> URL and sign in when your browser opens.
+				<p className="text-sm text-text-secondary">
+					No apps connected. Add the <code className="font-mono">/mcp</code> URL to an MCP client.
 				</p>
 			) : (
 				<ul className="space-y-1.5">
@@ -583,6 +599,6 @@ function ConnectedAppsPanel() {
 				onConfirm={onRevoke}
 				pending={revoke.isPending}
 			/>
-		</div>
+		</SettingsCard>
 	);
 }
