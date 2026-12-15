@@ -26177,7 +26177,8 @@
 					},
 					"approval_url": {
 						"type": "string",
-						"format": "uri"
+						"format": "uri",
+						"description": "Full link to the deployment's app (APP_URL or the recorded origin, else the host the request used). It opens the held message inside its conversation, where a person approves or rejects it, and can edit a single pending message."
 					},
 					"expires_at": {
 						"type": "string",

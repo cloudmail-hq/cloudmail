@@ -134,8 +134,8 @@ function build(opts: { tracking?: boolean } = {}) {
 		waitUntil: (p: Promise<unknown>) => void pending.push(p),
 		passThroughOnException: () => undefined,
 	} as unknown as ExecutionContext;
-	const request = (path: string, init: RequestInit & { cookie?: string; bearer?: string } = {}) => {
-		const { cookie, bearer, ...rest } = init;
+	const request = (path: string, init: RequestInit & { cookie?: string; bearer?: string; origin?: string } = {}) => {
+		const { cookie, bearer, origin = ORIGIN, ...rest } = init;
 		const headers: Record<string, string> = {
 			"Content-Type": "application/json",
 			"Sec-Fetch-Site": "same-origin",
@@ -144,7 +144,7 @@ function build(opts: { tracking?: boolean } = {}) {
 		};
 		if (cookie) headers.Cookie = cookie;
 		if (bearer) headers.Authorization = `Bearer ${bearer}`;
-		return Promise.resolve(app.fetch(new Request(`${ORIGIN}${path}`, { ...rest, headers }), env, executionCtx));
+		return Promise.resolve(app.fetch(new Request(`${origin}${path}`, { ...rest, headers }), env, executionCtx));
 	};
 	const settle = async () => {
 		while (pending.length) await Promise.all(pending.splice(0));
@@ -451,6 +451,20 @@ describe("approvals routes", () => {
 
 		const listed = (await (await h.request(BASE, { cookie })).json()) as { approvals: { mailbox: string; approval_url: string; sent_messages: unknown[] }[] };
 		expect(listed.approvals[0]).toMatchObject({ mailbox: SUPPORT, approval_url: link, sent_messages: [] });
+		// The held send's response and the record agree on the app's own host,
+		// even when the agent and the reader each reach the deployment elsewhere.
+		(h.env as { APP_URL?: string }).APP_URL = "https://mail.example.com";
+		const held = (await (await h.request(EMAILS, post(message, { bearer: hermes.secret, origin: "https://api.example.com" }))).json()) as {
+			approval_id: string;
+			approval_url: string;
+		};
+		const record = (await (await h.request(`${BASE}/${held.approval_id}`, { bearer: hermes.secret, origin: "https://other.example.com" })).json()) as {
+			approval: { approval_url: string };
+		};
+		const appLink = `https://mail.example.com/mail/${encodeURIComponent(SUPPORT)}/approvals?id=${held.approval_id}`;
+		expect(held.approval_url).toBe(appLink);
+		expect(record.approval.approval_url).toBe(appLink);
+		delete (h.env as { APP_URL?: string }).APP_URL;
 
 		const approved = (await (await h.request(`${BASE}/${a}/approve`, post({}, { cookie }))).json()) as {
 			approval: { status: string; approval_url: string; sent_messages: { email_id: string; delivery_status: string; provider_message_id: string }[] };

@@ -255,7 +255,7 @@ describe("every caller-driven send path passes an actor to the gate", () => {
 		for (const fn of ["toolSendReply", "toolSendEmail", "toolForwardEmail", "toolScheduleSend", "toolSendTemplate"]) {
 			const call = mcp.indexOf(`await ${fn}(env, mailboxId,`);
 			expect(call, fn).toBeGreaterThan(-1);
-			expect(callArgs(mcp, call + `await ${fn}`.length)).toMatch(/sendActor\(who\.principal\)\s*$/);
+			expect(callArgs(mcp, call + `await ${fn}`.length)).toMatch(/sendActor\(who\.principal, extra\)\s*$/);
 		}
 	});
 

@@ -29,12 +29,12 @@ describe("MCP send tools go through the approval gate", () => {
 	])("%s calls %s once, with this session's actor, so the pre-send approval rule sees it", (tool, fn) => {
 		const body = block(tool);
 		expect(body.match(new RegExp(`${fn}\\(`, "g"))).toHaveLength(1);
-		expect(body).toMatch(new RegExp(`${fn}\\(env, mailboxId, [\\s\\S]*?sendActor\\(who\\.principal\\)\\)`));
+		expect(body).toMatch(new RegExp(`${fn}\\(env, mailboxId, [\\s\\S]*?sendActor\\(who\\.principal, extra\\)\\)`));
 		expect(body).toContain("SEND_POLICY_NOTE");
 	});
 
-	it("the session actor carries the credential, the MCP surface and the injection state", () => {
-		expect(src).toMatch(/const sendActor = \(principal: Principal\): SendActor => \(\{[\s\S]*?credential: principal\.credential[\s\S]*?via: "mcp"[\s\S]*?injectionSuspected: this\.injectionSuspected\(\)/);
+	it("the session actor carries the credential, the MCP surface, the injection state and the origin", () => {
+		expect(src).toMatch(/const sendActor = \(principal: Principal, extra: unknown\): SendActor => \(\{[\s\S]*?credential: principal\.credential[\s\S]*?via: "mcp"[\s\S]*?injectionSuspected: this\.injectionSuspected\(\)[\s\S]*?origin: originFrom\(extra\)/);
 	});
 
 	it("get_email and get_thread scan for injection and mark results untrusted", () => {

@@ -210,6 +210,23 @@ describe("list_pending_sends / get_pending_send", () => {
 		expect((view as { body_text: string }).body_text).toContain("quote");
 	});
 
+	it("gives each held send the link that opens it, on the session's origin", async () => {
+		const { env } = makeEnv();
+		const { record } = await hold(agentToken, "a@example.org");
+		const link = `https://mail.example.net/mail/${encodeURIComponent(MB)}/approvals?id=${record.id}`;
+		const list = await toolListPendingSends(env, MB, {
+			status: "all",
+			onlyYours: false,
+			isYours: () => true,
+			limit: 20,
+			page: 1,
+			origin: "https://mail.example.net",
+		});
+		expect(list.pending_sends[0]).toMatchObject({ approval_url: link });
+		const view = await toolGetPendingSend(env, MB, record.id, { isYours: () => true, origin: "https://mail.example.net" });
+		expect(view).toMatchObject({ approval_url: link });
+	});
+
 	it("reports an expired pending item as expired", () => {
 		const view = pendingSendView(
 			{ ...approvals.createApproval(ctx, { kind: "send_email", reason: "r", recipients: ["a@x.org"], subject: "s", payload: {}, actor: { user: null, via: "mcp", method: null } }), expiresAt: 1 },
@@ -292,7 +309,7 @@ describe("MCP wiring of the new tools", () => {
 	it("enroll_in_sequence is a gated send: approval rule, send annotation, policy note", () => {
 		expect(MCP_GATED_SEND_TOOLS.has("enroll_in_sequence")).toBe(true);
 		const body = block("enroll_in_sequence");
-		expect(body).toMatch(/toolEnrollInSequence\(env, mailboxId, [\s\S]*?sendActor\(who\.principal\)\)/);
+		expect(body).toMatch(/toolEnrollInSequence\(env, mailboxId, [\s\S]*?sendActor\(who\.principal, extra\)\)/);
 		expect(body).toContain("ANNOTATIONS.send");
 		expect(body).toContain("SEND_POLICY_NOTE");
 	});

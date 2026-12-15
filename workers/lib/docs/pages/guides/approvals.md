@@ -58,14 +58,14 @@ curl "{{BASE_URL}}/api/v1/send-policies" \
   "approval_url": "{{BASE_URL}}/mail/support%40example.com/approvals?id=apr_0123456789abcdef0123",
   "expires_at": "2026-12-01T12:00:00.000Z",
   "reason": "approval_required",
-  "message": "Not sent yet. This mailbox requires the user to approve agent sends. Tell the user it is waiting in Pending approval; do not retry or send it another way."
+  "message": "Not sent yet. This mailbox requires the user to approve agent sends. Give the user approval_url: it opens this message in its conversation, where they approve or reject it. Do not retry or send it another way."
 }
 ```
 
 The status code is `202`, the same as an accepted send, so branch on `status`. Then:
 
 - Treat it as success that is waiting. Do not retry, and do not try another route to send the same message.
-- Give `approval_url` to the person who should decide. It opens the held send in the app.
+- Give `approval_url` to the person who should decide. It is a full link to your deployment's app (`APP_URL`, or the address people sign in on), or to the host your request used while neither is known. It opens the held message inside its conversation, under the messages it answers, with Approve and Reject on it. A single pending message also has Edit. Someone who is signed out signs in first and lands on it.
 - A hold expires 7 days after it was created. Approving an expired one answers `410`.
 
 What is stored is the fully composed message: the body, the recipients and the attachments. Approving sends exactly that. Only open and click tracking is added at send time.

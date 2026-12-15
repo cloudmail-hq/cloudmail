@@ -127,6 +127,12 @@ export interface SendActor {
 	released?: boolean;
 	/** The agent session read mail the injection detector flagged; the approval rule holds the send. */
 	injectionSuspected?: boolean;
+	/**
+	 * The origin the caller reached this deployment on. A held send's
+	 * `approval_url` falls back to it while the deployment's own origin is not
+	 * known, so the link is absolute on a fresh deployment too.
+	 */
+	origin?: string | null;
 }
 
 /** The replayable request a rule stores to hold a send for approval. */
@@ -492,6 +498,15 @@ function safeSuppressionStore(env: Env): Pick<SuppressionStoreApi, "findSuppress
 	return (env as { AUTH_STORE?: unknown }).AUTH_STORE ? suppressionStore(env) : null;
 }
 
+/** The origin of a request URL, or null when it does not parse. */
+export function requestOrigin(url: string): string | null {
+	try {
+		return new URL(url).origin;
+	} catch {
+		return null;
+	}
+}
+
 /**
  * The actor for an HTTP request: its principal, how it authenticated, and
  * `via`. Structural over the Hono context so this module needs no Hono import.
@@ -503,11 +518,13 @@ export function requestActor(
 			authMethod?: string;
 			authToken?: { id?: string; name?: string } | null;
 		};
+		req?: { url: string };
 	},
 	via: SendActor["via"] = "rest",
 ): SendActor {
 	const method = c.var.authMethod ?? "session";
 	return {
+		origin: c.req ? requestOrigin(c.req.url) : null,
 		principal: c.var.principal ?? null,
 		credential: {
 			method,

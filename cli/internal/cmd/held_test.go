@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/cloudmail-hq/cloudmail/cli/internal/config"
 )
 
 // captureBoth runs the tree with -o json --yes against srvURL and returns
@@ -89,9 +91,14 @@ func TestHeldSendsReportTheApproval(t *testing.T) {
 			if strings.Contains(stderr, "sent as") {
 				t.Errorf("stderr claims the mail was sent: %s", stderr)
 			}
-			want := "held for approval: apr_0123456789abcdef0123 — a person must approve it at https://mail.example.com/approvals/apr_0123456789abcdef0123"
-			if !strings.Contains(stderr, want) {
-				t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+			for _, want := range []string{
+				"held for approval: apr_0123456789abcdef0123. Nothing was sent.",
+				// The link stands on a line of its own, so a terminal makes it clickable.
+				"\nhttps://mail.example.com/approvals/apr_0123456789abcdef0123\n",
+			} {
+				if !strings.Contains(stderr, want) {
+					t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+				}
 			}
 		})
 	}
@@ -110,5 +117,65 @@ func TestAcceptedSendStillSaysSentAs(t *testing.T) {
 	}
 	if !strings.Contains(stdout, `"id": "m9"`) || !strings.Contains(stderr, "sent as m9") {
 		t.Errorf("stdout = %s\nstderr = %s", stdout, stderr)
+	}
+}
+
+func TestHeldSendWithARelativeLinkIsMadeAbsolute(t *testing.T) {
+	// A deployment that does not know its own origin yet answers with a path.
+	body := strings.Replace(heldBody, "https://mail.example.com/approvals/", "/mail/support%40example.com/approvals?id=", 1)
+	srv, _ := fakeDeployment(t, func(r *http.Request, w http.ResponseWriter) bool {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(body))
+		return true
+	})
+	stdout, stderr, err := captureBoth(t, srv.URL, "mail", "send", "--mailbox", "support@example.com",
+		"--to", "c@example.org", "--subject", "Hi", "--text", "Hello")
+	if err != nil {
+		t.Fatalf("err = %v\nstderr: %s", err, stderr)
+	}
+	want := srv.URL + "/mail/support%40example.com/approvals?id=apr_0123456789abcdef0123"
+	var got map[string]any
+	if jerr := json.Unmarshal([]byte(stdout), &got); jerr != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", jerr, stdout)
+	}
+	if got["approval_url"] != want {
+		t.Errorf("approval_url = %v, want %s", got["approval_url"], want)
+	}
+	if !strings.Contains(stderr, "\n"+want+"\n") {
+		t.Errorf("stderr = %q, want the absolute link on its own line", stderr)
+	}
+}
+
+func TestAbsoluteLink(t *testing.T) {
+	a := &App{Cfg: &config.Config{BaseURL: "https://mail.example.com"}}
+	cases := map[string]string{
+		"":                                 "",
+		"/mail/a%40b.c/approvals?id=apr_1": "https://mail.example.com/mail/a%40b.c/approvals?id=apr_1",
+		"https://other.example/x":          "https://other.example/x",
+	}
+	for in, want := range cases {
+		if got := a.absoluteLink(in); got != want {
+			t.Errorf("absoluteLink(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := (&App{Cfg: &config.Config{}}).absoluteLink("/x"); got != "/x" {
+		t.Errorf("no base URL: got %q", got)
+	}
+}
+
+func TestHeldSendWithoutALinkNamesTheCommand(t *testing.T) {
+	body := strings.Replace(heldBody, `"approval_url":"https://mail.example.com/approvals/apr_0123456789abcdef0123",`, "", 1)
+	srv, _ := fakeDeployment(t, func(r *http.Request, w http.ResponseWriter) bool {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(body))
+		return true
+	})
+	_, stderr, err := captureBoth(t, srv.URL, "mail", "send", "--mailbox", "support@example.com",
+		"--to", "c@example.org", "--subject", "Hi", "--text", "Hello")
+	if err != nil {
+		t.Fatalf("err = %v\nstderr: %s", err, stderr)
+	}
+	if strings.Contains(stderr, "approves it here:") || !strings.Contains(stderr, "cloudmail approval approve apr_0123456789abcdef0123") {
+		t.Errorf("stderr = %q", stderr)
 	}
 }

@@ -35,7 +35,7 @@ import {
 	type HoldPayload,
 } from "../workers/lib/agent-send-gate";
 import { classifySendFailure, type ComposedDraft, type HeldEnrollment } from "../workers/lib/held-send";
-import { preSend, refusalBody, type SendActor } from "../workers/lib/pre-send";
+import { preSend, refusalBody, requestActor, type SendActor } from "../workers/lib/pre-send";
 import type { CredentialInfo, Principal } from "../workers/lib/authz";
 import { credentialFor } from "../workers/lib/mailbox";
 import { toolSendEmail } from "../workers/lib/tools";
@@ -309,6 +309,28 @@ describe("actorNeedsGate (per credential, not per transport)", () => {
 });
 
 describe("agentApprovalRule in preSend", () => {
+	it("falls back to the caller's origin while the app's own is unknown, so the link is still absolute", async () => {
+		const { env } = makeEnv({});
+		const result = await gate(env, tokenActor(hermesToken, "mcp", { origin: "https://mail.example.net" }));
+		const body = refusalBody(result as never);
+		expect(body.approval_url).toBe(`https://mail.example.net/mail/${encodeURIComponent(MB)}/approvals?id=${body.approval_id}`);
+		expect(String(body.message)).toContain("approval_url");
+	});
+
+	it("prefers the app's own origin, so a reviewer gets the host they sign in on", async () => {
+		const { env } = makeEnv({});
+		(env as { APP_URL?: string }).APP_URL = "https://mail.example.com";
+		const result = await gate(env, tokenActor(hermesToken, "mcp", { origin: "https://api.example.com" }));
+		const body = refusalBody(result as never);
+		expect(body.approval_url).toBe(`https://mail.example.com/mail/${encodeURIComponent(MB)}/approvals?id=${body.approval_id}`);
+	});
+
+	it("takes the origin of a REST request through requestActor", () => {
+		const actor = requestActor({ var: { authMethod: "token" }, req: { url: "https://mail.example.net/api/v1/mailboxes/x/emails" } });
+		expect(actor.origin).toBe("https://mail.example.net");
+		expect(requestActor({ var: {} }).origin).toBeNull();
+	});
+
 	it("holds a token's send in approve mode, storing the composed message, and does not clear it", async () => {
 		const { env, bucket: b } = makeEnv({});
 		const result = await gate(env, tokenActor());

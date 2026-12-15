@@ -74,6 +74,7 @@ import type { ComposedDraft } from "./held-send";
 import { neutraliseAgentHtml } from "../../shared/agent-output";
 import { UNSUBSCRIBE_PLACEHOLDER } from "../../shared/list-unsubscribe";
 import { trackOutgoingHtml, trackingBaseUrl, type TrackingStub } from "./tracking-send";
+import { approvalBase, approvalPath, approvalUrl } from "./approval-link";
 import { trackingOptOutStore } from "./tracking-opt-outs";
 import { engagementSummary, type EngagementFields } from "../../shared/engagement";
 import { canMoveInto, Folders } from "../../shared/folders";
@@ -2636,7 +2637,7 @@ export async function toolMailboxSummary(
  */
 export function pendingSendView(
 	a: ApprovalRecord,
-	options: { yours: boolean; includeBody?: boolean; maxChars?: number; now?: number },
+	options: { yours: boolean; includeBody?: boolean; maxChars?: number; now?: number; approvalUrl?: string },
 ): Record<string, unknown> {
 	const now = options.now ?? Date.now();
 	const payload = a.payload as { batch?: HeldBatch; enrollment?: HeldEnrollment };
@@ -2657,6 +2658,8 @@ export function pendingSendView(
 		created_at: new Date(a.createdAt).toISOString(),
 		decided_at: a.decidedAt ? new Date(a.decidedAt).toISOString() : null,
 		expires_at: new Date(a.expiresAt).toISOString(),
+		// The link that opens it in its conversation, for the user to decide.
+		...(options.approvalUrl ? { approval_url: options.approvalUrl } : {}),
 	};
 	// A rejection stores the reviewer's note in `error`; a failure, the provider's reason.
 	if (a.status === "rejected") {
@@ -2712,6 +2715,8 @@ export async function toolListPendingSends(
 		isYours: (a: ApprovalRecord) => boolean;
 		limit: number;
 		page: number;
+		/** The session's origin, the fallback for each `approval_url`; see `approvalUrl`. */
+		origin?: string | null;
 	},
 ) {
 	const stub = getMailboxStub(env, mailboxId) as unknown as ApprovalStub;
@@ -2719,8 +2724,10 @@ export async function toolListPendingSends(
 	const views = rows.map((a) => ({ a, yours: params.isYours(a) })).filter((r) => !params.onlyYours || r.yours);
 	const start = (params.page - 1) * params.limit;
 	const slice = views.slice(start, start + params.limit);
+	// One origin lookup per page, not one per row.
+	const base = slice.length > 0 ? await approvalBase(env, params.origin) : "";
 	return {
-		pending_sends: slice.map(({ a, yours }) => pendingSendView(a, { yours })),
+		pending_sends: slice.map(({ a, yours }) => pendingSendView(a, { yours, approvalUrl: `${base}${approvalPath(mailboxId, a.id)}` })),
 		page: params.page,
 		next_page: start + params.limit < views.length ? params.page + 1 : null,
 		...(rows.length >= PENDING_SEND_SCAN ? { note: `Only the newest ${PENDING_SEND_SCAN} held sends are searched.` } : {}),
@@ -2731,12 +2738,17 @@ export async function toolGetPendingSend(
 	env: Env,
 	mailboxId: string,
 	approvalId: string,
-	params: { isYours: (a: ApprovalRecord) => boolean; maxChars?: number },
+	params: { isYours: (a: ApprovalRecord) => boolean; maxChars?: number; origin?: string | null },
 ) {
 	const stub = getMailboxStub(env, mailboxId) as unknown as ApprovalStub;
 	const row = await stub.getSendApproval(approvalId);
 	if (!row) return { error: `No held send "${approvalId}" in ${mailboxId}. Use list_pending_sends.` };
-	return pendingSendView(row, { yours: params.isYours(row), includeBody: true, maxChars: params.maxChars });
+	return pendingSendView(row, {
+		yours: params.isYours(row),
+		includeBody: true,
+		maxChars: params.maxChars,
+		approvalUrl: await approvalUrl(env, mailboxId, row.id, params.origin),
+	});
 }
 
 // ── Sequences ──────────────────────────────────────────────────────

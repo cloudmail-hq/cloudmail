@@ -24,7 +24,7 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
-## 1.21.0 - 2026-12-14
+## 1.23.0 - 2026-12-15
 
 ### Changed
 
@@ -38,6 +38,22 @@ a change to what a licence covers.
 - A held message is shown whole: "Hide signatures" and quote folding don't
   apply to it, and it never loads remote images, even from a sender whose
   images you always show. A batch shows each recipient's own subject.
+
+## 1.22.1 - 2026-12-14
+
+### Fixed
+
+- **The approval link from an agent opens the message.** When an agent's send
+  waits for approval, the link it gets back from MCP, the API or the CLI is now
+  always a full link. Before, a new deployment could hand back a bare path that
+  nobody could click; it now uses the address the agent connected to until the
+  app's own address is known. The link opens the held message inside its
+  conversation, with Approve and Reject on it, and Edit for a single message.
+- The CLI prints the link on a line of its own, so the terminal makes it
+  clickable, and `cloudmail approval wait` shows it again while the message is
+  still waiting.
+- `list_pending_sends` and `get_pending_send` in MCP return the same link, so an
+  agent checking back later can hand it to you again.
 
 ## 1.20.1 - 2026-12-14
 

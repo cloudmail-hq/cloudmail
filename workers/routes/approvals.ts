@@ -35,7 +35,8 @@ import type { HeldBatch, HeldEnrollment } from "../lib/held-send";
 import type { MailboxContext } from "../lib/mailbox";
 import { requireAnyCapability, requireCapability } from "../lib/mailbox";
 import * as sequences from "../lib/sequences";
-import { trackingBaseUrl, trackingBaseUrlFromRequest } from "../lib/tracking-send";
+import { trackingBaseUrlFromRequest } from "../lib/tracking-send";
+import { approvalBase } from "../lib/approval-link";
 import { MARKDOWN_MAX_CHARS } from "../../shared/markdown-email";
 
 type AppContext = Context<MailboxContext>;
@@ -108,9 +109,13 @@ function sentMessagesOf(result: Record<string, unknown> | null): SentMessage[] {
 	});
 }
 
-/** Where approval links point: this deployment's origin, or relative when none is known. */
+/**
+ * Where approval links point: the same origin a held send's `approval_url`
+ * uses (the app's own, then this request's), so one approval never gets two
+ * hosts.
+ */
 async function linkBase(c: AppContext): Promise<string> {
-	return (await trackingBaseUrl(c.env, trackingBaseUrlFromRequest(c.req.url))) ?? "";
+	return approvalBase(c.env, trackingBaseUrlFromRequest(c.req.url));
 }
 
 async function presentContext(c: AppContext): Promise<PresentContext> {
