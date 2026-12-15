@@ -24,6 +24,13 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.22.2 - 2026-12-15
+
+### Fixed
+
+- **The Summary card has no extra space above its title.** The gap above the
+  "Summary" line now matches the gap under the last bullet.
+
 ## 1.22.1 - 2026-12-14
 
 ### Fixed
