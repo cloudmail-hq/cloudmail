@@ -150,6 +150,14 @@ describe("frame height controller", () => {
 		expect(seen).toEqual(Array(6).fill(HOLD_FLOOR));
 	});
 
+	it("falls back to the floor when an estimate lands where the content turns steep", () => {
+		// calc(50vh + 50vmax) at a 640px column: half a slope below 640px, a full
+		// one above it, so the estimate from the shallow part never fits.
+		const r = simulate((v) => 200 + 0.5 * v + 0.5 * Math.max(v, 640));
+		expect(r.holding).toBe(true);
+		expect(r.frame).toBe(HOLD_FLOOR);
+	});
+
 	it("follows again when a hold turns out far taller than the content", () => {
 		// A shallow follower whose rounding makes the last step look steep: it
 		// must not be left at the floor with a blank band under it.
