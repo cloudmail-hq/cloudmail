@@ -7,7 +7,7 @@
  * covers fields on every tab.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { ArrowLeft, ChevronRight, Download, Plus, Save, Trash2 } from "lucide-react";
 import { Switch } from "~/components/ui/switch";
@@ -234,6 +234,19 @@ export default function MailSettingsRoute() {
 	// Tabs stay mounted once opened (hidden when not current), so work in
 	// progress on one tab, such as a file upload on General, survives a switch.
 	const [visited, setVisited] = useState<{ mailboxId?: string; tabs: TabId[] }>({ tabs: [] });
+
+	// On a phone the tab bar scrolls sideways: keep the selected tab in view,
+	// so a deep link to a later tab still shows where you are.
+	const tabBarRef = useRef<HTMLUListElement>(null);
+	useEffect(() => {
+		const bar = tabBarRef.current;
+		const el = bar?.querySelector<HTMLElement>('[aria-current="page"]');
+		if (!bar || !el) return;
+		const left = el.offsetLeft - bar.offsetLeft;
+		if (left < bar.scrollLeft || left + el.offsetWidth > bar.scrollLeft + bar.clientWidth) {
+			bar.scrollTo({ left: Math.max(0, left - 16) });
+		}
+	}, [tab]);
 	if (tab && (visited.mailboxId !== mailboxId || !visited.tabs.includes(tab))) {
 		setVisited((v) =>
 			v.mailboxId === mailboxId ? { mailboxId, tabs: [...v.tabs, tab] } : { mailboxId, tabs: [tab] },
@@ -809,7 +822,7 @@ export default function MailSettingsRoute() {
 					</button>
 				</div>
 				<nav aria-label="Mailbox settings sections" className="mx-auto max-w-[880px]">
-					<ul className="flex gap-1 overflow-x-auto px-2 [scrollbar-width:none] sm:px-4">
+					<ul ref={tabBarRef} className="flex gap-1 overflow-x-auto px-2 [scrollbar-width:none] sm:px-4">
 						{TABS.map((t) => {
 							const current = t.id === tab;
 							return (
