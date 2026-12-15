@@ -37,7 +37,8 @@ a change to what a licence covers.
   right, like the mailbox.
 - A held message is shown whole: "Hide signatures" and quote folding don't
   apply to it, and it never loads images from other sites, even from a sender
-  whose images you always show. Images already stored in cloudmail still show. A batch shows each recipient's own subject.
+  whose images you always show. Images already stored in cloudmail still
+  show. A batch shows each recipient's own subject.
 
 ## 1.23.0 - 2026-12-15
 
