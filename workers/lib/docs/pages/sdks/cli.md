@@ -150,6 +150,7 @@ Stderr names the hold and prints `approval_url` on a line of its own, so the ter
 cloudmail approval policy
 cloudmail approval list
 cloudmail approval show <approval-id>
+cloudmail approval attachment <approval-id> 0 0 --output-file ./quote.pdf
 cloudmail approval revise <approval-id> --body-file fixed.html
 cloudmail approval wait <approval-id>
 cloudmail approval approve <approval-id> --revision 2

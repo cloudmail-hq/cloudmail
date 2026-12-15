@@ -1,9 +1,10 @@
 package api
 
 import (
-	"io"
 	"context"
 	"fmt"
+	"io"
+	"strconv"
 	"strings"
 
 	"github.com/cloudmail-hq/cloudmail/cli/internal/fail"
@@ -558,6 +559,34 @@ func (c *Client) DownloadAttachment(
 		Method: "GET",
 		Path: mailboxPath(mailbox, "emails", emailID,
 			"attachments", attachmentID),
+		Idempotent: true,
+		Headers:    map[string]string{"Accept": "*/*"},
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return resp.Bytes, resp.Header.Get("Content-Type"), nil
+}
+
+// DownloadHeldAttachment fetches attachment `attachment` of held message
+// `message` in approval approvalID: positions from 0, as `approval show` lists
+// them. The server answers 404 once the approval is sent or rejected.
+func (c *Client) DownloadHeldAttachment(
+	ctx context.Context, mailbox, approvalID string, message, attachment int,
+) (data []byte, contentType string, err error) {
+	if err := requireMailbox(mailbox); err != nil {
+		return nil, "", err
+	}
+	if err := requireID("approval", approvalID); err != nil {
+		return nil, "", err
+	}
+	if message < 0 || attachment < 0 {
+		return nil, "", fmt.Errorf("message and attachment positions start at 0")
+	}
+	resp, err := c.Do(ctx, Request{
+		Method: "GET",
+		Path: mailboxPath(mailbox, "approvals", approvalID, "messages",
+			strconv.Itoa(message), "attachments", strconv.Itoa(attachment)),
 		Idempotent: true,
 		Headers:    map[string]string{"Accept": "*/*"},
 	})
