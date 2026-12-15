@@ -164,6 +164,20 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 					holdAt = 0;
 					return follow(v, h, sig);
 				}
+				/*
+				  Content still taller than an estimate it landed on followed more
+				  steeply there than the two measurements said: \`vmax\` switches from
+				  the width to the height once the frame is taller than it is wide.
+				  No height fits after all, so it holds at the floor like any other
+				  steep follower, never above it.
+				*/
+				var floorAt = Math.min(maxHeight, holdFloor);
+				if (h > v && v > floorAt) {
+					holdAt = floorAt;
+					posted = floorAt;
+					pending = { v: floorAt, check: true };
+					return floorAt;
+				}
 			}
 			if (pending && v !== pending.v) {
 				var p = pending;
