@@ -192,16 +192,31 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 						// Still follows the frame: back to the height it was held at.
 						target = holdAt;
 					} else {
-						// No height fits, so the floor is not limited by what the content
-						// asked for this time.
-						var floor = Math.min(maxHeight, holdFloor);
-						target = h > v && floor > v ? floor : v;
+						/*
+						  No height fits, so the frame holds at the floor, whatever height
+						  it has now. Not the current height: a document whose srcdoc was
+						  reassigned starts a fresh controller in a frame the last one left
+						  held, and holding "where it is" would add one step to the frame on
+						  every reassignment.
+						*/
+						target = Math.min(maxHeight, holdFloor);
 					}
 					holdAt = target;
 					posted = target;
-					if (target === v) return null;
-					// A jump to an estimate is checked when the frame gets there.
-					if (s < STEEP) pending = { v: target, check: true };
+					if (target === v) {
+						if (h < v - (0.02 * v + 16)) {
+							holdAt = 0;
+							return follow(v, h, sig);
+						}
+						return null;
+					}
+					/*
+					  Checked when the frame gets there, a hold as much as an estimate:
+					  rounding can make a shallow follower look steep for a step, and
+					  content that turns out well short of the held height goes back to
+					  being followed.
+					*/
+					pending = { v: target, check: true };
 					return target;
 				}
 				if (p.probe) holdAt = 0;

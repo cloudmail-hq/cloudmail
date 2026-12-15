@@ -123,9 +123,40 @@ describe("frame height controller", () => {
 	});
 
 	it("re-checks a held message on every change and holds again if it still follows", () => {
+		// 20 signature changes. Each probes once and goes back to the hold, so
+		// the frame ends where it was held and every probe costs two posts.
 		const r = simulate((v) => 200 + v, { sig: (round) => `s${Math.floor(round / 10)}` });
 		expect(r.holding).toBe(true);
-		expect(r.frame).toBeLessThanOrEqual(MAX_FRAME_HEIGHT);
+		expect(r.frame).toBe(HOLD_FLOOR);
+		expect(r.posts).toBeLessThanOrEqual(2 * 20 + 6);
+	});
+
+	it.each([
+		["100vh", (v: number) => 200 + v],
+		["200vh", (v: number) => 200 + 2 * v],
+	])("does not ratchet when srcdoc is reassigned over a held frame (%s)", (_name, content) => {
+		// Each reassignment is a fresh document, so a fresh controller, in a frame
+		// still at the height the last one left it.
+		let v = 100;
+		const seen: number[] = [];
+		for (let doc = 0; doc < 6; doc++) {
+			const c = create(MAX_FRAME_HEIGHT, HOLD_FLOOR);
+			for (let r = 0; r < 50; r++) {
+				const next = c.step(v, content(v), "s");
+				if (next !== null) v = next;
+			}
+			seen.push(v);
+		}
+		expect(seen).toEqual(Array(6).fill(HOLD_FLOOR));
+	});
+
+	it("follows again when a hold turns out far taller than the content", () => {
+		// A shallow follower whose rounding makes the last step look steep: it
+		// must not be left at the floor with a blank band under it.
+		const r = simulate((v) => Math.ceil(54 + 0.5 * v));
+		expect(r.holding).toBe(false);
+		expect(r.frame - r.need).toBeLessThanOrEqual(12);
+		expect(r.need).toBeLessThanOrEqual(r.frame);
 	});
 
 	it("caps a message taller than MAX_FRAME_HEIGHT", () => {
