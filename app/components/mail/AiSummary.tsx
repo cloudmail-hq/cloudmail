@@ -153,7 +153,11 @@ export function ThreadSummaryPanel({
 
 	return (
 		<section aria-labelledby={headingId} className="px-4 pt-3">
-			<div className="rounded-[10px] bg-ai-subtle px-3 py-2 ring-1 ring-ai-border">
+			{/*
+			  Less padding on top than below: the header button's 32px hit area
+			  already leaves room above the title.
+			*/}
+			<div className="rounded-[10px] bg-ai-subtle px-3 pb-2 pt-1 ring-1 ring-ai-border">
 				<div className="flex flex-wrap items-center gap-x-2">
 					<h3 id={headingId} className="m-0">
 						<button

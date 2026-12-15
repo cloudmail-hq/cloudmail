@@ -39,6 +39,13 @@ a change to what a licence covers.
   apply to it, and it never loads remote images, even from a sender whose
   images you always show. A batch shows each recipient's own subject.
 
+## 1.22.2 - 2026-12-15
+
+### Fixed
+
+- **The Summary card has no extra space above its title.** The gap above the
+  "Summary" line now matches the gap under the last bullet.
+
 ## 1.22.1 - 2026-12-14
 
 ### Fixed
