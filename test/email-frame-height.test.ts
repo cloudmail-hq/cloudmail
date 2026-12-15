@@ -76,9 +76,36 @@ describe("frame height controller", () => {
 		expect(r).toMatchObject({ frame: 300, holding: false });
 	});
 
+	it.each([
+		["min-height 50vh in a short message", (v: number) => 100 + Math.max(50, 0.5 * v), 200],
+		["60vh", (v: number) => 200 + 0.6 * v, 500],
+		["80vh", (v: number) => 100 + 0.8 * v, 500],
+	])("sizes a shallow follower to the height it needs (%s)", (_name, content, fits) => {
+		// Below a slope of 1 a height fits, and the frame goes there: the whole
+		// message, without a blank band under it or a scrollbar inside.
+		const r = simulate(content);
+		expect(r.frame).toBeGreaterThanOrEqual(fits);
+		expect(r.frame).toBeLessThanOrEqual(fits * 1.03 + 10);
+		expect(r.need).toBeLessThanOrEqual(r.frame);
+		expect(r.posts).toBeLessThan(6);
+	});
+
+	it("follows again when a jump lands well past what the content needs", () => {
+		// Looked like 0.5vh in the first two measurements, then a reflow that has
+		// nothing to do with the viewport left it at 120px.
+		const r = simulate((v, round) => (round < 2 ? 100 + 0.5 * v : 120));
+		expect(r).toMatchObject({ frame: 120, holding: false });
+	});
+
 	it("keeps a held frame at least HOLD_FLOOR tall when the message needs it", () => {
 		const r = simulate((v) => 200 + v);
 		expect(r.frame).toBeGreaterThanOrEqual(HOLD_FLOOR);
+	});
+
+	it("signs which details elements are open, not how many", () => {
+		const doc = buildEmailDocument({ cleanBody: "<p>Hi</p>", autoSize: true, theme: "light" });
+		expect(doc).not.toContain('querySelectorAll("details[open]").length');
+		expect(doc).toMatch(/details\[j\]\.open \? "1" : "0"/);
 	});
 
 	it("does not mistake images arriving during a resize for following", () => {

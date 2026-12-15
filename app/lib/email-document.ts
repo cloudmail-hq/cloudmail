@@ -79,21 +79,28 @@ export const HOLD_FLOOR = 640;
  * reported, and the next measurement at the new viewport says how the content
  * responded. Content that does not depend on the viewport stays where it was.
  * Content that grows by at least `SLOPE` of what the frame grew is following the
- * frame. At a slope of 1 or more no height ever fits, and below it the fixed
- * point is at most twice the rest of the message, so following stops there.
+ * frame. What happens next depends on how steeply it follows:
  *
- * The frame then holds its height, or `holdFloor` if that is taller and the
- * message needs it, and the rest of the message scrolls inside it. The floor is
- * there because detection happens early, often while the frame still has the
- * 100px it starts at, and a message read through a 200px slot is no better than
- * one that never stops growing. Nothing is cropped, and nothing is removed from
- * the message.
+ * - Below `STEEP` a height that fits exists. Content of `c + s*v` fits a frame
+ *   of `c / (1 - s)`, and the two measurements give `s` and `c`, so the frame
+ *   goes straight to that height (with a small margin) and the message is shown
+ *   whole. Following it one report at a time would get there too, only slowly.
+ *   The jump is checked when the frame lands: content well short of the
+ *   estimate only looked like it followed, and the frame follows it again.
+ * - At `STEEP` or above no height fits, or the one that does is unreasonably
+ *   far away. The frame holds its height, or `holdFloor` if that is taller and
+ *   the message needs it, and the rest of the message scrolls inside it. The
+ *   floor is there because detection happens early, often while the frame
+ *   still has the 100px it starts at, and a message read through a 200px slot
+ *   is no better than one that never stops growing.
+ *
+ * Nothing is cropped, and nothing is removed from the message.
  *
  * ## Why images do not trip it
  *
  * An image arriving between a report and the resize that answers it also makes
  * the content grow while the frame grows. The caller passes a `sig`: the width,
- * and each image's size and state. Growth is only judged while it stays the
+ * each image's size and state, and which details elements are open. Growth is only judged while it stays the
  * same, so an image that arrived in that gap is followed like any other.
  *
  * ## Why a hold is not permanent
@@ -114,6 +121,7 @@ export const HOLD_FLOOR = 640;
  */
 export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeight, holdFloor) {
 	var SLOPE = 0.5;
+	var STEEP = 0.9;
 	var MIN_GROWTH = 4;
 	var SMALL_STEPS = 3;
 	var posted = 0;
@@ -144,6 +152,19 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 	return {
 		holding: function () { return holdAt > 0; },
 		step: function (v, h, sig) {
+			if (pending && pending.check) {
+				if (v !== pending.v) return null;
+				pending = null;
+				/*
+				  Content that really follows the frame lands within the margin of
+				  the estimate. Content well short of it only looked as if it did,
+				  so the frame goes back to following what it measures.
+				*/
+				if (h < v - (0.02 * v + 16)) {
+					holdAt = 0;
+					return follow(v, h, sig);
+				}
+			}
 			if (pending && v !== pending.v) {
 				var p = pending;
 				pending = null;
@@ -155,20 +176,33 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 				if (tracked) {
 					small = 0;
 					holdSig = sig;
-					if (p.probe) {
-						posted = holdAt;
-						return holdAt;
+					var s = dh / dv;
+					var target;
+					if (s < STEEP) {
+						/*
+						  Below a slope of 1 there is a height that fits: content of
+						  c + s*v fits a frame of c / (1 - s). Two measurements give s and
+						  c, so the frame goes straight there instead of creeping up to
+						  it one report at a time. The margin covers the rounding in the
+						  two measurements, which is a few pixels at most.
+						*/
+						var fixed = (h - s * v) / (1 - s);
+						target = Math.min(maxHeight, Math.ceil(fixed * 1.01) + 8);
+					} else if (p.probe) {
+						// Still follows the frame: back to the height it was held at.
+						target = holdAt;
+					} else {
+						// No height fits, so the floor is not limited by what the content
+						// asked for this time.
+						var floor = Math.min(maxHeight, holdFloor);
+						target = h > v && floor > v ? floor : v;
 					}
-					// Content that follows the frame needs more than any height, so the
-					// floor is not limited by what it asked for this time.
-					var floor = Math.min(maxHeight, holdFloor);
-					if (h > v && floor > v) {
-						holdAt = floor;
-						posted = floor;
-						return floor;
-					}
-					holdAt = v;
-					return null;
+					holdAt = target;
+					posted = target;
+					if (target === v) return null;
+					// A jump to an estimate is checked when the frame gets there.
+					if (s < STEEP) pending = { v: target, check: true };
+					return target;
 				}
 				if (p.probe) holdAt = 0;
 			}
@@ -395,7 +429,12 @@ ${HEIGHT_CONTROLLER_SOURCE}
 			var img = imgs[i];
 			s += "|" + img.naturalWidth + "x" + img.naturalHeight + (img.complete ? "c" : "");
 		}
-		return s + "|" + content.querySelectorAll("details[open]").length;
+		// Which ones are open, not how many: opening one of a named group closes
+		// another and leaves the count the same.
+		var details = content.getElementsByTagName("details");
+		s += "|";
+		for (var j = 0; j < details.length; j++) s += details[j].open ? "1" : "0";
+		return s;
 	}
 
 	function layout() {

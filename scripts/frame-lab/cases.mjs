@@ -48,15 +48,22 @@ export const FOLLOWS = [
 	["padding-vh", tall("padding-top:100vh")],
 	["nested", `${TEXT}<div style="min-height:50vh"><div style="min-height:100vh">deep</div></div>${END}`],
 	["in-wide-table", `<table width="900" style="width:900px"><tr><td style="height:100vh">wide and tall</td></tr></table>${END}`],
-	["with-images", `${TEXT}<div style="height:100vh">tall</div>${[1, 2, 3].map((n) => `<img src="/img/${n}?d=${300 * n}&w=600&h=300">`).join("")}${END}`],
+	["with-images", `${TEXT}<div style="height:100vh">tall</div>${[1, 2, 3].map((n) => `<img src="/img/${n}?d=${n}&w=600&h=300">`).join("")}${END}`],
 	// Width units do not follow the frame's height. Listed so they are shown to
 	// stay bounded too, at the height they actually ask for.
+	// Shallow followers: a height fits, and the frame should find it rather than
+	// hold at the floor with a blank band below.
+	["min-50vh-short", `<p>Short.</p><div style="min-height:50vh">block</div>${END}`],
+	["80vh", tall("height:80vh")],
+	// A named details group: opening the second closes the first, so the count
+	// of open ones stays at one while what is open changes.
+	["details-group", `${TEXT}<details name="g" open><summary>One</summary><div style="height:100vh">tall</div></details><details name="g" id="two"><summary>Two</summary><p>Short.</p></details>${END}`],
 	["vw", tall("height:100vw")],
 	["vi", tall("height:100vi")],
 ];
 
 const IMAGES = [1, 2, 3, 4, 5]
-	.map((n) => `<p>Picture ${n}</p><img src="/img/${n}?d=${250 + 350 * n}&w=600&h=${200 + 40 * n}">`)
+	.map((n) => `<p>Picture ${n}</p><img src="/img/${n}?d=${n + 1}&w=600&h=${200 + 40 * n}">`)
 	.join("");
 
 const TABLE_ROWS = Array.from({ length: 12 }, (_, i) => `<tr><td width="300">Row ${i + 1}</td><td width="300">Item</td><td width="300">$${(i + 1) * 3}.00</td></tr>`).join("");
