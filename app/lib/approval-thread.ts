@@ -86,3 +86,17 @@ export function heldAsEmail(
 		attachments: [],
 	};
 }
+
+/**
+ * The search params once approval `id` has finished, or null to leave the page
+ * as it is because the reviewer has since opened another one.
+ *
+ * Read from the live `location.search`: an approve or reject that started on A
+ * finishes in a closure whose router params still say A, so they cannot tell.
+ */
+export function searchWithoutApproval(search: string, id: string): URLSearchParams | null {
+	const params = new URLSearchParams(search);
+	if (params.get("id") !== id) return null;
+	params.delete("id");
+	return params;
+}

@@ -26,7 +26,7 @@ import MessageCard from "~/components/mail/MessageCard";
 import { Button } from "~/components/ui/button";
 import { EmptyState } from "~/components/ui/page";
 import { draftFromMessage, draftProblem, editsFromDraft, needsHtmlMode, tabForStatus, type ApprovalDraft } from "~/lib/approval-edit";
-import { conversationLayout, heldAsEmail } from "~/lib/approval-thread";
+import { conversationLayout, heldAsEmail, searchWithoutApproval } from "~/lib/approval-thread";
 import { cn } from "~/lib/utils";
 import { errorMessage, showToast } from "~/lib/toast";
 import { confirmAction } from "~/lib/confirm";
@@ -654,13 +654,12 @@ export default function MailApprovalsRoute() {
 		});
 	// A send or reject finishing closes its approval only if it is still the
 	// one open: the reviewer may have moved on, and may be editing another.
-	const closeIfOpen = (id: string) =>
-		setParams((p) => {
-			if (p.get("id") !== id) return p;
-			const next = new URLSearchParams(p);
-			next.delete("id");
-			return next;
-		});
+	// The live URL is read, not the router's copy: a send that started on A
+	// finishes in a closure that still holds A's search params.
+	const closeIfOpen = (id: string) => {
+		const next = searchWithoutApproval(window.location.search, id);
+		if (next !== null) setParams(next);
+	};
 	// Opening another approval or tab unmounts the editor, so unsaved edits are confirmed lost first.
 	const leaveTo = async (id: string | null, then?: () => void) => {
 		if (id === selected?.id && !then) return;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { conversationLayout, heldAsEmail } from "../app/lib/approval-thread";
+import { conversationLayout, heldAsEmail, searchWithoutApproval } from "../app/lib/approval-thread";
 import { resolveHeldConversation } from "../workers/durableObject/references";
 import { present, withConversations } from "../workers/routes/approvals";
 import type { ApprovalRecord } from "../workers/durableObject/approvals";
@@ -284,5 +284,16 @@ describe("held message body in the card", () => {
 		const { splitCardBody } = await load();
 		const body = "Hi Bob,\n\n**Total**: see https://pay.example/x";
 		expect(splitCardBody(body, { ownMail: true, hideSignatures: false, wholeBody: true }).visible).toBe(body);
+	});
+});
+
+describe("searchWithoutApproval", () => {
+	it("closes the approval that finished", () => {
+		expect(searchWithoutApproval("?id=apr_a&x=1", "apr_a")?.toString()).toBe("x=1");
+	});
+
+	it("leaves another approval open: A finishing while B is being edited", () => {
+		expect(searchWithoutApproval("?id=apr_b", "apr_a")).toBeNull();
+		expect(searchWithoutApproval("", "apr_a")).toBeNull();
 	});
 });
