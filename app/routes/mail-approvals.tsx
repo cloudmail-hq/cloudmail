@@ -652,6 +652,15 @@ export default function MailApprovalsRoute() {
 			else next.delete("id");
 			return next;
 		});
+	// A send or reject finishing closes its approval only if it is still the
+	// one open: the reviewer may have moved on, and may be editing another.
+	const closeIfOpen = (id: string) =>
+		setParams((p) => {
+			if (p.get("id") !== id) return p;
+			const next = new URLSearchParams(p);
+			next.delete("id");
+			return next;
+		});
 	// Opening another approval or tab unmounts the editor, so unsaved edits are confirmed lost first.
 	const leaveTo = async (id: string | null, then?: () => void) => {
 		if (id === selected?.id && !then) return;
@@ -748,7 +757,7 @@ export default function MailApprovalsRoute() {
 						key={selected.id}
 						mailboxId={mailboxId}
 						approval={selected}
-						onDone={() => select(null)}
+						onDone={() => closeIfOpen(selected.id)}
 						onBack={() => select(null)}
 						onUnsavedChange={setDetailUnsaved}
 					/>
