@@ -158,6 +158,48 @@ describe("frame height controller", () => {
 		expect(r.frame).toBe(HOLD_FLOOR);
 	});
 
+	it.each([
+		["min(100vh, 600px) over 300px of text", (v: number) => 300 + Math.min(v, 600), 900],
+		["vmin on a 640px column", (v: number) => 120 + Math.min(v, 640), 760],
+		["100vh with max-height: 600px", (v: number) => 100 + Math.min(v, 600), 700],
+	])("fits a follower with a cap once the frame is past it (%s)", (_name, content, fits) => {
+		// Follows at a slope of 1 below the cap and not at all above it, so a
+		// height fits there. On main the loop found it; the hold must too.
+		const r = simulate(content);
+		expect(r).toMatchObject({ frame: fits, holding: false });
+	});
+
+	it("holds a follower whose cap is more than one probe above the floor", () => {
+		// The limit of a single probe: at the floor this content asks for 740px,
+		// still under its 900px cap, so the probe still sees it follow. It is
+		// held and scrolls inside rather than probing up step by step, which
+		// would make every viewport follower bounce on every image load.
+		const r = simulate((v) => 100 + Math.min(v, 900));
+		expect(r).toMatchObject({ frame: HOLD_FLOOR, holding: true });
+	});
+
+	it("holds a steep turn below the floor at the floor, and keeps it across srcdoc", () => {
+		// calc(50vh + 50vmax + 50px) at a 420px column: the estimate from the
+		// shallow part is 590px, where the content has already turned steep.
+		const content = (v: number) => 78 + 0.5 * v + 0.5 * Math.max(v, 420);
+		const first = simulate(content);
+		expect(first).toMatchObject({ frame: HOLD_FLOOR, holding: true });
+		let v = first.frame;
+		for (let doc = 0; doc < 4; doc++) {
+			const c = create(MAX_FRAME_HEIGHT, HOLD_FLOOR);
+			for (let r = 0; r < 50; r++) {
+				const next = c.step(v, content(v), "s");
+				if (next !== null) v = next;
+			}
+			expect(v).toBe(HOLD_FLOOR);
+		}
+	});
+
+	it("reports when a details element toggles, even with no change in size", () => {
+		const doc = buildEmailDocument({ cleanBody: "<p>Hi</p>", autoSize: true, theme: "light" });
+		expect(doc).toContain('addEventListener("toggle", schedule, true)');
+	});
+
 	it("follows again when a hold turns out far taller than the content", () => {
 		// A shallow follower whose rounding makes the last step look steep: it
 		// must not be left at the floor with a blank band under it.

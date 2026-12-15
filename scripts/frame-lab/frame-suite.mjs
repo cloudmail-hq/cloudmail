@@ -42,8 +42,11 @@ mkdirSync(OUT, { recursive: true });
 const MAX_FRAME_HEIGHT = 20000;
 /** Follow the frame at a slope below 1, so a height fits and must be found. */
 const SHALLOW = new Set(["60vh", "80vh", "min-50vh-short"]);
-/** In FOLLOWS, but fit without a hold: vmin/vw/vi follow the width, not the height. */
-const FITS = new Set(["vmin", "vw", "vi"]);
+/**
+ * In FOLLOWS, but a height fits and must be found: vw/vi follow the width,
+ * not the height, and the rest stop following at a cap.
+ */
+const FITS = new Set(["vmin", "vw", "vi", "min-vh-px", "max-height-vh"]);
 /** The controller's floor for a held frame (HOLD_FLOOR in email-document.ts). */
 const HOLD_FLOOR = 640;
 
@@ -213,7 +216,7 @@ async function runCase(kind, name, html) {
 		// Ordinary mail, mail that fits once a following block is closed, and a
 		// shallow follower (a height fits) must all be shown whole, and without
 		// more than a small margin of blank frame under them.
-		const whole = kind === "ordinary" || step === "open-two" || SHALLOW.has(name);
+		const whole = kind === "ordinary" || step === "open-two" || SHALLOW.has(name) || FITS.has(name);
 		if (whole && inside.scrolls) problems.push(`scrolls inside the frame (${inside.scrollHeight} > ${inside.viewport})`);
 		if (whole && inside.blank > 0.04 * inside.viewport + 12) problems.push(`${inside.blank}px of blank frame under the message`);
 		out.steps.push({ width: step, ...s, ...inside, problems });

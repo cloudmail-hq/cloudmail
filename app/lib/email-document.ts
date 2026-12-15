@@ -128,6 +128,7 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 	var pending = null;
 	var holdAt = 0;
 	var holdSig = null;
+	var landed = null;
 	var small = 0;
 
 	function post(height, v, h, sig, probe) {
@@ -178,6 +179,18 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 					pending = { v: floorAt, check: true };
 					return floorAt;
 				}
+				/*
+				  Held, and the content wants more. One probe at the height it asks
+				  for, once per signature: a follower with a cap (\`min(100vh, 600px)\`,
+				  \`max-height\` on a vh block, \`vmin\` past the column's width) stops
+				  following there and fits, so the probe lands and the frame follows
+				  it. A real follower grows with the probe and goes back to the hold.
+				  Once per signature, so the probe and the hold never take turns.
+				*/
+				if (h > v && holdAt > 0 && landed !== sig) {
+					landed = sig;
+					if (holdAt < maxHeight) return post(Math.min(h, maxHeight), v, h, sig, true);
+				}
 			}
 			if (pending && v !== pending.v) {
 				var p = pending;
@@ -203,8 +216,14 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 						var fixed = (h - s * v) / (1 - s);
 						target = Math.min(maxHeight, Math.ceil(fixed * 1.01) + 8);
 					} else if (p.probe) {
-						// Still follows the frame: back to the height it was held at.
-						target = holdAt;
+						/*
+						  Still follows the frame: back to the hold, and never below the
+						  floor. A hold that started as a shallow estimate under it (a
+						  follower that turned steep past the estimate) moves up to it, so
+						  the next document settles at the same height as this one.
+						*/
+						target = Math.max(holdAt, Math.min(maxHeight, holdFloor));
+						landed = sig;
 					} else {
 						/*
 						  No height fits, so the frame holds at the floor, whatever height
@@ -214,6 +233,9 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 						  every reassignment.
 						*/
 						target = Math.min(maxHeight, holdFloor);
+						// Measured as steep from the floor up, so there is no cap above it
+						// for a landing probe to find.
+						if (p.v >= target) landed = sig;
 					}
 					holdAt = target;
 					posted = target;
@@ -243,6 +265,7 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 					return follow(v, h, sig);
 				}
 				if (holdAt >= maxHeight) return null;
+				landed = sig;
 				return post(Math.min(h, maxHeight), v, h, sig, true);
 			}
 			return follow(v, h, sig);
@@ -505,6 +528,11 @@ ${HEIGHT_CONTROLLER_SOURCE}
 	setTimeout(layout, 400);
 	window.addEventListener("load", layout);
 	window.addEventListener("resize", schedule);
+	// A details element is part of the signature, and toggling one in a named
+	// group can leave the content's size as it was, which the observer below
+	// would never report. \`toggle\` does not bubble, so it is caught on the way
+	// down.
+	if (content) content.addEventListener("toggle", schedule, true);
 
 	if (typeof ResizeObserver === "function") {
 		// The content wrapper is never written to by layout(), so observing it

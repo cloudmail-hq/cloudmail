@@ -58,6 +58,9 @@ export const FOLLOWS = [
 	// A named details group: opening the second closes the first, so the count
 	// of open ones stays at one while what is open changes.
 	["details-group", `${TEXT}<details name="g" open><summary>One</summary><div style="height:100vh">tall</div></details><details name="g" id="two"><summary>Two</summary><p>Short.</p></details>${END}`],
+	// Followers with a cap: they stop following past it, so a height fits.
+	["min-vh-px", `${TEXT}<div style="height:min(100vh, 600px)">capped hero</div><div style="height:300px">text below</div>${END}`],
+	["max-height-vh", `${TEXT}<div style="height:100vh;max-height:600px">capped hero</div><div style="height:300px">text below</div>${END}`],
 	["vw", tall("height:100vw")],
 	["vi", tall("height:100vi")],
 ];
