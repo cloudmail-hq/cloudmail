@@ -607,7 +607,8 @@ export interface HeldMessage {
 	subject: string;
 	html: string | null;
 	text: string | null;
-	attachments: { filename: string; type: string }[];
+	/** `disposition` and `content_id` come from newer Workers: an inline part is a `cid:` image in the body. */
+	attachments: { filename: string; type: string; disposition?: "attachment" | "inline"; content_id?: string | null }[];
 	send_at: string | null;
 	bulk: boolean;
 }

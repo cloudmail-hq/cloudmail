@@ -147,6 +147,30 @@ def test_download_bytes_and_stream(cm):
     assert buf.getvalue() == b"From x\n"
 
 
+def test_download_is_not_retried_after_bytes_reach_dest(sleeps):
+    class Broken(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"ABC"
+            raise httpx.ReadError("connection dropped")
+
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            return httpx.Response(200, stream=Broken())
+        return httpx.Response(200, content=b"ABCDEF")
+
+    client = Cloudmail(BASE, "ttk_abc_def", sleep=sleeps.append, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    buf = io.BytesIO()
+    with pytest.raises(Exception):
+        client.approvals.attachment(MB, "apr_1", 0, 1, dest=buf)
+    # One request, so the destination never holds the bytes twice.
+    assert len(calls) == 1
+    assert calls[0].endswith("/approvals/apr_1/messages/0/attachments/1")
+    assert buf.getvalue() == b"ABC"
+
+
 @respx.mock
 def test_download_error_raises(cm):
     respx.get(f"{BASE}{MB_PATH}/emails/e1/attachments/x").mock(return_value=httpx.Response(404, json={"error": "Attachment not found"}))

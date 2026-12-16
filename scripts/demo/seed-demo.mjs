@@ -413,7 +413,20 @@ async function phaseApi() {
 			replyRef
 				? `/api/v1/mailboxes/${encodeURIComponent(a.mailbox)}/emails/${encodeURIComponent(replyRef)}/reply`
 				: `/api/v1/mailboxes/${encodeURIComponent(a.mailbox)}/emails`,
-			{ from: { email: a.mailbox, name: a.fromName }, to: a.to, subject: a.subject, html: a.html },
+			{
+				from: { email: a.mailbox, name: a.fromName },
+				to: a.to,
+				subject: a.subject,
+				html: a.html,
+				...(a.inline
+					? {
+							attachments: a.inline.map((i) => {
+								const f = makeAttachment(i);
+								return { content: f.data.toString("base64"), filename: f.filename, type: f.mime, disposition: "inline", contentId: i.contentId };
+							}),
+						}
+					: {}),
+			},
 			{ token: tokens[a.tokenName] },
 		);
 		console.log(`held for approval: ${held.status} ${a.subject}`);

@@ -38,6 +38,9 @@ import * as sequences from "../lib/sequences";
 import { trackingBaseUrlFromRequest } from "../lib/tracking-send";
 import { approvalBase } from "../lib/approval-link";
 import { MARKDOWN_MAX_CHARS } from "../../shared/markdown-email";
+import { isBlockedAttachment } from "../../shared/attachment-types";
+import { canServeInline } from "../lib/attachments";
+import { serveR2Object } from "../lib/r2-download";
 
 type AppContext = Context<MailboxContext>;
 
@@ -223,7 +226,17 @@ export function present(a: ApprovalRecord, at: PresentContext) {
 			subject: m.subject,
 			html: m.html ?? null,
 			text: m.text ?? null,
-			attachments: (m.attachments ?? []).map((x) => ({ filename: x.filename, type: x.type })),
+			/**
+			 * `disposition` and `content_id` say which parts the body shows with
+			 * `cid:`; the bytes are at `…/:id/messages/:m/attachments/:a`, by
+			 * position, while the approval is pending or failed.
+			 */
+			attachments: (m.attachments ?? []).map((x) => ({
+				filename: x.filename,
+				type: x.type,
+				disposition: x.disposition,
+				content_id: x.contentId ?? null,
+			})),
 			send_at: m.sendAt ?? null,
 			bulk: m.kind === "bulk",
 			/** `false`: the sender asked for no open/click tracking on this message. Null follows the mailbox. */
@@ -292,6 +305,57 @@ approvalRoutes.get(`${BASE}/:id`, requireCapability("read"), async (c) => {
 	const row = (await c.var.mailboxStub.getSendApproval(c.req.param("id"))) as ApprovalRecord | null;
 	if (!row) return c.json({ error: "Approval not found" }, 404);
 	return c.json({ approval: await presentWithDelivery(c, row) });
+});
+
+/**
+ * The stored part at message `m`, attachment `a` of a held batch, or null.
+ * Positions come from the request, but the R2 key always comes from the row,
+ * so a request can only reach bytes this approval stashed. Pure; exported for
+ * tests.
+ */
+export function heldAttachmentAt(row: Pick<ApprovalRecord, "payload">, m: string, a: string): HeldAttachment | null {
+	if (!/^\d{1,3}$/.test(m) || !/^\d{1,3}$/.test(a)) return null;
+	const payload = row.payload as { batch?: HeldBatch };
+	const part = payload.batch?.messages[Number(m)]?.attachments?.[Number(a)];
+	return part && part.key.startsWith("held/") ? part : null;
+}
+/** Statuses whose held attachments can still be read: the ones that may still be sent. */
+const HELD_ATTACHMENT_STATUSES: ReadonlySet<string> = new Set(["pending", "failed"]);
+
+type HeldAttachment = NonNullable<HeldBatch["messages"][number]["attachments"]>[number];
+
+/**
+ * One held attachment's bytes: how the approval page shows the images a held
+ * body refers to with `cid:`, and a download for the rest. Reading, like the
+ * approval itself. The stash is removed once the message is sent or rejected,
+ * so a decided approval answers 404.
+ */
+approvalRoutes.get(`${BASE}/:id/messages/:m/attachments/:a`, requireCapability("read"), async (c) => {
+	const row = await loadRow(c);
+	if (!row) return c.json({ error: "Approval not found" }, 404);
+	// Only while it can still be sent. The stash is removed on send and reject,
+	// but a failed removal is only logged, so the status decides.
+	if (!HELD_ATTACHMENT_STATUSES.has(row.status)) return c.json({ error: "Attachment not found" }, 404);
+	const part = heldAttachmentAt(row, c.req.param("m"), c.req.param("a"));
+	if (!part) return c.json({ error: "Attachment not found" }, 404);
+	// The send schema refuses these, but a stored row is not re-trusted.
+	if (isBlockedAttachment(part.filename)) {
+		return c.json({ error: "This attachment was blocked because its file type can run code on your computer.", blocked: true }, 403);
+	}
+	const headers = new Headers();
+	headers.set("Content-Type", part.type || "application/octet-stream");
+	const sanitized = part.filename.replace(/[\x00-\x1f"\\]/g, "_");
+	headers.set(
+		"Content-Disposition",
+		canServeInline(part.type, c.req.query("disposition"))
+			? "inline"
+			: `attachment; filename="${sanitized}"; filename*=UTF-8''${encodeURIComponent(part.filename)}`,
+	);
+	// Never reused from the browser cache: every read passes the route's check.
+	headers.set("Cache-Control", "no-store");
+	headers.set("X-Content-Type-Options", "nosniff");
+	const res = await serveR2Object(c.env.BUCKET, part.key, c.req.raw, headers);
+	return res ?? c.json({ error: "Attachment file not found" }, 404);
 });
 
 /** Ids of a token and every ancestor it was minted from. */
