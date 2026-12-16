@@ -4,7 +4,7 @@
 import DOMPurify from "dompurify";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useThemeStore } from "~/hooks/useThemeStore";
-import { buildEmailDocument } from "~/lib/email-document";
+import { buildEmailDocument, MAX_FRAME_HEIGHT } from "~/lib/email-document";
 
 /*
  * The document itself — its CSS, its CSP, the fit-and-measure script — moved to
@@ -110,7 +110,11 @@ export default function EmailIframe({
 				typeof event.data.height === "number" &&
 				event.data.height > 0
 			) {
-				setHeight(maxHeight === undefined ? event.data.height : Math.min(event.data.height, maxHeight));
+				// Clamped here as well as in the frame: the frame runs the sender's
+				// document, so its word on how tall it is cannot be the only bound.
+				// A caller's own cap (approvals) applies on top.
+				const reported = Math.min(Math.ceil(event.data.height), MAX_FRAME_HEIGHT);
+				setHeight(maxHeight === undefined ? reported : Math.min(reported, maxHeight));
 			}
 		},
 		[autoSize, maxHeight],

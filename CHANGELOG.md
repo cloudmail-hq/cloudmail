@@ -24,6 +24,19 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.24.1 - 2026-12-15
+
+### Fixed
+
+- **A message can no longer grow without end in the reader.** A message
+  sized to the window (`height: 100vh` and every other way of writing it)
+  made the reader's frame grow, which made the message grow, on and on. The
+  frame now notices when a message's height follows its own, stops growing,
+  and lets the rest of the message scroll inside it. Ordinary mail, wide
+  newsletters and mail whose pictures load one by one keep their full
+  height as before. A frame is also never taller than 20,000px; a longer
+  message scrolls for the rest.
+
 ## 1.24.0 - 2026-12-15
 
 ### Changed
