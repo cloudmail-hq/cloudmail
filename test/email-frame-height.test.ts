@@ -30,7 +30,10 @@ const create = new Function(`${HEIGHT_CONTROLLER_SOURCE}; return createHeightCon
  * Run the loop: the frame starts at 100px, every posted height is applied, and
  * the content is measured again at the new viewport.
  */
-function simulate(content: (v: number, round: number) => number, { rounds = 200, sig = (_r: number) => "s" } = {}) {
+function simulate(
+	content: (v: number, round: number) => number,
+	{ rounds = 200, sig = (_r: number) => "s", short = 0 } = {},
+) {
 	const c = create(MAX_FRAME_HEIGHT, HOLD_FLOOR);
 	let v = 100;
 	let posts = 0;
@@ -38,7 +41,9 @@ function simulate(content: (v: number, round: number) => number, { rounds = 200,
 		const next = c.step(v, content(v, r), sig(r));
 		if (next !== null) {
 			posts++;
-			v = next;
+			// \`short\`: the viewport the frame reports back, below 100% zoom, is
+			// often a pixel under the height that was set.
+			v = next - short;
 		}
 	}
 	return { frame: v, holding: c.holding(), posts, need: content(v, rounds) };
@@ -198,6 +203,39 @@ describe("frame height controller", () => {
 	it("reports when a details element toggles, even with no change in size", () => {
 		const doc = buildEmailDocument({ cleanBody: "<p>Hi</p>", autoSize: true, theme: "light" });
 		expect(doc).toContain('addEventListener("toggle", schedule, true)');
+	});
+
+	describe("when the viewport comes back a pixel short (below 100% zoom)", () => {
+		it("still fits a follower with a cap", () => {
+			const r = simulate((v) => 300 + Math.min(v, 600), { short: 1 });
+			expect(r.holding).toBe(false);
+			expect(r.frame).toBeGreaterThanOrEqual(899);
+		});
+
+		it("still lets a held message go back to following", () => {
+			const r = simulate((v, round) => (round < 20 ? 200 + v : 1500), { short: 1, sig: (round) => (round < 20 ? "a" : "b") });
+			expect(r).toMatchObject({ frame: 1499, holding: false });
+		});
+
+		it("still sizes a shallow follower whose image arrives later", () => {
+			const r = simulate((v, round) => 200 + 0.6 * v + (round < 20 ? 0 : 400), { short: 1, sig: (round) => (round < 20 ? "a" : "b") });
+			expect(r.need).toBeLessThanOrEqual(r.frame + 1);
+			expect(r.frame - r.need).toBeLessThanOrEqual(40);
+		});
+
+		it("still holds a steep follower at the floor", () => {
+			const r = simulate((v) => 200 + v, { short: 1 });
+			expect(r.holding).toBe(true);
+			expect(r.frame).toBeGreaterThanOrEqual(HOLD_FLOOR - 1);
+			expect(r.frame).toBeLessThanOrEqual(HOLD_FLOOR);
+		});
+	});
+
+	it("follows a capped message down once it fits under the cap", () => {
+		// 30,000px of content, capped, then a reflow to 900px with nothing in the
+		// signature changing.
+		const r = simulate((_v, round) => (round < 5 ? 30000 : 900));
+		expect(r).toMatchObject({ frame: 900, holding: false });
 	});
 
 	it("follows again when a hold turns out far taller than the content", () => {

@@ -131,6 +131,14 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 	var landed = null;
 	var small = 0;
 
+	/*
+	  The frame's viewport, read as \`innerHeight\`, is not always the height that
+	  was posted: below 100% zoom it often comes back a pixel short. Every check
+	  that waits for the frame to arrive at a height allows for that pixel, or a
+	  check that never resolves would freeze the frame where it stopped.
+	*/
+	function at(v, height) { return Math.abs(v - height) <= 1; }
+
 	function post(height, v, h, sig, probe) {
 		if (height === posted) return null;
 		posted = height;
@@ -154,7 +162,7 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 		holding: function () { return holdAt > 0; },
 		step: function (v, h, sig) {
 			if (pending && pending.check) {
-				if (v !== pending.v) return null;
+				if (!at(v, pending.v)) return null;
 				pending = null;
 				/*
 				  Content that really follows the frame lands within the margin of
@@ -192,7 +200,7 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 					if (holdAt < maxHeight) return post(Math.min(h, maxHeight), v, h, sig, true);
 				}
 			}
-			if (pending && v !== pending.v) {
+			if (pending && !at(v, pending.v)) {
 				var p = pending;
 				pending = null;
 				var dv = v - p.v;
@@ -239,7 +247,7 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 					}
 					holdAt = target;
 					posted = target;
-					if (target === v) {
+					if (at(v, target)) {
 						if (h < v - (0.02 * v + 16)) {
 							holdAt = 0;
 							return follow(v, h, sig);
@@ -258,7 +266,17 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 				if (p.probe) holdAt = 0;
 			}
 			if (holdAt > 0) {
-				if (pending || v !== holdAt || sig === holdSig) return null;
+				/*
+				  Held at the cap, the content has been checked against nothing: it
+				  was too tall to follow. It is followed again once it fits under the
+				  cap, signature or not, so a message that reflows shorter does not
+				  leave thousands of pixels of empty frame.
+				*/
+				if (!pending && holdAt >= maxHeight && h < v - (0.02 * v + 16)) {
+					holdAt = 0;
+					return follow(v, h, sig);
+				}
+				if (pending || !at(v, holdAt) || sig === holdSig) return null;
 				holdSig = sig;
 				if (h <= v) {
 					holdAt = 0;
