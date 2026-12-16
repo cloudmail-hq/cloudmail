@@ -2,7 +2,7 @@
 /**
  * Headless Chromium suite for the auto-sized message frame.
  *
- *   node scripts/frame-lab/frame-suite.mjs [out-dir] [--only a,b] [--baseline dir]
+ *   node scripts/frame-lab/frame-suite.mjs [out-dir] [--only a,b] [--baseline dir] [--scale 0.833]
  *
  * Bundles `entry.tsx` (the real `prepareEmailHtml`, the real `EmailIframe`
  * with its DOMPurify options, the real `buildEmailDocument`), serves it with a
@@ -37,6 +37,9 @@ const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : und
 const OUT = resolve(args.find((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--")) ?? "frame-lab-out");
 const ONLY = (flag("--only") ?? "").split(",").filter(Boolean);
 const BASELINE = flag("--baseline");
+// Device scale, as a browser zoom below 100% sets it: `innerHeight` inside the
+// frame then often comes back a pixel short of the height that was posted.
+const SCALE = Number(flag("--scale") ?? 1);
 mkdirSync(OUT, { recursive: true });
 
 const MAX_FRAME_HEIGHT = 20000;
@@ -121,7 +124,7 @@ const browser = await chromium.launch({
 	executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium",
 	args: ["--no-sandbox", "--disable-dev-shm-usage"],
 });
-const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+const page = await browser.newPage({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: SCALE });
 await page.goto(BASE);
 
 const frameHeight = () => page.evaluate(() => parseFloat(document.querySelector("iframe")?.style.height || "0"));
@@ -244,7 +247,7 @@ for (const [kind, name, html] of all) {
 
 writeFileSync(join(OUT, "results.json"), JSON.stringify(results, null, "\t"));
 const failed = results.filter((r) => !r.pass);
-console.log(`\n${results.length - failed.length}/${results.length} passed${BASELINE ? ` (baseline: ${BASELINE})` : ""}`);
+console.log(`\n${results.length - failed.length}/${results.length} passed${BASELINE ? ` (baseline: ${BASELINE})` : ""}${SCALE !== 1 ? ` at scale ${SCALE}` : ""}`);
 await browser.close();
 server.close();
 process.exit(failed.length ? 1 : 0);
