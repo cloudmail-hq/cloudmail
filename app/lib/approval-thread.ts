@@ -9,6 +9,7 @@
 
 import { bareMessageId } from "shared/message-ids";
 import { Folders } from "shared/folders";
+import { referencedContentIds } from "shared/compose-quote";
 import type { HeldMessage, SendApproval } from "~/services/api";
 import type { Attachment, Email } from "~/types";
 import { getHeldAttachmentUrl } from "~/lib/utils";
@@ -92,12 +93,22 @@ export function heldAsEmail(
 	};
 }
 
-/** A held message's `cid:` parts as attachments served by the approval route. */
+/**
+ * An inline image the held body draws with `cid:`: shown in the card, so not
+ * listed as a file. `drawn` is `referencedContentIds(message.html)`.
+ */
+export function isDrawnImage(a: HeldMessage["attachments"][number], drawn: Set<string>): boolean {
+	const cid = a.content_id?.trim().replace(/^<|>$/g, "").trim().toLowerCase();
+	return a.disposition === "inline" && !!cid && a.type.toLowerCase().startsWith("image/") && drawn.has(cid);
+}
+
+/** A held message's drawn `cid:` images as attachments served by the approval route. */
 function heldInlineParts(approvalId: string, message: HeldMessage, index: number, mailboxId: string): Attachment[] {
+	const drawn = referencedContentIds(message.html);
 	const out: Attachment[] = [];
 	message.attachments.forEach((a, i) => {
-		const cid = a.content_id?.replace(/^<|>$/g, "").trim();
-		if (a.disposition !== "inline" || !cid) return;
+		if (!isDrawnImage(a, drawn)) return;
+		const cid = a.content_id!.trim().replace(/^<|>$/g, "").trim();
 		out.push({
 			id: `held:${approvalId}:${index}:${i}`,
 			filename: a.filename,

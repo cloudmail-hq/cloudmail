@@ -278,12 +278,14 @@ class Cloudmail:
     ) -> Optional[bytes]:
         """GET a binary resource. Returns the bytes, or streams them into `dest` (a binary file) and returns None.
 
-        Raises `CloudmailError` on a non-2xx. Transport errors before the body starts are retried.
+        Raises `CloudmailError` on a non-2xx. Transport errors before the body starts are retried;
+        once bytes have gone to `dest` they are not, because a retry would write them twice.
         """
         url = f"{self.base_url}{path}"
         query = {k: v for k, v in (params or {}).items() if v is not None}
         headers = self._headers({"Accept": "*/*"})
         attempt = 0
+        written = False
         while True:
             try:
                 with self._http.stream("GET", url, params=query or None, headers=headers) as response:
@@ -297,10 +299,11 @@ class Cloudmail:
                     if dest is None:
                         return response.read()
                     for chunk in response.iter_bytes():
+                        written = True
                         dest.write(chunk)
                     return None
             except httpx.TransportError as exc:
-                if attempt < self.max_retries:
+                if attempt < self.max_retries and not written:
                     self._sleep(self._backoff(attempt, None))
                     attempt += 1
                     continue

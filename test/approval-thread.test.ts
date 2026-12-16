@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { conversationLayout, heldAsEmail, searchWithoutApproval } from "../app/lib/approval-thread";
+import { conversationLayout, heldAsEmail, isDrawnImage, searchWithoutApproval } from "../app/lib/approval-thread";
 import { resolveHeldConversation } from "../workers/durableObject/references";
 import { heldAttachmentAt, present, withConversations } from "../workers/routes/approvals";
 import { prepareEmailHtml } from "../app/lib/email-html";
@@ -113,6 +113,25 @@ describe("heldAsEmail", () => {
 		expect(prepared.blockedRemoteCount).toBe(1);
 	});
 
+	it("passes on only the inline images the body draws", () => {
+		const out = heldAsEmail(
+			approval,
+			{
+				...held,
+				html: '<img src="cid:chart@x">',
+				attachments: [
+					{ filename: "unused.png", type: "image/png", disposition: "inline", content_id: "unused@x" },
+					{ filename: "list.csv", type: "text/csv", disposition: "inline", content_id: "chart@x" },
+					{ filename: "chart.png", type: "image/png", disposition: "inline", content_id: "chart@x" },
+				],
+			},
+			0,
+			"sales@example.com",
+		);
+		expect(out.attachments!.map((a) => a.filename)).toEqual(["chart.png"]);
+		expect(out.attachments![0]!.url).toContain("/messages/0/attachments/2?");
+	});
+
 	it("dates a revised message by its revision and takes a bare from address", () => {
 		const out = heldAsEmail({ ...approval, revised_at: "2026-12-02T10:00:00.000Z" }, { ...held, from: "x@example.com" }, 0, "sales@example.com");
 		expect(out.date).toBe("2026-12-02T10:00:00.000Z");
@@ -171,6 +190,19 @@ describe("present: thread context", () => {
 		const batch = present(record([message({ threadId: "t1", inReplyTo: "o" }), message({ threadId: "t1", inReplyTo: "o" })]), at);
 		expect(batch.thread_id).toBeNull();
 		expect(batch.in_reply_to).toBeNull();
+	});
+});
+
+describe("isDrawnImage", () => {
+	const drawn = new Set(["chart@x"]);
+	it("is true only for an inline image the body refers to", () => {
+		expect(isDrawnImage({ filename: "c.png", type: "image/png", disposition: "inline", content_id: "<Chart@X>" }, drawn)).toBe(true);
+		// Inline but never drawn: the reviewer must still see it listed.
+		expect(isDrawnImage({ filename: "d.png", type: "image/png", disposition: "inline", content_id: "other@x" }, drawn)).toBe(false);
+		// Drawn id, but not an image.
+		expect(isDrawnImage({ filename: "c.csv", type: "text/csv", disposition: "inline", content_id: "chart@x" }, drawn)).toBe(false);
+		expect(isDrawnImage({ filename: "c.png", type: "image/png", disposition: "attachment", content_id: "chart@x" }, drawn)).toBe(false);
+		expect(isDrawnImage({ filename: "c.png", type: "image/png", disposition: "inline", content_id: "  " }, drawn)).toBe(false);
 	});
 });
 

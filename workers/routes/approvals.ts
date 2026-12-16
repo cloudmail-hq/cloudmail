@@ -319,6 +319,9 @@ export function heldAttachmentAt(row: Pick<ApprovalRecord, "payload">, m: string
 	const part = payload.batch?.messages[Number(m)]?.attachments?.[Number(a)];
 	return part && part.key.startsWith("held/") ? part : null;
 }
+/** Statuses whose held attachments can still be read: the ones that may still be sent. */
+const HELD_ATTACHMENT_STATUSES: ReadonlySet<string> = new Set(["pending", "failed"]);
+
 type HeldAttachment = NonNullable<HeldBatch["messages"][number]["attachments"]>[number];
 
 /**
@@ -330,6 +333,9 @@ type HeldAttachment = NonNullable<HeldBatch["messages"][number]["attachments"]>[
 approvalRoutes.get(`${BASE}/:id/messages/:m/attachments/:a`, requireCapability("read"), async (c) => {
 	const row = await loadRow(c);
 	if (!row) return c.json({ error: "Approval not found" }, 404);
+	// Only while it can still be sent. The stash is removed on send and reject,
+	// but a failed removal is only logged, so the status decides.
+	if (!HELD_ATTACHMENT_STATUSES.has(row.status)) return c.json({ error: "Attachment not found" }, 404);
 	const part = heldAttachmentAt(row, c.req.param("m"), c.req.param("a"));
 	if (!part) return c.json({ error: "Attachment not found" }, 404);
 	// The send schema refuses these, but a stored row is not re-trusted.
@@ -345,8 +351,8 @@ approvalRoutes.get(`${BASE}/:id/messages/:m/attachments/:a`, requireCapability("
 			? "inline"
 			: `attachment; filename="${sanitized}"; filename*=UTF-8''${encodeURIComponent(part.filename)}`,
 	);
-	// Short and private: the stash goes away when the approval is decided.
-	headers.set("Cache-Control", "private, max-age=300");
+	// Never reused from the browser cache: every read passes the route's check.
+	headers.set("Cache-Control", "no-store");
 	headers.set("X-Content-Type-Options", "nosniff");
 	const res = await serveR2Object(c.env.BUCKET, part.key, c.req.raw, headers);
 	return res ?? c.json({ error: "Attachment file not found" }, 404);

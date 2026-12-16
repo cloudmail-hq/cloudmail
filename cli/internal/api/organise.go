@@ -568,30 +568,23 @@ func (c *Client) DownloadAttachment(
 	return resp.Bytes, resp.Header.Get("Content-Type"), nil
 }
 
-// DownloadHeldAttachment fetches attachment `attachment` of held message
-// `message` in approval approvalID: positions from 0, as `approval show` lists
-// them. The server answers 404 once the approval is sent or rejected.
+// DownloadHeldAttachment streams attachment `attachment` of held message
+// `message` in approval approvalID into w: positions from 0, as `approval show`
+// lists them. Streamed, like DownloadOriginal: a held part can be larger than
+// the ceiling on ordinary responses. The server answers 404 once the approval
+// is sent or rejected.
 func (c *Client) DownloadHeldAttachment(
-	ctx context.Context, mailbox, approvalID string, message, attachment int,
-) (data []byte, contentType string, err error) {
+	ctx context.Context, mailbox, approvalID string, message, attachment int, w io.Writer,
+) (int64, string, error) {
 	if err := requireMailbox(mailbox); err != nil {
-		return nil, "", err
+		return 0, "", err
 	}
 	if err := requireID("approval", approvalID); err != nil {
-		return nil, "", err
+		return 0, "", err
 	}
 	if message < 0 || attachment < 0 {
-		return nil, "", fmt.Errorf("message and attachment positions start at 0")
+		return 0, "", fail.Usagef("message and attachment positions start at 0")
 	}
-	resp, err := c.Do(ctx, Request{
-		Method: "GET",
-		Path: mailboxPath(mailbox, "approvals", approvalID, "messages",
-			strconv.Itoa(message), "attachments", strconv.Itoa(attachment)),
-		Idempotent: true,
-		Headers:    map[string]string{"Accept": "*/*"},
-	})
-	if err != nil {
-		return nil, "", err
-	}
-	return resp.Bytes, resp.Header.Get("Content-Type"), nil
+	return c.Download(ctx, mailboxPath(mailbox, "approvals", approvalID, "messages",
+		strconv.Itoa(message), "attachments", strconv.Itoa(attachment)), nil, w)
 }

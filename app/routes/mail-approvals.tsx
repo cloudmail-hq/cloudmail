@@ -26,7 +26,8 @@ import MessageCard from "~/components/mail/MessageCard";
 import { Button } from "~/components/ui/button";
 import { EmptyState } from "~/components/ui/page";
 import { draftFromMessage, draftProblem, editsFromDraft, needsHtmlMode, tabForStatus, type ApprovalDraft } from "~/lib/approval-edit";
-import { conversationLayout, heldAsEmail, searchWithoutApproval } from "~/lib/approval-thread";
+import { conversationLayout, heldAsEmail, isDrawnImage, searchWithoutApproval } from "~/lib/approval-thread";
+import { referencedContentIds } from "shared/compose-quote";
 import { cn } from "~/lib/utils";
 import { errorMessage, showToast } from "~/lib/toast";
 import { confirmAction } from "~/lib/confirm";
@@ -120,8 +121,10 @@ function HeldCard({ mailboxId, approval, message, index }: { mailboxId: string; 
 		message.bcc.length ? `Bcc ${message.bcc.join(", ")}` : null,
 		message.send_at ? `Sends ${when(message.send_at)}` : null,
 	].filter(Boolean);
-	// Images the body draws with `cid:` show in the card, not as files.
-	const files = message.attachments.filter((a) => !(a.disposition === "inline" && a.content_id));
+	// Images the body draws with `cid:` show in the card; every other part,
+	// inline or not, is named here, because the reviewer sees it nowhere else.
+	const drawn = referencedContentIds(message.html);
+	const files = message.attachments.filter((a) => !isDrawnImage(a, drawn));
 	return (
 		<div aria-label={total > 1 ? `Message ${index + 1} of ${total}` : "Held message"} className="[&>article]:border-b-0">
 			{/* No mailboxEmail: the card names the From the agent chose, not "You". */}
