@@ -472,6 +472,20 @@ describe("ConnectorDO", () => {
 		expect(c.jobs().filter((j) => j.status === "failed")).toHaveLength(5);
 	});
 
+	it("sends nothing when coverage changes while the owner check is pending", async () => {
+		const c = await makeConnector();
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		c.object.deps.ownerVerdict = async () => {
+			c.state.conn = connection({ mailboxes: ["sales@acme.com"], updatedAt: "2026-12-19T12:00:00.000Z" });
+			return "ok";
+		};
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(0);
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(0);
+		expect(c.jobs()[0]).toMatchObject({ status: "failed", last_error: "This connection no longer covers support@acme.com." });
+	});
+
 	it("remembers a notified message beyond the delivery history", async () => {
 		const c = await makeConnector();
 		await c.object.enqueue([{ id: "msg:<old@x>", event: EVENT }]);

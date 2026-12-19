@@ -410,18 +410,14 @@ export class ConnectorDO extends DurableObject<Env> {
 				return;
 			}
 			const adapter = await loadAdapter(found.connection.adapter);
-			let first = true;
 			for (const row of rows) {
-				// Before every send but the first (which uses the read just made), read
-				// the connection again: its mailboxes or credential may have changed
-				// during the previous send. If so, stop; the rest are still due and the
-				// next drain starts at once with the new state. Batches of 20 keep the
-				// sends and reads inside the 50-subrequest budget.
-				if (!first) {
-					const fresh = await registry.getConnectionForDelivery(id);
-					if (!fresh || fresh.connection.updatedAt !== found.connection.updatedAt || fresh.connection.status !== "active" || !fresh.installed) break;
-				}
-				first = false;
+				// Right before every send, the first included, read the connection
+				// again: its mailboxes or credential may have changed during the owner
+				// check, the decryption or the previous send. If so, stop; the rest are
+				// still due and the next drain starts at once with the new state.
+				// Batches of 20 keep the sends and reads inside the 50-subrequest budget.
+				const fresh = await registry.getConnectionForDelivery(id);
+				if (!fresh || fresh.connection.updatedAt !== found.connection.updatedAt || fresh.connection.status !== "active" || !fresh.installed) break;
 				// Claim it, so an overlapping drain (a manual retry during the alarm's) cannot send it too.
 				// A sample keeps PARKED_AT, so a crash mid-send can never turn it into a real notification later.
 				const claimed = this.ctx.storage.sql.exec(
