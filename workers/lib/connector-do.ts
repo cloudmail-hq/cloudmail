@@ -24,7 +24,7 @@ import { webhookStub } from "./webhooks";
 import type { ConnectionForDelivery } from "./connections-store";
 
 /** Requests per alarm. */
-export const SEND_BATCH = 35;
+export const SEND_BATCH = 30;
 /** Notifications that could not be sent for this long are given up. */
 export const JOB_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 /** Finished notifications kept, newest first, for the delivery log. */
@@ -46,8 +46,16 @@ export const PARK_RECHECK_MS = 6 * 60 * 60_000;
 /** A job being sent is claimed for this long, so an overlapping drain cannot send it too. */
 export const CLAIM_MS = 15_000; // the 10 s send timeout and a margin
 
-/** Within one batch, the connection is read again after this many sends. */
-export const RECHECK_EVERY = 10;
+/**
+ * Within one batch, the connection is read again before a send that starts
+ * this long after the last read, so a narrowed connection stops getting the
+ * removed mailboxes' mail within seconds. Discord paces a webhook at about 5
+ * requests per 2 s, so this is a handful of reads per batch.
+ */
+export const RECHECK_AFTER_MS = 2_000;
+
+/** Registry reads one drain may make (with {@link SEND_BATCH} sends and the owner check, under 50 subrequests). */
+export const MAX_READS_PER_DRAIN = 10;
 
 const COOLDOWN_KEY = "cooldown_until";
 
@@ -400,13 +408,19 @@ export class ConnectorDO extends DurableObject<Env> {
 				return;
 			}
 			const adapter = await loadAdapter(found.connection.adapter);
-			let sent = 0;
+			let readAt = Date.now();
+			let reads = 1;
 			for (const row of rows) {
-				// Within a long batch, read the connection again: its mailboxes or
-				// credential may have changed. If so, stop; the rest are still due and
-				// the next drain starts at once with the new state.
-				if (sent > 0 && sent % RECHECK_EVERY === 0) {
+				// Within a batch, read the connection again before a send that starts
+				// well after the last read: its mailboxes or credential may have
+				// changed. If so, stop; the rest are still due and the next drain
+				// starts at once with the new state.
+				if (Date.now() - readAt > RECHECK_AFTER_MS) {
+					// Out of budget for more reads: leave the rest to the next drain.
+					if (reads >= MAX_READS_PER_DRAIN) break;
 					const fresh = await registry.getConnectionForDelivery(id);
+					reads++;
+					readAt = Date.now();
 					if (!fresh || fresh.connection.updatedAt !== found.connection.updatedAt || fresh.connection.status !== "active" || !fresh.installed) break;
 				}
 				// Claim it, so an overlapping drain (a manual retry during the alarm's) cannot send it too.
@@ -422,7 +436,6 @@ export class ConnectorDO extends DurableObject<Env> {
 				if (!claimed) continue;
 				// If the object dies during the send, the alarm picks the job up when the claim ends.
 				await this.armAt(Date.now() + CLAIM_MS);
-				sent++;
 				const verdict = await this.sendOne(found.connection.adapter, adapter, secret, row, found.connection.mailboxes);
 				if (verdict.kind === "auth") {
 					await this.pauseAndHold(registry, id, AUTH_PAUSE_REASON(verdict.status), found.connection.updatedAt);

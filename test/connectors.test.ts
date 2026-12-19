@@ -23,7 +23,7 @@ import { discordAdapter } from "../workers/lib/adapters/discord";
 import { retryAfterMs } from "../workers/lib/adapters";
 import { ConnectionStore } from "../workers/lib/connections-store";
 import { WebhookStore } from "../workers/lib/webhooks-store";
-import { ConnectorDO, ERROR_RETRY_MS, LOCKED_RETRY_MS, PARK_RECHECK_MS, RECHECK_EVERY, UNREADABLE_SECRET_REASON, type ConnectionRegistry } from "../workers/lib/connector-do";
+import { ConnectorDO, ERROR_RETRY_MS, LOCKED_RETRY_MS, PARK_RECHECK_MS, RECHECK_AFTER_MS, UNREADABLE_SECRET_REASON, type ConnectionRegistry } from "../workers/lib/connector-do";
 import { openConnectionSecret, sealConnectionSecret } from "../workers/lib/connection-secrets";
 import { Hono } from "hono";
 import { connectionRoutes } from "../workers/routes/connections";
@@ -454,22 +454,32 @@ describe("ConnectorDO", () => {
 		expect(c.sent).toHaveLength(1);
 	});
 
-	it("stops a long batch when the connection changes mid-way", async () => {
-		const c = await makeConnector();
-		await c.object.enqueue(Array.from({ length: RECHECK_EVERY + 5 }, (_, i) => ({ id: `msg:${i}`, event: EVENT })));
-		let n = 0;
-		const realFetch = c.object.deps.fetch!;
-		c.object.deps.fetch = (async (req: Request) => {
-			if (++n === RECHECK_EVERY) c.state.conn = connection({ mailboxes: ["sales@acme.com"], updatedAt: "2026-12-19T12:00:00.000Z" });
-			return realFetch(req);
-		}) as typeof fetch;
-		await c.object.alarm();
-		expect(c.sent).toHaveLength(RECHECK_EVERY);
-		// The rest go with the new state: this connection no longer covers support@.
-		await c.object.alarm();
-		expect(c.sent).toHaveLength(RECHECK_EVERY);
-		expect(c.jobs().filter((j) => j.status === "failed")).toHaveLength(5);
+	it("stops a batch when the connection changes mid-way", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			const c = await makeConnector();
+			await c.object.enqueue(Array.from({ length: 6 }, (_, i) => ({ id: `msg:${i}`, event: EVENT })));
+			let n = 0;
+			const realFetch = c.object.deps.fetch!;
+			c.object.deps.fetch = (async (req: Request) => {
+				// The third send takes a while, and meanwhile the connection is narrowed.
+				if (++n === 3) {
+					c.state.conn = connection({ mailboxes: ["sales@acme.com"], updatedAt: "2026-12-19T12:00:00.000Z" });
+					vi.setSystemTime(Date.now() + RECHECK_AFTER_MS + 1);
+				}
+				return realFetch(req);
+			}) as typeof fetch;
+			await c.object.alarm();
+			expect(c.sent).toHaveLength(3);
+			// The rest go with the new state: this connection no longer covers support@.
+			await c.object.alarm();
+			expect(c.sent).toHaveLength(3);
+			expect(c.jobs().filter((j) => j.status === "failed")).toHaveLength(3);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
+
 
 	it("re-arms for a hand-off that is already queued", async () => {
 		const c = await makeConnector();
