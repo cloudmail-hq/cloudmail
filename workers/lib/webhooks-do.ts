@@ -54,6 +54,8 @@ import {
 	type GateTarget,
 } from "./automation-gate-push";
 import { listMailboxes } from "./email-helpers";
+import { ConnectionStore, type ConnectionForDelivery } from "./connections-store";
+import { ADAPTER_TYPES, type AdapterType, type Connection } from "../../shared/adapters";
 
 /** Storage keys for the automation gate (see ../../shared/automation-gate.ts). */
 const GATE_KEY = "automation:gate";
@@ -83,6 +85,8 @@ export interface RetryResult {
 export class WebhookDO extends DurableObject<Env> {
 	declare __DURABLE_OBJECT_BRAND: never;
 	private store!: WebhookStore;
+	/** Installed adapters and their connections (./connections-store.ts). */
+	private connections!: ConnectionStore;
 	/** The automation gate and its push progress; undefined until first read from storage. */
 	private gate: AutomationGate | null | undefined = undefined;
 	private gatePush: GatePushState | null = null;
@@ -93,6 +97,7 @@ export class WebhookDO extends DurableObject<Env> {
 		super(ctx, env);
 		ctx.blockConcurrencyWhile(async () => {
 			this.store = new WebhookStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
+			this.connections = new ConnectionStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
 		});
 	}
 
@@ -152,6 +157,95 @@ export class WebhookDO extends DurableObject<Env> {
 	/** Event types some enabled endpoint wants for this mailbox. Cheap pre-check. */
 	async wantedTypes(mailbox: string, deliveredTo?: string): Promise<WebhookEventType[]> {
 		return this.store.wantedTypes(mailbox, deliveredTo);
+	}
+
+	// ── Adapters and connections (./connections-store.ts) ──────────
+	//
+	// The registry for integrations. Credentials arrive sealed by the route and
+	// leave only to the connection's own ConnectorDO.
+
+	async listAdapters(): Promise<{ type: AdapterType; installed: boolean }[]> {
+		const installed = new Set(this.connections.installedAdapters());
+		return ADAPTER_TYPES.map((type) => ({ type, installed: installed.has(type) }));
+	}
+
+	async installAdapter(type: AdapterType, by: string | null): Promise<void> {
+		this.connections.install(type, by, Date.now());
+	}
+
+	/** Remove an adapter and its connections; each connection's object is emptied. */
+	async uninstallAdapter(type: AdapterType): Promise<{ removed: string[] }> {
+		const removed = this.connections.uninstall(type);
+		for (const id of removed) this.ctx.waitUntil(this.forgetConnector(id));
+		return { removed };
+	}
+
+	async listConnections(): Promise<Connection[]> {
+		return this.connections.list();
+	}
+
+	async getConnection(id: string): Promise<Connection | null> {
+		return this.connections.get(id);
+	}
+
+	async createConnection(input: Parameters<ConnectionStore["create"]>[0]): Promise<Connection> {
+		return this.connections.create(input);
+	}
+
+	async updateConnection(id: string, patch: Parameters<ConnectionStore["update"]>[1]): Promise<Connection | null> {
+		const updated = this.connections.update(id, patch);
+		// A new credential or new mailboxes lift a pause: send what was held.
+		if (updated?.status === "active" && (patch.secretCt !== undefined || patch.mailboxes !== undefined)) {
+			this.ctx.waitUntil(this.resumeConnector(id));
+		}
+		return updated;
+	}
+
+	async deleteConnection(id: string, ifUpdatedAt?: string): Promise<boolean> {
+		const deleted = this.connections.delete(id, ifUpdatedAt);
+		if (deleted) this.ctx.waitUntil(this.forgetConnector(id));
+		return deleted;
+	}
+
+	async adoptConnection(
+		id: string,
+		owner: { id: string | null; kind: "user" | "service" | null },
+		ifUpdatedAt?: string,
+	): Promise<Connection | null> {
+		const adopted = this.connections.adopt(id, owner, Date.now(), ifUpdatedAt);
+		if (adopted?.status === "active") this.ctx.waitUntil(this.resumeConnector(id));
+		return adopted;
+	}
+
+	/** For the connection's own ConnectorDO only: includes the sealed credential. */
+	async getConnectionForDelivery(id: string): Promise<ConnectionForDelivery | null> {
+		return this.connections.forDelivery(id);
+	}
+
+	async pauseConnection(id: string, reason: string, ifUpdatedAt?: string): Promise<boolean> {
+		const paused = this.connections.pause(id, reason, Date.now(), ifUpdatedAt);
+		if (paused) console.log(`connection ${id} paused: ${reason}`);
+		return paused;
+	}
+
+	private async resumeConnector(id: string): Promise<void> {
+		const ns = (this.env as unknown as { CONNECTORS?: DurableObjectNamespace }).CONNECTORS;
+		if (!ns) return;
+		try {
+			await (ns.get(ns.idFromName(id)) as unknown as { resume(): Promise<unknown> }).resume();
+		} catch (e) {
+			console.error(`connection ${id}: resuming its queue failed:`, (e as Error).message);
+		}
+	}
+
+	private async forgetConnector(id: string): Promise<void> {
+		const ns = (this.env as unknown as { CONNECTORS?: DurableObjectNamespace }).CONNECTORS;
+		if (!ns) return;
+		try {
+			await (ns.get(ns.idFromName(id)) as unknown as { forget(): Promise<void> }).forget();
+		} catch (e) {
+			console.error(`connection ${id}: emptying its object failed:`, (e as Error).message);
+		}
 	}
 
 	// ── Automation gate ────────────────────────────────────────────

@@ -241,7 +241,9 @@ Actions are written type[:value] --
   copy_to_mailbox:<address>  another mailbox on this deployment
   reply_with_template:<slug> answer the sender with a saved template (an
                              acknowledgement): new conversations only, once per
-                             sender per rule per day, never to automated mail`,
+                             sender per rule per day, never to automated mail
+  notify:<connection-id>     post to an integration, e.g. a Discord channel; see
+                             `+"`cloudmail connection list`"+``,
 		"# Archive a vendor's mail unless it is urgent",
 		"cloudmail rule create --name 'Vendor mail' --if from_domain:equals:vendor.example \\",
 		"    --unless subject:contains:urgent --then archive",
@@ -873,9 +875,12 @@ func outcomeText(o *api.RuleOutcome) string {
 		parts = append(parts, "skip the auto draft")
 	}
 	for _, j := range o.Jobs {
-		if j.Type == "forward" {
+		switch j.Type {
+		case "forward":
 			parts = append(parts, "forward to "+j.Target)
-		} else {
+		case "notify":
+			parts = append(parts, "notify "+j.Target)
+		default:
 			parts = append(parts, "copy to "+j.Target)
 		}
 	}

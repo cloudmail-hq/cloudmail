@@ -164,7 +164,8 @@ export type RuleActionType =
 	| "skip_auto_draft"
 	| "forward"
 	| "copy_to_mailbox"
-	| "reply_with_template";
+	| "reply_with_template"
+	| "notify";
 
 export const RULE_ACTION_TYPES: readonly RuleActionType[] = [
 	"move_to_folder",
@@ -180,13 +181,14 @@ export const RULE_ACTION_TYPES: readonly RuleActionType[] = [
 	"forward",
 	"copy_to_mailbox",
 	"reply_with_template",
+	"notify",
 ];
 
 /** Actions that run after the message is stored, rather than shaping how it is stored. */
-export const JOB_ACTION_TYPES: readonly RuleActionType[] = ["forward", "copy_to_mailbox"];
+export const JOB_ACTION_TYPES: readonly RuleActionType[] = ["forward", "copy_to_mailbox", "notify"];
 
 /** Actions that need a `value`. */
-const VALUE_ACTIONS: readonly RuleActionType[] = ["move_to_folder", "apply_label", "set_priority", "forward", "copy_to_mailbox", "reply_with_template"];
+const VALUE_ACTIONS: readonly RuleActionType[] = ["move_to_folder", "apply_label", "set_priority", "forward", "copy_to_mailbox", "reply_with_template", "notify"];
 
 /**
  * `reply_with_template` sends a saved template back to the sender: an
@@ -255,8 +257,8 @@ export interface RuleMessage {
 
 /** A forward or copy, decided by rules and run once the message is stored. */
 export interface RuleJob {
-	type: "forward" | "copy_to_mailbox";
-	/** The forward address, or the mailbox address to copy into. Lowercased. */
+	type: "forward" | "copy_to_mailbox" | "notify";
+	/** The forward address, the mailbox address to copy into, or the connection id to notify through. */
 	target: string;
 	ruleId: string;
 }
@@ -671,7 +673,8 @@ export function evaluateRules(rules: Rule[], input: RuleMessage | PreparedRuleMe
 					if (!outcome.reply && action.value) outcome.reply = { ruleId: rule.id, template: action.value.trim().toLowerCase() };
 					break;
 				case "forward":
-				case "copy_to_mailbox": {
+				case "copy_to_mailbox":
+				case "notify": {
 					const target = (action.value ?? "").trim().toLowerCase();
 					if (!target) break;
 					if (outcome.jobs.some((job) => job.type === action.type && job.target === target)) break;
@@ -761,6 +764,9 @@ export function validateAction(action: RuleAction): string | null {
 		return `${action.type} needs an email address`;
 	}
 	if (action.type === "set_priority" && action.value !== "high" && action.value !== "low") return "set_priority takes high or low";
+	if (action.type === "notify" && !/^con_[0-9a-f]{24}$/.test((action.value ?? "").trim())) {
+		return "notify needs a connection id (con_…); see the connections list";
+	}
 	if (action.type === "reply_with_template" && !/^[a-z0-9][a-z0-9-]{0,99}$/.test((action.value ?? "").trim().toLowerCase())) {
 		return "reply_with_template needs a template slug";
 	}
@@ -870,6 +876,8 @@ export function describeAction(action: RuleAction): string {
 			return `Copy to ${action.value ?? ""}`.trim();
 		case "reply_with_template":
 			return `Reply with template ${action.value ?? ""}`.trim();
+		case "notify":
+			return `Notify through ${action.value ?? "a connection"}`;
 		default:
 			return String((action as RuleAction).type);
 	}

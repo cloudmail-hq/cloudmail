@@ -19,6 +19,7 @@ vi.mock("cloudflare:sockets", () => ({ connect: () => { throw new Error("no sock
 vi.mock("cloudflare:email", () => ({ EmailMessage: class {} }));
 
 const forwarded: { target: string; to: readonly string[] }[] = [];
+const notified: { connection: string; jobs: { id: string; event: Record<string, unknown> }[] }[] = [];
 let forwardFails = false;
 vi.mock("../workers/lib/forwarding", () => ({
 	forwardInboundMessage: async (opts: { target: string; to: readonly string[] }) => {
@@ -36,6 +37,7 @@ import { FORWARDED_HEADER } from "../shared/forwarding";
 
 afterEach(() => {
 	forwarded.length = 0;
+	notified.length = 0;
 	forwardFails = false;
 	vi.restoreAllMocks();
 });
@@ -94,6 +96,16 @@ function makeMailbox(raw = RAW()) {
 		deleteAlarm: async () => void (alarm = null),
 	};
 	const env = {
+		APP_URL: "https://mail.acme.com",
+		CONNECTORS: {
+			idFromName: (name: string) => name,
+			get: (name: string) => ({
+				enqueue: async (jobs: { id: string; event: Record<string, unknown> }[]) => {
+					notified.push({ connection: name, jobs });
+					return { queued: jobs.length };
+				},
+			}),
+		},
 		BUCKET: {
 			get: async (key: string) => {
 				if (key.startsWith("raw/") || key.includes("/raw")) return { arrayBuffer: async () => new TextEncoder().encode(raw).buffer };
@@ -192,5 +204,39 @@ describe("rule forwards on a real mailbox", () => {
 		});
 		await box.settle();
 		expect(box.db.prepare("SELECT COUNT(*) AS n FROM automation_jobs").get()).toEqual({ n: 0 });
+	});
+});
+
+describe("rule notifications on a real mailbox", () => {
+	const CON = `con_${"a".repeat(24)}`;
+
+	it("hands the message to the connection, keyed by its Message-ID", async () => {
+		const box = makeMailbox();
+		await box.mailbox.createEmail("inbox", { ...email("n1"), message_id: "<o7@shop.example.com>", snippet: "Hello" } as never, [], INBOUND, {
+			jobs: [{ kind: "notify", target: CON, ruleId: null }],
+			runs: [],
+		});
+		await box.settle();
+		expect(notified).toHaveLength(1);
+		expect(notified[0]!.connection).toBe(CON);
+		expect(notified[0]!.jobs[0]!.id).toBe("msg:<o7@shop.example.com>");
+		expect(notified[0]!.jobs[0]!.event).toMatchObject({
+			mailbox: "support@acme.com",
+			emailId: "n1",
+			subject: "Order 7",
+			from: "jo@shop.example.com",
+			link: "https://mail.acme.com/mail/support%40acme.com/inbox?m=n1",
+		});
+		expect(box.db.prepare("SELECT kind, status FROM automation_jobs").all()).toEqual([{ kind: "notify", status: "done" }]);
+	});
+
+	it("does not notify for mail filed as spam", async () => {
+		const box = makeMailbox();
+		await box.mailbox.createEmail("spam", email("n2") as never, [], INBOUND, {
+			jobs: [{ kind: "notify", target: CON, ruleId: null }],
+			runs: [],
+		});
+		await box.settle();
+		expect(notified).toEqual([]);
 	});
 });

@@ -127,6 +127,15 @@ import { isValidTimeZone } from "../../shared/ai-settings";
 import { resolveAuthMode } from "../auth/config";
 import { ADMIN_REQUIRED as DOMAIN_TOOLS_ADMIN_ONLY, toolGetDomainStatus, toolListDomains } from "../lib/domain-tools";
 import { canManageEndpoint, canManageWebhooks, visibleEndpoints, webhookStub } from "../lib/webhooks";
+import {
+	auditConnection,
+	createConnectionFor,
+	integrationsReady,
+	listManagedConnections,
+	loadManagedConnection,
+	testConnection,
+} from "../lib/connections-service";
+import { ADAPTERS, ADAPTER_TYPES, type AdapterType } from "../../shared/adapters";
 import { buildWebhookPayload, sampleEmailSummary } from "../../shared/webhooks";
 import { endAgentInbox, getAgentInbox, listAgentInboxes, viewsOf } from "../lib/agent-inboxes";
 import { createAgentInbox } from "../lib/agent-inbox-create";
@@ -207,6 +216,8 @@ export const ANNOTATIONS = {
 	reversibleWrite: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
 	/** Delivers mail to someone else. Cannot be recalled. */
 	send: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+	/** Deletes configuration for good (a connection); a second call finds nothing. */
+	permanentDelete: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
 	/** Calls a third-party URL without changing mail (a webhook test). */
 	outboundCall: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
 } as const;
@@ -2168,7 +2179,7 @@ export class EmailMCP extends McpAgent<Env> {
 		});
 		this.server.tool(
 			"create_rule",
-			"Create an inbound filter rule, appended after existing rules. It applies to mail that arrives from now on, not to mail already stored. Try it first with preview_rule. A forward action needs a confirmed forward address (add_forward_address); copy_to_mailbox needs another mailbox you can read.",
+			"Create an inbound filter rule, appended after existing rules. It applies to mail that arrives from now on, not to mail already stored. Try it first with preview_rule. A forward action needs a confirmed forward address (add_forward_address); copy_to_mailbox needs another mailbox you can read; notify needs a connection that covers this mailbox (list_connections).",
 			{
 				mailboxId: mailboxParam,
 				name: z.string().min(1).max(120).describe("Rule name"),
@@ -2187,7 +2198,7 @@ export class EmailMCP extends McpAgent<Env> {
 								.string()
 								.max(254)
 								.optional()
-								.describe("Folder id, label id, high/low, an address for forward and copy_to_mailbox, or a template slug for reply_with_template (an acknowledgement: new conversations only, once per sender per rule per day)"),
+								.describe("Folder id, label id, high/low, an address for forward and copy_to_mailbox, or a template slug for reply_with_template (an acknowledgement: new conversations only, once per sender per rule per day), or a connection id (con_...) for notify"),
 						}),
 					)
 					.min(1)
@@ -2900,6 +2911,136 @@ export class EmailMCP extends McpAgent<Env> {
 					now: Date.now(),
 				});
 				return mcpText({ delivery });
+			},
+		);
+
+		// ── Integrations (adapters and connections) ────────────────
+		// Same authority as webhooks: canManageWebhooks for the whole area,
+		// canManageEndpoint for the mailboxes a connection covers, and an
+		// administrator to install an adapter. A connection's credential goes in
+		// and is never returned.
+		this.server.tool(
+			"list_adapters",
+			"List the integrations this deployment offers (Discord, and later Slack, Telegram and more) and which are installed. A rule notifies through a connection made with an installed adapter.",
+			{},
+			ANNOTATIONS.readOnly,
+			async (_args, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				const stub = webhookStub(env);
+				if (!stub || !integrationsReady(env)) return mcpError("Integrations are not set up on this deployment.");
+				if (!canManageWebhooks(who.principal)) return mcpError("Not permitted: you cannot manage integrations.");
+				const state = await stub.listAdapters();
+				return mcpText({ adapters: state.map(({ type, installed }) => ({ ...ADAPTERS[type], installed })) });
+			},
+		);
+
+		this.server.tool(
+			"install_adapter",
+			"Install an integration so connections can be made with it. Administrators only. Installing costs nothing until a rule uses it.",
+			{ type: z.enum(ADAPTER_TYPES as unknown as [string, ...string[]]).describe("Adapter type, from list_adapters") },
+			ANNOTATIONS.idempotentWrite,
+			async ({ type }, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				const stub = webhookStub(env);
+				if (!stub || !integrationsReady(env)) return mcpError("Integrations are not set up on this deployment.");
+				if (!canManageWebhooks(who.principal)) return mcpError("Not permitted: you cannot manage integrations.");
+				if (!isAdminFor(who.principal, "webhooks:manage") || who.principal.token?.mailboxes) return mcpError("Only an administrator can install an adapter.");
+				await stub.installAdapter(type as AdapterType, who.principal.identity?.id ?? null);
+				await auditConnection(env, (p) => this.ctx.waitUntil(p), who.principal, "adapter.install", type, { adapter: type }, null);
+				return mcpText({ ...ADAPTERS[type as AdapterType], installed: true });
+			},
+		);
+
+		this.server.tool(
+			"list_connections",
+			"List connections you can manage: configured destinations such as a Discord channel. A rule action notify:<id> sends to one. Credentials are never included.",
+			{
+				adapter: z.string().max(40).optional().describe("Only this adapter type"),
+				mailboxId: z.string().max(320).optional().describe("Only connections that cover this mailbox"),
+			},
+			ANNOTATIONS.readOnly,
+			async ({ adapter, mailboxId }, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				if (!integrationsReady(env)) return mcpError("Integrations are not set up on this deployment.");
+				if (!canManageWebhooks(who.principal)) return mcpError("Not permitted: you cannot manage integrations.");
+				return mcpText({ connections: await listManagedConnections(env, who.principal, { adapter, mailbox: mailboxId }) });
+			},
+		);
+
+		this.server.tool(
+			"create_connection",
+			"Make a connection with an installed adapter. For Discord the secret is the channel's webhook URL (Channel settings, Integrations, Webhooks). It is sealed and never shown again. mailboxes lists the mailboxes whose rules may use it; null means every mailbox (administrators only). Confirm with the user before creating one.",
+			{
+				adapter: z.enum(ADAPTER_TYPES as unknown as [string, ...string[]]).describe("Adapter type, from list_adapters"),
+				name: z.string().trim().min(1).max(100).describe("A name people will recognise, such as #support-alerts"),
+				mailboxes: z.array(z.string().min(3).max(320)).min(1).max(100).nullable().describe("Mailboxes whose rules may notify it, or null for all"),
+				secret: z.string().min(1).max(2000).describe("The adapter's credential, for Discord the channel webhook URL"),
+			},
+			ANNOTATIONS.write,
+			async ({ adapter, name, mailboxes, secret }, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				if (!integrationsReady(env)) return mcpError("Integrations are not set up on this deployment.");
+				if (!canManageWebhooks(who.principal)) return mcpError("Not permitted: you cannot manage integrations.");
+				const created = await createConnectionFor(
+					env,
+					who.principal,
+					{ adapter: adapter as AdapterType, name, mailboxes, secret },
+					(p) => this.ctx.waitUntil(p),
+				);
+				return created.ok ? mcpText({ connection: created.connection }) : mcpError(created.error);
+			},
+		);
+
+		this.server.tool(
+			"test_connection",
+			"Send a sample notification through a connection now and report what the service answered.",
+			{ connectionId: z.string().max(40).describe("Connection id (con_...), from list_connections") },
+			ANNOTATIONS.outboundCall,
+			async ({ connectionId }, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				if (!integrationsReady(env)) return mcpError("Integrations are not set up on this deployment.");
+				if (!canManageWebhooks(who.principal)) return mcpError("Not permitted: you cannot manage integrations.");
+				const connection = await loadManagedConnection(env, who.principal, connectionId);
+				if (!connection) return mcpError(`Connection "${connectionId}" not found. Use list_connections to see yours.`);
+				const tested = await testConnection(env, connection);
+				return tested.ok ? mcpText({ result: tested.result }) : mcpError(tested.error);
+			},
+		);
+
+		this.server.tool(
+			"delete_connection",
+			"Delete a connection. Rules that notify it stop notifying. Confirm with the user first.",
+			{ connectionId: z.string().max(40).describe("Connection id (con_...), from list_connections") },
+			ANNOTATIONS.permanentDelete,
+			async ({ connectionId }, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				const stub = webhookStub(env);
+				if (!stub || !integrationsReady(env)) return mcpError("Integrations are not set up on this deployment.");
+				if (!canManageWebhooks(who.principal)) return mcpError("Not permitted: you cannot manage integrations.");
+				const connection = await loadManagedConnection(env, who.principal, connectionId);
+				if (!connection) return mcpError(`Connection "${connectionId}" not found. Use list_connections to see yours.`);
+				try {
+					await stub.deleteConnection(connection.id, connection.updatedAt);
+				} catch (e) {
+					if (/changed meanwhile/.test((e as Error).message)) return mcpError("The connection changed meanwhile. List it again, then retry.");
+					throw e;
+				}
+				await auditConnection(
+					env,
+					(p) => this.ctx.waitUntil(p),
+					who.principal,
+					"connection.delete",
+					connection.id,
+					{ adapter: connection.adapter, name: connection.name },
+					connection.mailboxes,
+				);
+				return mcpText({ status: "deleted", id: connection.id });
 			},
 		);
 

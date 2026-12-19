@@ -86,6 +86,9 @@
 			"name": "Forwarding"
 		},
 		{
+			"name": "Integrations"
+		},
+		{
 			"name": "Senders"
 		},
 		{
@@ -19202,6 +19205,640 @@
 				"x-token-scope": "webhooks:manage"
 			}
 		},
+		"/api/v1/adapters": {
+			"get": {
+				"operationId": "listAdapters",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "The integrations this deployment offers, and which are installed",
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/Adapter"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			}
+		},
+		"/api/v1/adapters/{type}/install": {
+			"post": {
+				"operationId": "installAdapter",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "Install an adapter (administrators)",
+				"description": "Costs nothing until a connection uses it. With an API token: an administrator's token with `webhooks:manage` or `admin`.",
+				"parameters": [
+					{
+						"name": "type",
+						"in": "path",
+						"required": true,
+						"description": "Adapter type, such as discord.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Adapter"
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			}
+		},
+		"/api/v1/adapters/{type}": {
+			"delete": {
+				"operationId": "removeAdapter",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "Remove an adapter and every connection made with it (administrators)",
+				"parameters": [
+					{
+						"name": "type",
+						"in": "path",
+						"required": true,
+						"description": "Adapter type, such as discord.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"removed": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										}
+									},
+									"required": [
+										"removed"
+									]
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			}
+		},
+		"/api/v1/connections": {
+			"get": {
+				"operationId": "listConnections",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "Connections you can manage",
+				"parameters": [
+					{
+						"name": "adapter",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"discord"
+							]
+						}
+					},
+					{
+						"name": "mailbox",
+						"in": "query",
+						"required": false,
+						"description": "Only connections that cover this mailbox.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/Connection"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			},
+			"post": {
+				"operationId": "createConnection",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "Connect a destination (a Discord channel, say) for some mailboxes",
+				"description": "`secret` is the adapter's credential (for Discord, the channel webhook URL). It is stored encrypted and never returned. A rule's `notify` action then names the connection's id. `mailboxes: null` (every mailbox) needs an administrator.",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"adapter": {
+										"type": "string",
+										"enum": [
+											"discord"
+										]
+									},
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"mailboxes": {
+										"type": [
+											"array",
+											"null"
+										],
+										"items": {
+											"type": "string"
+										},
+										"minItems": 1,
+										"maxItems": 100
+									},
+									"secret": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 2000
+									}
+								},
+								"required": [
+									"adapter",
+									"name",
+									"mailboxes",
+									"secret"
+								]
+							}
+						}
+					}
+				},
+				"responses": {
+					"201": {
+						"description": "Created",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Connection"
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"422": {
+						"$ref": "#/components/responses/Unprocessable"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			}
+		},
+		"/api/v1/connections/{id}": {
+			"get": {
+				"operationId": "getConnection",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "One connection",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Connection"
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			},
+			"patch": {
+				"operationId": "updateConnection",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "Rename, change mailboxes, or replace the credential (which also lifts a pause)",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"mailboxes": {
+										"type": [
+											"array",
+											"null"
+										],
+										"items": {
+											"type": "string"
+										},
+										"minItems": 1,
+										"maxItems": 100
+									},
+									"secret": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 2000
+									}
+								}
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Connection"
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"422": {
+						"$ref": "#/components/responses/Unprocessable"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			},
+			"delete": {
+				"operationId": "deleteConnection",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "Delete a connection and its queue",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "Deleted"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			}
+		},
+		"/api/v1/connections/{id}/test": {
+			"post": {
+				"operationId": "testConnection",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "Send a sample notification now",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"ok": {
+											"type": "boolean"
+										},
+										"status": {
+											"type": [
+												"integer",
+												"null"
+											]
+										},
+										"error": {
+											"type": [
+												"string",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"ok",
+										"status",
+										"error"
+									]
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			}
+		},
+		"/api/v1/connections/{id}/deliveries": {
+			"get": {
+				"operationId": "listConnectionDeliveries",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "Recent notifications through this connection, newest first",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "limit",
+						"in": "query",
+						"required": false,
+						"description": "Default 50.",
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 200
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/NotifyDelivery"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			}
+		},
+		"/api/v1/connections/{id}/deliveries/{deliveryId}/retry": {
+			"post": {
+				"operationId": "retryConnectionDelivery",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "Send one notification again now",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "deliveryId",
+						"in": "path",
+						"required": true,
+						"description": "Notification id, from GET /api/v1/connections/{id}/deliveries.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/NotifyDelivery"
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			}
+		},
+		"/api/v1/connections/{id}/adopt": {
+			"post": {
+				"operationId": "adoptConnection",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "Take over a connection paused because its owner lost access (administrators)",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Connection"
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			}
+		},
 		"/api/v1/webhooks": {
 			"get": {
 				"operationId": "listWebhooks",
@@ -26447,7 +27084,8 @@
 							"skip_auto_draft",
 							"forward",
 							"copy_to_mailbox",
-							"reply_with_template"
+							"reply_with_template",
+							"notify"
 						]
 					},
 					"value": {
@@ -26757,6 +27395,159 @@
 					"emailId",
 					"actions",
 					"at"
+				]
+			},
+			"Adapter": {
+				"type": "object",
+				"properties": {
+					"type": {
+						"type": "string",
+						"enum": [
+							"discord"
+						]
+					},
+					"label": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string"
+					},
+					"secretLabel": {
+						"type": "string",
+						"description": "What the credential is."
+					},
+					"secretHelp": {
+						"type": "string",
+						"description": "Where to get it."
+					},
+					"installed": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"type",
+					"label",
+					"description",
+					"secretLabel",
+					"secretHelp",
+					"installed"
+				]
+			},
+			"Connection": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"description": "`con_` and 24 hex characters."
+					},
+					"adapter": {
+						"type": "string",
+						"enum": [
+							"discord"
+						]
+					},
+					"name": {
+						"type": "string"
+					},
+					"mailboxes": {
+						"type": [
+							"array",
+							"null"
+						],
+						"items": {
+							"type": "string",
+							"description": "Mailboxes whose rules may use it; null for every mailbox."
+						}
+					},
+					"status": {
+						"type": "string",
+						"enum": [
+							"active",
+							"paused"
+						]
+					},
+					"pausedReason": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"secretHint": {
+						"type": "string",
+						"description": "The end of the credential. The credential itself is never returned."
+					},
+					"createdBy": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"createdAt": {
+						"type": "string"
+					},
+					"updatedAt": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"id",
+					"adapter",
+					"name",
+					"mailboxes",
+					"status",
+					"secretHint",
+					"createdAt",
+					"updatedAt"
+				]
+			},
+			"NotifyDelivery": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"status": {
+						"type": "string",
+						"enum": [
+							"pending",
+							"sent",
+							"failed"
+						]
+					},
+					"attempts": {
+						"type": "integer"
+					},
+					"subject": {
+						"type": "string"
+					},
+					"mailbox": {
+						"type": "string"
+					},
+					"lastStatus": {
+						"type": [
+							"integer",
+							"null"
+						]
+					},
+					"lastError": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"createdAt": {
+						"type": "string"
+					},
+					"updatedAt": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"id",
+					"status",
+					"attempts",
+					"createdAt",
+					"updatedAt"
 				]
 			},
 			"ForwardAddress": {

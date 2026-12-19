@@ -210,7 +210,7 @@ var (
 		"greater_than", "less_than"}
 	RuleActions = []string{"move_to_folder", "archive", "apply_label", "mark_read", "star",
 		"trash", "mark_spam", "mute_thread", "set_priority", "skip_auto_draft", "forward",
-		"copy_to_mailbox", "reply_with_template"}
+		"copy_to_mailbox", "reply_with_template", "notify"}
 	RuleMatchTypes = []string{"all", "any"}
 	RuleTriggers   = []string{"received", "reply_received"}
 
@@ -418,6 +418,9 @@ func conditionLabel(c RuleCondition) string {
 
 // ValidateActions checks a rule's actions.
 // templateSlugPattern is what the server accepts as a template slug.
+// ConnectionIDPattern is a connection id: con_ and 24 hex characters.
+var ConnectionIDPattern = regexp.MustCompile(`^con_[0-9a-f]{24}$`)
+
 var templateSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)
 
 func ValidateActions(list []RuleAction) error {
@@ -445,6 +448,11 @@ func ValidateActions(list []RuleAction) error {
 			if !templateSlugPattern.MatchString(strings.ToLower(v)) {
 				return fail.Usagef("reply_with_template needs a template slug").
 					WithRemediation("write it as reply_with_template:<slug>; see `cloudmail template list`")
+			}
+		case "notify":
+			if !ConnectionIDPattern.MatchString(v) {
+				return fail.Usagef("notify needs a connection id (con_ and 24 hex characters)").
+					WithRemediation("write it as notify:<connection-id>; see `cloudmail connection list`")
 			}
 		case "forward", "copy_to_mailbox":
 			if !addressPattern.MatchString(v) {

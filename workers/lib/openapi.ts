@@ -16,6 +16,7 @@ import type { MailboxCapability } from "./capabilities";
 import { requiredTokenScope } from "./token-scope-guard";
 import { TOKEN_SCOPES, type TokenScope } from "../../shared/token-scopes";
 import { RULE_ACTION_TYPES, RULE_FIELDS, RULE_OPERATORS, RULE_TRIGGERS } from "../../shared/rules";
+import { ADAPTER_TYPES } from "../../shared/adapters";
 import { WEBHOOK_EVENT_TYPES } from "../../shared/webhooks";
 import { SENDER_KINDS, TRIAGE_PRESET_KEYS } from "../../shared/ai-triage";
 import { AGENT_SEND_MODES } from "../../shared/agent-inboxes";
@@ -1473,6 +1474,46 @@ const schemas: Record<string, SchemaObject> = {
 		{ ruleId: str(), emailId: str(), subject: nullable(str()), sender: nullable(str()), actions: arr(str()), at: str() },
 		["ruleId", "emailId", "actions", "at"],
 	),
+	Adapter: obj(
+		{
+			type: strEnum([...ADAPTER_TYPES]),
+			label: str(),
+			description: str(),
+			secretLabel: str({ description: "What the credential is." }),
+			secretHelp: str({ description: "Where to get it." }),
+			installed: bool(),
+		},
+		["type", "label", "description", "secretLabel", "secretHelp", "installed"],
+	),
+	Connection: obj(
+		{
+			id: str({ description: "`con_` and 24 hex characters." }),
+			adapter: strEnum([...ADAPTER_TYPES]),
+			name: str(),
+			mailboxes: nullable(arr(str({ description: "Mailboxes whose rules may use it; null for every mailbox." }))),
+			status: strEnum(["active", "paused"]),
+			pausedReason: nullable(str()),
+			secretHint: str({ description: "The end of the credential. The credential itself is never returned." }),
+			createdBy: nullable(str()),
+			createdAt: str(),
+			updatedAt: str(),
+		},
+		["id", "adapter", "name", "mailboxes", "status", "secretHint", "createdAt", "updatedAt"],
+	),
+	NotifyDelivery: obj(
+		{
+			id: str(),
+			status: strEnum(["pending", "sent", "failed"]),
+			attempts: int(),
+			subject: str(),
+			mailbox: str(),
+			lastStatus: nullable(int()),
+			lastError: nullable(str()),
+			createdAt: str(),
+			updatedAt: str(),
+		},
+		["id", "status", "attempts", "createdAt", "updatedAt"],
+	),
 	ForwardAddress: obj(
 		{
 			address: str(),
@@ -2079,6 +2120,7 @@ const PATH_PARAM_DESCRIPTIONS: Record<string, string> = {
 	attachmentId: "Attachment id.",
 	signatureId: "Signature id.",
 	ruleId: "Rule id.",
+	type: "Adapter type, such as discord.",
 	address: "Forward address (URL-encoded).",
 	blockId: "Blocked-sender entry id.",
 	allowId: "Allowed-sender entry id.",
@@ -6037,6 +6079,133 @@ const routes: RouteDef[] = [
 			),
 		},
 	},
+	// ---- Integrations (adapters and connections); same authority as webhooks
+	{
+		method: "GET",
+		path: "/api/v1/adapters",
+		operationId: "listAdapters",
+		tag: "Integrations",
+		summary: "The integrations this deployment offers, and which are installed",
+		responses: { 200: json(arr(ref("Adapter"))) },
+		errors: [503],
+	},
+	{
+		method: "POST",
+		path: "/api/v1/adapters/:type/install",
+		operationId: "installAdapter",
+		tag: "Integrations",
+		summary: "Install an adapter (administrators)",
+		description: "Costs nothing until a connection uses it. With an API token: an administrator's token with `webhooks:manage` or `admin`.",
+		responses: { 200: json(ref("Adapter")) },
+		errors: [403, 404],
+	},
+	{
+		method: "DELETE",
+		path: "/api/v1/adapters/:type",
+		operationId: "removeAdapter",
+		tag: "Integrations",
+		summary: "Remove an adapter and every connection made with it (administrators)",
+		responses: { 200: json(obj({ removed: arr(str()) }, ["removed"])) },
+		errors: [403, 404],
+	},
+	{
+		method: "GET",
+		path: "/api/v1/connections",
+		operationId: "listConnections",
+		tag: "Integrations",
+		summary: "Connections you can manage",
+		query: [q("adapter", strEnum([...ADAPTER_TYPES])), q("mailbox", str(), "Only connections that cover this mailbox.")],
+		responses: { 200: json(arr(ref("Connection"))) },
+	},
+	{
+		method: "POST",
+		path: "/api/v1/connections",
+		operationId: "createConnection",
+		tag: "Integrations",
+		summary: "Connect a destination (a Discord channel, say) for some mailboxes",
+		description:
+			"`secret` is the adapter's credential (for Discord, the channel webhook URL). It is stored encrypted and never returned. A rule's `notify` action then names the connection's id. `mailboxes: null` (every mailbox) needs an administrator.",
+		body: obj(
+			{
+				adapter: strEnum([...ADAPTER_TYPES]),
+				name: str({ minLength: 1, maxLength: 100 }),
+				mailboxes: nullable(arr(str(), { minItems: 1, maxItems: 100 })),
+				secret: str({ minLength: 1, maxLength: 2000 }),
+			},
+			["adapter", "name", "mailboxes", "secret"],
+		),
+		responses: { 201: json(ref("Connection"), "Created") },
+		errors: [403, 409, 422],
+	},
+	{
+		method: "GET",
+		path: "/api/v1/connections/:id",
+		operationId: "getConnection",
+		tag: "Integrations",
+		summary: "One connection",
+		responses: { 200: json(ref("Connection")) },
+		errors: [404],
+	},
+	{
+		method: "PATCH",
+		path: "/api/v1/connections/:id",
+		operationId: "updateConnection",
+		tag: "Integrations",
+		summary: "Rename, change mailboxes, or replace the credential (which also lifts a pause)",
+		body: obj({
+			name: str({ minLength: 1, maxLength: 100 }),
+			mailboxes: nullable(arr(str(), { minItems: 1, maxItems: 100 })),
+			secret: str({ minLength: 1, maxLength: 2000 }),
+		}),
+		responses: { 200: json(ref("Connection")) },
+		errors: [403, 404, 422],
+	},
+	{
+		method: "DELETE",
+		path: "/api/v1/connections/:id",
+		operationId: "deleteConnection",
+		tag: "Integrations",
+		summary: "Delete a connection and its queue",
+		responses: { 204: noContent("Deleted") },
+		errors: [404],
+	},
+	{
+		method: "POST",
+		path: "/api/v1/connections/:id/test",
+		operationId: "testConnection",
+		tag: "Integrations",
+		summary: "Send a sample notification now",
+		responses: { 200: json(obj({ ok: bool(), status: nullable(int()), error: nullable(str()) }, ["ok", "status", "error"])) },
+		errors: [404, 409],
+	},
+	{
+		method: "GET",
+		path: "/api/v1/connections/:id/deliveries",
+		operationId: "listConnectionDeliveries",
+		tag: "Integrations",
+		summary: "Recent notifications through this connection, newest first",
+		query: [q("limit", int({ minimum: 1, maximum: 200 }), "Default 50.")],
+		responses: { 200: json(arr(ref("NotifyDelivery"))) },
+		errors: [404],
+	},
+	{
+		method: "POST",
+		path: "/api/v1/connections/:id/deliveries/:deliveryId/retry",
+		operationId: "retryConnectionDelivery",
+		tag: "Integrations",
+		summary: "Send one notification again now",
+		responses: { 200: json(ref("NotifyDelivery")) },
+		errors: [404],
+	},
+	{
+		method: "POST",
+		path: "/api/v1/connections/:id/adopt",
+		operationId: "adoptConnection",
+		tag: "Integrations",
+		summary: "Take over a connection paused because its owner lost access (administrators)",
+		responses: { 200: json(ref("Connection")) },
+		errors: [403, 404],
+	},
 	{
 		method: "GET",
 		path: "/api/v1/webhooks",
@@ -6455,7 +6624,10 @@ function buildOperation(def: RouteDef): OperationObject {
 		name: m[1],
 		in: "path",
 		required: true,
-		description: PATH_PARAM_DESCRIPTIONS[m[1]] ?? m[1],
+		description:
+			m[1] === "deliveryId" && def.path.startsWith("/api/v1/connections/")
+				? "Notification id, from GET /api/v1/connections/{id}/deliveries."
+				: (PATH_PARAM_DESCRIPTIONS[m[1]] ?? m[1]),
 		schema: str(),
 	}));
 	const keyed = def.method === "POST" && IDEMPOTENT_PATHS.has(def.path);
@@ -6542,6 +6714,7 @@ const TAGS = [
 	"Scheduled sends",
 	"Rules",
 	"Forwarding",
+	"Integrations",
 	"Senders",
 	"Export",
 	"Approvals",

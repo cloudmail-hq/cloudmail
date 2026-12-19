@@ -68,6 +68,7 @@ export { EmailAgent } from "./agent";
 export { EmailMCP } from "./mcp";
 export { AuthDO } from "./auth/store";
 export { WebhookDO } from "./lib/webhooks-do";
+export { ConnectorDO } from "./lib/connector-do";
 export { AssistantDO } from "./lib/assistant-do";
 export { EventsDO } from "./lib/events-do";
 

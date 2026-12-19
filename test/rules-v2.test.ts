@@ -172,6 +172,18 @@ describe("rules: unless, triggers and jobs", () => {
 		expect(fieldsUsed([rule({ enabled: false, trigger: "reply_received" })]).size).toBe(0);
 	});
 
+	it("notifies through a connection, once per connection per message", () => {
+		const con = `con_${"a".repeat(24)}`;
+		expect(validateAction({ type: "notify", value: con })).toBeNull();
+		expect(validateAction({ type: "notify", value: "con_xyz" })).toMatch(/connection id/);
+		expect(validateAction({ type: "notify" })).toMatch(/needs a value/);
+		const out = evaluateRules(
+			[rule({ id: "r1", actions: [{ type: "notify", value: con }] }), rule({ id: "r2", actions: [{ type: "notify", value: con }] })],
+			base,
+		);
+		expect(out.jobs).toEqual([{ type: "notify", target: con, ruleId: "r1" }]);
+	});
+
 	it("files with archive, mark_spam and mute_thread", () => {
 		expect(evaluateRules([rule({ actions: [{ type: "archive" }] })], base).folder).toBe("archive");
 		expect(evaluateRules([rule({ actions: [{ type: "mark_spam" }] })], base).folder).toBe("spam");

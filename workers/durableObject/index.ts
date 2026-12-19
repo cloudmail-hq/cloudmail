@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Cloudflare, Inc. Licensed under the Apache License 2.0 (LICENSES/Apache-2.0.txt).
 // This file has been modified. This file as a whole is licensed under the Fair Core License (LICENSE).
 
+import { messageDeepLink } from "../../shared/push-policy";
 import { APP_VERSION } from "../../shared/app-version";
 import { DurableObject } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/durable-sqlite";
@@ -64,6 +65,7 @@ import { forwardInboundMessage } from "../lib/forwarding";
 import { FORWARDED_HEADER } from "../../shared/forwarding";
 import type { Rule } from "../../shared/rules";
 import PostalMime from "postal-mime";
+import { deploymentOrigin } from "../lib/deployment-origin";
 import * as transfer from "./transfer";
 import * as threading from "./threading";
 import * as derived from "./derived";
@@ -268,16 +270,19 @@ const RETENTION_CONTINUE_MS = 5_000;
  * The rule outcome the inbound handler passes to `createEmail`, validated: it
  * crosses an RPC boundary, so its shape is checked rather than trusted.
  */
-function parseRuleWork(raw: unknown): { jobs: { kind: "forward"; target: string; ruleId: string | null }[]; runs: { ruleId: string; actions: string[] }[] } | null {
+function parseRuleWork(raw: unknown): { jobs: { kind: "forward" | "notify"; target: string; ruleId: string | null }[]; runs: { ruleId: string; actions: string[] }[] } | null {
 	if (!raw || typeof raw !== "object") return null;
 	const r = raw as { jobs?: unknown; runs?: unknown };
 	const jobs = (Array.isArray(r.jobs) ? r.jobs : [])
 		.filter(
-			(j): j is { kind: "forward"; target: string; ruleId?: unknown } =>
-				!!j && typeof j === "object" && (j as { kind?: unknown }).kind === "forward" && typeof (j as { target?: unknown }).target === "string",
+			(j): j is { kind: "forward" | "notify"; target: string; ruleId?: unknown } =>
+				!!j &&
+				typeof j === "object" &&
+				((j as { kind?: unknown }).kind === "forward" || (j as { kind?: unknown }).kind === "notify") &&
+				typeof (j as { target?: unknown }).target === "string",
 		)
 		.slice(0, 5)
-		.map((j) => ({ kind: "forward" as const, target: j.target.trim().toLowerCase().slice(0, 254), ruleId: typeof j.ruleId === "string" ? j.ruleId : null }));
+		.map((j) => ({ kind: j.kind, target: j.target.trim().toLowerCase().slice(0, 254), ruleId: typeof j.ruleId === "string" ? j.ruleId : null }));
 	const runs = (Array.isArray(r.runs) ? r.runs : [])
 		.filter((x): x is { ruleId: string; actions?: unknown } => !!x && typeof x === "object" && typeof (x as { ruleId?: unknown }).ruleId === "string")
 		.slice(0, 100)
@@ -3202,7 +3207,7 @@ export class MailboxDO extends DurableObject<Env> {
 		for (const job of due) {
 			let result: { outcome: "done" | "skipped" | "retry" | "failed"; error?: string | null };
 			try {
-				result = await this.#runForwardJob(job);
+				result = job.kind === "notify" ? await this.#runNotifyJob(job) : await this.#runForwardJob(job);
 			} catch (e) {
 				result = { outcome: "retry", error: (e as Error).message };
 			}
@@ -3211,6 +3216,51 @@ export class MailboxDO extends DurableObject<Env> {
 		}
 		const next = automationJobs.nextJobAt(this.ctx);
 		if (next !== null) await summaries.armAlarmAt(this.ctx, Math.max(next, Date.now() + 1000));
+	}
+
+	/**
+	 * Hand a notification to the connection's own object (ConnectorDO), which
+	 * sends it with its own retries. Keyed by the message's Message-ID, so
+	 * group copies and repeated hand-offs notify once.
+	 */
+	async #runNotifyJob(job: automationJobs.AutomationJob): Promise<{ outcome: "done" | "skipped" | "retry" | "failed"; error?: string | null }> {
+		const mailbox = this.mailboxAddress();
+		const ns = (this.env as unknown as { CONNECTORS?: DurableObjectNamespace }).CONNECTORS;
+		if (!mailbox || !ns) return { outcome: "skipped", error: "integrations are not set up on this deployment" };
+		const row = this.ctx.storage.sql
+			.exec(
+				`SELECT id, subject, sender, sender_name, snippet, date, message_id, folder_id FROM emails WHERE id = ?`,
+				job.emailId,
+			)
+			.toArray()[0] as
+			| { id: string; subject: string | null; sender: string | null; sender_name: string | null; snippet: string | null; date: string | null; message_id: string | null; folder_id: string }
+			| undefined;
+		if (!row) return { outcome: "skipped", error: "message deleted" };
+		if (row.folder_id === Folders.SPAM || row.folder_id === Folders.TRASH) {
+			return { outcome: "skipped", error: `message is in ${row.folder_id}` };
+		}
+		const rule = job.ruleId ? rules.getRule(this.ctx, job.ruleId) : null;
+		const origin = await deploymentOrigin(this.env).catch(() => null);
+		const event = {
+			mailbox,
+			emailId: row.id,
+			rule: rule?.name ?? null,
+			subject: row.subject ?? "",
+			from: row.sender ?? "",
+			fromName: row.sender_name,
+			snippet: (row.snippet ?? "").slice(0, 600),
+			receivedAt: row.date ?? new Date().toISOString(),
+			link: origin ? `${origin}${messageDeepLink(mailbox, row.id, row.folder_id)}` : null,
+		};
+		// The connector refuses ids over 300 characters; a long Message-ID is
+		// hashed (not cut: two could share a prefix), so it still notifies once.
+		const raw = `msg:${row.message_id || row.id}`;
+		const key =
+			raw.length <= 200
+				? raw
+				: `msg:sha256:${[...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw)))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+		await (ns.get(ns.idFromName(job.target)) as unknown as { enqueue(j: { id: string; event: typeof event }[]): Promise<unknown> }).enqueue([{ id: key, event }]);
+		return { outcome: "done" };
 	}
 
 	/** One forward a rule decided on. Checked again here: the address may have been removed since. */

@@ -634,6 +634,56 @@ export class RulesResource extends Resource {
 	}
 }
 
+/** Installable integrations: which adapters the deployment offers, and installing them (administrators). */
+export class AdaptersResource extends Resource {
+	list() {
+		return this.call("listAdapters", {});
+	}
+	install(type: string) {
+		return this.call("installAdapter", { params: { type } });
+	}
+	/** Also deletes every connection made with it. */
+	remove(type: string) {
+		return this.call("removeAdapter", { params: { type } });
+	}
+}
+
+/** Connections: configured destinations (a Discord channel, say) that rules notify with `notify:<id>`. */
+export class ConnectionsResource extends Resource {
+	list(opts: { adapter?: string; mailbox?: string } = {}) {
+		return this.call("listConnections", { query: { adapter: opts.adapter, mailbox: opts.mailbox } });
+	}
+	/** `secret` is the adapter's credential (for Discord, the channel webhook URL); it is never returned. */
+	create(input: RequestBody<"createConnection">) {
+		return this.call("createConnection", { body: input });
+	}
+	get(id: string) {
+		return this.call("getConnection", { params: { id } });
+	}
+	update(id: string, input: RequestBody<"updateConnection">) {
+		return this.call("updateConnection", { params: { id }, body: input });
+	}
+	delete(id: string) {
+		return this.call("deleteConnection", { params: { id } });
+	}
+	/** Send a sample notification now. */
+	test(id: string) {
+		return this.call("testConnection", { params: { id } });
+	}
+	deliveries(id: string, opts: { limit?: number } = {}) {
+		return this.call("listConnectionDeliveries", {
+			params: { id },
+			query: { limit: opts.limit === undefined ? undefined : String(opts.limit) },
+		});
+	}
+	retry(id: string, deliveryId: string) {
+		return this.call("retryConnectionDelivery", { params: { id, deliveryId } });
+	}
+	adopt(id: string) {
+		return this.call("adoptConnection", { params: { id } });
+	}
+}
+
 /** Addresses a mailbox may forward to. Each confirms from its own inbox first. */
 export class ForwardAddressesResource extends Resource {
 	list(mailbox: string) {

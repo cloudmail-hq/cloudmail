@@ -86,6 +86,13 @@ export const AUDIT_ACTIONS = [
 	/** A forward address was added (it must still confirm) or removed. */
 	"mailbox.forward_address.add",
 	"mailbox.forward_address.remove",
+	/** An integration adapter was installed or removed (administrators). */
+	"adapter.install",
+	"adapter.remove",
+	/** An integration connection was created, changed (a new credential, mailboxes, adoption) or deleted. */
+	"connection.create",
+	"connection.update",
+	"connection.delete",
 	/** A mailbox was created. */
 	"mailbox.create",
 	/** A mailbox was deleted, taking its mail with it. */
@@ -410,6 +417,11 @@ export const AUDIT_CATEGORIES = {
 	mail: ["mail.send", "mail.delete", "mail.destroy"],
 	settings: [
 		"mailbox.settings",
+		"adapter.install",
+		"adapter.remove",
+		"connection.create",
+		"connection.update",
+		"connection.delete",
 		"mailbox.forward_address.add",
 		"mailbox.forward_address.remove",
 		"security.policy",

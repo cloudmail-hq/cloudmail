@@ -294,6 +294,15 @@ describe("MCP tool gating", () => {
 			"list_sequences",
 			"create_template",
 			"update_template",
+			// Integrations gate like webhooks: canManageWebhooks, then canManageEndpoint
+			// for a connection's mailboxes (in connections-service) or an administrator
+			// to install an adapter.
+			"list_adapters",
+			"install_adapter",
+			"list_connections",
+			"create_connection",
+			"test_connection",
+			"delete_connection",
 		];
 		const ungated = tools
 			.map((t) => t.name)
@@ -306,6 +315,12 @@ describe("MCP tool gating", () => {
 		);
 		expect(source).toMatch(/canManageWebhooks\(who\.principal\)/);
 		expect(source).toMatch(/canManageEndpoint\(who\.principal, endpoint\.mailboxes\)/);
+		for (const name of ["list_adapters", "install_adapter", "list_connections", "create_connection", "test_connection", "delete_connection"]) {
+			const at = tools.find((t) => t.name === name)!.at;
+			const next = tools.find((t) => t.at > at)?.at ?? source.length;
+			expect(source.slice(at, next), name).toMatch(/if \(!canManageWebhooks\(who\.principal\)\) return mcpError/);
+		}
+		expect(source).toMatch(/if \(!isAdminFor\(who\.principal, "webhooks:manage"\) \|\| who\.principal\.token\?\.mailboxes\) return mcpError\("Only an administrator can install an adapter\."\)/);
 	});
 
 	it("never exposes permanent deletion over MCP", () => {

@@ -209,6 +209,8 @@ import { assessInboundTrust, computeSenderWarnings } from "./lib/inbound-trust";
 import { withMessageSecurity } from "./lib/message-security";
 import { serializeSenderWarnings } from "../shared/sender-warning-types";
 import { webhooks } from "./routes/webhooks";
+import { webhookStub } from "./lib/webhooks";
+import { connectionRoutes } from "./routes/connections";
 import { domainOfAddress, getZones, isDomainAllowed } from "./lib/zones";
 import { systemRoutes } from "./routes/system";
 import { routeInbound, routeTargets } from "./lib/inbound-routing";
@@ -3983,6 +3985,11 @@ async function ruleTargetProblem(c: AppContext, actions: readonly { type: string
 			if (!(await templates.getTemplate(c.env.BUCKET, target))) {
 				return c.json({ error: `There is no template "${target}". Create it first (POST /templates).`, code: "template_not_found" }, 422);
 			}
+		} else if (action.type === "notify") {
+			const connection = await webhookStub(c.env)?.getConnection(target).catch(() => null);
+			if (!connection || (connection.mailboxes !== null && !connection.mailboxes.includes(mailboxId))) {
+				return c.json({ error: `${target} is not a connection that covers this mailbox.`, code: "connection_invalid" }, 422);
+			}
 		} else if (action.type === "copy_to_mailbox") {
 			const exists = target !== mailboxId && (await c.env.BUCKET.head(`mailboxes/${target}.json`)) !== null;
 			if (!exists || !canDo(c.var.principal, target, "read")) {
@@ -4852,7 +4859,13 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 	 * deployment (a copy, not a forward, is the way to reach those).
 	 */
 	const forwardedBefore = (parsedEmail.headers ?? []).some((h) => (h.key ?? "").toLowerCase() === FORWARDED_HEADER.toLowerCase());
-	const ruleJobs = (ruleOutcome?.jobs ?? [])
+	// Notifications through an integration: not for mail filed as spam or binned,
+	// nor for mail whose sender authentication failed (a card would show a forged
+	// sender with no warning).
+	const notifyJobs = (ruleOutcome?.jobs ?? [])
+		.filter((job) => job.type === "notify" && !trust.failed && targetFolder !== Folders.SPAM && targetFolder !== Folders.TRASH)
+		.map((job) => ({ kind: "notify" as const, target: job.target, ruleId: job.ruleId }));
+	const ruleJobs = [...(ruleOutcome?.jobs ?? [])
 		.filter((job) => job.type === "forward")
 		.filter((job) => {
 			const refusal = trust.failed
@@ -4867,7 +4880,7 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 			if (refusal) console.log(`Rule ${job.ruleId} for ${mailboxId}: not forwarding to ${job.target}: ${refusal}`);
 			return refusal === null;
 		})
-		.map((job) => ({ kind: "forward" as const, target: job.target, ruleId: job.ruleId }));
+		.map((job) => ({ kind: "forward" as "forward" | "notify", target: job.target, ruleId: job.ruleId })), ...notifyJobs];
 
 	// Whether the `message.received` event needs sending now; see below.
 	let eventPending = true;
@@ -5724,6 +5737,9 @@ app.get("/api/v1/analytics", async (c) => {
 // unaffected.
 // Outbound webhooks. Authorization lives in ./lib/webhooks.ts.
 app.route("/api/v1/webhooks", webhooks);
+// Installable integrations (adapters) and their connections. Same authority
+// as webhooks; see ./routes/connections.ts.
+app.route("/api/v1", connectionRoutes);
 // Agent inboxes and the realtime event stream. See ./routes/agent-inboxes.ts, ./routes/events.ts.
 app.route("/api/v1/agent-inboxes", agentInboxRoutes);
 app.route("/api/v1/events", eventsRoutes);

@@ -228,6 +228,33 @@ const MIGRATIONS: { name: string; statements: string[] }[] = [
 			`ALTER TABLE webhook_endpoints ADD COLUMN failing_notice_at INTEGER`,
 		],
 	},
+	{
+		// Installable integrations (shared/adapters.ts): which adapters an
+		// administrator installed, and the connections made with them. The
+		// credential is stored encrypted (../lib/connection-secrets.ts).
+		name: "0003_connections",
+		statements: [
+			`CREATE TABLE IF NOT EXISTS adapter_installs (
+				type TEXT PRIMARY KEY,
+				installed_by TEXT,
+				installed_at INTEGER NOT NULL
+			)`,
+			`CREATE TABLE IF NOT EXISTS connections (
+				id TEXT PRIMARY KEY,
+				adapter TEXT NOT NULL,
+				name TEXT NOT NULL,
+				mailboxes TEXT,
+				secret_ct TEXT NOT NULL,
+				secret_hint TEXT NOT NULL,
+				status TEXT NOT NULL DEFAULT 'active',
+				paused_reason TEXT,
+				created_by TEXT,
+				created_by_kind TEXT,
+				created_at INTEGER NOT NULL,
+				updated_at INTEGER NOT NULL
+			)`,
+		],
+	},
 ];
 
 export const WEBHOOK_MIGRATION_NAMES = MIGRATIONS.map((m) => m.name);

@@ -1,0 +1,67 @@
+/** Client for `/api/v1/adapters` and `/api/v1/connections`. See workers/routes/connections.ts. */
+
+import type { AdapterInfo, Connection } from "shared/adapters";
+import { request } from "./api";
+
+/** One adapter of the catalogue, and whether an administrator installed it. */
+export interface Adapter extends AdapterInfo {
+	installed: boolean;
+}
+
+/** One notification sent, or waiting to be sent, through a connection. */
+export interface NotifyDelivery {
+	id: string;
+	status: "pending" | "sent" | "failed";
+	attempts: number;
+	subject?: string;
+	mailbox?: string;
+	lastStatus?: number | null;
+	lastError?: string | null;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface ConnectionInput {
+	adapter: Connection["adapter"];
+	name: string;
+	/** null: every mailbox (administrators only). */
+	mailboxes: string[] | null;
+	/** The adapter's credential. Write-only: never returned. */
+	secret: string;
+}
+
+export interface ConnectionTestResult {
+	ok: boolean;
+	status: number | null;
+	error: string | null;
+}
+
+const json = (method: string, body?: unknown): RequestInit => ({
+	method,
+	body: body === undefined ? undefined : JSON.stringify(body),
+});
+const id = (value: string) => encodeURIComponent(value);
+
+export const integrationsApi = {
+	adapters: () => request<Adapter[]>("/api/v1/adapters"),
+	install: (type: Adapter["type"]) => request<Adapter>(`/api/v1/adapters/${id(type)}/install`, json("POST")),
+	connections: (opts?: { mailbox?: string }) =>
+		request<Connection[]>(
+			`/api/v1/connections${opts?.mailbox ? `?mailbox=${encodeURIComponent(opts.mailbox)}` : ""}`,
+		),
+	create: (input: ConnectionInput) => request<Connection>("/api/v1/connections", json("POST", input)),
+	update: (connectionId: string, patch: Partial<Omit<ConnectionInput, "adapter">>) =>
+		request<Connection>(`/api/v1/connections/${id(connectionId)}`, json("PATCH", patch)),
+	remove: (connectionId: string) => request<void>(`/api/v1/connections/${id(connectionId)}`, json("DELETE")),
+	test: (connectionId: string) =>
+		request<ConnectionTestResult>(`/api/v1/connections/${id(connectionId)}/test`, json("POST")),
+	deliveries: (connectionId: string) =>
+		request<NotifyDelivery[]>(`/api/v1/connections/${id(connectionId)}/deliveries?limit=50`),
+	retry: (connectionId: string, deliveryId: string) =>
+		request<NotifyDelivery>(
+			`/api/v1/connections/${id(connectionId)}/deliveries/${id(deliveryId)}/retry`,
+			json("POST"),
+		),
+	adopt: (connectionId: string) =>
+		request<Connection>(`/api/v1/connections/${id(connectionId)}/adopt`, json("POST")),
+};

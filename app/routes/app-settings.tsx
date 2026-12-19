@@ -28,6 +28,7 @@ import {
   UsersRound,
   Users,
   Webhook,
+  Plug,
 } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
@@ -51,6 +52,7 @@ import ProductsSettings from "~/components/settings/ProductsSettings";
 import SuppressionsSettings from "~/components/settings/SuppressionsSettings";
 import PrivacySettingsSection from "~/components/settings/PrivacySettings";
 import WebhooksSettings from "~/components/settings/WebhooksSettings";
+import IntegrationsSettings from "~/components/settings/IntegrationsSettings";
 import AgentInboxesSettings from "~/components/settings/AgentInboxesSettings";
 import AiProvidersSettings from "~/components/settings/AiProvidersSettings";
 import {
@@ -128,6 +130,7 @@ export default function AppSettingsPage() {
     groups: UsersRound,
     "access-log": ScrollText,
     webhooks: Webhook,
+    integrations: Plug,
     branding: Palette,
     sending: Send,
     suppressions: Ban,
@@ -154,6 +157,7 @@ export default function AppSettingsPage() {
     groups: <GroupsSettings />,
     "access-log": <AccessLog enabled={isAdmin} />,
     webhooks: <WebhooksSettings isAdmin={isAdmin} />,
+    integrations: <IntegrationsSettings isAdmin={isAdmin} />,
     "agent-inboxes": <AgentInboxesSettings />,
     "ai-providers": <AiProvidersSettings />,
     branding: <AppBrandingSettings />,

@@ -57,6 +57,7 @@ import { useLabels } from "~/queries/labels";
 import { useMailboxes } from "~/queries/mailboxes";
 import { useForwardAddresses } from "~/queries/forward-addresses";
 import { useTemplates } from "~/queries/templates";
+import { useConnections } from "~/queries/integrations";
 import RuleActivity from "./RuleActivity";
 import {
 	useCreateRule,
@@ -160,7 +161,7 @@ function valuePlaceholder(condition: RuleCondition): string {
 	return "value";
 }
 
-type ActionNeeds = "folder" | "label" | "priority" | "forward" | "mailbox" | "template";
+type ActionNeeds = "folder" | "label" | "priority" | "forward" | "mailbox" | "template" | "connection";
 
 const ACTIONS: { value: RuleActionType; label: string; needs?: ActionNeeds }[] = [
 	{ value: "move_to_folder", label: "Move to folder", needs: "folder" },
@@ -176,6 +177,7 @@ const ACTIONS: { value: RuleActionType; label: string; needs?: ActionNeeds }[] =
 	{ value: "forward", label: "Forward to", needs: "forward" },
 	{ value: "copy_to_mailbox", label: "Copy to mailbox", needs: "mailbox" },
 	{ value: "reply_with_template", label: "Reply with template", needs: "template" },
+	{ value: "notify", label: "Notify", needs: "connection" },
 ];
 
 const TRIGGERS: { value: RuleTrigger; label: string }[] = [
@@ -231,6 +233,9 @@ function ruleErrorMessage(err: unknown, fallback: string): string {
 	}
 	if (err instanceof ApiError && err.body.code === "template_not_found") {
 		return "That template no longer exists. Pick another, or create it under Templates.";
+	}
+	if (err instanceof ApiError && err.body.code === "connection_invalid") {
+		return "That integration does not cover this mailbox any more. Pick another.";
 	}
 	return errorMessage(err, fallback);
 }
@@ -369,7 +374,9 @@ function previewOutcomeText(match: import("~/types").RulePreviewMatch): string {
 	if (o.priority) parts.push(`${o.priority} priority`);
 	if (o.muteThread) parts.push("mute");
 	if (o.skipAutoDraft) parts.push("skip the auto draft");
-	for (const job of o.jobs) parts.push(job.type === "forward" ? `forward to ${job.target}` : `copy to ${job.target}`);
+	for (const job of o.jobs) {
+		parts.push(job.type === "forward" ? `forward to ${job.target}` : job.type === "notify" ? `notify ${job.target}` : `copy to ${job.target}`);
+	}
 	return parts.join(", ");
 }
 
@@ -382,6 +389,13 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 	const { data: mailboxes = [] } = useMailboxes();
 	const { data: forwardAddresses = [] } = useForwardAddresses(mailboxId);
 	const { data: templates = [] } = useTemplates();
+	// Connections that cover this mailbox. A 403 means the viewer cannot
+	// manage integrations, so the "add one" link is not offered.
+	const connectionsQuery = useConnections(mailboxId);
+	const connections = connectionsQuery.data ?? [];
+	const canManageIntegrations = !(connectionsQuery.error instanceof ApiError && connectionsQuery.error.status === 403);
+	/** A failure other than "not allowed": not the same as having none. */
+	const connectionsFailed = connectionsQuery.isError && canManageIntegrations;
 	/** The rule whose recent matches are open, if any. */
 	const [activityFor, setActivityFor] = useState<string | null>(null);
 
@@ -427,6 +441,10 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 		if (action.type === "move_to_folder") {
 			const folder = folders.find((f) => f.id === action.value);
 			return `Move to ${folder?.name ?? getFolderDisplayName(action.value ?? "")}`;
+		}
+		if (action.type === "notify") {
+			const connection = connections.find((c) => c.id === action.value);
+			return `Notify ${connection?.name ?? "an integration"}`;
 		}
 		if (action.type === "reply_with_template") {
 			const template = templates.find((t) => t.slug === action.value);
@@ -833,6 +851,10 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 							if (action.value && spec?.needs === "template" && !templateChoices.some((t) => t.slug === action.value)) {
 								templateChoices.push({ slug: action.value, name: `${action.value} (deleted)` });
 							}
+							const connectionChoices = connections.map((c) => ({ id: c.id, name: c.name }));
+							if (action.value && spec?.needs === "connection" && !connectionChoices.some((c) => c.id === action.value)) {
+								connectionChoices.push({ id: action.value, name: "(no longer available)" });
+							}
 							const mailboxChoices = otherMailboxes.map((m) => m.id);
 							if (action.value && spec?.needs === "mailbox" && !mailboxChoices.includes(action.value)) {
 								mailboxChoices.push(action.value);
@@ -861,7 +883,9 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 																			? (otherMailboxes[0]?.id ?? "")
 																			: nextSpec?.needs === "template"
 																				? (templates[0]?.slug ?? "")
-																				: undefined,
+																				: nextSpec?.needs === "connection"
+																					? (connections[0]?.id ?? "")
+																					: undefined,
 												};
 												edit({ ...draft, actions: next });
 											}}
@@ -952,6 +976,22 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 											</select>
 										)}
 
+										{spec?.needs === "connection" && connectionChoices.length > 0 && (
+											<select
+												value={action.value ?? ""}
+												onChange={(e) => setValue(e.target.value)}
+												aria-label="Integration"
+												className={selectClass}
+											>
+												{!action.value && <option value="">Choose an integration</option>}
+												{connectionChoices.map((c) => (
+													<option key={c.id} value={c.id}>
+														{c.name}
+													</option>
+												))}
+											</select>
+										)}
+
 										{spec?.needs === "mailbox" && mailboxChoices.length > 0 && (
 											<select
 												value={action.value ?? ""}
@@ -1008,6 +1048,33 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 											.
 										</p>
 									)}
+									{spec?.needs === "connection" && connectionsQuery.isLoading && (
+										<p className="mt-1 text-[11px] text-text-tertiary">Loading integrations…</p>
+									)}
+									{spec?.needs === "connection" && !canManageIntegrations && (
+										<p className="mt-1 text-[11px] text-text-secondary">
+											Only someone who manages integrations can see the connections. Ask an admin.
+										</p>
+									)}
+									{spec?.needs === "connection" && connectionsFailed && (
+										<p className="mt-1 text-[11px] text-text-secondary">
+											Couldn't load integrations.{" "}
+											<button type="button" onClick={() => connectionsQuery.refetch()} className="font-medium text-violet hover:underline">
+												Retry
+											</button>
+										</p>
+									)}
+									{spec?.needs === "connection" &&
+										connections.length === 0 &&
+										connectionsQuery.isSuccess && (
+											<p className="mt-1 text-[11px] text-text-secondary">
+												No integrations yet. Add one in{" "}
+												<Link to="/settings/integrations" className="font-medium text-violet hover:underline">
+													Integrations
+												</Link>
+												.
+											</p>
+										)}
 									{spec?.needs === "template" && templateChoices.length > 0 && (
 										<p className="mt-1 text-[11px] text-text-secondary">
 											New conversations only, once per sender a day.

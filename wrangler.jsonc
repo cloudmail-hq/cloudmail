@@ -201,6 +201,14 @@
 				// answers 503. See workers/lib/events-do.ts and docs/realtime.md.
 				"name": "EVENTS",
 				"class_name": "EventsDO"
+			},
+			{
+				// One instance per integration connection (a Discord channel, say):
+				// its queue of notifications, retries and history. Created only when
+				// someone adds a connection; nothing to provision.
+				// See workers/lib/connector-do.ts.
+				"name": "CONNECTORS",
+				"class_name": "ConnectorDO"
 			}
 		]
 	},
@@ -245,6 +253,12 @@
 			"tag": "v7",
 			"new_sqlite_classes": [
 				"EventsDO"
+			]
+		},
+		{
+			"tag": "v8",
+			"new_sqlite_classes": [
+				"ConnectorDO"
 			]
 		}
 	]
