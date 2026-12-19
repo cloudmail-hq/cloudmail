@@ -472,7 +472,8 @@ export class MailboxDO extends DurableObject<Env> {
 					const streamIn = stream && (!gate || streamOn(gate, now)) ? stream : null;
 					if (hooksIn || streamIn) {
 						const notBefore = gate && gate.inboundSince > 0 ? gate.inboundSince - GATE_SINCE_GRACE_MS : 0;
-						if (!(await this.#flushInboundOutbox(hooksIn, streamIn, forced, notBefore))) failed = true;
+						const streamNotBefore = gate && gate.streamSince > 0 ? gate.streamSince - GATE_SINCE_GRACE_MS : 0;
+						if (!(await this.#flushInboundOutbox(hooksIn, streamIn, forced, notBefore, streamNotBefore))) failed = true;
 					}
 					if (hooksLedger) {
 						await raiseLedgerCursorFloor(this.ctx, WEBHOOK_CURSOR_KEY, gate ? gate.webhookLedgerSince - GATE_SINCE_GRACE_MS : 0)
@@ -529,6 +530,7 @@ export class MailboxDO extends DurableObject<Env> {
 		stream: ReturnType<typeof eventsStub>,
 		forced: string[],
 		notBefore = 0,
+		streamNotBefore = 0,
 	): Promise<boolean> {
 		if (outboxSize(this.ctx) === 0) return true;
 		if (await backgroundLocked(this.env)) {
@@ -539,7 +541,7 @@ export class MailboxDO extends DurableObject<Env> {
 			await flushOutbox(
 				this.ctx,
 				{ hooks: stub, stream },
-				{ readyBefore: Date.now() - OUTBOX_GRACE_MS, emailIds: forced, notBefore },
+				{ readyBefore: Date.now() - OUTBOX_GRACE_MS, emailIds: forced, notBefore, streamNotBefore },
 			);
 		} catch (e) {
 			console.error("message.received hand-off failed:", (e as Error).message);

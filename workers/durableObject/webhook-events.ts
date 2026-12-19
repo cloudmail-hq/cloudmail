@@ -231,7 +231,7 @@ export function streamEventId(eventId: string, mailbox: string): string {
 export async function flushOutbox(
 	ctx: DurableObjectState,
 	sinks: { hooks: WebhookSink | null; stream: StreamSink | null },
-	options: { readyBefore: number; emailIds?: string[]; notBefore?: number },
+	options: { readyBefore: number; emailIds?: string[]; notBefore?: number; streamNotBefore?: number },
 ): Promise<number> {
 	let handed = 0;
 	const forced = JSON.stringify(options.emailIds ?? []);
@@ -256,6 +256,10 @@ export async function flushOutbox(
 		if (rows.length === 0) return handed;
 
 		const events: EnqueueInput[] = [];
+		// Rows the stream may have: a stream that started after a row was
+		// recorded (while a webhook already listened) does not get it.
+		const streamEvents: EnqueueInput[] = [];
+		const streamFloor = options.streamNotBefore ?? 0;
 		for (const row of rows) {
 			const summary = emailSummaryFor(ctx, row.email_id);
 			if (!summary) continue;
@@ -272,20 +276,22 @@ export async function flushOutbox(
 				via,
 				data: summary,
 			});
-			events.push({
+			const event: EnqueueInput = {
 				eventId: row.event_id,
 				type: "message.received",
 				mailbox,
 				deliveredTo,
 				payload: JSON.stringify(payload),
 				now: Date.now(),
-			});
+			};
+			events.push(event);
+			if (!(streamFloor > 0 && createdAt < streamFloor)) streamEvents.push(event);
 		}
 
 		if (events.length > 0) {
-			if (sinks.stream) {
+			if (sinks.stream && streamEvents.length > 0) {
 				try {
-					await sinks.stream.publish(events.map((e) => ({ ...e, eventId: streamEventId(e.eventId, e.mailbox) })));
+					await sinks.stream.publish(streamEvents.map((e) => ({ ...e, eventId: streamEventId(e.eventId, e.mailbox) })));
 				} catch (e) {
 					console.error("event stream publish failed:", (e as Error).message);
 				}

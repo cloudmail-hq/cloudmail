@@ -392,6 +392,33 @@ describe("waiting events", () => {
 	});
 });
 
+describe("a stream that starts while a webhook already listens", () => {
+	it("gets no event recorded before it started; the webhook still does", async () => {
+		const { ctx, insert } = mailboxSqlite();
+		insert({ id: "waited" });
+		insert({ id: "fresh" });
+		const ctxFor = (eventId: string): InboundContext => ({
+			eventId,
+			mailbox: "support@example.com",
+			deliveredTo: "support@example.com",
+			via: "direct",
+		});
+		// Waiting since before the stream connected (a failed hand-off, a locked licence).
+		writeOutboxRow(ctx, "waited", ctxFor(`evt_recv_${"3".repeat(32)}`), T0 - HOUR);
+		writeOutboxRow(ctx, "fresh", ctxFor(`evt_recv_${"4".repeat(32)}`), T0 - MIN);
+		const enqueue = vi.fn(async (events: EnqueueInput[]) => ({ queued: events.length }));
+		const publish = vi.fn(async (events: EnqueueInput[]) => ({ published: events.length }));
+		await flushOutbox(
+			ctx,
+			{ hooks: { enqueue, wantedTypes: async () => [] }, stream: { publish } },
+			{ readyBefore: T0, notBefore: 0, streamNotBefore: T0 - 10 * MIN },
+		);
+		expect(enqueue.mock.calls[0][0].map((e) => JSON.parse(e.payload).data.id)).toEqual(["waited", "fresh"]);
+		expect(publish.mock.calls[0][0].map((e) => JSON.parse(e.payload).data.id)).toEqual(["fresh"]);
+		expect(outboxSize(ctx)).toBe(0);
+	});
+});
+
 describe("raiseLedgerCursorFloor", () => {
 	function ledger() {
 		const s = mailboxSqlite();
