@@ -484,6 +484,10 @@ describe("MCP idempotency_key", () => {
 			// `create_template` is instance-level too, and a repeat fails as a
 			// duplicate slug rather than creating a second template.
 			if (name === "create_template") continue;
+			// `create_connection` is deployment-level (it may cover many mailboxes, or
+			// all); a repeat makes a second connection that list_connections shows and
+			// delete_connection removes. Nothing is sent by creating one.
+			if (name === "create_connection") continue;
 			if (/^(send_|create_|schedule_)/.test(name)) expect(expected, name).toContain(name);
 		}
 	});
