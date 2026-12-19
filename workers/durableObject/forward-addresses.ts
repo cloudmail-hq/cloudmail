@@ -31,6 +31,27 @@ interface Row {
 
 /** Storage flag: the forward set in mailbox settings before addresses were confirmed has been kept. */
 export const FORWARD_GRANDFATHERED_KEY = "forward:grandfathered";
+/**
+ * Storage flag: the mailbox's people were told about the kept forward. Apart
+ * from the flag above because 1.27.0 kept forwards without telling anyone.
+ */
+export const FORWARD_GRANDFATHER_NOTICED_KEY = "forward:grandfather-noticed";
+
+/**
+ * The kept (grandfathered) forward the mailbox's people have not been told
+ * about yet, recorded as told by this call; null when there is none or they
+ * were told already. Covers forwards kept by 1.27.0, which sent no notice.
+ */
+export async function claimGrandfatherNotice(ctx: DurableObjectState): Promise<string | null> {
+	if (await ctx.storage.get<boolean>(FORWARD_GRANDFATHER_NOTICED_KEY)) return null;
+	const kept = ctx.storage.sql
+		.exec(`SELECT address FROM forward_addresses WHERE source = 'grandfathered' ORDER BY requested_at ASC LIMIT 1`)
+		.toArray()[0] as { address: string } | undefined;
+	// Only once the kept forward is known: a mailbox not yet checked keeps its chance.
+	if (!kept && !(await ctx.storage.get<boolean>(FORWARD_GRANDFATHERED_KEY))) return null;
+	await ctx.storage.put(FORWARD_GRANDFATHER_NOTICED_KEY, true);
+	return kept?.address ?? null;
+}
 
 export class ForwardAddressError extends Error {
 	constructor(

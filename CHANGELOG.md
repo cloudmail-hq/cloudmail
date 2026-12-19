@@ -24,6 +24,15 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.27.1 - 2026-12-19
+
+### Changed
+
+- **One email about forwarding that was already on.** For a mailbox that
+  forwarded mail before forward addresses had to confirm, its people get one
+  email naming the address, with a link to turn forwarding off. Forwarding
+  itself keeps working as before.
+
 ## 1.27.0 - 2026-12-19
 
 ### Added
