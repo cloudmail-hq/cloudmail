@@ -75,6 +75,7 @@ import {
 	OUTBOX_GRACE_MS,
 	OUTBOX_LOCKED_RECHECK_MS,
 	OUTBOX_RETRY_KEY,
+	CURSOR_KEY as WEBHOOK_CURSOR_KEY,
 	STREAM_CURSOR_KEY,
 	clearOutbox,
 	expireOutbox,
@@ -83,9 +84,21 @@ import {
 	outboxNextAt,
 	outboxRetryDelayMs,
 	outboxSize,
+	raiseLedgerCursorFloor,
 	validInboundContext,
 	writeOutboxRow,
 } from "./webhook-events";
+import {
+	GATE_SINCE_GRACE_MS,
+	GATE_STALE_MS,
+	gateSupersedes,
+	hooksWantInbound,
+	hooksWantLedger,
+	parseGate,
+	streamOn,
+	wantsInbound,
+	type AutomationGate,
+} from "../../shared/automation-gate";
 import { backgroundLocked } from "../lib/licence";
 import { eventsStub } from "../lib/events";
 import * as approvals from "./approvals";
@@ -237,6 +250,8 @@ interface AttachmentData {
 	disposition?: string | null;
 }
 
+/** Storage key for the automation gate this mailbox last received. */
+const AUTOMATION_GATE_KEY = "automation:gate";
 /** Storage flag: a retention purge has more batches to run from the alarm. */
 const RETENTION_PENDING_KEY = "retention_pending";
 /** Gap between continuation batches, so a big purge never monopolises the object. */
@@ -347,6 +362,62 @@ export class MailboxDO extends DurableObject<Env> {
 	/** Inbound messages whose events the next flush sends without waiting out the grace period. */
 	private outboxForced = new Set<string>();
 
+	// ── Automation gate ────────────────────────────────────────────
+	//
+	// Whether anything listens to this mailbox's events (a webhook endpoint,
+	// the realtime stream): see ../../shared/automation-gate.ts. Pushed by the
+	// webhook object. Unknown (null) means "behave as before the gate existed":
+	// send everything, and ask for the gate in the background.
+
+	/** undefined: not read from storage yet; null: no gate received. */
+	#gateState: { gate: AutomationGate; checkedAt: number } | null | undefined = undefined;
+	#gatePulledAt = 0;
+
+	async #automationGate(): Promise<AutomationGate | null> {
+		if (this.#gateState === undefined) {
+			const raw = await this.ctx.storage.get<{ gate?: unknown; checkedAt?: unknown }>(AUTOMATION_GATE_KEY);
+			if (this.#gateState === undefined) {
+				const gate = parseGate(raw?.gate);
+				const checkedAt = typeof raw?.checkedAt === "number" ? raw.checkedAt : 0;
+				this.#gateState = gate ? { gate, checkedAt } : null;
+			}
+		}
+		return this.#gateState?.gate ?? null;
+	}
+
+	/** Ask the webhook object for the gate when there is none, or it is a day old. At most once a minute. */
+	#maybePullGate(now: number): void {
+		const state = this.#gateState;
+		if (state && now - state.checkedAt < GATE_STALE_MS) return;
+		if (now - this.#gatePulledAt < 60_000) return;
+		const stub = webhookStub(this.env);
+		if (!stub) return;
+		this.#gatePulledAt = now;
+		this.ctx.waitUntil(
+			stub
+				.getGate()
+				.then((gate) => this.applyAutomationGate(gate))
+				.catch((e) => console.error("automation gate: pull failed:", (e as Error).message)),
+		);
+	}
+
+	/**
+	 * Take a gate from the webhook object. A gate that lets something through
+	 * also releases the events that waited while it was shut.
+	 */
+	async applyAutomationGate(raw: unknown): Promise<{ applied: boolean; epoch: number | null }> {
+		const next = parseGate(raw);
+		if (!next) return { applied: false, epoch: null };
+		const current = await this.#automationGate();
+		if (!gateSupersedes(current, next)) return { applied: false, epoch: current?.epoch ?? null };
+		const state = { gate: next, checkedAt: Date.now() };
+		this.#gateState = state;
+		await this.ctx.storage.put(AUTOMATION_GATE_KEY, state);
+		const now = Date.now();
+		if (wantsInbound(next, now) || hooksWantLedger(next)) this.queueWebhookFlush();
+		return { applied: true, epoch: next.epoch };
+	}
+
 	/** This mailbox's address, from `ctx.id.name` where the runtime provides it. */
 	private mailboxAddress(): string | null {
 		const name = (this.ctx.id as { name?: string }).name;
@@ -390,20 +461,39 @@ export class MailboxDO extends DurableObject<Env> {
 					this.webhookFlushAgain = false;
 					const forced = [...this.outboxForced];
 					this.outboxForced.clear();
-					if (!(await this.#flushInboundOutbox(stub, stream, forced))) failed = true;
-					if (stub) {
-						await flushLedgerToWebhooks(this.ctx, this.mailboxAddress(), stub, (address) =>
-							this.wantedWebhookTypes(address),
-						).catch((e) => {
-							failed = true;
-							console.error("webhook flush failed:", (e as Error).message);
-						});
+					// Only the consumers the gate lets through are called. A shut gate
+					// costs no request: inbound rows wait (for a late push, or expire
+					// after three days) and the ledger cursors stay where they are.
+					const gate = await this.#automationGate();
+					const now = Date.now();
+					this.#maybePullGate(now);
+					const hooksIn = stub && (!gate || hooksWantInbound(gate)) ? stub : null;
+					const hooksLedger = stub && (!gate || hooksWantLedger(gate)) ? stub : null;
+					const streamIn = stream && (!gate || streamOn(gate, now)) ? stream : null;
+					if (hooksIn || streamIn) {
+						const notBefore = gate && gate.inboundSince > 0 ? gate.inboundSince - GATE_SINCE_GRACE_MS : 0;
+						if (!(await this.#flushInboundOutbox(hooksIn, streamIn, forced, notBefore))) failed = true;
 					}
-					if (stream) {
+					if (hooksLedger) {
+						await raiseLedgerCursorFloor(this.ctx, WEBHOOK_CURSOR_KEY, gate ? gate.webhookLedgerSince - GATE_SINCE_GRACE_MS : 0)
+							.then(() =>
+								flushLedgerToWebhooks(this.ctx, this.mailboxAddress(), hooksLedger, (address) =>
+									this.wantedWebhookTypes(address),
+								),
+							)
+							.catch((e) => {
+								failed = true;
+								console.error("webhook flush failed:", (e as Error).message);
+							});
+					}
+					if (streamIn) {
+						await raiseLedgerCursorFloor(this.ctx, STREAM_CURSOR_KEY, gate ? gate.streamSince - GATE_SINCE_GRACE_MS : 0).catch(
+							(e) => console.error("event stream cursor floor failed:", (e as Error).message),
+						);
 						await flushLedgerToWebhooks(
 							this.ctx,
 							this.mailboxAddress(),
-							{ wantedTypes: async () => [...WEBHOOK_EVENT_TYPES], enqueue: async (events) => ({ queued: (await stream.publish(events)).published }) },
+							{ wantedTypes: async () => [...WEBHOOK_EVENT_TYPES], enqueue: async (events) => ({ queued: (await streamIn.publish(events)).published }) },
 							async () => [...WEBHOOK_EVENT_TYPES],
 							STREAM_CURSOR_KEY,
 						).catch((e) => {
@@ -438,6 +528,7 @@ export class MailboxDO extends DurableObject<Env> {
 		stub: ReturnType<typeof webhookStub>,
 		stream: ReturnType<typeof eventsStub>,
 		forced: string[],
+		notBefore = 0,
 	): Promise<boolean> {
 		if (outboxSize(this.ctx) === 0) return true;
 		if (await backgroundLocked(this.env)) {
@@ -448,7 +539,7 @@ export class MailboxDO extends DurableObject<Env> {
 			await flushOutbox(
 				this.ctx,
 				{ hooks: stub, stream },
-				{ readyBefore: Date.now() - OUTBOX_GRACE_MS, emailIds: forced },
+				{ readyBefore: Date.now() - OUTBOX_GRACE_MS, emailIds: forced, notBefore },
 			);
 		} catch (e) {
 			console.error("message.received hand-off failed:", (e as Error).message);
@@ -3911,6 +4002,11 @@ export class MailboxDO extends DurableObject<Env> {
 		// Nothing to record when neither webhooks nor the event stream is bound.
 		const inboundEvent = parsedInbound && (webhookStub(this.env) || eventsStub(this.env)) ? parsedInbound : null;
 		const storedAt = Date.now();
+		// The event is always recorded with the message, so a gate pushed late
+		// releases it rather than losing it. It is only sent on, now and by the
+		// backstop alarm, when something listens. See ../../shared/automation-gate.ts.
+		const gate = inboundEvent ? await this.#automationGate() : null;
+		const eventPending = !!inboundEvent && (gate === null || wantsInbound(gate, storedAt));
 
 		this.ctx.storage.transactionSync(() => {
 			// Sent emails are always read — the sender obviously knows what they wrote.
@@ -3957,11 +4053,14 @@ export class MailboxDO extends DurableObject<Env> {
 				// This object's own address is authoritative over what the caller said.
 				const mailbox = this.mailboxAddress() ?? inboundEvent.mailbox;
 				writeOutboxRow(this.ctx, email.id, { ...inboundEvent, mailbox }, storedAt);
+				// Nothing listens, so no flush will expire the waiting rows: do it here.
+				if (!eventPending) expireOutbox(this.ctx, storedAt);
 			}
 		});
 
 		// The backstop: forwards the event if the handler never asks for it.
-		if (inboundEvent) await summaries.armAlarmAt(this.ctx, storedAt + OUTBOX_BACKSTOP_MS);
+		if (eventPending) await summaries.armAlarmAt(this.ctx, storedAt + OUTBOX_BACKSTOP_MS);
+		if (inboundEvent) this.#maybePullGate(storedAt);
 
 		// An inbound reply cancels a follow-up reminder in its thread; replying
 		// again yourself restarts it. Never throws. See ./followups.ts.
@@ -3984,6 +4083,10 @@ export class MailboxDO extends DurableObject<Env> {
 		}
 		// New mail: wake the mail apps waiting on it (./eas.ts).
 		this.#easSignal();
+		// Whether the inbound handler should ask for the event to be sent now
+		// (`forwardInboundEvent`). False when nothing listens, which spares it
+		// that request.
+		return { eventPending };
 	}
 
 	// ── Semantic search (./semantic.ts) ────────────────────────────

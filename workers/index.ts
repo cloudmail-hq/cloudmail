@@ -4583,9 +4583,11 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 		rawMessageKey(messageId),
 		...attachmentData.filter((a) => !a.blocked).map((a) => attachmentKey(messageId, a.id, a.filename)),
 	];
+	// Whether the `message.received` event needs sending now; see below.
+	let eventPending = true;
 	try {
 	await env.BUCKET.put(rawMessageKey(messageId), rawEmail);
-	await stub.createEmail(targetFolder, {
+	const stored = await stub.createEmail(targetFolder, {
 		id: messageId, subject: parsedEmail.subject || "",
 		sender: (parsedEmail.from?.address || "").toLowerCase(), recipient: allRecipients.join(", "),
 		cc: ccRecipients.join(", ") || null, bcc: bccRecipients.join(", ") || null,
@@ -4612,6 +4614,9 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 	// senders: the user asked never to see them. Other spam is sent, flagged
 	// `spam: true`, so receivers can filter.
 	senderBlocked ? undefined : { eventId: input.eventId, mailbox: mailboxId, deliveredTo: route.deliveredTo, via: input.via });
+	// False when nothing on the deployment listens to mailbox events (no
+	// webhook endpoint, no stream client): the request below is then skipped.
+	eventPending = (stored as { eventPending?: boolean } | undefined)?.eventPending !== false;
 	} catch (e) {
 		/**
 		 * The blobs are under this attempt's fresh row id, and a retry mints a
@@ -4687,7 +4692,7 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 	// is lost, the mailbox alarm sends it a minute later. Background and never
 	// throws, so it cannot re-run this handler. While the licence is locked the
 	// event waits in the mailbox until it is lifted.
-	if (!licenceLocked && !senderBlocked) {
+	if (!licenceLocked && !senderBlocked && eventPending) {
 		ctx.waitUntil(stub.forwardInboundEvent(messageId).catch(() => {}));
 	}
 

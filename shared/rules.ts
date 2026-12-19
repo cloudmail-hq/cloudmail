@@ -112,6 +112,14 @@ export const MAX_RULE_VALUE_LENGTH = 500;
 export const MAX_RULES = 100;
 /** Most conditions or actions on a single rule. */
 export const MAX_RULE_CLAUSES = 20;
+/**
+ * Characters of the body a condition can see. Rules run on the delivery path
+ * under the Workers Free plan's 10 ms CPU budget, and a body is attacker-sized:
+ * with the old per-condition lowercasing of the whole body, 100 rules over a
+ * 1 MB HTML message meant gigabytes of work. Phrases people filter on sit near
+ * the top of a message.
+ */
+export const RULE_BODY_LIMIT = 32 * 1024;
 
 /**
  * Pull the bare address out of `Name <addr@host>` as well as a raw address.
@@ -129,6 +137,34 @@ function domainOf(address: string): string {
 	const at = bare.lastIndexOf("@");
 	return at === -1 ? "" : bare.slice(at + 1);
 }
+
+/**
+ * A message with each field flattened and lowercased once, and the body cut to
+ * {@link RULE_BODY_LIMIT}. Evaluation reads only this, so a mailbox with many
+ * rules pays for lowercasing a field once per message, not once per condition.
+ */
+export interface PreparedRuleMessage {
+	readonly prepared: true;
+	readonly message: RuleMessage;
+	readonly lower: Readonly<Record<RuleField, string>>;
+}
+
+function isPrepared(value: RuleMessage | PreparedRuleMessage): value is PreparedRuleMessage {
+	return (value as PreparedRuleMessage).prepared === true;
+}
+
+export function prepareRuleMessage(input: RuleMessage | PreparedRuleMessage): PreparedRuleMessage {
+	if (isPrepared(input)) return input;
+	const message: RuleMessage = {
+		...input,
+		body: (input.body ?? "").slice(0, RULE_BODY_LIMIT),
+	};
+	const lower = {} as Record<RuleField, string>;
+	for (const field of RULE_FIELDS) lower[field] = (fieldValue(message, field) ?? "").toLowerCase();
+	return { prepared: true, message, lower };
+}
+
+const RULE_FIELDS: readonly RuleField[] = ["from", "to", "cc", "recipient", "subject", "body", "has_attachment"];
 
 /** Flatten the field a condition reads into one comparable string. */
 function fieldValue(message: RuleMessage, field: RuleField): string {
@@ -153,10 +189,12 @@ function fieldValue(message: RuleMessage, field: RuleField): string {
 }
 
 export function matchesCondition(
-	message: RuleMessage,
+	input: RuleMessage | PreparedRuleMessage,
 	condition: RuleCondition,
 ): boolean {
-	const haystack = (fieldValue(message, condition.field) ?? "").toLowerCase();
+	const prepared = prepareRuleMessage(input);
+	const message = prepared.message;
+	const haystack = prepared.lower[condition.field] ?? "";
 	const needle = (condition.value ?? "").trim().toLowerCase();
 
 	switch (condition.operator) {
@@ -193,11 +231,12 @@ export function matchesCondition(
 	}
 }
 
-export function matchesRule(message: RuleMessage, rule: Rule): boolean {
+export function matchesRule(input: RuleMessage | PreparedRuleMessage, rule: Rule): boolean {
 	if (!rule.enabled) return false;
 	// A rule with no conditions would match everything, which is never what
 	// someone meant to build.
 	if (rule.conditions.length === 0) return false;
+	const message = prepareRuleMessage(input);
 
 	return rule.match_type === "any"
 		? rule.conditions.some((condition) => matchesCondition(message, condition))
@@ -212,7 +251,8 @@ export function matchesRule(message: RuleMessage, rule: Rule): boolean {
  * (labels, flags), which is the behaviour people expect from a rule list read
  * top to bottom. `stop_processing` ends the pass.
  */
-export function evaluateRules(rules: Rule[], message: RuleMessage): RuleOutcome {
+export function evaluateRules(rules: Rule[], input: RuleMessage | PreparedRuleMessage): RuleOutcome {
+	const message = prepareRuleMessage(input);
 	const ordered = [...rules].sort(
 		(a, b) => a.sort_order - b.sort_order || a.id.localeCompare(b.id),
 	);

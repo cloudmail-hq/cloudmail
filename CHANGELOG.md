@@ -24,6 +24,28 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.26.0 - 2026-12-19
+
+### Changed
+
+- **Incoming mail costs less when nothing listens to it.** Every message used
+  to be handed to the webhook and live event stream objects, even on a
+  deployment with no webhook and no stream client: three extra Durable Object
+  requests and a few storage writes per message, which count against the
+  Workers Free plan's daily allowance. Now each mailbox knows whether anything
+  is listening and skips that work when nothing is. Nothing is lost: the event
+  is still recorded with the message, and sent if a webhook is added later.
+- **The live event stream runs only while it is used.** Mailboxes feed it for
+  24 hours after a client connects, so a client that drops can still catch up.
+  A client connecting for the first time after a quiet day gets events from
+  the moment it connects.
+
+### Fixed
+
+- **Rules no longer slow down on long messages.** Each rule condition used to
+  lowercase the whole message body again. A field is now prepared once per
+  message, and body conditions look at the first 32 KB of text.
+
 ## 1.25.1 - 2026-12-19
 
 ### Fixed

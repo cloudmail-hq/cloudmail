@@ -37,6 +37,27 @@ import {
 } from "./webhooks-notice";
 import { recordAudit } from "./audit";
 import type { WebhookEventType } from "../../shared/webhooks";
+import {
+	STREAM_GATE_REFRESH_MS,
+	STREAM_GATE_WINDOW_MS,
+	nextGate,
+	parseGate,
+	unionWebhookTypes,
+	type AutomationGate,
+} from "../../shared/automation-gate";
+import {
+	gatePushDue,
+	parseGatePushState,
+	pushGateChunk,
+	startGatePush,
+	type GatePushState,
+	type GateTarget,
+} from "./automation-gate-push";
+import { listMailboxes } from "./email-helpers";
+
+/** Storage keys for the automation gate (see ../../shared/automation-gate.ts). */
+const GATE_KEY = "automation:gate";
+const GATE_PUSH_KEY = "automation:gate-push";
 
 /** Deliveries sent per drain pass. Sends run in parallel within a batch. */
 const DRAIN_BATCH = 10;
@@ -62,6 +83,9 @@ export interface RetryResult {
 export class WebhookDO extends DurableObject<Env> {
 	declare __DURABLE_OBJECT_BRAND: never;
 	private store!: WebhookStore;
+	/** The automation gate and its push progress; undefined until first read from storage. */
+	private gate: AutomationGate | null | undefined = undefined;
+	private gatePush: GatePushState | null = null;
 	/** Owner authority verdicts, reused for a minute. See ./webhooks-access.ts. */
 	private readonly owners = new OwnerCheckCache((owner, mailboxes) => checkEndpointOwner(this.env, owner, mailboxes));
 
@@ -83,11 +107,14 @@ export class WebhookDO extends DurableObject<Env> {
 	}
 
 	async createEndpoint(input: CreateEndpointInput): Promise<WebhookEndpoint> {
-		return this.store.createEndpoint(input);
+		const created = this.store.createEndpoint(input);
+		await this.gateChanged();
+		return created;
 	}
 
 	async updateEndpoint(id: string, patch: UpdateEndpointInput): Promise<WebhookEndpoint | null> {
 		const updated = this.store.updateEndpoint(id, patch);
+		await this.gateChanged();
 		await this.rearm();
 		return updated;
 	}
@@ -98,6 +125,7 @@ export class WebhookDO extends DurableObject<Env> {
 
 	async deleteEndpoint(id: string): Promise<boolean> {
 		const deleted = this.store.deleteEndpoint(id);
+		await this.gateChanged();
 		await this.rearm();
 		return deleted;
 	}
@@ -108,6 +136,7 @@ export class WebhookDO extends DurableObject<Env> {
 	 */
 	async adoptEndpoint(id: string, owner: { id: string | null; kind: "user" | "service" | null }, now: number): Promise<WebhookEndpoint | null> {
 		const adopted = this.store.adoptEndpoint(id, owner, now);
+		await this.gateChanged();
 		await this.rearm();
 		return adopted;
 	}
@@ -115,6 +144,7 @@ export class WebhookDO extends DurableObject<Env> {
 	/** A mailbox was deleted. See `WebhookStore.forgetMailbox`. */
 	async forgetMailbox(mailbox: string): Promise<{ deleted: string[]; updated: string[] }> {
 		const result = this.store.forgetMailbox(mailbox, Date.now());
+		await this.gateChanged();
 		await this.rearm();
 		return result;
 	}
@@ -122,6 +152,96 @@ export class WebhookDO extends DurableObject<Env> {
 	/** Event types some enabled endpoint wants for this mailbox. Cheap pre-check. */
 	async wantedTypes(mailbox: string, deliveredTo?: string): Promise<WebhookEventType[]> {
 		return this.store.wantedTypes(mailbox, deliveredTo);
+	}
+
+	// ── Automation gate ────────────────────────────────────────────
+	//
+	// Whether anything listens to mailbox events: see
+	// ../../shared/automation-gate.ts. Computed here from the endpoints and the
+	// stream's last connection, and pushed to every mailbox in chunks.
+
+	/** The current gate. A mailbox asks for it when it has none, or once a day. */
+	async getGate(): Promise<AutomationGate> {
+		return this.syncGate(Date.now());
+	}
+
+	/**
+	 * A realtime stream client connected: keep the stream fed for another
+	 * window. Writes and pushes only when less than half a window is left.
+	 */
+	async touchStream(): Promise<AutomationGate> {
+		const now = Date.now();
+		const current = await this.syncGate(now);
+		if (current.streamUntil - now >= STREAM_GATE_REFRESH_MS) return current;
+		const gate = await this.syncGate(now, now + STREAM_GATE_WINDOW_MS);
+		this.ctx.waitUntil(this.continueGatePush().catch(() => {}));
+		return gate;
+	}
+
+	private async loadGate(): Promise<void> {
+		if (this.gate !== undefined) return;
+		const [gate, push] = await Promise.all([
+			this.ctx.storage.get(GATE_KEY),
+			this.ctx.storage.get(GATE_PUSH_KEY),
+		]);
+		// Another call may have loaded it while these reads were waiting.
+		if (this.gate !== undefined) return;
+		this.gate = parseGate(gate);
+		this.gatePush = parseGatePushState(push);
+	}
+
+	/** Recompute the gate; store it and start a push when it changed. */
+	private async syncGate(now: number, streamUntil?: number): Promise<AutomationGate> {
+		await this.loadGate();
+		const prev = this.gate ?? null;
+		const next = nextGate(
+			prev,
+			{ webhookTypes: unionWebhookTypes(this.store.listEndpoints()), streamUntil, lineage: crypto.randomUUID() },
+			now,
+		);
+		if (next === prev) return next;
+		this.gate = next;
+		this.gatePush = startGatePush(next.epoch, now);
+		await this.ctx.storage.put({ [GATE_KEY]: next, [GATE_PUSH_KEY]: this.gatePush });
+		return next;
+	}
+
+	/** After an endpoint change: recompute, and tell the first mailboxes now. */
+	private async gateChanged(): Promise<void> {
+		try {
+			const before = this.gate?.epoch;
+			const gate = await this.syncGate(Date.now());
+			if (gate.epoch !== before) this.ctx.waitUntil(this.continueGatePush().catch(() => {}));
+		} catch (e) {
+			// The cron's kick retries; mailboxes keep recording meanwhile.
+			console.error("automation gate: update failed:", (e as Error).message);
+		}
+	}
+
+	/** Tell the next chunk of mailboxes, when a push is due. Never throws. */
+	private async continueGatePush(): Promise<void> {
+		await this.loadGate();
+		const gate = this.gate;
+		const state = this.gatePush;
+		const now = Date.now();
+		if (!gate || !state || state.epoch !== gate.epoch || !gatePushDue(state, now)) return;
+		const ns = this.env.MAILBOX;
+		if (!ns) {
+			this.gatePush = { ...state, done: true };
+			return;
+		}
+		// Pushed before the next due time, so a second caller does not repeat this chunk.
+		this.gatePush = { ...state, nextAt: now + 60_000 };
+		const next = await pushGateChunk(state, gate, {
+			listMailboxes: async () => (await listMailboxes(this.env.BUCKET)).map((m) => m.id),
+			target: (mailbox) => ns.get(ns.idFromName(mailbox)) as unknown as GateTarget,
+			now,
+		});
+		// A newer gate started its own push while this one ran.
+		if (this.gate?.epoch !== next.epoch) return;
+		this.gatePush = next;
+		await this.ctx.storage.put(GATE_PUSH_KEY, next);
+		await this.rearm();
 	}
 
 	// ── Deliveries ─────────────────────────────────────────────────
@@ -321,7 +441,9 @@ export class WebhookDO extends DurableObject<Env> {
 	}
 
 	private async rearm(): Promise<void> {
-		const next = this.store.nextWakeAt();
+		const deliveries = this.store.nextWakeAt();
+		const push = this.gatePush && !this.gatePush.done ? this.gatePush.nextAt : null;
+		const next = deliveries === null ? push : push === null ? deliveries : Math.min(deliveries, push);
 		if (next === null) {
 			await this.ctx.storage.deleteAlarm();
 			return;
@@ -337,6 +459,14 @@ export class WebhookDO extends DurableObject<Env> {
 	}
 
 	async alarm(): Promise<void> {
+		// A gate push due now runs alone, so this invocation's subrequests go to
+		// it; deliveries due as well get the alarm that `rearm` sets next.
+		await this.loadGate();
+		if (gatePushDue(this.gatePush, Date.now())) {
+			await this.continueGatePush();
+			await this.rearm();
+			return;
+		}
 		await this.drain();
 	}
 
@@ -346,6 +476,14 @@ export class WebhookDO extends DurableObject<Env> {
 	 * retries by minutes rather than stranding them.
 	 */
 	async kick(): Promise<void> {
+		// The gate: computed on the first tick after an upgrade, and a push that
+		// stalled is resumed. Never throws.
+		try {
+			await this.syncGate(Date.now());
+			await this.continueGatePush();
+		} catch (e) {
+			console.error("automation gate: kick failed:", (e as Error).message);
+		}
 		// Paused endpoints arm no alarm, so their held deliveries expire here.
 		try {
 			this.store.failHeldDeliveries(Date.now());

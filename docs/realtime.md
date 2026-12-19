@@ -14,6 +14,8 @@ The events are the webhook events, with the same JSON payloads:
 
 Webhooks remain the durable channel: a webhook delivery is retried for hours. The stream is for clients that are connected and want low latency. It keeps 24 hours of events, so a client that drops can catch up.
 
+Mailboxes feed the stream only while it is in use: for 24 hours after any client connects, renewed by every connection. A client that drops can still catch up with `since`. A client connecting for the first time after a quiet day gets events from the moment it connects, not the day before.
+
 ## Authentication and authorization
 
 - Use the usual credentials: `Authorization: Bearer ttk_…` or the session cookie. Browsers can't set headers on a WebSocket, so the web app uses the cookie.
