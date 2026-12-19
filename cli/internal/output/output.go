@@ -391,7 +391,12 @@ func (w *Writer) rowsOf(r Result) ([]map[string]any, bool, error) {
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		return nil, false, nil // not an array of objects
 	}
-	w.checkSelected(rows, r.Columns...)
+	var shown []Column
+	if w.format != NDJSON {
+		// Only the tabular formats render declared columns; NDJSON prints rows.
+		shown = r.Columns
+	}
+	w.checkSelected(rows, shown...)
 	if w.limit > 0 && len(rows) > w.limit {
 		w.noteTruncation(w.limit, len(rows))
 		rows = rows[:w.limit]
