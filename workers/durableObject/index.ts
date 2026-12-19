@@ -3143,7 +3143,9 @@ export class MailboxDO extends DurableObject<Env> {
 	 * caller sends the one-time notice), then says whether it is confirmed.
 	 */
 	async checkSettingsForward(address: string | null): Promise<{ verified: boolean; grandfathered: string | null }> {
-		const grandfathered = await forwardAddresses.grandfatherForward(this.ctx, address, Date.now());
+		await forwardAddresses.grandfatherForward(this.ctx, address, Date.now());
+		// Named once, whether it was kept just now or by 1.27.0 (which told nobody).
+		const grandfathered = await forwardAddresses.claimGrandfatherNotice(this.ctx);
 		return { verified: address ? forwardAddresses.isForwardVerified(this.ctx, address) : false, grandfathered };
 	}
 
