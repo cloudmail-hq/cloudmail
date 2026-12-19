@@ -697,8 +697,10 @@ describe("new adapters: rendering and answers", () => {
 		const body = (await req.json()) as { chat_id: string; text: string; parse_mode?: string };
 		expect(body.chat_id).toBe("-1001");
 		expect(body.parse_mode).toBeUndefined();
-		expect(body.text.split("\n")[0]).toBe("Bounced: Order 7 @everyone");
-		expect(body.text).toContain("To: ann@example.com");
+		expect(body.text.split("\n")[0]).toBe("Bounced: Order 7 @\u2060everyone");
+		expect(body.text).toContain("To: ann@\u2060example.com");
+		// "@name" in email text cannot mention anyone; the subject's @everyone is broken too.
+		expect(body.text).not.toMatch(/@everyone/);
 		expect(telegramAdapter.classify(400, new Headers(), '{"ok":false,"description":"Bad Request: chat not found"}').kind).toBe("auth");
 		expect(telegramAdapter.classify(400, new Headers(), '{"ok":false,"description":"Bad Request: message is too long"}').kind).toBe("reject");
 		expect(telegramAdapter.classify(429, new Headers(), '{"ok":false,"parameters":{"retry_after":7}}')).toMatchObject({ kind: "retry", retryAfterMs: 7000 });

@@ -80,6 +80,7 @@ import {
 	RULE_FIELDS,
 	RULE_OPERATORS,
 	RULE_TRIGGERS,
+	isEventTrigger,
 	validateAction,
 	validateCondition,
 	validateTriggerActions,
@@ -4643,7 +4644,9 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 		}
 
 		try {
-			const activeRules = await stub.getEnabledRules();
+			// Rules on events about sent mail never run on incoming mail; leave them
+			// out so their conditions cost incoming mail nothing.
+			const activeRules = ((await stub.getEnabledRules()) as Rule[]).filter((rule) => !isEventTrigger(rule.trigger));
 			if (activeRules.length > 0) {
 				// Lookups only the rules that read them pay for.
 				const used = fieldsUsed(activeRules as Rule[]);

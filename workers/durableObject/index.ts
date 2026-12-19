@@ -3082,11 +3082,16 @@ export class MailboxDO extends DurableObject<Env> {
 	}
 
 	async createRule(input: rules.RuleInput) {
-		return rules.createRule(this.ctx, input);
+		const created = rules.createRule(this.ctx, input);
+		// An event rule starts from the ledger as it is now: the next event counts.
+		await ruleEvents.startCursorIfNeeded(this.ctx);
+		return created;
 	}
 
 	async updateRule(id: string, patch: Partial<rules.RuleInput>) {
-		return rules.updateRule(this.ctx, id, patch);
+		const updated = rules.updateRule(this.ctx, id, patch);
+		await ruleEvents.startCursorIfNeeded(this.ctx);
+		return updated;
 	}
 
 	async deleteRule(id: string) {
@@ -3340,8 +3345,10 @@ export class MailboxDO extends DurableObject<Env> {
 		}
 		const rule = job.ruleId ? rules.getRule(this.ctx, job.ruleId) : null;
 		const origin = await deploymentOrigin(this.env).catch(() => null);
-		// An event rule (sent, bounced, opened, follow-up due) is about mail this mailbox sent.
-		const trigger = isEventTrigger(rule?.trigger) ? rule!.trigger : undefined;
+		// An event job (sent, bounced, opened, follow-up due) carries its event in
+		// its id, decided when it was queued: a rule edited since cannot change it.
+		const scoped = ruleEvents.eventFromJobId(job.id);
+		const trigger = scoped?.event;
 		const event: NotifyEvent = {
 			mailbox,
 			emailId: row.id,
@@ -3352,7 +3359,7 @@ export class MailboxDO extends DurableObject<Env> {
 			snippet: (row.snippet ?? "").slice(0, 600),
 			receivedAt: row.date ?? new Date().toISOString(),
 			link: origin ? `${origin}${messageDeepLink(mailbox, row.id, row.folder_id)}` : null,
-			...(trigger ? { trigger: trigger as NonNullable<NotifyEvent["trigger"]>, to: (row.recipient ?? "").slice(0, 300) || null } : {}),
+			...(trigger ? { trigger, to: (scoped?.recipient ?? row.recipient ?? "").slice(0, 300) || null } : {}),
 		};
 		// The connector refuses ids over 300 characters; a long Message-ID is
 		// hashed (not cut: two could share a prefix), so it still notifies once.

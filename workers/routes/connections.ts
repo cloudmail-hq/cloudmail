@@ -187,6 +187,9 @@ connectionRoutes.patch("/connections/:id", async (c) => {
 		const cleaned = cleanConnectionOptions(found.adapter, body.options);
 		if (!cleaned.ok) return c.json({ error: cleaned.error, code: "invalid_options" }, 422);
 		options = cleaned.options;
+	} else if (body.secret !== undefined && ADAPTERS[found.adapter].needsPairing) {
+		// A new bot was never paired with the old chat: pair again.
+		options = {};
 	}
 	let updated: Connection | null;
 	try {

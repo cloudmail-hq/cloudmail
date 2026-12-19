@@ -51,6 +51,14 @@ a change to what a licence covers.
 
 - In Discord notifications the field that named the mailbox is now called
   "Mailbox" (it was "To").
+- Replacing a Telegram connection's bot token clears its paired chat: pair
+  the new bot again.
+
+### Before rolling back
+
+- 1.29.x does not know the new rule triggers and would run a "sent",
+  "bounced", "opened" or "follow-up due" rule on every incoming message.
+  Turn those rules off before deploying an older version.
 
 ## 1.29.2 - 2026-12-20
 

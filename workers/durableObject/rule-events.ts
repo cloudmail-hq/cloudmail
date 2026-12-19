@@ -31,6 +31,32 @@ const LEDGER_TRIGGERS: Readonly<Record<string, RuleEventTrigger>> = {
 	opened: "opened",
 };
 
+/**
+ * Start the cursor at the newest ledger row when the mailbox has an event
+ * rule and no cursor yet. Called when a rule is saved, so the first event
+ * after it counts (starting lazily, on the next ledger write, would skip it).
+ */
+export async function startCursorIfNeeded(ctx: DurableObjectState): Promise<void> {
+	if (!eventRules(ctx).some((rule) => rule.trigger !== "followup_due")) return;
+	if ((await ctx.storage.get(RULES_CURSOR_KEY)) !== undefined) return;
+	const newest = ctx.storage.sql.exec(`SELECT COALESCE(MAX(id), 0) AS id FROM delivery_events`).toArray()[0] as { id: number };
+	await ctx.storage.put(RULES_CURSOR_KEY, Number(newest.id));
+}
+
+/**
+ * The event an event job was queued for, from its id's scope
+ * (`<email>:notify:<target>:<event>[:<recipient>]`), and for a bounce the
+ * recipient that bounced. Null for a job about incoming mail.
+ */
+export function eventFromJobId(id: string): { event: RuleEventTrigger; recipient: string | null } | null {
+	const parts = id.split(":");
+	if (parts.length < 4 || parts[1] !== "notify") return null;
+	const event = parts[3] as RuleEventTrigger;
+	if (!isEventTrigger(event)) return null;
+	const rest = parts.slice(4).join(":");
+	return { event, recipient: event === "bounced" && rest.includes("@") ? rest : null };
+}
+
 /** Enabled rules with an event trigger. */
 export function eventRules(ctx: DurableObjectState): Rule[] {
 	return rules.getEnabledRules(ctx).filter((rule) => isEventTrigger(rule.trigger));
@@ -73,7 +99,8 @@ export async function runLedgerRules(ctx: DurableObjectState, mailbox: string | 
 	}
 	let cursor = (await ctx.storage.get<number>(RULES_CURSOR_KEY)) ?? null;
 	if (cursor === null) {
-		// The first event rule: start from now, never replay history.
+		// Normally started when the rule was saved (startCursorIfNeeded). If it
+		// is missing anyway, start from now: never replay history.
 		const newest = ctx.storage.sql.exec(`SELECT COALESCE(MAX(id), 0) AS id FROM delivery_events`).toArray()[0] as { id: number };
 		await ctx.storage.put(RULES_CURSOR_KEY, Number(newest.id));
 		return 0;
@@ -82,13 +109,13 @@ export async function runLedgerRules(ctx: DurableObjectState, mailbox: string | 
 	for (;;) {
 		const rows = ctx.storage.sql
 			.exec(
-				`SELECT id, email_id, event_type FROM delivery_events
+				`SELECT id, email_id, event_type, recipient FROM delivery_events
 				  WHERE id > ?1 AND event_type IN ('sent', 'bounced', 'opened')
 				  ORDER BY id ASC LIMIT ?2`,
 				cursor,
 				BATCH,
 			)
-			.toArray() as { id: number; email_id: string; event_type: string }[];
+			.toArray() as { id: number; email_id: string; event_type: string; recipient: string | null }[];
 		if (rows.length === 0) break;
 		for (const row of rows) {
 			const event = LEDGER_TRIGGERS[row.event_type];
@@ -100,8 +127,10 @@ export async function runLedgerRules(ctx: DurableObjectState, mailbox: string | 
 					.toArray();
 				if (earlier.length > 0) continue;
 			}
-			// Sent and opened happen once per message; a bounce once per recipient (its row).
-			const scope = event === "bounced" ? `bounced:${row.id}` : event;
+			// Sent and opened happen once per message; a bounce once per recipient
+			// (the DSN and the provider may both report one bounce).
+			const bounced = (row.recipient ?? "").trim().toLowerCase();
+			const scope = event === "bounced" ? `bounced:${bounced.includes("@") ? bounced : `row${row.id}`}` : event;
 			written += applyRules(ctx, list, row.email_id, event, scope, mailbox, now);
 		}
 		cursor = Number(rows[rows.length - 1].id);

@@ -263,10 +263,7 @@ describe("event rules on a real mailbox (sent, bounced, opened, follow-up due)",
 			actions: [{ type: "notify", value: CON }],
 			trigger: "opened",
 		} as never);
-		await box.mailbox.appendDeliveryEvent({ emailId: "s0", type: "sent", source: "send" } as never);
-		await box.settle();
-		expect(notified).toEqual([]);
-
+		// The very next event counts (the cursor starts when the rule is saved).
 		await box.mailbox.appendDeliveryEvent({ emailId: "s0", type: "bounced", source: "dsn", recipient: "bob@example.com" } as never);
 		await box.mailbox.appendDeliveryEvent({ emailId: "s0", type: "opened", source: "pixel" } as never);
 		await box.mailbox.appendDeliveryEvent({ emailId: "s0", type: "opened", source: "pixel" } as never);
@@ -274,9 +271,26 @@ describe("event rules on a real mailbox (sent, bounced, opened, follow-up due)",
 		await box.settle();
 		const events = notified.flatMap((n) => n.jobs.map((j) => j.event));
 		expect(events.map((e) => e.trigger).sort()).toEqual(["bounced", "opened"]);
-		expect(events[0]).toMatchObject({ subject: "Invoice 42", to: "ann@example.com" });
+		// The card names the recipient that bounced, not the whole recipient list.
+		expect(events.find((e) => e.trigger === "bounced")).toMatchObject({ subject: "Invoice 42", to: "bob@example.com" });
 		// Event cards dedup by their job, not the Message-ID.
 		expect(notified.flatMap((n) => n.jobs.map((j) => j.id)).every((id) => id.startsWith("ev:"))).toBe(true);
+	});
+
+	it("notifies once per bounced recipient, however many reports arrive", async () => {
+		const box = makeMailbox();
+		await box.mailbox.createEmail("sent", SENT("s2") as never, [], undefined);
+		await box.mailbox.createRule({
+			name: "Bounces",
+			conditions: [{ field: "always", operator: "is_true" }],
+			actions: [{ type: "notify", value: CON }],
+			trigger: "bounced",
+		} as never);
+		await box.mailbox.appendDeliveryEvent({ emailId: "s2", type: "bounced", source: "dsn", recipient: "Bob@Example.com" } as never);
+		await box.mailbox.appendDeliveryEvent({ emailId: "s2", type: "bounced", source: "ses", recipient: "bob@example.com" } as never);
+		await box.settle();
+		await box.settle();
+		expect(box.db.prepare("SELECT id FROM automation_jobs").all()).toEqual([{ id: `s2:notify:${CON}:bounced:bob@example.com` }]);
 	});
 
 	it("refuses an event rule that would do anything but notify", async () => {

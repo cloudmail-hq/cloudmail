@@ -180,8 +180,9 @@ export type TelegramChat = { id: string; name: string; type: string };
 
 /**
  * Telegram: list the chats that wrote to the bot lately; with `chatId`, pair
- * that one. It must be in the list, so nobody can point a bot at a chat that
- * never wrote to it. Pairing lifts a "pair a chat first" pause.
+ * that one, which must be in the list. (Someone who already knows a chat id
+ * may also set `options.chatId` on create or update; the bot must be in that
+ * chat for anything to arrive.) Pairing lifts a "pair a chat first" pause.
  */
 export async function pairConnection(
 	env: Env,

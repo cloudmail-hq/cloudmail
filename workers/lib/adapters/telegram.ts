@@ -33,7 +33,11 @@ export const telegramAdapter: Adapter = {
 			...(event.snippet ? ["", clip(event.snippet, 600)] : []),
 			...(event.link ? ["", event.link] : []),
 		];
-		const text = lines.join("\n");
+		// Telegram turns "@name" in plain text into a mention; a word joiner after
+		// "@" keeps email text from pinging anyone. The app's own link is left alone.
+		const text = lines
+			.map((line) => (line === event.link ? line : line.replace(/@/g, "@\u2060")))
+			.join("\n");
 		return new Request(`${API}/bot${secret}/sendMessage`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json", "User-Agent": "CloudMail" },
@@ -77,7 +81,9 @@ export interface TelegramChat {
 
 /** The request that lists recent updates (messages to the bot), for pairing. */
 export function telegramUpdatesRequest(token: string): Request {
-	return new Request(`${API}/bot${token}/getUpdates?limit=50&allowed_updates=${encodeURIComponent('["message","channel_post","my_chat_member"]')}`, {
+	// offset=-50: the newest 50 updates (older ones are dropped), so a busy bot's
+	// backlog cannot hide the chat that just wrote. Use a bot made for CloudMail.
+	return new Request(`${API}/bot${token}/getUpdates?offset=-50&limit=50&allowed_updates=${encodeURIComponent('["message","channel_post","my_chat_member"]')}`, {
 		method: "GET",
 		headers: { "User-Agent": "CloudMail" },
 	});
