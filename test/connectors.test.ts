@@ -23,7 +23,7 @@ import { discordAdapter } from "../workers/lib/adapters/discord";
 import { retryAfterMs } from "../workers/lib/adapters";
 import { ConnectionStore } from "../workers/lib/connections-store";
 import { WebhookStore } from "../workers/lib/webhooks-store";
-import { ConnectorDO, ERROR_RETRY_MS, LOCKED_RETRY_MS, PARK_RECHECK_MS, RECHECK_AFTER_MS, UNREADABLE_SECRET_REASON, type ConnectionRegistry } from "../workers/lib/connector-do";
+import { ConnectorDO, ERROR_RETRY_MS, LOCKED_RETRY_MS, PARK_RECHECK_MS, UNREADABLE_SECRET_REASON, type ConnectionRegistry } from "../workers/lib/connector-do";
 import { openConnectionSecret, sealConnectionSecret } from "../workers/lib/connection-secrets";
 import { Hono } from "hono";
 import { connectionRoutes } from "../workers/routes/connections";
@@ -272,7 +272,7 @@ async function makeConnector(
 		deleteAlarm: async () => void (alarm = null),
 		deleteAll: async () => {
 			wiped = true;
-			db.exec("DROP TABLE IF EXISTS notify_jobs");
+			db.exec("DROP TABLE IF EXISTS notify_jobs; DROP TABLE IF EXISTS notify_seen");
 		},
 	};
 	const ctx = { id: { name: CON, toString: () => CON }, storage, waitUntil: () => {} };
@@ -313,7 +313,7 @@ async function makeConnector(
 		last_status: number | null;
 		last_error: string | null;
 	}[];
-	return { object, state, pauses, answers, sent, jobs, alarm: () => alarm, wiped: () => wiped };
+	return { object, db, state, pauses, answers, sent, jobs, alarm: () => alarm, wiped: () => wiped };
 }
 
 describe("ConnectorDO", () => {
@@ -454,31 +454,43 @@ describe("ConnectorDO", () => {
 		expect(c.sent).toHaveLength(1);
 	});
 
-	it("stops a batch when the connection changes mid-way", async () => {
-		vi.useFakeTimers({ toFake: ["Date"] });
-		try {
-			const c = await makeConnector();
-			await c.object.enqueue(Array.from({ length: 6 }, (_, i) => ({ id: `msg:${i}`, event: EVENT })));
-			let n = 0;
-			const realFetch = c.object.deps.fetch!;
-			c.object.deps.fetch = (async (req: Request) => {
-				// The third send takes a while, and meanwhile the connection is narrowed.
-				if (++n === 3) {
-					c.state.conn = connection({ mailboxes: ["sales@acme.com"], updatedAt: "2026-12-19T12:00:00.000Z" });
-					vi.setSystemTime(Date.now() + RECHECK_AFTER_MS + 1);
-				}
-				return realFetch(req);
-			}) as typeof fetch;
-			await c.object.alarm();
-			expect(c.sent).toHaveLength(3);
-			// The rest go with the new state: this connection no longer covers support@.
-			await c.object.alarm();
-			expect(c.sent).toHaveLength(3);
-			expect(c.jobs().filter((j) => j.status === "failed")).toHaveLength(3);
-		} finally {
-			vi.useRealTimers();
-		}
+	it("stops a batch when the connection changes during a send, however fast", async () => {
+		const c = await makeConnector();
+		await c.object.enqueue(Array.from({ length: 6 }, (_, i) => ({ id: `msg:${i}`, event: EVENT })));
+		let n = 0;
+		const realFetch = c.object.deps.fetch!;
+		c.object.deps.fetch = (async (req: Request) => {
+			// The connection is narrowed while the first request is in flight.
+			if (++n === 1) c.state.conn = connection({ mailboxes: ["sales@acme.com"], updatedAt: "2026-12-19T12:00:00.000Z" });
+			return realFetch(req);
+		}) as typeof fetch;
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(1);
+		// The rest go with the new state: this connection no longer covers support@.
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(1);
+		expect(c.jobs().filter((j) => j.status === "failed")).toHaveLength(5);
 	});
+
+	it("remembers a notified message beyond the delivery history", async () => {
+		const c = await makeConnector();
+		await c.object.enqueue([{ id: "msg:<old@x>", event: EVENT }]);
+		await c.object.alarm();
+		// The history row goes (pruned past 200); a late group copy still dedups.
+		c.db.exec(`DELETE FROM notify_jobs`);
+		expect(await c.object.enqueue([{ id: "msg:<old@x>", event: EVENT }])).toEqual({ queued: 0 });
+	});
+
+	it("never lets the alarm send a sample, even one waiting after a 503", async () => {
+		const c = await makeConnector();
+		c.answers.push(new Response("busy", { status: 503 }));
+		await c.object.sendTest(EVENT);
+		// As if the object stopped before sendTest marked it failed.
+		c.db.exec(`UPDATE notify_jobs SET status = 'pending', next_at = 0 WHERE id LIKE 'test:%'`);
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(1);
+	});
+
 
 
 	it("re-arms for a hand-off that is already queued", async () => {

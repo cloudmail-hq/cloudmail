@@ -24,7 +24,7 @@ import { webhookStub } from "./webhooks";
 import type { ConnectionForDelivery } from "./connections-store";
 
 /** Requests per alarm. */
-export const SEND_BATCH = 30;
+export const SEND_BATCH = 20;
 /** Notifications that could not be sent for this long are given up. */
 export const JOB_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 /** Finished notifications kept, newest first, for the delivery log. */
@@ -46,16 +46,8 @@ export const PARK_RECHECK_MS = 6 * 60 * 60_000;
 /** A job being sent is claimed for this long, so an overlapping drain cannot send it too. */
 export const CLAIM_MS = 15_000; // the 10 s send timeout and a margin
 
-/**
- * Within one batch, the connection is read again before a send that starts
- * this long after the last read, so a narrowed connection stops getting the
- * removed mailboxes' mail within seconds. Discord paces a webhook at about 5
- * requests per 2 s, so this is a handful of reads per batch.
- */
-export const RECHECK_AFTER_MS = 2_000;
-
-/** Registry reads one drain may make (with {@link SEND_BATCH} sends and the owner check, under 50 subrequests). */
-export const MAX_READS_PER_DRAIN = 10;
+/** How long a notified message's key is remembered, so a late copy of it does not notify again. */
+export const SEEN_KEPT_MS = JOB_MAX_AGE_MS;
 
 const COOLDOWN_KEY = "cooldown_until";
 
@@ -142,6 +134,9 @@ export class ConnectorDO extends DurableObject<Env> {
 			window_at INTEGER
 		)`);
 		this.ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS idx_notify_jobs_due ON notify_jobs (status, next_at)`);
+		// Keys of messages already queued, kept apart from the 200-row history so
+		// a late group copy of an old message is still recognised.
+		this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS notify_seen (id TEXT PRIMARY KEY, at INTEGER NOT NULL)`);
 	}
 
 	private connectionId(): string | null {
@@ -163,7 +158,9 @@ export class ConnectorDO extends DurableObject<Env> {
 		const now = Date.now();
 		let queued = 0;
 		for (const job of jobs.slice(0, 50)) {
-			if (typeof job?.id !== "string" || job.id.length === 0 || job.id.length > 300) continue;
+			if (typeof job?.id !== "string" || job.id.length === 0 || job.id.length > 300 || job.id.startsWith("test:")) continue;
+			const fresh = this.ctx.storage.sql.exec(`INSERT OR IGNORE INTO notify_seen (id, at) VALUES (?, ?)`, job.id, now).rowsWritten;
+			if (!fresh) continue;
 			queued += this.ctx.storage.sql.exec(
 				`INSERT OR IGNORE INTO notify_jobs (id, payload, status, attempts, next_at, created_at, updated_at)
 				 VALUES (?, ?, 'pending', 0, ?, ?, ?)`,
@@ -321,6 +318,7 @@ export class ConnectorDO extends DurableObject<Env> {
 	}
 
 	private prune(now: number): void {
+		this.ctx.storage.sql.exec(`DELETE FROM notify_seen WHERE at < ?`, now - SEEN_KEPT_MS);
 		this.ctx.storage.sql.exec(
 			`UPDATE notify_jobs SET status = 'failed', last_error = 'Not sent within 3 days', updated_at = ?
 			  WHERE status = 'pending' AND COALESCE(window_at, created_at) < ?`,
@@ -394,7 +392,11 @@ export class ConnectorDO extends DurableObject<Env> {
 				only
 					? only.map((jobId) => this.row(jobId)).filter((r): r is JobRow => !!r && r.status === "pending")
 					: (this.ctx.storage.sql
-							.exec(`SELECT * FROM notify_jobs WHERE status = 'pending' AND next_at <= ? ORDER BY next_at ASC LIMIT ?`, now, SEND_BATCH)
+							.exec(
+									`SELECT * FROM notify_jobs WHERE status = 'pending' AND next_at <= ? AND id NOT LIKE 'test:%' ORDER BY next_at ASC LIMIT ?`,
+									now,
+									SEND_BATCH,
+								)
 							.toArray() as unknown as JobRow[])
 			).slice(0, SEND_BATCH);
 			if (rows.length === 0) return;
@@ -408,21 +410,18 @@ export class ConnectorDO extends DurableObject<Env> {
 				return;
 			}
 			const adapter = await loadAdapter(found.connection.adapter);
-			let readAt = Date.now();
-			let reads = 1;
+			let first = true;
 			for (const row of rows) {
-				// Within a batch, read the connection again before a send that starts
-				// well after the last read: its mailboxes or credential may have
-				// changed. If so, stop; the rest are still due and the next drain
-				// starts at once with the new state.
-				if (Date.now() - readAt > RECHECK_AFTER_MS) {
-					// Out of budget for more reads: leave the rest to the next drain.
-					if (reads >= MAX_READS_PER_DRAIN) break;
+				// Before every send but the first (which uses the read just made), read
+				// the connection again: its mailboxes or credential may have changed
+				// during the previous send. If so, stop; the rest are still due and the
+				// next drain starts at once with the new state. Batches of 20 keep the
+				// sends and reads inside the 50-subrequest budget.
+				if (!first) {
 					const fresh = await registry.getConnectionForDelivery(id);
-					reads++;
-					readAt = Date.now();
 					if (!fresh || fresh.connection.updatedAt !== found.connection.updatedAt || fresh.connection.status !== "active" || !fresh.installed) break;
 				}
+				first = false;
 				// Claim it, so an overlapping drain (a manual retry during the alarm's) cannot send it too.
 				// A sample keeps PARKED_AT, so a crash mid-send can never turn it into a real notification later.
 				const claimed = this.ctx.storage.sql.exec(
@@ -509,9 +508,11 @@ export class ConnectorDO extends DurableObject<Env> {
 				verdict.retryAfterMs !== null ? Math.min(Math.max(verdict.retryAfterMs, 1000), WEBHOOK_RETRY_AFTER_MAX_MS) : backoff;
 			const giveUp = attempts >= WEBHOOK_MAX_ATTEMPTS || wait === null;
 			this.ctx.storage.sql.exec(
-				`UPDATE notify_jobs SET status = ?, attempts = ?, next_at = ?, last_status = ?, last_error = ?, updated_at = ? WHERE id = ?`,
+				`UPDATE notify_jobs SET status = ?, attempts = ?, next_at = CASE WHEN id LIKE 'test:%' THEN ? ELSE ? END,
+				        last_status = ?, last_error = ?, updated_at = ? WHERE id = ?`,
 				giveUp ? "failed" : "pending",
 				attempts,
+				PARKED_AT,
 				now + (wait ?? 0),
 				verdict.status || null,
 				verdict.error,
