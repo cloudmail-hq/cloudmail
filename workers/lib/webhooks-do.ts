@@ -218,8 +218,8 @@ export class WebhookDO extends DurableObject<Env> {
 		return this.connections.forDelivery(id);
 	}
 
-	async pauseConnection(id: string, reason: string): Promise<boolean> {
-		const paused = this.connections.pause(id, reason, Date.now());
+	async pauseConnection(id: string, reason: string, ifUpdatedAt?: string): Promise<boolean> {
+		const paused = this.connections.pause(id, reason, Date.now(), ifUpdatedAt);
 		if (paused) console.log(`connection ${id} paused: ${reason}`);
 		return paused;
 	}

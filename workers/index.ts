@@ -4859,9 +4859,11 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 	 * deployment (a copy, not a forward, is the way to reach those).
 	 */
 	const forwardedBefore = (parsedEmail.headers ?? []).some((h) => (h.key ?? "").toLowerCase() === FORWARDED_HEADER.toLowerCase());
-	// Notifications through an integration: not for mail filed as spam or binned.
+	// Notifications through an integration: not for mail filed as spam or binned,
+	// nor for mail whose sender authentication failed (a card would show a forged
+	// sender with no warning).
 	const notifyJobs = (ruleOutcome?.jobs ?? [])
-		.filter((job) => job.type === "notify" && targetFolder !== Folders.SPAM && targetFolder !== Folders.TRASH)
+		.filter((job) => job.type === "notify" && !trust.failed && targetFolder !== Folders.SPAM && targetFolder !== Folders.TRASH)
 		.map((job) => ({ kind: "notify" as const, target: job.target, ruleId: job.ruleId }));
 	const ruleJobs = [...(ruleOutcome?.jobs ?? [])
 		.filter((job) => job.type === "forward")

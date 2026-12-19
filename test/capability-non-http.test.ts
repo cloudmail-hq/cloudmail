@@ -320,7 +320,7 @@ describe("MCP tool gating", () => {
 			const next = tools.find((t) => t.at > at)?.at ?? source.length;
 			expect(source.slice(at, next), name).toMatch(/if \(!canManageWebhooks\(who\.principal\)\) return mcpError/);
 		}
-		expect(source).toMatch(/if \(!isAdminFor\(who\.principal, "webhooks:manage"\)\) return mcpError\("Only an administrator can install an adapter\."\)/);
+		expect(source).toMatch(/if \(!isAdminFor\(who\.principal, "webhooks:manage"\) \|\| who\.principal\.token\?\.mailboxes\) return mcpError\("Only an administrator can install an adapter\."\)/);
 	});
 
 	it("never exposes permanent deletion over MCP", () => {

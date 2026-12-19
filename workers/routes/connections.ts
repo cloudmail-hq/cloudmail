@@ -87,8 +87,8 @@ connectionRoutes.get("/adapters", async (c) => {
 connectionRoutes.post("/adapters/:type/install", async (c) => {
 	const type = c.req.param("type");
 	if (!isAdapterType(type)) return c.json({ error: "Unknown adapter", code: "unknown_adapter" }, 404);
-	if (!isAdminFor(c.var.principal, "webhooks:manage")) {
-		return c.json({ error: "Only an administrator can install an adapter", code: "admin_required" }, 403);
+	if (!isAdminFor(c.var.principal, "webhooks:manage") || c.var.principal.token?.mailboxes) {
+		return c.json({ error: "Only an administrator can install an adapter (not with a mailbox-limited token)", code: "admin_required" }, 403);
 	}
 	await webhookStub(c.env)!.installAdapter(type, c.var.principal.identity?.id ?? null);
 	await audit(c, "adapter.install", type, { adapter: type }, null);
@@ -98,8 +98,9 @@ connectionRoutes.post("/adapters/:type/install", async (c) => {
 connectionRoutes.delete("/adapters/:type", async (c) => {
 	const type = c.req.param("type");
 	if (!isAdapterType(type)) return c.json({ error: "Unknown adapter", code: "unknown_adapter" }, 404);
-	if (!isAdminFor(c.var.principal, "webhooks:manage")) {
-		return c.json({ error: "Only an administrator can remove an adapter", code: "admin_required" }, 403);
+	// Removing it deletes every connection made with it, so not with a mailbox-limited token.
+	if (!isAdminFor(c.var.principal, "webhooks:manage") || c.var.principal.token?.mailboxes) {
+		return c.json({ error: "Only an administrator can remove an adapter (not with a mailbox-limited token)", code: "admin_required" }, 403);
 	}
 	const { removed } = await webhookStub(c.env)!.uninstallAdapter(type);
 	await audit(c, "adapter.remove", type, { adapter: type, connections: removed.length }, null);
@@ -184,7 +185,10 @@ connectionRoutes.get("/connections/:id/deliveries", async (c) => {
 	const found = await loadConnection(c, c.req.param("id"));
 	if (found instanceof Response) return found;
 	const limit = Number(c.req.query("limit") ?? 50);
-	return c.json(await connectorClient(c.env, found.id)!.listDeliveries(Number.isFinite(limit) ? limit : 50));
+	const deliveries = (await connectorClient(c.env, found.id)!.listDeliveries(Number.isFinite(limit) ? limit : 50)) as { mailbox?: string }[];
+	// Only mailboxes it covers now: one removed from it may be one the caller cannot manage.
+	const covered = found.mailboxes;
+	return c.json(covered === null ? deliveries : deliveries.filter((d) => covered.includes(String(d.mailbox ?? "").toLowerCase())));
 });
 
 connectionRoutes.post("/connections/:id/deliveries/:deliveryId/retry", async (c) => {

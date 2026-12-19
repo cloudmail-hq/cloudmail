@@ -15,7 +15,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../types";
 import { adapterHosts, isConnectionId, type AdapterType, type NotifyEvent } from "../../shared/adapters";
-import { webhookRetryDelayMs, WEBHOOK_MAX_ATTEMPTS } from "../../shared/webhooks";
+import { webhookRetryDelayMs, WEBHOOK_MAX_ATTEMPTS, WEBHOOK_RETRY_AFTER_MAX_MS } from "../../shared/webhooks";
 import { loadAdapter, type DeliveryVerdict } from "./adapters";
 import { connectionKeyMaterial, openConnectionSecret } from "./connection-secrets";
 import { OWNER_CHECK_RETRY_MS, OwnerCheckCache, checkEndpointOwner } from "./webhooks-access";
@@ -35,6 +35,12 @@ export const PARKED_AT = Number.MAX_SAFE_INTEGER;
 
 /** While the deployment is locked, due jobs wait this long before the next look. */
 export const LOCKED_RETRY_MS = 60 * 60_000;
+
+/** After a drain that failed before sending (a registry call threw, say), due jobs wait this long. */
+export const ERROR_RETRY_MS = 5 * 60_000;
+
+export const UNREADABLE_SECRET_REASON =
+	"The saved credential could not be opened (the deployment's encryption key changed). Enter it again.";
 /** A request that has not answered in this long counts as failed. */
 export const SEND_TIMEOUT_MS = 10_000;
 /** Bytes of an answer read, for an error message or a remote id. */
@@ -74,7 +80,8 @@ interface JobRow {
 /** The registry's side of a delivery, as this object needs it. */
 export interface ConnectionRegistry {
 	getConnectionForDelivery(id: string): Promise<ConnectionForDelivery | null>;
-	pauseConnection(id: string, reason: string): Promise<boolean>;
+	/** Pause unless the connection changed since `ifUpdatedAt` (a fix that landed mid-send). */
+	pauseConnection(id: string, reason: string, ifUpdatedAt?: string): Promise<boolean>;
 }
 
 export interface ConnectorDeps {
@@ -93,7 +100,12 @@ export class ConnectorDO extends DurableObject<Env> {
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
-		ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS notify_jobs (
+		this.ensureSchema();
+	}
+
+	/** Also after {@link forget}: `deleteAll()` drops the table while this instance may stay warm. */
+	private ensureSchema(): void {
+		this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS notify_jobs (
 			id TEXT PRIMARY KEY,
 			payload TEXT NOT NULL,
 			status TEXT NOT NULL DEFAULT 'pending',
@@ -104,7 +116,7 @@ export class ConnectorDO extends DurableObject<Env> {
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL
 		)`);
-		ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS idx_notify_jobs_due ON notify_jobs (status, next_at)`);
+		this.ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS idx_notify_jobs_due ON notify_jobs (status, next_at)`);
 	}
 
 	private connectionId(): string | null {
@@ -171,10 +183,14 @@ export class ConnectorDO extends DurableObject<Env> {
 		return rows.map(toDelivery);
 	}
 
-	/** Send one again now: a failed one, or one still waiting. */
+	/**
+	 * Send a failed one again now. A sent one is never sent twice, a waiting one
+	 * goes at its time, and a sample from {@link sendTest} is never resent.
+	 */
 	async retry(id: string): Promise<NotifyDelivery | null> {
 		const row = this.row(id);
 		if (!row) return null;
+		if (row.status !== "failed" || id.startsWith("test:")) return toDelivery(row);
 		this.ctx.storage.sql.exec(`UPDATE notify_jobs SET status = 'pending', next_at = ?, updated_at = ? WHERE id = ?`, Date.now(), Date.now(), id);
 		await this.drain([id]);
 		const after = this.row(id);
@@ -205,6 +221,16 @@ export class ConnectorDO extends DurableObject<Env> {
 	async forget(): Promise<void> {
 		await this.ctx.storage.deleteAlarm();
 		await this.ctx.storage.deleteAll();
+		this.ensureSchema();
+	}
+
+	/** Push every due job out by `ms`, so a failing drain is not re-run at once by {@link rearm}. */
+	private defer(now: number, ms: number): void {
+		this.ctx.storage.sql.exec(
+			`UPDATE notify_jobs SET next_at = ? WHERE status = 'pending' AND next_at < ?`,
+			now + ms,
+			now + ms,
+		);
 	}
 
 	async alarm(): Promise<void> {
@@ -252,7 +278,10 @@ export class ConnectorDO extends DurableObject<Env> {
 			this.prune(now);
 			const id = this.connectionId();
 			const registry = this.registry();
-			if (!id || !registry) return;
+			if (!id || !registry) {
+				this.defer(now, ERROR_RETRY_MS);
+				return;
+			}
 			if (await (this.deps.locked ?? (() => backgroundLocked(this.env)))()) {
 				this.ctx.storage.sql.exec(
 					`UPDATE notify_jobs SET next_at = ? WHERE status = 'pending' AND next_at <= ?`,
@@ -276,7 +305,7 @@ export class ConnectorDO extends DurableObject<Env> {
 
 			const verdict = await (this.deps.ownerVerdict ?? ((o, m) => this.owners.verdict(o, m, now)))(found.owner, found.connection.mailboxes);
 			if (verdict === "lost") {
-				await registry.pauseConnection(id, OWNER_PAUSE_REASON);
+				await registry.pauseConnection(id, OWNER_PAUSE_REASON, found.connection.updatedAt);
 				this.park();
 				return;
 			}
@@ -298,20 +327,38 @@ export class ConnectorDO extends DurableObject<Env> {
 			).slice(0, SEND_BATCH);
 			if (rows.length === 0) return;
 
-			const secret = await openConnectionSecret(found.secretCt, await (this.deps.keyMaterial ?? (() => connectionKeyMaterial(this.env)))(), id);
+			let secret: string;
+			try {
+				secret = await openConnectionSecret(found.secretCt, await (this.deps.keyMaterial ?? (() => connectionKeyMaterial(this.env)))(), id);
+			} catch {
+				// Not a passing fault: the key changed (AUTH_SECRET set or rotated). Wait for a person.
+				await registry.pauseConnection(id, UNREADABLE_SECRET_REASON, found.connection.updatedAt);
+				this.park();
+				return;
+			}
 			const adapter = await loadAdapter(found.connection.adapter);
 			for (const row of rows) {
+				// A retry() that ran while this drain awaited may have sent it already.
+				if (this.row(row.id)?.status !== "pending") continue;
 				const verdict = await this.sendOne(found.connection.adapter, adapter, secret, row, found.connection.mailboxes);
 				if (verdict.kind === "auth") {
-					await registry.pauseConnection(id, AUTH_PAUSE_REASON(verdict.status));
+					await registry.pauseConnection(id, AUTH_PAUSE_REASON(verdict.status), found.connection.updatedAt);
 					this.park();
 					break;
 				}
-				// Rate limited: the rest wait for the time the service asked for.
-				if (verdict.kind === "retry" && verdict.retryAfterMs !== null) break;
+				// Rate limited: everything due waits for the time the service asked for.
+				if (verdict.kind === "retry" && verdict.retryAfterMs !== null) {
+					this.defer(Date.now(), Math.min(Math.max(verdict.retryAfterMs, 1000), WEBHOOK_RETRY_AFTER_MAX_MS));
+					break;
+				}
 			}
 		} catch (e) {
 			console.error("connector: drain failed:", (e as Error).message);
+			try {
+				this.defer(Date.now(), ERROR_RETRY_MS);
+			} catch {
+				// the finally below still re-arms
+			}
 		} finally {
 			await this.rearm().catch(() => {});
 		}
@@ -325,7 +372,7 @@ export class ConnectorDO extends DurableObject<Env> {
 		mailboxes: string[] | null,
 	): Promise<DeliveryVerdict> {
 		const now = Date.now();
-		const attempts = Number(row.attempts) + 1;
+		let attempts = Number(row.attempts) + 1;
 		let verdict: DeliveryVerdict;
 		try {
 			const event = JSON.parse(row.payload) as NotifyEvent;
@@ -357,8 +404,12 @@ export class ConnectorDO extends DurableObject<Env> {
 				row.id,
 			);
 		} else if (verdict.kind === "retry") {
-			const backoff = webhookRetryDelayMs(attempts);
-			const wait = verdict.retryAfterMs !== null ? Math.max(verdict.retryAfterMs, 1000) : backoff;
+			// A rate limit is the service pacing us, not a failure: it costs no attempt
+			// (the 3-day limit still ends it).
+			if (verdict.status === 429) attempts = Number(row.attempts);
+			const backoff = webhookRetryDelayMs(Math.max(attempts, 1));
+			const wait =
+				verdict.retryAfterMs !== null ? Math.min(Math.max(verdict.retryAfterMs, 1000), WEBHOOK_RETRY_AFTER_MAX_MS) : backoff;
 			const giveUp = attempts >= WEBHOOK_MAX_ATTEMPTS || wait === null;
 			this.ctx.storage.sql.exec(
 				`UPDATE notify_jobs SET status = ?, attempts = ?, next_at = ?, last_status = ?, last_error = ?, updated_at = ? WHERE id = ?`,

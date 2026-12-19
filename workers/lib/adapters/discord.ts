@@ -28,9 +28,10 @@ export const discordAdapter: Adapter = {
 				{
 					title: clip(event.subject || "(no subject)", 256),
 					...(event.link ? { url: event.link } : {}),
-					description: clip(event.snippet, 600),
+					// Discord refuses empty embed text, which would fail the notification for good.
+					description: clip(event.snippet, 600) || "(no text)",
 					fields: [
-						{ name: "From", value: clip(from, 1024), inline: true },
+						{ name: "From", value: clip(from, 1024) || "(unknown sender)", inline: true },
 						{ name: "To", value: clip(event.mailbox, 1024), inline: true },
 						...(event.rule ? [{ name: "Rule", value: clip(event.rule, 1024), inline: true }] : []),
 					],

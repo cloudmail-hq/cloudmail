@@ -2946,7 +2946,7 @@ export class EmailMCP extends McpAgent<Env> {
 				const stub = webhookStub(env);
 				if (!stub || !integrationsReady(env)) return mcpError("Integrations are not set up on this deployment.");
 				if (!canManageWebhooks(who.principal)) return mcpError("Not permitted: you cannot manage integrations.");
-				if (!isAdminFor(who.principal, "webhooks:manage")) return mcpError("Only an administrator can install an adapter.");
+				if (!isAdminFor(who.principal, "webhooks:manage") || who.principal.token?.mailboxes) return mcpError("Only an administrator can install an adapter.");
 				await stub.installAdapter(type as AdapterType, who.principal.identity?.id ?? null);
 				await auditConnection(env, (p) => this.ctx.waitUntil(p), who.principal, "adapter.install", type, { adapter: type }, null);
 				return mcpText({ ...ADAPTERS[type as AdapterType], installed: true });

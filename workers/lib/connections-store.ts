@@ -205,9 +205,11 @@ export class ConnectionStore {
 	}
 
 	/** Pause, with a reason a person can act on. Returns whether it was active before. */
-	pause(id: string, reason: string, now: number): boolean {
+	pause(id: string, reason: string, now: number, ifUpdatedAt?: string): boolean {
 		const current = this.get(id);
 		if (!current || current.status === "paused") return false;
+		// Read before a fix landed (a new credential, an adoption): that fix wins.
+		if (ifUpdatedAt !== undefined && current.updatedAt !== ifUpdatedAt) return false;
 		this.sql.exec(`UPDATE connections SET status = 'paused', paused_reason = ?, updated_at = ? WHERE id = ?`, reason, now, id);
 		return true;
 	}

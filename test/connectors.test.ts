@@ -23,7 +23,7 @@ import { discordAdapter } from "../workers/lib/adapters/discord";
 import { retryAfterMs } from "../workers/lib/adapters";
 import { ConnectionStore } from "../workers/lib/connections-store";
 import { WebhookStore } from "../workers/lib/webhooks-store";
-import { ConnectorDO, LOCKED_RETRY_MS, PARKED_AT, type ConnectionRegistry } from "../workers/lib/connector-do";
+import { ConnectorDO, ERROR_RETRY_MS, LOCKED_RETRY_MS, PARKED_AT, UNREADABLE_SECRET_REASON, type ConnectionRegistry } from "../workers/lib/connector-do";
 import { openConnectionSecret, sealConnectionSecret } from "../workers/lib/connection-secrets";
 import { Hono } from "hono";
 import { connectionRoutes } from "../workers/routes/connections";
@@ -109,6 +109,13 @@ describe("Discord adapter", () => {
 		expect(body.embeds[0]!.fields[0]!.value).toBe("Jo <jo@shop.example.com>");
 	});
 
+	it("never sends empty embed text, which Discord refuses", async () => {
+		const request = discordAdapter.render({ ...EVENT, snippet: "  ", from: "", fromName: null }, HOOK);
+		const body = (await request.json()) as { embeds: { description: string; fields: { value: string }[] }[] };
+		expect(body.embeds[0]!.description).toBe("(no text)");
+		expect(body.embeds[0]!.fields[0]!.value).toBe("(unknown sender)");
+	});
+
 	it("clips long text to Discord's limits", async () => {
 		const request = discordAdapter.render({ ...EVENT, subject: "x".repeat(400), snippet: "y".repeat(2000) }, HOOK);
 		const body = (await request.json()) as { embeds: { title: string; description: string }[] };
@@ -181,6 +188,15 @@ describe("ConnectionStore", () => {
 		expect(() => store.create(input(`con_${"f".repeat(24)}`))).toThrow(/at most 50/);
 	});
 
+	it("does not pause a connection that was fixed after the sender read it", () => {
+		const store = registry();
+		const before = store.create(input(CON));
+		const fixed = store.update(CON, { secretCt: "new", secretHint: "…_999", now: 5000 })!;
+		expect(store.pause(CON, "Discord answered 404", 6000, before.updatedAt)).toBe(false);
+		expect(store.get(CON)!.status).toBe("active");
+		expect(store.pause(CON, "Discord answered 404", 7000, fixed.updatedAt)).toBe(true);
+	});
+
 	it("lets an administrator adopt a paused connection", () => {
 		const store = registry();
 		store.create(input(CON));
@@ -216,7 +232,9 @@ function connection(over: Partial<Connection> = {}): Connection {
 	};
 }
 
-async function makeConnector(opts: { secret?: string; conn?: Connection | null; installed?: boolean; locked?: boolean; owner?: "ok" | "lost" | "unknown" } = {}) {
+async function makeConnector(
+	opts: { secret?: string; conn?: Connection | null; installed?: boolean; locked?: boolean; owner?: "ok" | "lost" | "unknown"; keyNow?: string; registryThrows?: boolean } = {},
+) {
 	const db = new DatabaseSync(":memory:");
 	let alarm: number | null = null;
 	let wiped = false;
@@ -227,7 +245,7 @@ async function makeConnector(opts: { secret?: string; conn?: Connection | null; 
 		deleteAlarm: async () => void (alarm = null),
 		deleteAll: async () => {
 			wiped = true;
-			db.exec("DELETE FROM notify_jobs");
+			db.exec("DROP TABLE IF EXISTS notify_jobs");
 		},
 	};
 	const ctx = { id: { name: CON, toString: () => CON }, storage, waitUntil: () => {} };
@@ -236,8 +254,10 @@ async function makeConnector(opts: { secret?: string; conn?: Connection | null; 
 	const state = { conn: opts.conn === undefined ? connection() : opts.conn, installed: opts.installed ?? true };
 	const pauses: string[] = [];
 	const reg: ConnectionRegistry = {
-		getConnectionForDelivery: async () =>
-			state.conn ? { connection: state.conn, secretCt, owner: { id: "u1", kind: "user" }, installed: state.installed } : null,
+		getConnectionForDelivery: async () => {
+			if (opts.registryThrows) throw new Error("registry down");
+			return state.conn ? { connection: state.conn, secretCt, owner: { id: "u1", kind: "user" }, installed: state.installed } : null;
+		},
 		pauseConnection: async (_id, reason) => {
 			pauses.push(reason);
 			if (state.conn) state.conn = { ...state.conn, status: "paused", pausedReason: reason };
@@ -249,7 +269,7 @@ async function makeConnector(opts: { secret?: string; conn?: Connection | null; 
 	const object = new ConnectorDO(ctx as never, {} as never);
 	object.deps = {
 		registry: () => reg,
-		keyMaterial: async () => key,
+		keyMaterial: async () => opts.keyNow ?? key,
 		locked: async () => opts.locked ?? false,
 		ownerVerdict: async () => opts.owner ?? "ok",
 		fetch: (async (req: Request) => {
@@ -293,9 +313,41 @@ describe("ConnectorDO", () => {
 		await c.object.alarm();
 		expect(c.sent).toHaveLength(1);
 		const [first, second] = c.jobs();
-		expect(first).toMatchObject({ status: "pending", attempts: 1, last_status: 429 });
+		expect(first).toMatchObject({ status: "pending", attempts: 0, last_status: 429 });
 		expect(first!.next_at).toBeGreaterThanOrEqual(before + 30_000);
 		expect(second).toMatchObject({ status: "pending", attempts: 0 });
+		// Everything due waits for the rate limit, so the alarm is not re-fired at once.
+		expect(second!.next_at).toBeGreaterThanOrEqual(before + 30_000);
+		expect(c.alarm()).toBeGreaterThanOrEqual(before + 30_000);
+	});
+
+	it("does not count a rate limit as an attempt", async () => {
+		const c = await makeConnector();
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		c.answers.push(new Response('{"retry_after":1}', { status: 429 }));
+		await c.object.alarm();
+		expect(c.jobs()[0]).toMatchObject({ status: "pending", attempts: 0, last_status: 429 });
+	});
+
+	it("backs off when the registry fails, instead of re-firing at once", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const c = await makeConnector({ registryThrows: true });
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		const before = Date.now();
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(0);
+		expect(c.jobs()[0]!.next_at).toBeGreaterThanOrEqual(before + ERROR_RETRY_MS);
+		expect(c.alarm()).toBeGreaterThanOrEqual(before + ERROR_RETRY_MS);
+	});
+
+	it("pauses and holds when the saved credential cannot be opened (the key changed)", async () => {
+		const c = await makeConnector({ keyNow: "another-key-material-987654" });
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(0);
+		expect(c.pauses).toEqual([UNREADABLE_SECRET_REASON]);
+		expect(c.jobs()[0]!.next_at).toBe(PARKED_AT);
+		expect(c.alarm()).toBeNull();
 	});
 
 	it("pauses the connection on a refused credential and parks its jobs without an alarm", async () => {
@@ -376,6 +428,8 @@ describe("ConnectorDO", () => {
 		expect(c.wiped()).toBe(true);
 		expect(c.jobs()).toEqual([]);
 		expect(c.alarm()).toBeNull();
+		// Still warm after deleteAll(): a late hand-off must not throw.
+		expect(await c.object.enqueue([{ id: "msg:2", event: EVENT }])).toEqual({ queued: 1 });
 	});
 
 	it("sends a sample now, and never later when it could not be sent", async () => {
@@ -397,7 +451,18 @@ describe("ConnectorDO", () => {
 		await c.object.alarm();
 		expect(c.jobs()[0]).toMatchObject({ status: "failed", last_status: 400 });
 		expect(await c.object.retry("msg:1")).toMatchObject({ status: "sent" });
+		expect(c.sent).toHaveLength(2);
+		// A sent one is never sent twice.
+		expect(await c.object.retry("msg:1")).toMatchObject({ status: "sent" });
+		expect(c.sent).toHaveLength(2);
 		expect(await c.object.retry("msg:nope")).toBeNull();
+
+		// A sample is never resent.
+		c.answers.push(new Response("bad", { status: 400 }));
+		await c.object.sendTest(EVENT);
+		const sample = c.jobs().find((j) => j.id.startsWith("test:"))!;
+		expect(await c.object.retry(sample.id)).toMatchObject({ status: "failed" });
+		expect(c.sent).toHaveLength(3);
 	});
 });
 
