@@ -55,9 +55,8 @@ a change to what a licence covers.
 - **Forward addresses must confirm.** Mail is forwarded only to an address
   that confirmed with a link sent to it. The mailbox's people are told when
   an address is added and when it confirms. Forwarding that was set up before
-  this release keeps working, and the mailbox's people get one email naming
-  it. An API token needs the new `forwarding:manage` scope to add a forward
-  address.
+  this release keeps working as it did, with no email about it. An API token
+  needs the new `forwarding:manage` scope to add a forward address.
 
 ### After you deploy
 
