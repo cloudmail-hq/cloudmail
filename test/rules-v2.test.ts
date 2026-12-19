@@ -400,6 +400,11 @@ describe("preview and test", () => {
 		expect(preview.matches.map((m) => m.emailId)).toEqual(["news"]);
 		expect(preview.matches[0].outcome.folder).toBe("archive");
 		expect(db.prepare("SELECT folder_id FROM emails WHERE id = 'news'").get()).toEqual({ folder_id: "inbox" });
+		// A forward delivery would refuse (mail in Spam) is not promised.
+		db.prepare("UPDATE emails SET folder_id = 'spam' WHERE id = 'news'").run();
+		const fwd = previewRule(ctx, rule({ conditions: [cond({ field: "is_list", operator: "is_true" })], actions: [{ type: "forward", value: "me@x.com" }] }), "support@acme.com");
+		expect(fwd.matches[0].outcome.jobs).toEqual([]);
+		db.prepare("UPDATE emails SET folder_id = 'inbox' WHERE id = 'news'").run();
 		const replies = previewRule(ctx, rule({ trigger: "reply_received" }), "support@acme.com");
 		expect(replies.matches.map((m) => m.emailId)).toEqual(["reply"]);
 	});

@@ -358,6 +358,17 @@ export interface RulePreviewMatch {
 	subject: string;
 	sender: string;
 	date: string | null;
+	/** What the rule would do to it. */
+	outcome?: {
+		folder?: string;
+		labelIds: string[];
+		markRead: boolean;
+		star: boolean;
+		priority?: "high" | "low";
+		muteThread: boolean;
+		skipAutoDraft?: boolean;
+		jobs: { type: "forward" | "copy_to_mailbox"; target: string; ruleId: string }[];
+	};
 }
 
 /** What `POST /rules/preview` answers: matches among the newest `scanned` messages. */

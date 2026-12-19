@@ -356,6 +356,23 @@ function ConditionRow({
 	);
 }
 
+
+/** What a preview match says the rule would do, in a few words. */
+function previewOutcomeText(match: import("~/types").RulePreviewMatch): string {
+	const o = match.outcome;
+	if (!o) return "";
+	const parts: string[] = [];
+	if (o.folder) parts.push(o.folder === "trash" ? "move to Trash" : o.folder === "spam" ? "mark as spam" : o.folder === "archive" ? "archive" : `move to ${o.folder}`);
+	if (o.labelIds.length > 0) parts.push(o.labelIds.length === 1 ? "label" : `${o.labelIds.length} labels`);
+	if (o.markRead) parts.push("mark read");
+	if (o.star) parts.push("star");
+	if (o.priority) parts.push(`${o.priority} priority`);
+	if (o.muteThread) parts.push("mute");
+	if (o.skipAutoDraft) parts.push("skip the auto draft");
+	for (const job of o.jobs) parts.push(job.type === "forward" ? `forward to ${job.target}` : `copy to ${job.target}`);
+	return parts.join(", ");
+}
+
 export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 	// `isPending` so the empty message waits for the first answer instead of
 	// claiming "No rules yet" while they load.
@@ -1046,6 +1063,9 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 												{match.subject || "(no subject)"}
 											</p>
 											<p className="truncate text-xs text-text-secondary">{match.sender}</p>
+											{previewOutcomeText(match) && (
+												<p className="text-xs text-text-tertiary">Would: {previewOutcomeText(match)}</p>
+											)}
 										</li>
 									))}
 								</ul>

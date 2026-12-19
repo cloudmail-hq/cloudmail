@@ -13,6 +13,7 @@
  */
 
 import { Folders } from "../../shared/folders";
+import { FORWARDED_HEADER } from "../../shared/forwarding";
 import { automatedMailReason } from "../../shared/auto-reply";
 import { assessInboundTrust } from "../lib/inbound-trust";
 import { hasSentTo } from "./features";
@@ -165,6 +166,20 @@ export function ruleMessageForRow(ctx: DurableObjectState, row: EmailRow, mailbo
 	};
 }
 
+/**
+ * Drop the forwards delivery would refuse for this message (see the inbound
+ * handler): failed authentication, mail forwarded once already, and mail in
+ * Spam or Trash. A preview should not promise a forward that never happens.
+ */
+function withoutRefusedForwards(outcome: RuleOutcome, message: RuleMessage, folder: string): RuleOutcome {
+	const refused =
+		message.auth === "fail" ||
+		(message.headers ?? {})[FORWARDED_HEADER.toLowerCase()] !== undefined ||
+		folder === Folders.SPAM ||
+		folder === Folders.TRASH;
+	return refused ? { ...outcome, jobs: outcome.jobs.filter((job) => job.type !== "forward") } : outcome;
+}
+
 export interface PreviewMatch {
 	emailId: string;
 	subject: string;
@@ -201,7 +216,7 @@ export function previewRule(
 	for (const row of rows) {
 		const message = prepareRuleMessage(ruleMessageForRow(ctx, row, mailbox));
 		if (!matchesRule(message, enabled)) continue;
-		const outcome = evaluateRules([enabled], message);
+		const outcome = withoutRefusedForwards(evaluateRules([enabled], message), message.message, row.folder_id);
 		matches.push({
 			emailId: row.id,
 			subject: row.subject ?? "",
@@ -250,7 +265,7 @@ export function testRule(
 	const unless = (rule.unless ?? []).map((condition) => ({ condition, matched: matchesCondition(message, condition) }));
 	const triggerMatched = (rule.trigger ?? "received") === "received" || !!message.message.replyToSent;
 	const matched = matchesRule(message, { ...rule, enabled: true });
-	const outcome = matched ? evaluateRules([{ ...rule, enabled: true }], message) : null;
+	const outcome = matched ? withoutRefusedForwards(evaluateRules([{ ...rule, enabled: true }], message), message.message, row.folder_id) : null;
 	return {
 		matched: matched && rule.enabled,
 		enabled: rule.enabled,
