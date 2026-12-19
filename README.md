@@ -216,7 +216,7 @@ Full comparisons: [Google Workspace](https://trycloudmail.com/compare/google-wor
 
 ## Replacing Gmail "Send mail as"
 
-Google removes Gmail's "Send mail as" for addresses it does not host in January 2027. If your domain forwards into Gmail through Cloudflare Email Routing, cloudmail can receive your mail through Email Routing instead. Send from your own address through Cloudflare Email Service, Amazon SES or Resend. [What changes, and what each alternative costs](https://trycloudmail.com/gmail-send-as-alternative).
+Gmail keeps "Send mail as" for addresses it does not host: Google withdrew its plan to remove it in December 2026. What ends in January 2027, on Gmail on the web, is "Check mail from other accounts" (POP fetch) and Gmailify. If your domain forwards into Gmail through Cloudflare Email Routing, cloudmail can receive your mail through Email Routing instead, as a mailbox for the domain itself. Send from your own address through Cloudflare Email Service, Amazon SES or Resend. [What changes, what stays, and what each option costs](https://trycloudmail.com/gmail-send-as-alternative).
 
 ## Deploy
 

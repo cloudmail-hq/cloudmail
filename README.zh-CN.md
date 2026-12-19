@@ -229,7 +229,7 @@ cloudmail 与 Google Workspace、Microsoft 365 对比
 ## Replacing Gmail "Send mail as"
 替代 Gmail 的“Send mail as”（以此地址发送邮件）功能
 
-Google 将于 2027 年 1 月移除 Gmail 针对非其托管地址的“Send mail as”功能。如果你的域名通过 Cloudflare Email Routing 将邮件转发到 Gmail，可以改用 cloudmail 通过 Email Routing 收信，再通过 Cloudflare Email Service、Amazon SES 或 Resend 以你自己的地址发信。[会有哪些变化，以及各替代方案的费用](https://trycloudmail.com/gmail-send-as-alternative)。
+Gmail 会保留针对非其托管地址的“Send mail as”功能：Google 已在 2026 年 12 月撤回了移除它的计划。2027 年 1 月在网页版 Gmail 上停止的是“Check mail from other accounts”（通过 POP 收取其他账号的邮件）和 Gmailify。如果你的域名通过 Cloudflare Email Routing 将邮件转发到 Gmail，可以改用 cloudmail 通过 Email Routing 收信，让这个域名拥有自己的邮箱，再通过 Cloudflare Email Service、Amazon SES 或 Resend 以你自己的地址发信。[哪些会变、哪些不变，以及各方案的费用](https://trycloudmail.com/gmail-send-as-alternative)。
 
 ## Deploy
 部署
