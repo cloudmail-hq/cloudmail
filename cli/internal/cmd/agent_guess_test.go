@@ -310,3 +310,22 @@ func TestDraftEmptyBodyFlagStillConflicts(t *testing.T) {
 		t.Errorf("requests sent: %+v", hits())
 	}
 }
+
+func TestDraftUpdateCopiesNothingFromANonDraft(t *testing.T) {
+	sent := strings.Replace(storedDraft, `"folder_id":"draft"`, `"folder_id":"sent"`, 1)
+	srv, hits := fakeDeployment(t, func(r *http.Request, w http.ResponseWriter) bool {
+		if r.Method == "GET" {
+			_, _ = w.Write([]byte(sent))
+			return true
+		}
+		_, _ = w.Write([]byte(`{"id":"d2","status":"draft"}`))
+		return true
+	})
+	if e := runURL(t, srv.URL, "--mailbox", "s@x.com", "draft", "update", "d1", "--body", "x"); e != nil {
+		t.Fatalf("update: %v", e)
+	}
+	p := posts(hits())
+	if len(p) != 1 || p[0].body["to"] != nil || p[0].body["subject"] != nil {
+		t.Errorf("copied fields from a sent message: %+v", p)
+	}
+}

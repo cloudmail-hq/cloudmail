@@ -391,7 +391,7 @@ func (w *Writer) rowsOf(r Result) ([]map[string]any, bool, error) {
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		return nil, false, nil // not an array of objects
 	}
-	w.checkSelected(rows)
+	w.checkSelected(rows, r.Columns...)
 	if w.limit > 0 && len(rows) > w.limit {
 		w.noteTruncation(w.limit, len(rows))
 		rows = rows[:w.limit]
@@ -492,12 +492,17 @@ func (w *Writer) project(data any) (any, error) {
 // missing field concludes there is nothing there. Naming the fields that do
 // exist turns that into a one-step correction. Only names absent from every row
 // are reported, so a field some rows lack stays quiet.
-func (w *Writer) checkSelected(rows []map[string]any) {
+func (w *Writer) checkSelected(rows []map[string]any, known ...Column) {
 	if w.selectChecked || len(w.selected) == 0 || len(rows) == 0 {
 		return
 	}
 	w.selectChecked = true
 	present := map[string]bool{}
+	// A declared column counts as present: its Value may compute it from
+	// other fields, so the rows need not carry it under that name.
+	for _, c := range known {
+		present[c.Field] = true
+	}
 	for _, row := range rows {
 		for k := range row {
 			present[k] = true

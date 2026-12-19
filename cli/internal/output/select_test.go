@@ -117,3 +117,15 @@ func TestSelectOnARecordWithListsNamesItsOwnFields(t *testing.T) {
 		t.Errorf("stderr = %q, want nothing", errOut.String())
 	}
 }
+
+func TestSelectKnowsComputedColumns(t *testing.T) {
+	var out, errOut bytes.Buffer
+	w, _ := NewWriter(Options{Format: "table", Select: []string{"id", "size"}, Out: &out, ErrOut: &errOut})
+	_ = w.Emit(Result{Data: []msg{{"m1", "a"}}, Columns: []Column{
+		{Header: "ID", Field: "id"},
+		{Header: "SIZE", Field: "size", Value: func(map[string]any) string { return "1 KB" }},
+	}})
+	if errOut.Len() != 0 {
+		t.Errorf("stderr = %q, want nothing for a computed column", errOut.String())
+	}
+}

@@ -167,7 +167,7 @@ func (w *Writer) emitRecord(r Result) error {
 	// flag would work in JSON and be silently ignored at a terminal, which is the
 	// kind of inconsistency that makes people stop trusting a flag.
 	if len(w.selected) > 0 {
-		w.checkSelected([]map[string]any{obj})
+		w.checkSelected([]map[string]any{obj}, r.Columns...)
 		obj = w.projectRow(obj)
 		if len(obj) == 0 {
 			w.Info("none of the selected fields are present on this record")

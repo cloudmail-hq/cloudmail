@@ -280,6 +280,9 @@ two drafts rather than an error -- so check the returned id.`),
 			cur, gerr := a.Client.GetEmail(a.Ctx(c), mb, args[0])
 			hasFiles := false
 			switch {
+			case gerr == nil && cur != nil && (cur.ID != args[0] || cur.FolderID != "draft"):
+				// The lookup also resolves Message-IDs and finds sent mail; the
+				// save then makes a new draft, so copy nothing from that message.
 			case gerr == nil && cur != nil:
 				df.keepUnset(c, cur)
 				hasFiles = len(cur.Attachments) > 0
