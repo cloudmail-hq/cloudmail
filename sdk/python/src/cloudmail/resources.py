@@ -709,6 +709,64 @@ class RulesResource(_Base):
         return self._get(f"{_mb(mailbox)}/rules/{_seg(rule_id)}/runs", **({"limit": limit} if limit is not None else {}))
 
 
+class AdaptersResource(_Base):
+    """Installable integrations, and installing them (administrators)."""
+
+    def list(self) -> Json:
+        """listAdapters."""
+        return self._get("/api/v1/adapters")
+
+    def install(self, adapter_type: str) -> Json:
+        """installAdapter."""
+        return self._send("POST", f"/api/v1/adapters/{_seg(adapter_type)}/install", None)
+
+    def remove(self, adapter_type: str) -> Json:
+        """removeAdapter: also deletes every connection made with it."""
+        return self._send("DELETE", f"/api/v1/adapters/{_seg(adapter_type)}", None)
+
+
+class ConnectionsResource(_Base):
+    """Configured destinations (a Discord channel, say) that rules notify with notify:<id>."""
+
+    def list(self, *, adapter: Optional[str] = None, mailbox: Optional[str] = None) -> Json:
+        """listConnections."""
+        params = {k: v for k, v in {"adapter": adapter, "mailbox": mailbox}.items() if v is not None}
+        return self._get("/api/v1/connections", **params)
+
+    def create(self, *, adapter: str, name: str, mailboxes: Optional[Sequence[str]], secret: str) -> Json:
+        """createConnection: secret is the adapter's credential (for Discord, the channel webhook URL)."""
+        body = {"adapter": adapter, "name": name, "mailboxes": list(mailboxes) if mailboxes is not None else None, "secret": secret}
+        return self._send("POST", "/api/v1/connections", body)
+
+    def get(self, connection_id: str) -> Json:
+        """getConnection."""
+        return self._get(f"/api/v1/connections/{_seg(connection_id)}")
+
+    def update(self, connection_id: str, **fields: Any) -> Json:
+        """updateConnection: name, mailboxes (None for all), secret."""
+        return self._send("PATCH", f"/api/v1/connections/{_seg(connection_id)}", {k: v for k, v in fields.items()})
+
+    def delete(self, connection_id: str) -> None:
+        """deleteConnection."""
+        self._send("DELETE", f"/api/v1/connections/{_seg(connection_id)}")
+
+    def test(self, connection_id: str) -> Json:
+        """testConnection: send a sample notification now."""
+        return self._send("POST", f"/api/v1/connections/{_seg(connection_id)}/test", None)
+
+    def deliveries(self, connection_id: str, *, limit: Optional[int] = None) -> Json:
+        """listConnectionDeliveries."""
+        return self._get(f"/api/v1/connections/{_seg(connection_id)}/deliveries", **({"limit": limit} if limit is not None else {}))
+
+    def retry(self, connection_id: str, delivery_id: str) -> Json:
+        """retryConnectionDelivery."""
+        return self._send("POST", f"/api/v1/connections/{_seg(connection_id)}/deliveries/{_seg(delivery_id)}/retry", None)
+
+    def adopt(self, connection_id: str) -> Json:
+        """adoptConnection."""
+        return self._send("POST", f"/api/v1/connections/{_seg(connection_id)}/adopt", None)
+
+
 class ForwardAddressesResource(_Base):
     """Addresses a mailbox may forward to. Each confirms from its own inbox first."""
 

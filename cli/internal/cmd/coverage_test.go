@@ -263,6 +263,20 @@ var operationCommands = map[string]string{
 	"testRule":     "rule test",
 	"listRuleRuns": "rule runs",
 
+	// Integrations
+	"listAdapters":             "adapter list",
+	"installAdapter":           "adapter install",
+	"removeAdapter":            "adapter remove",
+	"listConnections":          "connection list",
+	"createConnection":         "connection create",
+	"getConnection":            "connection show",
+	"updateConnection":         "connection update",
+	"deleteConnection":         "connection delete",
+	"testConnection":           "connection test",
+	"listConnectionDeliveries": "connection deliveries",
+	"retryConnectionDelivery":  "connection retry",
+	"adoptConnection":          "connection adopt",
+
 	// Forward addresses
 	"listForwardAddresses": "forward-address list",
 	"addForwardAddress":    "forward-address add",

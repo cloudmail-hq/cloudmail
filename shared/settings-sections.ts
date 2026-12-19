@@ -19,6 +19,7 @@ export type SettingsSectionId =
 	| "groups"
 	| "access-log"
 	| "webhooks"
+	| "integrations"
 	| "agent-inboxes"
 	| "branding"
 	| "sending"
@@ -75,6 +76,7 @@ const ALL: SettingsSectionMeta[] = [
 	{ id: "ai-providers", group: "AI & developers", label: "AI providers", save: "form" },
 	{ id: "agent-inboxes", group: "AI & developers", label: "Agent inboxes", save: "form" },
 	{ id: "webhooks", group: "AI & developers", label: "Webhooks", save: "form" },
+	{ id: "integrations", group: "AI & developers", label: "Integrations", save: "form" },
 ];
 
 const ADMIN_ONLY = new Set<SettingsSectionId>([
@@ -99,7 +101,8 @@ export function visibleSections(viewer: SettingsViewer): SettingsSectionMeta[] {
 	return ALL.filter((s) => {
 		if (s.id === "account") return viewer.passwordMode;
 		if (s.id === "users") return viewer.isAdmin && viewer.passwordMode;
-		if (s.id === "webhooks") return viewer.isAdmin || viewer.managesSomeMailbox;
+		// Integrations need the same authority as webhooks.
+		if (s.id === "webhooks" || s.id === "integrations") return viewer.isAdmin || viewer.managesSomeMailbox;
 		if (ADMIN_ONLY.has(s.id)) return viewer.isAdmin;
 		return true;
 	});

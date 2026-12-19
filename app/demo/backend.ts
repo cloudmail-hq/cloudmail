@@ -59,7 +59,7 @@ function base64ToBytes(content: string): Uint8Array {
 /** Paths whose writes reach outside the mailbox: readable, never changed. */
 const PROTECTED = [
 	/^\/api\/auth\//,
-	/^\/api\/v1\/(cloudflare|domains|licence|access|account|webhooks|agent-inboxes|products|branding|groups|sending-health|usage|templates|sequences|suppressions)(\/|$)/,
+	/^\/api\/v1\/(cloudflare|domains|licence|access|account|webhooks|agent-inboxes|products|branding|groups|sending-health|usage|templates|sequences|suppressions|adapters|connections)(\/|$)/,
 	/^\/api\/v1\/ai\/(providers|routing)(\/|$)/,
 	/^\/api\/v1\/push\/(subscriptions|test)$/,
 ];

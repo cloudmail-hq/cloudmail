@@ -296,6 +296,7 @@ var readCommands = map[string]bool{
 	"cloudflare changes":      true,
 	"cloudflare discover":     true,
 	"cloudflare plan":         true,
+	"connection deliveries":   true,
 	"events tail":             true,
 	"mail tabs":               true,
 	"mailbox semantic":        true,

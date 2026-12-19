@@ -19,7 +19,7 @@ export const JOB_STALE_RUNNING_MS = 10 * 60_000;
 /** Jobs run per pass. Each is one send, so this stays well under the subrequest limit. */
 export const JOB_BATCH = 10;
 
-export type JobKind = "forward";
+export type JobKind = "forward" | "notify";
 export type JobStatus = "pending" | "running" | "done" | "failed" | "skipped";
 
 export interface AutomationJob {
@@ -51,7 +51,7 @@ function toJob(row: Row): AutomationJob {
 		id: row.id,
 		emailId: row.email_id,
 		ruleId: row.rule_id,
-		kind: "forward",
+		kind: row.kind === "notify" ? "notify" : "forward",
 		target: row.target,
 		status: row.status as JobStatus,
 		attempts: Number(row.attempts),

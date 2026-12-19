@@ -107,6 +107,7 @@ import {
 } from "./templates";
 import type { RuleInput } from "../durableObject/rules";
 import { validateAction, validateCondition } from "../../shared/rules";
+import { webhookStub } from "./webhooks";
 import { productTemplateVariables } from "./products";
 import type { MailboxCapability } from "./capabilities";
 import type { ApprovalRecord } from "../durableObject/approvals";
@@ -2534,6 +2535,12 @@ export async function ruleTargetError(
 		}
 		if (action.type === "reply_with_template" && !(await env.BUCKET.head(`templates/${target}.json`))) {
 			return `There is no template "${target}". Create it first.`;
+		}
+		if (action.type === "notify") {
+			const connection = await webhookStub(env)?.getConnection(target).catch(() => null);
+			if (!connection || (connection.mailboxes !== null && !connection.mailboxes.includes(mailboxId))) {
+				return `${target} is not a connection that covers this mailbox. See list_connections.`;
+			}
 		}
 		if (action.type === "copy_to_mailbox") {
 			const exists = target !== mailboxId && (await env.BUCKET.head(`mailboxes/${target}.json`)) !== null;

@@ -1,0 +1,418 @@
+/**
+ * Phase 2a integrations: the Discord adapter, the connection registry, and a
+ * real ConnectorDO on node:sqlite with its seams (registry, fetch, owner check)
+ * faked. Covers dedup, rate limits, a refused credential pausing the
+ * connection, held jobs parking instead of re-arming the alarm, resume, the
+ * host and mailbox checks at send time, and a deleted connection.
+ */
+
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("cloudflare:workers", () => ({
+	DurableObject: class {
+		constructor(
+			protected ctx: unknown,
+			protected env: unknown,
+		) {}
+	},
+}));
+
+import { ADAPTERS, checkAdapterSecret, isConnectionId, secretHint, type Connection, type NotifyEvent } from "../shared/adapters";
+import { discordAdapter } from "../workers/lib/adapters/discord";
+import { retryAfterMs } from "../workers/lib/adapters";
+import { ConnectionStore } from "../workers/lib/connections-store";
+import { WebhookStore } from "../workers/lib/webhooks-store";
+import { ConnectorDO, LOCKED_RETRY_MS, PARKED_AT, type ConnectionRegistry } from "../workers/lib/connector-do";
+import { openConnectionSecret, sealConnectionSecret } from "../workers/lib/connection-secrets";
+import { Hono } from "hono";
+import { connectionRoutes } from "../workers/routes/connections";
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+function durableSql(db: DatabaseSync) {
+	const exec = (query: string, ...bindings: unknown[]) => {
+		const trimmed = query.trim();
+		const stmt = db.prepare(trimmed);
+		const returnsRows = stmt.columns().length > 0;
+		let rows: Record<string, unknown>[] = [];
+		let written = 0;
+		if (returnsRows) rows = stmt.all(...(bindings as never[])) as Record<string, unknown>[];
+		else if (bindings.length === 0 && /;\s*\S/.test(trimmed)) db.exec(trimmed);
+		else written = Number(stmt.run(...(bindings as never[])).changes);
+		return {
+			toArray: () => rows,
+			one: () => rows[0],
+			rowsRead: rows.length,
+			rowsWritten: written,
+			[Symbol.iterator]: () => rows[Symbol.iterator](),
+		};
+	};
+	return { exec, databaseSize: 0 };
+}
+
+const HOOK = "https://discord.com/api/webhooks/123456789/abc-DEF_123";
+const CON = `con_${"a".repeat(24)}`;
+
+const EVENT: NotifyEvent = {
+	mailbox: "support@acme.com",
+	emailId: "e1",
+	rule: "Urgent",
+	subject: "Order 7 @everyone",
+	from: "jo@shop.example.com",
+	fromName: "Jo",
+	snippet: "Hello   there",
+	receivedAt: "2026-12-19T10:00:00.000Z",
+	link: "https://mail.acme.com/mail/support%40acme.com?m=e1",
+};
+
+// ── Adapter and catalogue ──────────────────────────────────────────
+
+describe("Discord adapter", () => {
+	it("accepts a channel webhook URL and nothing else", () => {
+		expect(checkAdapterSecret("discord", ` ${HOOK} `)).toEqual({ ok: true, secret: HOOK });
+		expect(checkAdapterSecret("discord", "https://discordapp.com/api/v10/webhooks/1/x").ok).toBe(true);
+		for (const bad of [
+			"",
+			"not a url",
+			"http://discord.com/api/webhooks/1/x",
+			"https://evil.example/api/webhooks/1/x",
+			"https://discord.com.evil.example/api/webhooks/1/x",
+			"https://discord.com/api/users/@me",
+			"https://discord.com/api/webhooks/abc/x",
+		]) {
+			expect(checkAdapterSecret("discord", bad).ok, bad).toBe(false);
+		}
+		expect(ADAPTERS.discord.label).toBe("Discord");
+		expect(secretHint(HOOK)).toBe("…_123");
+		expect(isConnectionId(CON)).toBe(true);
+		expect(isConnectionId("con_xyz")).toBe(false);
+	});
+
+	it("renders one embed with no pings, waiting for Discord's answer", async () => {
+		const request = discordAdapter.render(EVENT, HOOK);
+		expect(request.method).toBe("POST");
+		expect(new URL(request.url).searchParams.get("wait")).toBe("true");
+		const body = (await request.json()) as {
+			content: string;
+			allowed_mentions: { parse: string[] };
+			embeds: { title: string; url: string; description: string; fields: { name: string; value: string }[] }[];
+		};
+		expect(body.content).toBe("");
+		expect(body.allowed_mentions).toEqual({ parse: [] });
+		expect(body.embeds[0]!.title).toBe("Order 7 @everyone");
+		expect(body.embeds[0]!.url).toBe(EVENT.link);
+		expect(body.embeds[0]!.description).toBe("Hello there");
+		expect(body.embeds[0]!.fields.map((f) => f.name)).toEqual(["From", "To", "Rule"]);
+		expect(body.embeds[0]!.fields[0]!.value).toBe("Jo <jo@shop.example.com>");
+	});
+
+	it("clips long text to Discord's limits", async () => {
+		const request = discordAdapter.render({ ...EVENT, subject: "x".repeat(400), snippet: "y".repeat(2000) }, HOOK);
+		const body = (await request.json()) as { embeds: { title: string; description: string }[] };
+		expect(body.embeds[0]!.title.length).toBe(256);
+		expect(body.embeds[0]!.description.length).toBe(600);
+	});
+
+	it("classifies Discord's answers", () => {
+		const h = new Headers();
+		expect(discordAdapter.classify(200, h, '{"id":"m1"}')).toEqual({ kind: "ok", remoteId: "m1" });
+		expect(discordAdapter.classify(204, h, "")).toEqual({ kind: "ok", remoteId: null });
+		expect(discordAdapter.classify(429, h, '{"retry_after":2.5}')).toMatchObject({ kind: "retry", retryAfterMs: 2500 });
+		expect(discordAdapter.classify(429, new Headers({ "retry-after": "3" }), "slow down")).toMatchObject({ kind: "retry", retryAfterMs: 3000 });
+		for (const s of [401, 403, 404]) expect(discordAdapter.classify(s, h, "").kind).toBe("auth");
+		for (const s of [400, 413]) expect(discordAdapter.classify(s, h, "bad").kind).toBe("reject");
+		expect(discordAdapter.classify(502, h, "")).toMatchObject({ kind: "retry", retryAfterMs: null });
+		expect(retryAfterMs("abc")).toBeNull();
+	});
+});
+
+// ── Registry ───────────────────────────────────────────────────────
+
+function registry() {
+	const db = new DatabaseSync(":memory:");
+	const sql = durableSql(db);
+	const tx = <T>(fn: () => T) => fn();
+	new WebhookStore(sql as never, tx);
+	return new ConnectionStore(sql as never, tx);
+}
+
+const input = (id: string, mailboxes: string[] | null = ["support@acme.com"]) => ({
+	id,
+	adapter: "discord" as const,
+	name: "#support",
+	mailboxes,
+	secretCt: "sealed",
+	secretHint: "…_123",
+	createdBy: "u1",
+	createdByKind: "user" as const,
+	now: 1000,
+});
+
+describe("ConnectionStore", () => {
+	it("installs, creates, pauses, resumes on a new credential, and uninstalls with its connections", () => {
+		const store = registry();
+		expect(store.installedAdapters()).toEqual([]);
+		store.install("discord", "admin", 1);
+		store.install("discord", "admin", 2);
+		expect(store.installedAdapters()).toEqual(["discord"]);
+
+		const c = store.create(input(CON));
+		expect(c).toMatchObject({ id: CON, adapter: "discord", mailboxes: ["support@acme.com"], status: "active", secretHint: "…_123" });
+		expect(JSON.stringify(c)).not.toContain("sealed");
+		expect(store.forDelivery(CON)).toMatchObject({ secretCt: "sealed", owner: { id: "u1", kind: "user" }, installed: true });
+
+		expect(store.pause(CON, "Discord answered 401", 5)).toBe(true);
+		expect(store.pause(CON, "again", 6)).toBe(false);
+		expect(store.update(CON, { name: "#ops", now: 7 })).toMatchObject({ name: "#ops", status: "paused" });
+		expect(store.update(CON, { secretCt: "new", secretHint: "…_999", now: 8 })).toMatchObject({ status: "active", pausedReason: null, secretHint: "…_999" });
+		expect(store.update(CON, { mailboxes: null, now: 9 })!.mailboxes).toBeNull();
+
+		expect(store.uninstall("discord")).toEqual([CON]);
+		expect(store.list()).toEqual([]);
+		expect(store.installedAdapters()).toEqual([]);
+	});
+
+	it("caps a deployment at 50 connections", () => {
+		const store = registry();
+		for (let i = 0; i < 50; i++) store.create(input(`con_${i.toString(16).padStart(24, "0")}`));
+		expect(() => store.create(input(`con_${"f".repeat(24)}`))).toThrow(/at most 50/);
+	});
+
+	it("lets an administrator adopt a paused connection", () => {
+		const store = registry();
+		store.create(input(CON));
+		store.pause(CON, "owner lost access", 2);
+		expect(store.adopt(CON, { id: "admin", kind: "user" }, 3)).toMatchObject({ status: "active", createdBy: "admin" });
+	});
+});
+
+describe("connection secrets", () => {
+	it("seal to the connection id: another id cannot open them", async () => {
+		const ct = await sealConnectionSecret(HOOK, "key-material-0123456789", CON);
+		expect(ct).not.toContain("discord.com");
+		expect(await openConnectionSecret(ct, "key-material-0123456789", CON)).toBe(HOOK);
+		await expect(openConnectionSecret(ct, "key-material-0123456789", `con_${"b".repeat(24)}`)).rejects.toThrow();
+	});
+});
+
+// ── ConnectorDO ────────────────────────────────────────────────────
+
+function connection(over: Partial<Connection> = {}): Connection {
+	return {
+		id: CON,
+		adapter: "discord",
+		name: "#support",
+		mailboxes: ["support@acme.com"],
+		status: "active",
+		pausedReason: null,
+		secretHint: "…_123",
+		createdBy: "u1",
+		createdAt: "2026-12-19T00:00:00.000Z",
+		updatedAt: "2026-12-19T00:00:00.000Z",
+		...over,
+	};
+}
+
+async function makeConnector(opts: { secret?: string; conn?: Connection | null; installed?: boolean; locked?: boolean; owner?: "ok" | "lost" | "unknown" } = {}) {
+	const db = new DatabaseSync(":memory:");
+	let alarm: number | null = null;
+	let wiped = false;
+	const storage = {
+		sql: durableSql(db),
+		getAlarm: async () => alarm,
+		setAlarm: async (at: number) => void (alarm = at),
+		deleteAlarm: async () => void (alarm = null),
+		deleteAll: async () => {
+			wiped = true;
+			db.exec("DELETE FROM notify_jobs");
+		},
+	};
+	const ctx = { id: { name: CON, toString: () => CON }, storage, waitUntil: () => {} };
+	const key = "key-material-0123456789";
+	const secretCt = await sealConnectionSecret(opts.secret ?? HOOK, key, CON);
+	const state = { conn: opts.conn === undefined ? connection() : opts.conn, installed: opts.installed ?? true };
+	const pauses: string[] = [];
+	const reg: ConnectionRegistry = {
+		getConnectionForDelivery: async () =>
+			state.conn ? { connection: state.conn, secretCt, owner: { id: "u1", kind: "user" }, installed: state.installed } : null,
+		pauseConnection: async (_id, reason) => {
+			pauses.push(reason);
+			if (state.conn) state.conn = { ...state.conn, status: "paused", pausedReason: reason };
+			return true;
+		},
+	};
+	const answers: Response[] = [];
+	const sent: Request[] = [];
+	const object = new ConnectorDO(ctx as never, {} as never);
+	object.deps = {
+		registry: () => reg,
+		keyMaterial: async () => key,
+		locked: async () => opts.locked ?? false,
+		ownerVerdict: async () => opts.owner ?? "ok",
+		fetch: (async (req: Request) => {
+			sent.push(req);
+			return answers.shift() ?? new Response('{"id":"m"}', { status: 200 });
+		}) as typeof fetch,
+	};
+	const jobs = () => db.prepare("SELECT id, status, attempts, next_at, last_status, last_error FROM notify_jobs ORDER BY id").all() as {
+		id: string;
+		status: string;
+		attempts: number;
+		next_at: number;
+		last_status: number | null;
+		last_error: string | null;
+	}[];
+	return { object, state, pauses, answers, sent, jobs, alarm: () => alarm, wiped: () => wiped };
+}
+
+describe("ConnectorDO", () => {
+	it("queues a message once, however often it is handed over, and sends it", async () => {
+		const c = await makeConnector();
+		expect(await c.object.enqueue([{ id: "msg:<o7@shop>", event: EVENT }])).toEqual({ queued: 1 });
+		expect(await c.object.enqueue([{ id: "msg:<o7@shop>", event: EVENT }])).toEqual({ queued: 0 });
+		expect(c.alarm()).not.toBeNull();
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(1);
+		expect(c.sent[0]!.url).toBe(`${HOOK}?wait=true`);
+		expect(c.jobs()).toEqual([expect.objectContaining({ id: "msg:<o7@shop>", status: "sent", attempts: 1, last_status: 200 })]);
+		expect(c.alarm()).toBeNull();
+		expect(await c.object.listDeliveries()).toEqual([expect.objectContaining({ id: "msg:<o7@shop>", status: "sent" })]);
+	});
+
+	it("waits as long as a rate limit asks and stops the batch", async () => {
+		const c = await makeConnector();
+		await c.object.enqueue([
+			{ id: "msg:1", event: EVENT },
+			{ id: "msg:2", event: EVENT },
+		]);
+		c.answers.push(new Response('{"retry_after":30}', { status: 429 }));
+		const before = Date.now();
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(1);
+		const [first, second] = c.jobs();
+		expect(first).toMatchObject({ status: "pending", attempts: 1, last_status: 429 });
+		expect(first!.next_at).toBeGreaterThanOrEqual(before + 30_000);
+		expect(second).toMatchObject({ status: "pending", attempts: 0 });
+	});
+
+	it("pauses the connection on a refused credential and parks its jobs without an alarm", async () => {
+		const c = await makeConnector();
+		await c.object.enqueue([
+			{ id: "msg:1", event: EVENT },
+			{ id: "msg:2", event: EVENT },
+		]);
+		c.answers.push(new Response("Unknown Webhook", { status: 404 }));
+		await c.object.alarm();
+		expect(c.pauses).toHaveLength(1);
+		expect(c.sent).toHaveLength(1);
+		expect(c.jobs().map((j) => [j.status, j.next_at])).toEqual([
+			["pending", PARKED_AT],
+			["pending", PARKED_AT],
+		]);
+		expect(c.alarm()).toBeNull();
+
+		// A new message for a paused connection is held too: one look, no loop.
+		await c.object.enqueue([{ id: "msg:3", event: EVENT }]);
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(1);
+		expect(c.alarm()).toBeNull();
+
+		// Fixed (a new credential): what was held is sent.
+		c.state.conn = connection();
+		expect(await c.object.resume()).toEqual({ resumed: 3 });
+		expect(c.alarm()).not.toBeNull();
+		await c.object.alarm();
+		expect(c.jobs().map((j) => j.status)).toEqual(["sent", "sent", "sent"]);
+	});
+
+	it("holds while uninstalled, and pauses when the owner lost access", async () => {
+		const uninstalled = await makeConnector({ installed: false });
+		await uninstalled.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		await uninstalled.object.alarm();
+		expect(uninstalled.sent).toHaveLength(0);
+		expect(uninstalled.alarm()).toBeNull();
+
+		const lost = await makeConnector({ owner: "lost" });
+		await lost.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		await lost.object.alarm();
+		expect(lost.sent).toHaveLength(0);
+		expect(lost.pauses).toEqual([expect.stringMatching(/administrator must adopt/)]);
+		expect(lost.alarm()).toBeNull();
+	});
+
+	it("looks again in an hour while the deployment is locked", async () => {
+		const c = await makeConnector({ locked: true });
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		const before = Date.now();
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(0);
+		expect(c.jobs()[0]!.next_at).toBeGreaterThanOrEqual(before + LOCKED_RETRY_MS);
+		expect(c.alarm()).toBeGreaterThanOrEqual(before + LOCKED_RETRY_MS);
+	});
+
+	it("sends nothing for a mailbox the connection no longer covers", async () => {
+		const c = await makeConnector({ conn: connection({ mailboxes: ["sales@acme.com"] }) });
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(0);
+		expect(c.jobs()[0]).toMatchObject({ status: "failed", last_error: "This connection no longer covers support@acme.com." });
+	});
+
+	it("never calls a host other than the adapter's own", async () => {
+		const c = await makeConnector({ secret: "https://evil.example/api/webhooks/1/x" });
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(0);
+		expect(c.jobs()[0]).toMatchObject({ status: "failed", last_error: "The adapter tried to call a host it may not." });
+	});
+
+	it("empties itself when its connection was deleted", async () => {
+		const c = await makeConnector({ conn: null });
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		await c.object.alarm();
+		expect(c.wiped()).toBe(true);
+		expect(c.jobs()).toEqual([]);
+		expect(c.alarm()).toBeNull();
+	});
+
+	it("sends a sample now, and never later when it could not be sent", async () => {
+		const ok = await makeConnector();
+		expect(await ok.object.sendTest(EVENT)).toEqual({ ok: true, status: 200, error: null });
+
+		const refused = await makeConnector();
+		refused.answers.push(new Response("401: Unauthorized", { status: 401 }));
+		expect(await refused.object.sendTest(EVENT)).toMatchObject({ ok: false, status: 401 });
+		refused.state.conn = connection();
+		expect(await refused.object.resume()).toEqual({ resumed: 0 });
+		expect(refused.jobs().map((j) => j.status)).toEqual(["failed"]);
+	});
+
+	it("retries one delivery on request", async () => {
+		const c = await makeConnector();
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		c.answers.push(new Response("bad", { status: 400 }));
+		await c.object.alarm();
+		expect(c.jobs()[0]).toMatchObject({ status: "failed", last_status: 400 });
+		expect(await c.object.retry("msg:1")).toMatchObject({ status: "sent" });
+		expect(await c.object.retry("msg:nope")).toBeNull();
+	});
+});
+
+describe("connection routes", () => {
+	it("gate only their own paths, though mounted at /api/v1", async () => {
+		const app = new Hono();
+		// Someone who cannot manage webhooks (a plain user with no mailbox settings).
+		app.use("*", async (c, next) => {
+			c.set("principal" as never, { role: "member", identity: { id: "u2", kind: "user" }, mailboxes: [], access: [], enforced: true, developmentBypass: false, token: null } as never);
+			return next();
+		});
+		app.route("/api/v1", connectionRoutes as never);
+		app.get("/api/v1/events", (c) => c.text("stream"));
+		expect((await app.request("/api/v1/events")).status).toBe(200);
+		expect((await app.request("/api/v1/connections")).status).toBe(403);
+		expect((await app.request("/api/v1/adapters/discord/install", { method: "POST" })).status).toBe(403);
+	});
+});

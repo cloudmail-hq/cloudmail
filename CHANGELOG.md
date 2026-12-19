@@ -24,6 +24,33 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.29.0 - 2026-12-19
+
+### Added
+
+- **Integrations, starting with Discord.** Workspace settings has a new
+  Integrations section. An administrator installs an integration once; then
+  anyone who manages a mailbox's settings can make a **connection**, such as
+  a Discord channel, by pasting its webhook URL. A rule action **Notify**
+  posts a short card for each matching message: sender, subject, a snippet
+  and a link back to the message. Nothing runs and nothing costs anything
+  until a rule uses one.
+- Delivery is queued per connection, retried when Discord is busy or rate
+  limits, and paused with a reason when Discord refuses the URL (the webhook
+  was deleted). Replacing the URL sends what waited, up to 3 days. Each
+  connection lists its recent notifications, with Retry, and has a Test
+  button. Notifications go only to Discord's own hosts and only for the
+  mailboxes the connection covers, checked when each one is sent.
+- The webhook URL is encrypted at rest, as AI provider keys are, and is
+  never shown again; the app shows its last four characters.
+- API: `GET /api/v1/adapters`, `POST /api/v1/adapters/:type/install`,
+  `DELETE /api/v1/adapters/:type`, and `/api/v1/connections` with `test`,
+  `deliveries`, `retry` and `adopt`. CLI: `cloudmail adapter` and
+  `cloudmail connection`, and `--then notify:<id>` on rules. MCP:
+  `list_adapters`, `install_adapter`, `list_connections`,
+  `create_connection`, `test_connection` and `delete_connection`. Both SDKs
+  have `adapters` and `connections`.
+
 ## 1.28.0 - 2026-12-19
 
 ### Added
