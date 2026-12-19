@@ -224,7 +224,7 @@ import {
 
 // V2 Services - Templates, Sequences
 import * as templates from "./lib/templates";
-import { htmlToTextLines } from "../shared/html-text";
+import { sendRuleTemplateReply } from "./lib/rule-reply";
 import * as sequences from "./lib/sequences";
 import { bodyAsHtml } from "../shared/plain-text-html";
 import { MARKDOWN_MAX_CHARS, markdownToEmailHtml } from "../shared/markdown-email";
@@ -5362,48 +5362,18 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 		} else {
 			const target = gate.target;
 			ctx.waitUntil(
-				(async () => {
-					const template = await templates.getTemplate(env.BUCKET, ruleReply.template);
-					if (!template) {
-						console.error(`Rule ${ruleReply.ruleId} for ${mailboxId}: template "${ruleReply.template}" not found`);
-						return;
-					}
-					// Claimed before the send, so two messages at once cannot both answer.
-					if (!(await (stub as unknown as { claimRuleReply(r: string, t: string): Promise<boolean> }).claimRuleReply(ruleReply.ruleId, target))) {
-						return;
-					}
-					const rendered = templates.renderTemplate(template, {
-						sender_name: parsedEmail.from?.name || target,
-						sender_email: target,
-						subject: parsedEmail.subject || "",
-						mailbox: mailboxId,
-					});
-					const html = rendered.bodyHtml;
-					const text = htmlToTextLines(html);
-					const headers: Record<string, string> = {
-						"Auto-Submitted": "auto-replied",
-						"X-Auto-Response-Suppress": "All",
-						Precedence: "auto_reply",
-						...(inboundMessageId ? { "In-Reply-To": `<${inboundMessageId}>`, References: `<${inboundMessageId}>` } : {}),
-					};
-					const gateResult = await preSend(env, { kind: "automated", from: mailboxId, mailboxId, to: target, text, html, headers });
-					if (!gateResult.ok) {
-						console.log(`Rule ${ruleReply.ruleId} template reply to ${target} not sent: ${gateResult.error}`);
-						return;
-					}
-					await sendEmail(
-						env,
-						{
-							to: target,
-							from: mailboxSettings.fromName ? { email: mailboxId, name: mailboxSettings.fromName } : mailboxId,
-							subject: rendered.subject.trim() || autoReplySubject(undefined, parsedEmail.subject),
-							text,
-							html,
-							headers,
-						},
-						gateResult.clearance,
-					);
-				})().catch((e) =>
+				sendRuleTemplateReply(env, {
+					mailboxId,
+					fromName: mailboxSettings.fromName || null,
+					ruleId: ruleReply.ruleId,
+					template: ruleReply.template,
+					target,
+					senderName: parsedEmail.from?.name || null,
+					inboundSubject: parsedEmail.subject || "",
+					inboundMessageId,
+					claim: (ruleId, recipient) =>
+						(stub as unknown as { claimRuleReply(r: string, t: string): Promise<boolean> }).claimRuleReply(ruleId, recipient),
+				}).catch((e) =>
 					console.error(`Rule ${ruleReply.ruleId} template reply to ${target} failed for ${mailboxId}:`, (e as Error).message),
 				),
 			);

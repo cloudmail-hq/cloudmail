@@ -100,6 +100,7 @@ const EXPECTED: Record<string, string> = {
 	"workers/lib/tools.ts :: toolForwardEmail": "agent/MCP forward_email (transactional)",
 	"workers/lib/tools.ts :: toolSendEmail": "agent/MCP send_email, and send_template via bulk (bulk)",
 	"workers/lib/forwarding.ts :: forwardInboundMessage": "automatic inbound forwarding (automated)",
+	"workers/lib/rule-reply.ts :: sendRuleTemplateReply": "a rule's template reply or acknowledgement (automated)",
 	"workers/durableObject/features.ts :: deliverScheduledEmail": "scheduled sends and undo-send (transactional)",
 	"workers/auth/reset-email.ts :: sendResetEmail": "password reset (system)",
 	"workers/lib/daily-brief.ts :: deliverBriefEmail": "daily brief to its owner (system)",
