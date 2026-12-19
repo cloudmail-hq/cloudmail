@@ -110,9 +110,10 @@ when a default mailbox is configured.`),
 	list.Flags().StringVar(&status, "status", "pending", "which: "+strings.Join(api.ApprovalStatuses, ", "))
 
 	show := &cobra.Command{
-		Use:   "show <approval-id>",
-		Short: "Show one held send in full",
-		Args:  cobra.ExactArgs(1),
+		Use:     "show <approval-id>",
+		Aliases: []string{"get"},
+		Short:   "Show one held send in full",
+		Args:    cobra.ExactArgs(1),
 		Long: strings.TrimSpace(`
 Show one held send: the message exactly as approving sends it, its approval_url
 (the link that opens it in its conversation, to approve, edit or reject), its status and, once sent, each message's id

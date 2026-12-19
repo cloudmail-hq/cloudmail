@@ -64,13 +64,44 @@ func (df *draftFlags) register(c *cobra.Command) {
 	f.SortFlags = false
 }
 
-func (df *draftFlags) build(draftID string) (*api.DraftRequest, error) {
-	useMarkdown := df.markdown != "" || df.markdownFile != ""
-	if useMarkdown && (df.body != "" || df.bodyFile != "") {
-		return nil, fail.Usagef("both a body and a Markdown body were given").
+// keepUnset fills the fields the caller did not pass from the draft as stored.
+func (df *draftFlags) keepUnset(c *cobra.Command, cur *api.Email) {
+	changed := c.Flags().Changed
+	if !changed("to") {
+		df.to = cur.Recipient
+	}
+	if !changed("cc") {
+		df.cc = cur.CC
+	}
+	if !changed("bcc") {
+		df.bcc = cur.BCC
+	}
+	if !changed("subject") {
+		df.subject = cur.Subject
+	}
+	if !changed("body") && !changed("body-file") && !changed("markdown") && !changed("markdown-file") {
+		df.body = cur.Body
+	}
+	if !changed("in-reply-to") {
+		df.inReplyTo = cur.InReplyTo
+	}
+	if !changed("thread") {
+		df.threadID = cur.ThreadID
+	}
+}
+
+// checkBodies refuses conflicting body flags before anything is sent or read.
+func (df *draftFlags) checkBodies() error {
+	if (df.markdown != "" || df.markdownFile != "") && (df.body != "" || df.bodyFile != "") {
+		return fail.Usagef("both a body and a Markdown body were given").
 			WithRemediation("use --body/--body-file or --markdown/--markdown-file, not both")
 	}
-	if err := oneStdinBody(df.bodyFile, df.markdownFile); err != nil {
+	return oneStdinBody(df.bodyFile, df.markdownFile)
+}
+
+func (df *draftFlags) build(draftID string) (*api.DraftRequest, error) {
+	useMarkdown := df.markdown != "" || df.markdownFile != ""
+	if err := df.checkBodies(); err != nil {
 		return nil, err
 	}
 	req := &api.DraftRequest{
@@ -200,16 +231,37 @@ func draftUpdate(a *App) *cobra.Command {
 		Use:   "update <draft-id>",
 		Short: "Amend an existing draft",
 		Long: strings.TrimSpace(`
-Amend a draft in place.
+Amend a draft in place. Only the fields you pass change: the recipients,
+subject, body and conversation you leave out are kept as they are. New --attach
+files are added to the draft's attachments; --replace-attachments swaps them.
 
 Be aware that an id the server does not recognise creates a *new* draft rather than
 failing. That is the server's behaviour, and it means a typo here leaves you with
 two drafts rather than an error -- so check the returned id.`),
+		Example: exampleBlock(
+			"# Rewrite the body; recipients, subject and thread stay",
+			"cloudmail draft update <draft-id> --body-file reply.html",
+			"",
+			"# Add an attachment and change nothing else",
+			"cloudmail draft update <draft-id> --attach ./report.pdf",
+		),
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			mb, err := a.mustMailbox()
 			if err != nil {
 				return err
+			}
+			if err := df.checkBodies(); err != nil {
+				return err
+			}
+			// The save route replaces every field, so a field left out would be
+			// wiped: `draft update <id> --body x` used to clear the recipients,
+			// the subject and the thread. Read the draft and carry over what was
+			// not given. An id the server does not know stays a create, as before.
+			if cur, gerr := a.Client.GetEmail(a.Ctx(c), mb, args[0]); gerr == nil && cur != nil {
+				df.keepUnset(c, cur)
+			} else if gerr != nil && !fail.IsNotFound(gerr) {
+				return gerr
 			}
 			req, err := df.build(args[0])
 			if err != nil {
@@ -917,8 +969,9 @@ func attachmentGet(a *App) *cobra.Command {
 	var outFile string
 	var toDir string
 	c := &cobra.Command{
-		Use:   "get <message-id> <attachment-id>",
-		Short: "Download an attachment",
+		Use:     "get <message-id> <attachment-id>",
+		Aliases: []string{"download"},
+		Short:   "Download an attachment",
 		Long: strings.TrimSpace(`
 Download an attachment.
 

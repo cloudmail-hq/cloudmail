@@ -233,6 +233,9 @@ func rootArgs(c *cobra.Command, args []string) error {
 		return nil
 	}
 	e := fail.Usagef("there is no %q command", args[0])
+	if r, ok := redirectFor("cloudmail", args[0]); ok {
+		return e.WithRemediation("%s", r)
+	}
 	if best, ok := nearestCommand(c, args[0]); ok {
 		return e.WithRemediation("did you mean `cloudmail %s`?", best)
 	}
@@ -317,10 +320,7 @@ tree as JSON.`),
 
 	// A flag mistake is a usage error, and saying so here means the exit code is
 	// right even though the error originated inside pflag.
-	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
-		return fail.Usagef("%s", err.Error()).
-			WithRemediation("run `%s --help` to see the flags it takes", c.CommandPath())
-	})
+	root.SetFlagErrorFunc(flagError)
 
 	root.AddCommand(
 		newAuthCommand(app),

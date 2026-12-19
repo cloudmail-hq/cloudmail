@@ -118,18 +118,20 @@ func TestDraftMarkdownReplacesBody(t *testing.T) {
 		t.Fatalf("draft update: %v", e)
 	}
 	h := hits()
-	if len(h) != 2 {
+	// create; then update reads the stored draft before saving it.
+	if len(h) != 3 || h[1].method != "GET" || h[2].method != "POST" {
 		t.Fatalf("requests = %+v", h)
 	}
 	if _, ok := h[0].body["body"]; ok || h[0].body["markdown"] != mdBody {
 		t.Errorf("create body = %v", h[0].body)
 	}
-	// Without a Markdown flag the draft still sends `body`, even empty, as before.
-	if got, ok := h[1].body["body"]; !ok || got != "" {
-		t.Errorf("update body = %v", h[1].body)
+	// Without a body flag the update carries the stored body as `body` (empty
+	// here, as the fake draft has none) and no Markdown.
+	if got, ok := h[2].body["body"]; !ok || got != "" {
+		t.Errorf("update body = %v", h[2].body)
 	}
-	if _, ok := h[1].body["markdown"]; ok {
-		t.Errorf("update should carry no markdown: %v", h[1].body)
+	if _, ok := h[2].body["markdown"]; ok {
+		t.Errorf("update should carry no markdown: %v", h[2].body)
 	}
 }
 

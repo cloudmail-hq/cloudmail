@@ -81,6 +81,7 @@ cloudmail mail search 'from:alice@example.com has:attachment newer_than:7d'
 cloudmail mail send --to bob@example.com --subject 'Hello' --text 'Morning.'
 cloudmail mail reply <message-id> --text 'Thanks, will do.'
 cloudmail draft create --to bob@example.com --subject 'Draft' --body 'Later.'
+cloudmail draft update <draft-id> --body-file reply.html   # other fields are kept
 cloudmail mail send --to bob@example.com --subject 'Q3 plan' --markdown-file plan.md
 
 # Organise

@@ -308,6 +308,12 @@ func AsError(err error) *Error {
 	return Errf("%s", err.Error()).Wrap(err)
 }
 
+// IsNotFound reports whether err is a not-found failure (exit 3).
+func IsNotFound(err error) bool {
+	e := AsError(err)
+	return e != nil && e.ExitCode() == NotFound
+}
+
 // IsRetryable reports whether retrying the identical request is worth trying.
 func IsRetryable(err error) bool {
 	e := AsError(err)

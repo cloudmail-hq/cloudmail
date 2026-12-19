@@ -436,8 +436,14 @@ stdout is data. stderr is commentary. Nothing else is ever on stdout.
 Format defaults to JSON when stdout is not a terminal, so you normally need no
 flag. Pass --output json to be certain.
 
+Keep the two streams apart when you parse. With 2>&1 the commentary ("2 matches",
+an update warning, the error envelope) lands in the middle of your JSON and the
+parse fails. Read stdout alone (2>/dev/null, or 2>err.txt to keep the error), or
+add --quiet to drop the commentary; a failure's JSON envelope is still printed.
+
 Keep responses small:
-  --select id,subject,sender   only these fields
+  --select id,subject,sender   only these fields (a name no row has is
+                               dropped, with a warning naming the fields there)
   --limit 20                   only this many rows
   --output ndjson              one record per line
 
