@@ -19236,7 +19236,7 @@
 						"$ref": "#/components/responses/ServiceUnavailable"
 					}
 				},
-				"x-token-scope": "admin"
+				"x-token-scope": "webhooks:manage"
 			}
 		},
 		"/api/v1/adapters/{type}/install": {
@@ -19279,7 +19279,7 @@
 						"$ref": "#/components/responses/NotFound"
 					}
 				},
-				"x-token-scope": "admin"
+				"x-token-scope": "webhooks:manage"
 			}
 		},
 		"/api/v1/adapters/{type}": {
@@ -19332,7 +19332,7 @@
 						"$ref": "#/components/responses/NotFound"
 					}
 				},
-				"x-token-scope": "admin"
+				"x-token-scope": "webhooks:manage"
 			}
 		},
 		"/api/v1/connections": {
@@ -19385,7 +19385,7 @@
 						"$ref": "#/components/responses/Forbidden"
 					}
 				},
-				"x-token-scope": "admin"
+				"x-token-scope": "webhooks:manage"
 			},
 			"post": {
 				"operationId": "createConnection",
@@ -19466,7 +19466,7 @@
 						"$ref": "#/components/responses/Unprocessable"
 					}
 				},
-				"x-token-scope": "admin"
+				"x-token-scope": "webhooks:manage"
 			}
 		},
 		"/api/v1/connections/{id}": {
@@ -19508,7 +19508,7 @@
 						"$ref": "#/components/responses/NotFound"
 					}
 				},
-				"x-token-scope": "admin"
+				"x-token-scope": "webhooks:manage"
 			},
 			"patch": {
 				"operationId": "updateConnection",
@@ -19587,7 +19587,7 @@
 						"$ref": "#/components/responses/Unprocessable"
 					}
 				},
-				"x-token-scope": "admin"
+				"x-token-scope": "webhooks:manage"
 			},
 			"delete": {
 				"operationId": "deleteConnection",
@@ -19620,7 +19620,7 @@
 						"$ref": "#/components/responses/NotFound"
 					}
 				},
-				"x-token-scope": "admin"
+				"x-token-scope": "webhooks:manage"
 			}
 		},
 		"/api/v1/connections/{id}/test": {
@@ -19687,7 +19687,7 @@
 						"$ref": "#/components/responses/Conflict"
 					}
 				},
-				"x-token-scope": "admin"
+				"x-token-scope": "webhooks:manage"
 			}
 		},
 		"/api/v1/connections/{id}/deliveries": {
@@ -19743,7 +19743,7 @@
 						"$ref": "#/components/responses/NotFound"
 					}
 				},
-				"x-token-scope": "admin"
+				"x-token-scope": "webhooks:manage"
 			}
 		},
 		"/api/v1/connections/{id}/deliveries/{deliveryId}/retry": {
@@ -19767,7 +19767,7 @@
 						"name": "deliveryId",
 						"in": "path",
 						"required": true,
-						"description": "Delivery id: a webhook delivery (whd_…) or a connection delivery.",
+						"description": "Notification id, from GET /api/v1/connections/{id}/deliveries.",
 						"schema": {
 							"type": "string"
 						}
@@ -19794,7 +19794,7 @@
 						"$ref": "#/components/responses/NotFound"
 					}
 				},
-				"x-token-scope": "admin"
+				"x-token-scope": "webhooks:manage"
 			}
 		},
 		"/api/v1/connections/{id}/adopt": {
@@ -19836,7 +19836,7 @@
 						"$ref": "#/components/responses/NotFound"
 					}
 				},
-				"x-token-scope": "admin"
+				"x-token-scope": "webhooks:manage"
 			}
 		},
 		"/api/v1/webhooks": {
@@ -20529,7 +20529,7 @@
 						"name": "deliveryId",
 						"in": "path",
 						"required": true,
-						"description": "Delivery id: a webhook delivery (whd_…) or a connection delivery.",
+						"description": "Webhook delivery id (whd_…).",
 						"schema": {
 							"type": "string"
 						}

@@ -15599,7 +15599,7 @@ export interface operations {
             path: {
                 /** @description Resource id. */
                 id: string;
-                /** @description Delivery id: a webhook delivery (whd_…) or a connection delivery. */
+                /** @description Notification id, from GET /api/v1/connections/{id}/deliveries. */
                 deliveryId: string;
             };
             cookie?: never;
@@ -15978,7 +15978,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Delivery id: a webhook delivery (whd_…) or a connection delivery. */
+                /** @description Webhook delivery id (whd_…). */
                 deliveryId: string;
             };
             cookie?: never;

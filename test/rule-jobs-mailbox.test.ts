@@ -225,7 +225,7 @@ describe("rule notifications on a real mailbox", () => {
 			emailId: "n1",
 			subject: "Order 7",
 			from: "jo@shop.example.com",
-			link: "https://mail.acme.com/mail/support%40acme.com?m=n1",
+			link: "https://mail.acme.com/mail/support%40acme.com/inbox?m=n1",
 		});
 		expect(box.db.prepare("SELECT kind, status FROM automation_jobs").all()).toEqual([{ kind: "notify", status: "done" }]);
 	});

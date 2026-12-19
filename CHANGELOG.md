@@ -53,8 +53,9 @@ it (`wrangler rollback` to 1.28.x is refused); a fix comes as a newer release.
   `deliveries`, `retry` and `adopt`. CLI: `cloudmail adapter` and
   `cloudmail connection`, and `--then notify:<id>` on rules. MCP:
   `list_adapters`, `install_adapter`, `list_connections`,
-  `create_connection`, `test_connection` and `delete_connection`. Both SDKs
-  have `adapters` and `connections`.
+  `create_connection`, `test_connection` and `delete_connection`. The SDK
+  sources in this repository have `adapters` and `connections`; they reach
+  npm and PyPI with the next SDK release.
 
 ## 1.28.0 - 2026-12-19
 

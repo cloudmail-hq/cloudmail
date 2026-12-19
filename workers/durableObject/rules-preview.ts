@@ -167,17 +167,19 @@ export function ruleMessageForRow(ctx: DurableObjectState, row: EmailRow, mailbo
 }
 
 /**
- * Drop the forwards delivery would refuse for this message (see the inbound
- * handler): failed authentication, mail forwarded once already, and mail in
- * Spam or Trash. A preview should not promise a forward that never happens.
+ * Drop the jobs delivery would refuse for this message (see the inbound
+ * handler). Forwards: failed authentication, mail forwarded once already, and
+ * mail in Spam or Trash. Notifications: failed authentication, and mail in
+ * Spam or Trash. A preview should not promise what never happens.
  */
 function withoutRefusedForwards(outcome: RuleOutcome, message: RuleMessage, folder: string): RuleOutcome {
-	const refused =
-		message.auth === "fail" ||
-		(message.headers ?? {})[FORWARDED_HEADER.toLowerCase()] !== undefined ||
-		folder === Folders.SPAM ||
-		folder === Folders.TRASH;
-	return refused ? { ...outcome, jobs: outcome.jobs.filter((job) => job.type !== "forward") } : outcome;
+	const unwanted = message.auth === "fail" || folder === Folders.SPAM || folder === Folders.TRASH;
+	const forwardRefused = unwanted || (message.headers ?? {})[FORWARDED_HEADER.toLowerCase()] !== undefined;
+	if (!forwardRefused) return outcome;
+	return {
+		...outcome,
+		jobs: outcome.jobs.filter((job) => job.type !== "forward" && !(unwanted && job.type === "notify")),
+	};
 }
 
 export interface PreviewMatch {

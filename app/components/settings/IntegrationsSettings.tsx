@@ -132,6 +132,8 @@ export default function IntegrationsSettings({ isAdmin }: { isAdmin: boolean }) 
 										isAdmin={isAdmin}
 										connections={(connections.data ?? []).filter((c) => c.adapter === adapter.type)}
 										loading={connections.isLoading}
+										failed={connections.isError}
+										onRetry={() => connections.refetch()}
 									/>
 								) : !isAdmin ? (
 									<p className="mt-1 text-xs text-text-tertiary">An admin installs it first.</p>
@@ -152,11 +154,15 @@ function AdapterConnections({
 	isAdmin,
 	connections,
 	loading,
+	failed,
+	onRetry,
 }: {
 	adapter: Adapter;
 	isAdmin: boolean;
 	connections: Connection[];
 	loading: boolean;
+	failed: boolean;
+	onRetry: () => void;
 }) {
 	const [adding, setAdding] = useState(false);
 	return (
@@ -169,7 +175,15 @@ function AdapterConnections({
 				{connections.length === 0 && loading && (
 					<li aria-busy="true" className="my-1.5 h-9 animate-pulse rounded-[6px] bg-bg-muted" />
 				)}
-				{connections.length === 0 && !loading && (
+				{connections.length === 0 && !loading && failed && (
+					<li className="flex items-center gap-3 py-1.5 text-sm text-text-secondary">
+						Couldn't load connections.
+						<button type="button" onClick={onRetry} className={SECONDARY_BUTTON_CLASS}>
+							Retry
+						</button>
+					</li>
+				)}
+				{connections.length === 0 && !loading && !failed && (
 					<li className="py-1.5 text-sm text-text-tertiary">No connections yet.</li>
 				)}
 			</ul>

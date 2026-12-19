@@ -374,7 +374,9 @@ function previewOutcomeText(match: import("~/types").RulePreviewMatch): string {
 	if (o.priority) parts.push(`${o.priority} priority`);
 	if (o.muteThread) parts.push("mute");
 	if (o.skipAutoDraft) parts.push("skip the auto draft");
-	for (const job of o.jobs) parts.push(job.type === "forward" ? `forward to ${job.target}` : `copy to ${job.target}`);
+	for (const job of o.jobs) {
+		parts.push(job.type === "forward" ? `forward to ${job.target}` : job.type === "notify" ? `notify ${job.target}` : `copy to ${job.target}`);
+	}
 	return parts.join(", ");
 }
 
@@ -392,6 +394,8 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 	const connectionsQuery = useConnections(mailboxId);
 	const connections = connectionsQuery.data ?? [];
 	const canManageIntegrations = !(connectionsQuery.error instanceof ApiError && connectionsQuery.error.status === 403);
+	/** A failure other than "not allowed": not the same as having none. */
+	const connectionsFailed = connectionsQuery.isError && canManageIntegrations;
 	/** The rule whose recent matches are open, if any. */
 	const [activityFor, setActivityFor] = useState<string | null>(null);
 
@@ -1044,7 +1048,15 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 											.
 										</p>
 									)}
-									{spec?.needs === "connection" && connectionChoices.length === 0 && (
+									{spec?.needs === "connection" && connectionChoices.length === 0 && connectionsFailed && (
+										<p className="mt-1 text-[11px] text-text-secondary">
+											Couldn't load integrations.{" "}
+											<button type="button" onClick={() => connectionsQuery.refetch()} className="font-medium text-violet hover:underline">
+												Retry
+											</button>
+										</p>
+									)}
+									{spec?.needs === "connection" && connectionChoices.length === 0 && !connectionsFailed && (
 										<p className="mt-1 text-[11px] text-text-secondary">
 											No integrations yet
 											{canManageIntegrations ? (

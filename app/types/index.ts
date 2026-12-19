@@ -367,7 +367,7 @@ export interface RulePreviewMatch {
 		priority?: "high" | "low";
 		muteThread: boolean;
 		skipAutoDraft?: boolean;
-		jobs: { type: "forward" | "copy_to_mailbox"; target: string; ruleId: string }[];
+		jobs: { type: "forward" | "copy_to_mailbox" | "notify"; target: string; ruleId: string }[];
 	};
 }
 

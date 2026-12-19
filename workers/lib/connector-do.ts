@@ -24,7 +24,7 @@ import { webhookStub } from "./webhooks";
 import type { ConnectionForDelivery } from "./connections-store";
 
 /** Requests per alarm. */
-export const SEND_BATCH = 40;
+export const SEND_BATCH = 35;
 /** Notifications that could not be sent for this long are given up. */
 export const JOB_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 /** Finished notifications kept, newest first, for the delivery log. */
@@ -35,6 +35,21 @@ export const PARKED_AT = Number.MAX_SAFE_INTEGER;
 
 /** While the deployment is locked, due jobs wait this long before the next look. */
 export const LOCKED_RETRY_MS = 60 * 60_000;
+
+/**
+ * Held jobs (a paused or uninstalled connection) are looked at again this
+ * often, so a lost wake-up from the registry (resume) or a lost clean-up
+ * (forget) heals on its own. About 4 object requests a day per held connection.
+ */
+export const PARK_RECHECK_MS = 6 * 60 * 60_000;
+
+/** A job being sent is claimed for this long, so an overlapping drain cannot send it too. */
+export const CLAIM_MS = 60_000;
+
+/** Within one batch, the connection is read again after this many sends. */
+export const RECHECK_EVERY = 10;
+
+const COOLDOWN_KEY = "cooldown_until";
 
 /** After a drain that failed before sending (a registry call threw, say), due jobs wait this long. */
 export const ERROR_RETRY_MS = 5 * 60_000;
@@ -149,12 +164,18 @@ export class ConnectorDO extends DurableObject<Env> {
 				now,
 			).rowsWritten;
 		}
-		if (queued > 0) await this.armAt(now);
+		// Armed even when nothing new was written: a hand-off retried after an
+		// alarm call failed must not leave the first copy stranded.
+		await this.rearm();
 		return { queued };
 	}
 
 	/** Send one test notification now and say what happened. Sample data only. */
 	async sendTest(event: NotifyEvent): Promise<{ ok: boolean; status: number | null; error: string | null }> {
+		const cooldown = await this.cooldownUntil();
+		if (cooldown > Date.now()) {
+			return { ok: false, status: 429, error: `The service asked us to wait. Try again in ${Math.ceil((cooldown - Date.now()) / 1000)} s.` };
+		}
 		const id = `test:${crypto.randomUUID()}`;
 		this.ctx.storage.sql.exec(
 			`INSERT INTO notify_jobs (id, payload, status, attempts, next_at, created_at, updated_at) VALUES (?, ?, 'pending', 0, ?, ?, ?)`,
@@ -187,11 +208,20 @@ export class ConnectorDO extends DurableObject<Env> {
 	 * Send a failed one again now. A sent one is never sent twice, a waiting one
 	 * goes at its time, and a sample from {@link sendTest} is never resent.
 	 */
-	async retry(id: string): Promise<NotifyDelivery | null> {
+	async retry(id: string, covered?: string[] | null): Promise<NotifyDelivery | null> {
 		const row = this.row(id);
 		if (!row) return null;
+		// One for a mailbox the connection no longer covers is not the caller's to see.
+		if (covered && !covered.includes(toDelivery(row).mailbox.toLowerCase())) return null;
 		if (row.status !== "failed" || id.startsWith("test:")) return toDelivery(row);
-		this.ctx.storage.sql.exec(`UPDATE notify_jobs SET status = 'pending', next_at = ?, updated_at = ? WHERE id = ?`, Date.now(), Date.now(), id);
+		// An explicit retry starts a new 3-day window, so an old failure can be sent too.
+		this.ctx.storage.sql.exec(
+			`UPDATE notify_jobs SET status = 'pending', next_at = ?, created_at = ?, updated_at = ? WHERE id = ?`,
+			Date.now(),
+			Date.now(),
+			Date.now(),
+			id,
+		);
 		await this.drain([id]);
 		const after = this.row(id);
 		return after ? toDelivery(after) : null;
@@ -204,17 +234,40 @@ export class ConnectorDO extends DurableObject<Env> {
 	async resume(): Promise<{ resumed: number }> {
 		const now = Date.now();
 		const resumed = this.ctx.storage.sql.exec(
-			`UPDATE notify_jobs SET next_at = ? WHERE status = 'pending' AND next_at = ? AND id NOT LIKE 'test:%'`,
+			`UPDATE notify_jobs SET next_at = ? WHERE status = 'pending' AND next_at > ? AND id NOT LIKE 'test:%'`,
 			now,
-			PARKED_AT,
+			now,
 		).rowsWritten;
-		if (resumed > 0) await this.armAt(now);
+		await this.rearm();
 		return { resumed };
 	}
 
-	/** Hold every waiting job until {@link resume}, so no alarm fires for a connection that cannot send. */
+	/**
+	 * Hold every waiting job until {@link resume}, or the next look in
+	 * {@link PARK_RECHECK_MS}, so the alarm does not spin for a connection that
+	 * cannot send.
+	 */
 	private park(): void {
-		this.ctx.storage.sql.exec(`UPDATE notify_jobs SET next_at = ? WHERE status = 'pending'`, PARKED_AT);
+		const until = Date.now() + PARK_RECHECK_MS;
+		this.ctx.storage.sql.exec(
+			`UPDATE notify_jobs SET next_at = ? WHERE status = 'pending' AND id NOT LIKE 'test:%' AND next_at < ?`,
+			until,
+			until,
+		);
+	}
+
+	/**
+	 * Pause the connection and hold its jobs. When the registry refuses (a fix
+	 * landed since this drain read the connection), hold nothing: look again
+	 * shortly with the new state.
+	 */
+	private async pauseAndHold(registry: ConnectionRegistry, id: string, reason: string, readAt: string): Promise<void> {
+		if (await registry.pauseConnection(id, reason, readAt)) this.park();
+		else this.defer(Date.now(), 1000);
+	}
+
+	private async cooldownUntil(): Promise<number> {
+		return Number((await this.ctx.storage.get<number>(COOLDOWN_KEY)) ?? 0);
 	}
 
 	/** The connection was deleted: drop everything. */
@@ -291,13 +344,20 @@ export class ConnectorDO extends DurableObject<Env> {
 				return;
 			}
 
+			// The service asked us to wait (a rate limit): new jobs wait too.
+			const cooldown = await this.cooldownUntil();
+			if (cooldown > now) {
+				this.defer(now, cooldown - now);
+				return;
+			}
+
 			const found = await registry.getConnectionForDelivery(id);
 			if (!found) {
 				// Deleted: nothing here will ever be sent.
 				await this.forget();
 				return;
 			}
-			// Paused or uninstalled: hold until a person fixes it (resume) or 3 days pass.
+			// Paused or uninstalled: hold until a person fixes it (resume), looking again every few hours, or 3 days pass.
 			if (found.connection.status !== "active" || !found.installed) {
 				this.park();
 				return;
@@ -305,8 +365,7 @@ export class ConnectorDO extends DurableObject<Env> {
 
 			const verdict = await (this.deps.ownerVerdict ?? ((o, m) => this.owners.verdict(o, m, now)))(found.owner, found.connection.mailboxes);
 			if (verdict === "lost") {
-				await registry.pauseConnection(id, OWNER_PAUSE_REASON, found.connection.updatedAt);
-				this.park();
+				await this.pauseAndHold(registry, id, OWNER_PAUSE_REASON, found.connection.updatedAt);
 				return;
 			}
 			if (verdict === "unknown") {
@@ -332,23 +391,39 @@ export class ConnectorDO extends DurableObject<Env> {
 				secret = await openConnectionSecret(found.secretCt, await (this.deps.keyMaterial ?? (() => connectionKeyMaterial(this.env)))(), id);
 			} catch {
 				// Not a passing fault: the key changed (AUTH_SECRET set or rotated). Wait for a person.
-				await registry.pauseConnection(id, UNREADABLE_SECRET_REASON, found.connection.updatedAt);
-				this.park();
+				await this.pauseAndHold(registry, id, UNREADABLE_SECRET_REASON, found.connection.updatedAt);
 				return;
 			}
 			const adapter = await loadAdapter(found.connection.adapter);
+			let sent = 0;
 			for (const row of rows) {
-				// A retry() that ran while this drain awaited may have sent it already.
-				if (this.row(row.id)?.status !== "pending") continue;
+				// Within a long batch, read the connection again: its mailboxes or
+				// credential may have changed. If so, stop; the rest are still due and
+				// the next drain starts at once with the new state.
+				if (sent > 0 && sent % RECHECK_EVERY === 0) {
+					const fresh = await registry.getConnectionForDelivery(id);
+					if (!fresh || fresh.connection.updatedAt !== found.connection.updatedAt || fresh.connection.status !== "active" || !fresh.installed) break;
+				}
+				// Claim it, so an overlapping drain (a manual retry during the alarm's) cannot send it too.
+				const claimed = this.ctx.storage.sql.exec(
+					`UPDATE notify_jobs SET next_at = ? WHERE id = ? AND status = 'pending' AND (next_at <= ? OR next_at = ?)`,
+					Date.now() + CLAIM_MS,
+					row.id,
+					Date.now(),
+					PARKED_AT,
+				).rowsWritten;
+				if (!claimed) continue;
+				sent++;
 				const verdict = await this.sendOne(found.connection.adapter, adapter, secret, row, found.connection.mailboxes);
 				if (verdict.kind === "auth") {
-					await registry.pauseConnection(id, AUTH_PAUSE_REASON(verdict.status), found.connection.updatedAt);
-					this.park();
+					await this.pauseAndHold(registry, id, AUTH_PAUSE_REASON(verdict.status), found.connection.updatedAt);
 					break;
 				}
-				// Rate limited: everything due waits for the time the service asked for.
+				// Rate limited: everything due, and anything queued meanwhile, waits for the time the service asked for.
 				if (verdict.kind === "retry" && verdict.retryAfterMs !== null) {
-					this.defer(Date.now(), Math.min(Math.max(verdict.retryAfterMs, 1000), WEBHOOK_RETRY_AFTER_MAX_MS));
+					const wait = Math.min(Math.max(verdict.retryAfterMs, 1000), WEBHOOK_RETRY_AFTER_MAX_MS);
+					await this.ctx.storage.put(COOLDOWN_KEY, Date.now() + wait);
+					this.defer(Date.now(), wait);
 					break;
 				}
 			}

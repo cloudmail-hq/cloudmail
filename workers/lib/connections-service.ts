@@ -27,7 +27,7 @@ export type ServiceError = { ok: false; status: 403 | 404 | 409 | 422; error: st
 export interface ConnectorClient {
 	sendTest(e: NotifyEvent): Promise<{ ok: boolean; status: number | null; error: string | null }>;
 	listDeliveries(limit?: number): Promise<unknown[]>;
-	retry(id: string): Promise<unknown | null>;
+	retry(id: string, covered?: string[] | null): Promise<unknown | null>;
 }
 
 export function connectorClient(env: unknown, id: string): ConnectorClient | null {
@@ -131,6 +131,15 @@ export async function createConnectionFor(
 	} catch (e) {
 		if ((e as Error).name === "ConnectionLimitError" || /at most/.test((e as Error).message)) {
 			return { ok: false, status: 422, error: (e as Error).message, code: "too_many" };
+		}
+		// Removed while the credential was being sealed (the name may not survive the RPC).
+		if ((e as Error).name === "AdapterNotInstalledError" || /is not installed/.test((e as Error).message)) {
+			return {
+				ok: false,
+				status: 409,
+				error: `${ADAPTERS[input.adapter].label} is not installed. An administrator installs it first.`,
+				code: "adapter_not_installed",
+			};
 		}
 		throw e;
 	}

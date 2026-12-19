@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cloudmail-hq/cloudmail/cli/internal/fail"
 )
@@ -96,7 +97,8 @@ func (in ConnectionInput) validate(create bool) error {
 	if len(in.Mailboxes) > 100 {
 		return fail.Usagef("a connection covers at most 100 mailboxes; %d given", len(in.Mailboxes))
 	}
-	if len(in.Name) > 100 {
+	// Characters, as the server counts them, not UTF-8 bytes.
+	if utf8.RuneCountInString(in.Name) > 100 {
 		return fail.Usagef("the name is longer than 100 characters")
 	}
 	if len(in.Secret) > 2000 {

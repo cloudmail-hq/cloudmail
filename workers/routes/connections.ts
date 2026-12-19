@@ -121,8 +121,21 @@ connectionRoutes.get("/connections", async (c) => {
 	);
 });
 
+/** The JSON body, or null for an empty or malformed one (a 400, not a 500). */
+async function jsonBody(c: AppContext): Promise<unknown | null> {
+	try {
+		return await c.req.json();
+	} catch {
+		return null;
+	}
+}
+
+const BAD_JSON = { error: "The request body must be JSON", code: "invalid_json" } as const;
+
 connectionRoutes.post("/connections", async (c) => {
-	const body = CreateConnectionBody.parse(await c.req.json());
+	const raw = await jsonBody(c);
+	if (raw === null) return c.json(BAD_JSON, 400);
+	const body = CreateConnectionBody.parse(raw);
 	const created = await createConnectionFor(
 		c.env,
 		c.var.principal,
@@ -141,7 +154,9 @@ connectionRoutes.get("/connections/:id", async (c) => {
 connectionRoutes.patch("/connections/:id", async (c) => {
 	const found = await loadConnection(c, c.req.param("id"));
 	if (found instanceof Response) return found;
-	const body = UpdateConnectionBody.parse(await c.req.json());
+	const raw = await jsonBody(c);
+	if (raw === null) return c.json(BAD_JSON, 400);
+	const body = UpdateConnectionBody.parse(raw);
 	const mailboxes = body.mailboxes === undefined ? undefined : normalizeMailboxes(body.mailboxes);
 	if (mailboxes !== undefined && !canManageEndpoint(c.var.principal, mailboxes)) {
 		return c.json({ error: "You cannot make a connection for these mailboxes", code: "forbidden" }, 403);
@@ -154,13 +169,23 @@ connectionRoutes.patch("/connections/:id", async (c) => {
 		secretCt = await sealConnectionSecret(checked.secret, await connectionKeyMaterial(c.env), found.id);
 		hint = secretHint(checked.secret);
 	}
-	const updated = await webhookStub(c.env)!.updateConnection(found.id, {
-		name: body.name,
-		mailboxes,
-		secretCt,
-		secretHint: hint,
-		now: Date.now(),
-	});
+	let updated: Connection | null;
+	try {
+		updated = await webhookStub(c.env)!.updateConnection(found.id, {
+			name: body.name,
+			mailboxes,
+			secretCt,
+			secretHint: hint,
+			now: Date.now(),
+			// Authorized against `found`: refuse if it changed meanwhile (its mailboxes may have grown).
+			ifUpdatedAt: found.updatedAt,
+		});
+	} catch (e) {
+		if ((e as Error).name === "ConnectionChangedError" || /changed meanwhile/.test((e as Error).message)) {
+			return c.json({ error: "The connection changed meanwhile. Load it again.", code: "conflict" }, 409);
+		}
+		throw e;
+	}
 	await audit(c, "connection.update", found.id, { adapter: found.adapter, secret: body.secret !== undefined }, updated?.mailboxes ?? found.mailboxes);
 	return updated ? c.json(updated) : c.json({ error: "Connection not found" }, 404);
 });
@@ -194,7 +219,8 @@ connectionRoutes.get("/connections/:id/deliveries", async (c) => {
 connectionRoutes.post("/connections/:id/deliveries/:deliveryId/retry", async (c) => {
 	const found = await loadConnection(c, c.req.param("id"));
 	if (found instanceof Response) return found;
-	const delivery = await connectorClient(c.env, found.id)!.retry(c.req.param("deliveryId"));
+	// Only for a mailbox it covers now (null: all mailboxes).
+	const delivery = await connectorClient(c.env, found.id)!.retry(c.req.param("deliveryId"), found.mailboxes);
 	return delivery ? c.json(delivery) : c.json({ error: "Delivery not found" }, 404);
 });
 

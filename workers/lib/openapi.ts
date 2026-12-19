@@ -2129,7 +2129,7 @@ const PATH_PARAM_DESCRIPTIONS: Record<string, string> = {
 	slug: "Template slug.",
 	personId: "Person id.",
 	enrollmentId: "Enrollment id.",
-	deliveryId: "Delivery id: a webhook delivery (whd_…) or a connection delivery.",
+	deliveryId: "Webhook delivery id (whd_…).",
 	briefId: "Brief id, from GET /api/v1/me/brief.",
 	domain: "Sending domain, e.g. example.com.",
 };
@@ -6624,7 +6624,10 @@ function buildOperation(def: RouteDef): OperationObject {
 		name: m[1],
 		in: "path",
 		required: true,
-		description: PATH_PARAM_DESCRIPTIONS[m[1]] ?? m[1],
+		description:
+			m[1] === "deliveryId" && def.path.startsWith("/api/v1/connections/")
+				? "Notification id, from GET /api/v1/connections/{id}/deliveries."
+				: (PATH_PARAM_DESCRIPTIONS[m[1]] ?? m[1]),
 		schema: str(),
 	}));
 	const keyed = def.method === "POST" && IDEMPOTENT_PATHS.has(def.path);

@@ -71,6 +71,14 @@ export interface ConnectionForDelivery {
 	installed: boolean;
 }
 
+export class AdapterNotInstalledError extends Error {
+	override name = "AdapterNotInstalledError";
+}
+
+export class ConnectionChangedError extends Error {
+	override name = "ConnectionChangedError";
+}
+
 export class ConnectionStore {
 	constructor(
 		private readonly sql: WebhookSql,
@@ -146,6 +154,8 @@ export class ConnectionStore {
 		now: number;
 	}): Connection {
 		return this.transaction(() => {
+			// Checked here too: the adapter may have been removed while the credential was sealed.
+			if (!this.isInstalled(input.adapter)) throw new AdapterNotInstalledError(`${input.adapter} is not installed`);
 			const count = Number(this.sql.exec(`SELECT COUNT(*) AS n FROM connections`).toArray()[0]?.n ?? 0);
 			if (count >= MAX_CONNECTIONS) throw new ConnectionLimitError(`A deployment may have at most ${MAX_CONNECTIONS} connections`);
 			this.sql.exec(
@@ -173,10 +183,12 @@ export class ConnectionStore {
 	 */
 	update(
 		id: string,
-		patch: { name?: string; mailboxes?: string[] | null; secretCt?: string; secretHint?: string; now: number },
+		patch: { name?: string; mailboxes?: string[] | null; secretCt?: string; secretHint?: string; now: number; ifUpdatedAt?: string },
 	): Connection | null {
 		const current = this.get(id);
 		if (!current) return null;
+		// The caller was authorized against the connection as it read it; if it changed since, refuse.
+		if (patch.ifUpdatedAt !== undefined && current.updatedAt !== patch.ifUpdatedAt) throw new ConnectionChangedError("The connection changed meanwhile. Load it again.");
 		const resume = patch.secretCt !== undefined || patch.mailboxes !== undefined;
 		this.sql.exec(
 			`UPDATE connections

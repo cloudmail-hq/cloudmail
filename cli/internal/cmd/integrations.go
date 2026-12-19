@@ -187,7 +187,14 @@ func (cf *connectionFlags) readCredential(a *App) (string, error) {
 		}
 		return v, nil
 	case cf.secretFile != "":
-		return readSecretFile(cf.secretFile)
+		v, err := readSecretFile(cf.secretFile)
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(v) == "" {
+			return "", fail.Usagef("the file %s is empty", cf.secretFile)
+		}
+		return v, nil
 	case cf.secretEnv != "":
 		v := strings.TrimSpace(os.Getenv(cf.secretEnv))
 		if v == "" {

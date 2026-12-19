@@ -98,6 +98,9 @@ export function requiredTokenScope(method: string, rawPath: string): RouteScopeR
 		return read || path === "/api/v1/suppressions/check" ? "mail:read" : "mailboxes:manage";
 	}
 	if (under(path, "/api/v1/webhooks")) return "webhooks:manage";
+	// Integrations: the same authority as webhooks (the router adds the
+	// administrator and per-mailbox checks).
+	if (under(path, "/api/v1/adapters") || under(path, "/api/v1/connections")) return "webhooks:manage";
 	// Agent inboxes mint mailboxes and tokens: admin-only, mailbox management.
 	if (under(path, "/api/v1/agent-inboxes")) return "mailboxes:manage";
 	// The realtime stream reads mail; it filters to mailboxes the caller may read.

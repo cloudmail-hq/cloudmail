@@ -23,7 +23,7 @@ import { discordAdapter } from "../workers/lib/adapters/discord";
 import { retryAfterMs } from "../workers/lib/adapters";
 import { ConnectionStore } from "../workers/lib/connections-store";
 import { WebhookStore } from "../workers/lib/webhooks-store";
-import { ConnectorDO, ERROR_RETRY_MS, LOCKED_RETRY_MS, PARKED_AT, UNREADABLE_SECRET_REASON, type ConnectionRegistry } from "../workers/lib/connector-do";
+import { ConnectorDO, ERROR_RETRY_MS, LOCKED_RETRY_MS, PARK_RECHECK_MS, RECHECK_EVERY, UNREADABLE_SECRET_REASON, type ConnectionRegistry } from "../workers/lib/connector-do";
 import { openConnectionSecret, sealConnectionSecret } from "../workers/lib/connection-secrets";
 import { Hono } from "hono";
 import { connectionRoutes } from "../workers/routes/connections";
@@ -36,7 +36,12 @@ function durableSql(db: DatabaseSync) {
 	const exec = (query: string, ...bindings: unknown[]) => {
 		const trimmed = query.trim();
 		const stmt = db.prepare(trimmed);
-		const returnsRows = stmt.columns().length > 0;
+		// StatementSync.columns() is Node 22.16+; older Node classifies by keyword
+		// (this file sends no INSERT ... RETURNING).
+		const returnsRows =
+			typeof (stmt as { columns?: () => unknown[] }).columns === "function"
+				? stmt.columns().length > 0
+				: /^(select|pragma|with)\b/i.test(trimmed);
 		let rows: Record<string, unknown>[] = [];
 		let written = 0;
 		if (returnsRows) rows = stmt.all(...(bindings as never[])) as Record<string, unknown>[];
@@ -138,12 +143,14 @@ describe("Discord adapter", () => {
 
 // ── Registry ───────────────────────────────────────────────────────
 
-function registry() {
+function registry(installed = true) {
 	const db = new DatabaseSync(":memory:");
 	const sql = durableSql(db);
 	const tx = <T>(fn: () => T) => fn();
 	new WebhookStore(sql as never, tx);
-	return new ConnectionStore(sql as never, tx);
+	const store = new ConnectionStore(sql as never, tx);
+	if (installed) store.install("discord", "admin", 0);
+	return store;
 }
 
 const input = (id: string, mailboxes: string[] | null = ["support@acme.com"]) => ({
@@ -160,7 +167,7 @@ const input = (id: string, mailboxes: string[] | null = ["support@acme.com"]) =>
 
 describe("ConnectionStore", () => {
 	it("installs, creates, pauses, resumes on a new credential, and uninstalls with its connections", () => {
-		const store = registry();
+		const store = registry(false);
 		expect(store.installedAdapters()).toEqual([]);
 		store.install("discord", "admin", 1);
 		store.install("discord", "admin", 2);
@@ -180,6 +187,15 @@ describe("ConnectionStore", () => {
 		expect(store.uninstall("discord")).toEqual([CON]);
 		expect(store.list()).toEqual([]);
 		expect(store.installedAdapters()).toEqual([]);
+	});
+
+	it("refuses a connection for an adapter removed meanwhile, and an update to a changed connection", () => {
+		const store = registry(false);
+		expect(() => store.create(input(CON))).toThrow(/not installed/);
+		store.install("discord", "admin", 1);
+		const c = store.create(input(CON));
+		store.update(CON, { name: "#ops", now: 9000 });
+		expect(() => store.update(CON, { secretCt: "x", now: 9500, ifUpdatedAt: c.updatedAt })).toThrow(/changed meanwhile/);
 	});
 
 	it("caps a deployment at 50 connections", () => {
@@ -238,8 +254,11 @@ async function makeConnector(
 	const db = new DatabaseSync(":memory:");
 	let alarm: number | null = null;
 	let wiped = false;
+	const kv = new Map<string, unknown>();
 	const storage = {
 		sql: durableSql(db),
+		get: async (k: string) => kv.get(k),
+		put: async (k: string, v: unknown) => void kv.set(k, v),
 		getAlarm: async () => alarm,
 		setAlarm: async (at: number) => void (alarm = at),
 		deleteAlarm: async () => void (alarm = null),
@@ -258,7 +277,8 @@ async function makeConnector(
 			if (opts.registryThrows) throw new Error("registry down");
 			return state.conn ? { connection: state.conn, secretCt, owner: { id: "u1", kind: "user" }, installed: state.installed } : null;
 		},
-		pauseConnection: async (_id, reason) => {
+		pauseConnection: async (_id, reason, ifUpdatedAt) => {
+			if (state.conn && ifUpdatedAt !== undefined && ifUpdatedAt !== state.conn.updatedAt) return false;
 			pauses.push(reason);
 			if (state.conn) state.conn = { ...state.conn, status: "paused", pausedReason: reason };
 			return true;
@@ -346,11 +366,11 @@ describe("ConnectorDO", () => {
 		await c.object.alarm();
 		expect(c.sent).toHaveLength(0);
 		expect(c.pauses).toEqual([UNREADABLE_SECRET_REASON]);
-		expect(c.jobs()[0]!.next_at).toBe(PARKED_AT);
-		expect(c.alarm()).toBeNull();
+		expect(c.jobs()[0]!.next_at).toBeGreaterThanOrEqual(Date.now() + PARK_RECHECK_MS - 5000);
+		expect(c.alarm()).toBeGreaterThanOrEqual(Date.now() + PARK_RECHECK_MS - 5000);
 	});
 
-	it("pauses the connection on a refused credential and parks its jobs without an alarm", async () => {
+	it("pauses the connection on a refused credential and holds its jobs for hours, not a loop", async () => {
 		const c = await makeConnector();
 		await c.object.enqueue([
 			{ id: "msg:1", event: EVENT },
@@ -360,17 +380,15 @@ describe("ConnectorDO", () => {
 		await c.object.alarm();
 		expect(c.pauses).toHaveLength(1);
 		expect(c.sent).toHaveLength(1);
-		expect(c.jobs().map((j) => [j.status, j.next_at])).toEqual([
-			["pending", PARKED_AT],
-			["pending", PARKED_AT],
-		]);
-		expect(c.alarm()).toBeNull();
+		const later = Date.now() + PARK_RECHECK_MS - 5000;
+		expect(c.jobs().every((j) => j.status === "pending" && j.next_at >= later)).toBe(true);
+		expect(c.alarm()).toBeGreaterThanOrEqual(later);
 
 		// A new message for a paused connection is held too: one look, no loop.
 		await c.object.enqueue([{ id: "msg:3", event: EVENT }]);
 		await c.object.alarm();
 		expect(c.sent).toHaveLength(1);
-		expect(c.alarm()).toBeNull();
+		expect(c.alarm()).toBeGreaterThanOrEqual(later);
 
 		// Fixed (a new credential): what was held is sent.
 		c.state.conn = connection();
@@ -385,14 +403,75 @@ describe("ConnectorDO", () => {
 		await uninstalled.object.enqueue([{ id: "msg:1", event: EVENT }]);
 		await uninstalled.object.alarm();
 		expect(uninstalled.sent).toHaveLength(0);
-		expect(uninstalled.alarm()).toBeNull();
+		expect(uninstalled.alarm()).toBeGreaterThanOrEqual(Date.now() + PARK_RECHECK_MS - 5000);
 
 		const lost = await makeConnector({ owner: "lost" });
 		await lost.object.enqueue([{ id: "msg:1", event: EVENT }]);
 		await lost.object.alarm();
 		expect(lost.sent).toHaveLength(0);
 		expect(lost.pauses).toEqual([expect.stringMatching(/administrator must adopt/)]);
-		expect(lost.alarm()).toBeNull();
+		expect(lost.alarm()).toBeGreaterThanOrEqual(Date.now() + PARK_RECHECK_MS - 5000);
+	});
+
+	it("holds nothing when a fix landed while it was sending (the pause is refused)", async () => {
+		const c = await makeConnector();
+		await c.object.enqueue([
+			{ id: "msg:1", event: EVENT },
+			{ id: "msg:2", event: EVENT },
+		]);
+		// The credential is replaced while the first send is in flight.
+		c.answers.push(new Response("Unknown Webhook", { status: 404 }));
+		const fixed = connection({ updatedAt: "2026-12-19T12:00:00.000Z" });
+		const realFetch = c.object.deps.fetch!;
+		c.object.deps.fetch = (async (req: Request) => {
+			c.state.conn = fixed;
+			return realFetch(req);
+		}) as typeof fetch;
+		await c.object.alarm();
+		expect(c.pauses).toEqual([]);
+		// Looked at again within seconds, with the new credential.
+		expect(c.alarm()).toBeLessThan(Date.now() + 5000);
+	});
+
+	it("waits out a rate limit for new mail too", async () => {
+		const c = await makeConnector();
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		c.answers.push(new Response('{"retry_after":60}', { status: 429 }));
+		await c.object.alarm();
+		await c.object.enqueue([{ id: "msg:2", event: EVENT }]);
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(1);
+		expect(c.jobs().every((j) => j.next_at >= Date.now() + 55_000)).toBe(true);
+		expect(await c.object.sendTest(EVENT)).toMatchObject({ ok: false, status: 429 });
+		expect(c.sent).toHaveLength(1);
+	});
+
+	it("stops a long batch when the connection changes mid-way", async () => {
+		const c = await makeConnector();
+		await c.object.enqueue(Array.from({ length: RECHECK_EVERY + 5 }, (_, i) => ({ id: `msg:${i}`, event: EVENT })));
+		let n = 0;
+		const realFetch = c.object.deps.fetch!;
+		c.object.deps.fetch = (async (req: Request) => {
+			if (++n === RECHECK_EVERY) c.state.conn = connection({ mailboxes: ["sales@acme.com"], updatedAt: "2026-12-19T12:00:00.000Z" });
+			return realFetch(req);
+		}) as typeof fetch;
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(RECHECK_EVERY);
+		// The rest go with the new state: this connection no longer covers support@.
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(RECHECK_EVERY);
+		expect(c.jobs().filter((j) => j.status === "failed")).toHaveLength(5);
+	});
+
+	it("re-arms for a hand-off that is already queued", async () => {
+		const c = await makeConnector();
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		await c.object.forget().catch(() => {});
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		// The alarm was lost (deleted) but the row exists: enqueue arms again.
+		const again = await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		expect(again).toEqual({ queued: 0 });
+		expect(c.alarm()).not.toBeNull();
 	});
 
 	it("looks again in an hour while the deployment is locked", async () => {
@@ -456,6 +535,9 @@ describe("ConnectorDO", () => {
 		expect(await c.object.retry("msg:1")).toMatchObject({ status: "sent" });
 		expect(c.sent).toHaveLength(2);
 		expect(await c.object.retry("msg:nope")).toBeNull();
+		// Not for a mailbox the connection no longer covers.
+		expect(await c.object.retry("msg:1", ["sales@acme.com"])).toBeNull();
+		expect(await c.object.retry("msg:1", ["support@acme.com"])).toMatchObject({ status: "sent" });
 
 		// A sample is never resent.
 		c.answers.push(new Response("bad", { status: 400 }));

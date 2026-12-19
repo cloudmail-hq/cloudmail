@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Cloudflare, Inc. Licensed under the Apache License 2.0 (LICENSES/Apache-2.0.txt).
 // This file has been modified. This file as a whole is licensed under the Fair Core License (LICENSE).
 
+import { messageDeepLink } from "../../shared/push-policy";
 import { APP_VERSION } from "../../shared/app-version";
 import { DurableObject } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/durable-sqlite";
@@ -3249,9 +3250,15 @@ export class MailboxDO extends DurableObject<Env> {
 			fromName: row.sender_name,
 			snippet: (row.snippet ?? "").slice(0, 600),
 			receivedAt: row.date ?? new Date().toISOString(),
-			link: origin ? `${origin}/mail/${encodeURIComponent(mailbox)}?m=${encodeURIComponent(row.id)}` : null,
+			link: origin ? `${origin}${messageDeepLink(mailbox, row.id, row.folder_id)}` : null,
 		};
-		const key = `msg:${row.message_id || row.id}`;
+		// The connector refuses ids over 300 characters; a long Message-ID is
+		// hashed (not cut: two could share a prefix), so it still notifies once.
+		const raw = `msg:${row.message_id || row.id}`;
+		const key =
+			raw.length <= 200
+				? raw
+				: `msg:sha256:${[...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw)))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 		await (ns.get(ns.idFromName(job.target)) as unknown as { enqueue(j: { id: string; event: typeof event }[]): Promise<unknown> }).enqueue([{ id: key, event }]);
 		return { outcome: "done" };
 	}

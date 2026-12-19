@@ -25,6 +25,8 @@ export function useConnections(mailbox?: string) {
 		queryKey: mailbox ? keys.forMailbox(mailbox) : keys.connections,
 		queryFn: () => integrationsApi.connections(mailbox ? { mailbox } : undefined),
 		retry: false,
+		// A background send can pause a connection; keep Active/Paused current.
+		refetchInterval: mailbox ? false : 30_000,
 	});
 }
 
@@ -75,7 +77,8 @@ export function useAdoptConnection() {
 /** Sends a sample notification now. The delivery list refreshes after it. */
 export function useTestConnection() {
 	const invalidate = useInvalidate();
-	return useMutation({ mutationFn: integrationsApi.test, onSuccess: invalidate });
+	// Also after a refusal: a 409 means it is paused, which the list should show.
+	return useMutation({ mutationFn: integrationsApi.test, onSettled: invalidate });
 }
 
 export function useRetryConnectionDelivery() {
