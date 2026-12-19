@@ -2236,16 +2236,26 @@ export class EmailMCP extends McpAgent<Env> {
 				match_type: z.enum(["all", "any"]).default("all").describe("all: every condition must match; any: one is enough"),
 				conditions: z.array(ruleCondition).min(1).max(MAX_RULE_CLAUSES).describe("Conditions, as for create_rule"),
 				unless: z.array(ruleCondition).max(MAX_RULE_UNLESS).optional().describe("Skip messages where any of these matches"),
+				actions: z
+					.array(
+						z.object({
+							type: z.enum(RULE_ACTION_TYPES as unknown as [string, ...string[]]).describe("What to do"),
+							value: z.string().max(254).optional().describe("As for create_rule"),
+						}),
+					)
+					.max(MAX_RULE_CLAUSES)
+					.optional()
+					.describe("Actions, as for create_rule, so the preview says what the rule would do"),
 				limit: z.number().int().min(1).max(200).default(50).describe("Newest messages to look at"),
 			},
 			ANNOTATIONS.readOnly,
-			async ({ mailboxId, trigger, match_type, conditions, unless, limit }, extra) => {
+			async ({ mailboxId, trigger, match_type, conditions, unless, actions, limit }, extra) => {
 				const who = this.caller(extra);
 				if (!who.ok) return who.refusal;
 				const denied = await who.verifyMailbox(mailboxId, "manageRules");
 				if (denied) return denied;
 				return mcpResult(
-					await toolPreviewRule(env, mailboxId, { trigger, match_type, conditions, unless, actions: [], limit } as never),
+					await toolPreviewRule(env, mailboxId, { trigger, match_type, conditions, unless, actions: actions ?? [], limit } as never),
 				);
 			},
 		);

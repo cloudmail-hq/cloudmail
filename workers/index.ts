@@ -4966,7 +4966,10 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 				continue;
 			}
 			try {
-				await deliverToMailbox(job.target, { ...input, via: "copy" });
+				// Its own event id, stable across retries, so a webhook covering both
+				// mailboxes hears about the copy too (event ids are deduplicated).
+				const copyEventId = await inboundEventId(job.target, `${input.eventId}:copy`, rawEmail as Uint8Array<ArrayBuffer>);
+				await deliverToMailbox(job.target, { ...input, via: "copy", eventId: copyEventId });
 			} catch (e) {
 				console.error(`Rule ${job.ruleId}: copy from ${mailboxId} to ${job.target} failed:`, (e as Error).message);
 			}
