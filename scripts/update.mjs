@@ -12,7 +12,9 @@
  *   npm run update -- --keep-workflows
  *                                  keep this copy's .github/workflows files
  *                                  (the GitHub workflow's own token may not
- *                                  push changes to them)
+ *                                  push changes to them). They are listed as
+ *                                  `workflowsLeft`, and a run without this
+ *                                  flag brings them in.
  *
  * What it does, with git only (no dependencies):
  *
@@ -52,6 +54,17 @@ const TAG_RE = /^v(\d+)\.(\d+)\.(\d+)$/;
 const CONFIG = "wrangler.jsonc";
 const PACKAGE = "package.json";
 const FIRST_RELEASE = "1.0.0";
+const WORKFLOWS = ".github/workflows";
+
+/**
+ * Workflows that only do something in the public repository: they tag
+ * releases and publish the SDKs and the CLI. In a copy they never run a job,
+ * so an update leaves them exactly as the copy has them (changed, missing or
+ * deleted) and never reports them: nothing about them needs anyone's
+ * attention.
+ */
+export const VENDOR_WORKFLOWS = ["release.yml", "release-sdks.yml", "release-cli.yml"].map((f) => `${WORKFLOWS}/${f}`);
+const vendorOnly = (path) => VENDOR_WORKFLOWS.includes(path);
 
 /**
  * wrangler.jsonc: a three-way merge by value.
@@ -685,11 +698,19 @@ function findBase(git, upstream, head, targetRev) {
 	return best ? { rev: best.rev, note: null } : null;
 }
 
+/** A path's entry in a tree ("mode type sha"), or "" when the tree has no such path. */
+function entryAt(git, rev, path) {
+	const res = git(["ls-tree", rev, "--", path], { allowFail: true });
+	return res.status === 0 ? res.stdout.trim().split("\t")[0] : "";
+}
+
 /**
  * Workflow files an earlier update left as they were (`--keep-workflows`),
  * still unchanged since: path -> true. That update recorded the release as
  * merged, so without this the old file would look like the customer's own
- * edit from then on and never be replaced.
+ * edit from then on and never be replaced. A file the copy still lacks counts
+ * as unchanged too. VENDOR_WORKFLOWS are never due: older updaters kept and
+ * recorded them like any other workflow file.
  */
 function pendingWorkflows(git, head) {
 	const out = new Map();
@@ -700,11 +721,8 @@ function pendingWorkflows(git, head) {
 		if (!sha) continue;
 		for (const m of body.matchAll(/^Kept-workflow: (\S+)$/gm)) {
 			const path = m[1];
-			if (out.has(path)) continue; // the newest update that kept it decides
-			const then = git(["rev-parse", `${sha}:${path}`], { allowFail: true });
-			const now = git(["rev-parse", `${head}:${path}`], { allowFail: true });
-			const same = then.status === now.status && then.stdout.trim() === now.stdout.trim();
-			out.set(path, same);
+			if (out.has(path) || vendorOnly(path)) continue; // the newest update that kept it decides
+			out.set(path, entryAt(git, sha, path) === entryAt(git, head, path));
 		}
 	}
 	for (const [p, same] of out) if (!same) out.delete(p);
@@ -787,7 +805,7 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 	const skipped = (v) => skip.some((x) => parseVersion(x) && compareVersions(x, v) === 0);
 	const releases = all.filter((r) => !skipped(r.version));
 	if (!releases.length) {
-		return { current, latest: all[0].version, target: null, updateAvailable: false, status: "up_to_date", conflicts: [], configConflicts: [], problems: [], carried: [], workflowsKept: [], notes: ["Every release is in the skip list."] };
+		return { current, latest: all[0].version, target: null, updateAvailable: false, status: "up_to_date", conflicts: [], configConflicts: [], problems: [], carried: [], workflowsKept: [], workflowsLeft: [], notes: ["Every release is in the skip list."] };
 	}
 	const target = to ? releases.find((r) => compareVersions(r.version, to) === 0) : releases[0];
 	if (!target) throw new Error(`Release ${to} not found at ${upstream}. Newest: ${releases[0].version}.`);
@@ -805,7 +823,12 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 		configConflicts: [],
 		problems: [],
 		carried: [],
+		// Always empty. The workflow file in a copy stops automatic merging for
+		// any path listed here, and the workflow can never replace itself, so a
+		// path here would stop that copy for good.
 		workflowsKept: [],
+		// Workflow files this run left as the copy has them (--keep-workflows).
+		workflowsLeft: [],
 		notes: [],
 	};
 	if (!result.updateAvailable) {
@@ -897,12 +920,12 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 		const res = g(["merge-tree", "--write-tree", "--name-only", "--no-messages", `--merge-base=${baseRev}`, head, targetRev], { allowFail: true });
 		const lines = res.stdout.trim().split("\n");
 		tree = lines[0];
-		// Kept workflow files are put back from HEAD below, and pending ones are
-		// taken from the release, so their conflicts don't count.
+		// Kept and vendor-only workflow files are put back from HEAD below, and
+		// pending ones are taken from the release, so their conflicts don't count.
 		let conflicted = lines
 			.slice(1)
 			.filter(Boolean)
-			.filter((p) => p !== CONFIG && !pending.has(p) && !(keepWorkflows && p.startsWith(".github/workflows/")));
+			.filter((p) => p !== CONFIG && !pending.has(p) && !vendorOnly(p) && !(keepWorkflows && p.startsWith(`${WORKFLOWS}/`)));
 		// package.json that overlaps by lines only (the deploy's name beside the
 		// release's version) is settled by value.
 		if (conflicted.includes(PACKAGE)) {
@@ -915,7 +938,7 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 		if (res.status !== 0 && res.status !== 1) throw new Error(`git merge-tree failed: ${res.stderr.trim()}`);
 		// Which of the customer's own edits were carried over.
 		const mine = g(["diff", "--name-only", "--no-renames", baseRev, head]).split("\n").filter(Boolean);
-		result.carried = mine.filter((p) => p !== CONFIG && p !== "package.json" && p !== "package-lock.json" && !pending.has(p));
+		result.carried = mine.filter((p) => p !== CONFIG && p !== "package.json" && p !== "package-lock.json" && !pending.has(p) && !vendorOnly(p));
 	} else {
 		tree = g(["rev-parse", `${targetRev}^{tree}`]);
 	}
@@ -952,19 +975,29 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 				g(["update-index", "--add", "--cacheinfo", `${mode},${sha},${path}`], idx);
 			} else g(["update-index", "--force-remove", "--", path], idx);
 		}
+		// Back to what the copy has: its own file, or no file.
+		const putBack = (path) => {
+			const mine = g(["ls-tree", head, "--", path]);
+			if (mine) {
+				const [mode, , sha] = mine.split(/\s+/);
+				g(["update-index", "--add", "--cacheinfo", `${mode},${sha},${path}`], idx);
+			} else g(["update-index", "--force-remove", "--", path], idx);
+		};
+		for (const path of VENDOR_WORKFLOWS) putBack(path);
 		if (keepWorkflows) {
-			const changed = g(["diff-index", "--cached", "--name-only", "--no-renames", head, "--", ".github/workflows"], idx).split("\n").filter(Boolean);
-			for (const path of changed) {
-				const mine = g(["ls-tree", head, "--", path]);
-				if (mine) {
-					const [mode, , sha] = mine.split(/\s+/);
-					g(["update-index", "--add", "--cacheinfo", `${mode},${sha},${path}`], idx);
-				} else g(["update-index", "--force-remove", "--", path], idx);
-			}
-			result.workflowsKept = changed;
+			const changed = g(["diff-index", "--cached", "--name-only", "--no-renames", head, "--", WORKFLOWS], idx).split("\n").filter(Boolean);
+			for (const path of changed) putBack(path);
+			result.workflowsLeft = changed;
 			if (changed.length) {
+				// Old workflow files keep working with new releases (they only call
+				// scripts/update.mjs and scripts/release-notes.mjs), so this is a
+				// note and never a reason to wait. The trailer lines are repeated
+				// here because the workflow puts notes in the pull request's
+				// description, which a squash merge may use as the commit message.
+				const names = changed.map((p) => `\`${p}\``).join(", ");
+				const one = changed.length === 1;
 				result.notes.push(
-					`The release changes ${changed.map((p) => `\`${p}\``).join(", ")}, which this update leaves as they are (the workflow's token may not change workflow files). Copy them from the release into this pull request's branch before merging. Or merge this as it is with a merge commit, then run \`npm run update\` on your computer: it brings them in.`,
+					`${names} ${one ? "stays as it is" : "stay as they are"} in this update: GitHub doesn't let the update workflow change workflow files. Nothing stops working. To bring in the release's ${one ? "version" : "versions"}, run \`npm run update\` on your computer once after merging.\n\n${changed.map((p) => `Kept-workflow: ${p}`).join("\n")}`,
 				);
 			}
 		}
@@ -986,8 +1019,8 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 		...(result.configConflicts.length
 			? ["", "wrangler.jsonc values where yours and the release's differ (yours kept unless marked):", ...result.configConflicts.map((c) => `  ${c.path}${c.kept === "release" ? " (release's kept)" : ""}`)]
 			: []),
-			// Workflow files left as they were: later updates bring the release's in.
-		...(result.workflowsKept.length ? ["", ...result.workflowsKept.map((p) => `Kept-workflow: ${p}`)] : []),
+		// Workflow files left as they were: a later run that can write them brings the release's in.
+		...(result.workflowsLeft.length ? ["", ...result.workflowsLeft.map((p) => `Kept-workflow: ${p}`)] : []),
 		// The update workflow marks its own commits, so it can tell them from
 		// anyone else's on the same branch (a local `npm run update` included).
 		...(process.env.CLOUDMAIL_UPDATE_WORKFLOW === "1" ? ["", "Prepared-by: cloudmail-update workflow"] : []),

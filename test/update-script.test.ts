@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-expect-error: plain JavaScript module
-import { compareVersions, mergeWrangler, parseJsonc, runUpdate } from "../scripts/update.mjs";
+import { compareVersions, mergeWrangler, parseJsonc, runUpdate, VENDOR_WORKFLOWS } from "../scripts/update.mjs";
 
 const ROOT = join(__dirname, "..");
 const SCRIPT = join(ROOT, "scripts/update.mjs");
@@ -220,7 +220,7 @@ describe("scripts/update.mjs", () => {
 		git(copy, "merge", "-q", first.branch);
 		release("1.2.0", { ".github/workflows/ci.yml": "name: ci\nrun: c\n", "app.ts": APP + "1\n2\n" });
 		const second = run({ keepWorkflows: true });
-		expect(second).toMatchObject({ status: "updated", workflowsKept: [".github/workflows/ci.yml"] });
+		expect(second).toMatchObject({ status: "updated", workflowsKept: [], workflowsLeft: [".github/workflows/ci.yml"] });
 		git(copy, "merge", "-q", second.branch);
 		expect(readFileSync(join(copy, ".github/workflows/ci.yml"), "utf8")).toBe("name: ci\nrun: a\n");
 		expect(readFileSync(join(copy, "app.ts"), "utf8")).toBe(APP + "1\n2\n");
@@ -299,7 +299,9 @@ describe("scripts/update.mjs", () => {
 		deployCopy(named);
 		release("1.1.0", { ".github/workflows/ci.yml": "name: ci v2\n", "app.ts": APP + "x\n" });
 		const r = run({ keepWorkflows: true });
-		expect(r).toMatchObject({ status: "updated", workflowsKept: [".github/workflows/ci.yml"] });
+		expect(r).toMatchObject({ status: "updated", workflowsKept: [], workflowsLeft: [".github/workflows/ci.yml"] });
+		// Said in the notes, with the record a squash merge keeps.
+		expect(r.notes.join("\n")).toMatch(/`\.github\/workflows\/ci\.yml` stays as it is[^]*Nothing stops working[^]*\nKept-workflow: \.github\/workflows\/ci\.yml$/);
 		git(copy, "merge", "-q", r.branch);
 		expect(readFileSync(join(copy, ".github/workflows/ci.yml"), "utf8")).toBe("name: ci\n");
 		expect(readFileSync(join(copy, "app.ts"), "utf8")).toBe(APP + "x\n");
@@ -310,7 +312,7 @@ describe("scripts/update.mjs", () => {
 		deployCopy(named);
 		release("1.1.0", { ".github/workflows/old.yml": null, "app.ts": APP + "y\n" });
 		const r = run({ keepWorkflows: true });
-		expect(r).toMatchObject({ status: "updated", workflowsKept: [".github/workflows/old.yml"] });
+		expect(r).toMatchObject({ status: "updated", workflowsKept: [], workflowsLeft: [".github/workflows/old.yml"] });
 		git(copy, "merge", "-q", r.branch);
 		expect(readFileSync(join(copy, ".github/workflows/old.yml"), "utf8")).toBe("name: old\n");
 	});
@@ -331,7 +333,7 @@ describe("scripts/update.mjs", () => {
 		deployCopy(named);
 		release("1.1.0", { ".github/workflows/ci.yml": "name: ci\nrun: b\n", "app.ts": APP + "1\n" });
 		const kept = run({ keepWorkflows: true });
-		expect(kept.workflowsKept).toEqual([".github/workflows/ci.yml"]);
+		expect(kept.workflowsLeft).toEqual([".github/workflows/ci.yml"]);
 		git(copy, "merge", "-q", kept.branch);
 		expect(readFileSync(join(copy, ".github/workflows/ci.yml"), "utf8")).toBe("name: ci\nrun: a\n");
 		// 1.2.0 doesn't touch ci.yml; a local run (no --keep-workflows) takes 1.1.0's.
@@ -416,6 +418,125 @@ describe("scripts/update.mjs", () => {
 		git(copy, "merge", "-q", local.branch);
 		expect(readFileSync(join(copy, ".github/workflows/ci.yml"), "utf8")).toBe("name: ci\nrun: b\n");
 		expect(run().status).toBe("up_to_date");
+	});
+
+	describe("workflow files never stop automatic merging", () => {
+		const CI = ".github/workflows/ci.yml";
+		const UPDATE = ".github/workflows/cloudmail-update.yml";
+		const [RELEASE, SDKS, CLI] = VENDOR_WORKFLOWS;
+		const here = (path: string) => (existsSync(join(copy, path)) ? readFileSync(join(copy, path), "utf8") : null);
+		const merge = (branch: string) => git(copy, "merge", "-q", "--no-ff", "-m", "merge", branch);
+
+		it("leaves the release workflows as the copy has them and never mentions them", () => {
+			release("1.0.1", { [CLI]: "name: cli\n", [RELEASE]: "name: release\n" });
+			deployCopy(named);
+			// Changed, added and deleted by releases; the copy's own stay.
+			release("1.1.0", { [CLI]: "name: cli v2\n", [SDKS]: "name: sdks\n", [RELEASE]: null, "app.ts": APP + "1\n" });
+			for (const keepWorkflows of [true, false]) {
+				const r = run({ keepWorkflows });
+				expect(r).toMatchObject({ status: "updated", workflowsKept: [], workflowsLeft: [], notes: [], carried: [] });
+				expect(git(copy, "log", "-1", "--format=%B", r.branch)).not.toContain("Kept-workflow");
+				expect(git(copy, "diff", "--name-only", "HEAD", r.branch, "--", ".github")).toBe("");
+			}
+			merge(run({ keepWorkflows: true }).branch);
+			expect([here(CLI), here(SDKS), here(RELEASE)]).toEqual(["name: cli\n", null, "name: release\n"]);
+			// And on every release after: nothing to keep, nothing to bring in.
+			release("1.2.0", { [CLI]: "name: cli v3\n", [SDKS]: "name: sdks v2\n", "app.ts": APP + "1\n2\n" });
+			expect(run({ keepWorkflows: true })).toMatchObject({ status: "updated", workflowsKept: [], workflowsLeft: [], notes: [], carried: [] });
+			const local = run();
+			expect(local).toMatchObject({ status: "updated", workflowsLeft: [], notes: [], carried: [] });
+			merge(local.branch);
+			expect([here(CLI), here(SDKS), here(RELEASE)]).toEqual(["name: cli\n", null, "name: release\n"]);
+			expect(run()).toMatchObject({ status: "up_to_date", notes: [] });
+		});
+
+		it("a release workflow the customer deleted or edited never conflicts", () => {
+			release("1.0.1", { [CLI]: "name: cli\n", [SDKS]: "name: sdks\n" });
+			deployCopy(named);
+			write(copy, { [CLI]: null, [SDKS]: "name: mine\n" });
+			git(copy, "add", "-A");
+			git(copy, "commit", "-q", "-m", "tidy");
+			release("1.1.0", { [CLI]: "name: cli v2\n", [SDKS]: "name: sdks v2\n", "app.ts": APP + "1\n" });
+			const r = run();
+			expect(r).toMatchObject({ status: "updated", conflicts: [], carried: [] });
+			merge(r.branch);
+			expect([here(CLI), here(SDKS), here("app.ts")]).toEqual([null, "name: mine\n", APP + "1\n"]);
+		});
+
+		/**
+		 * A copy as older updaters left it: every changed workflow file
+		 * kept and recorded, the release workflows included, and each later
+		 * update keeping them again.
+		 */
+		function pausedCopy() {
+			release("1.0.1", { [CI]: "name: ci\n", [UPDATE]: "name: update\n", [CLI]: "name: cli\n" });
+			deployCopy(named);
+			release("1.1.0", { [CI]: "name: ci v2\n", [UPDATE]: "name: update v2\n", [CLI]: "name: cli v2\n", [SDKS]: "name: sdks\n", [RELEASE]: "name: release\n", "app.ts": APP + "1\n" });
+			// What the old updater committed: the release, minus its workflow changes.
+			git(copy, "fetch", "-q", up, "refs/tags/v1.1.0");
+			const theirs = git(copy, "rev-parse", "FETCH_HEAD^{commit}");
+			git(copy, "merge", "-q", "--no-commit", "--allow-unrelated-histories", "-X", "theirs", theirs);
+			git(copy, "checkout", "-q", "HEAD", "--", "wrangler.jsonc", CI, UPDATE, CLI);
+			git(copy, "rm", "-q", "-f", SDKS, RELEASE);
+			git(copy, "commit", "-q", "-m", `Update cloudmail to 1.1.0\n\n${[CI, UPDATE, CLI, SDKS, RELEASE].map((p) => `Kept-workflow: ${p}`).join("\n")}`);
+		}
+
+		it("a copy an older updater paused merges by itself from the next release on", () => {
+			pausedCopy();
+			release("1.2.0", { "app.ts": APP + "1\n2\n" });
+			const next = run({ keepWorkflows: true });
+			// The older workflow file in the copy merges when workflowsKept is empty.
+			expect(next).toMatchObject({ status: "updated", workflowsKept: [], workflowsLeft: [CI, UPDATE], conflicts: [], carried: [] });
+			merge(next.branch);
+			expect([here(CI), here(UPDATE), here(CLI), here(SDKS), here(RELEASE)]).toEqual(["name: ci\n", "name: update\n", "name: cli\n", null, null]);
+			// A release that changes workflow files again doesn't bring the pause back.
+			release("1.3.0", { [CI]: "name: ci v3\n", [RELEASE]: "name: release v2\n", "app.ts": APP + "1\n2\n3\n" });
+			const later = run({ keepWorkflows: true });
+			expect(later).toMatchObject({ status: "updated", workflowsKept: [], workflowsLeft: [CI, UPDATE], conflicts: [] });
+			merge(later.branch);
+			// On the customer's computer the two that run in a copy come in, in one step.
+			const local = run();
+			expect(local).toMatchObject({ status: "updated", workflowsBrought: [CI, UPDATE] });
+			merge(local.branch);
+			expect([here(CI), here(UPDATE), here(CLI), here(SDKS), here(RELEASE)]).toEqual(["name: ci v3\n", "name: update v2\n", "name: cli\n", null, null]);
+			release("1.4.0", { "app.ts": APP + "1\n2\n3\n4\n" });
+			expect(run({ keepWorkflows: true })).toMatchObject({ status: "updated", workflowsKept: [], workflowsLeft: [], notes: [] });
+		});
+
+		it("a paused copy merged by squash is read the same way", () => {
+			pausedCopy();
+			// A squash keeps the message and drops the release parent.
+			git(copy, "reset", "-q", "--soft", "HEAD~1");
+			git(copy, "commit", "-q", "-m", `Update cloudmail to 1.1.0 (#1)\n\n${[CI, UPDATE, CLI, SDKS, RELEASE].map((p) => `Kept-workflow: ${p}`).join("\n")}`);
+			release("1.2.0", { "app.ts": APP + "1\n2\n" });
+			expect(run({ keepWorkflows: true })).toMatchObject({ status: "updated", workflowsKept: [], workflowsLeft: [CI, UPDATE], conflicts: [], carried: [] });
+		});
+
+		it("a workflow file a release added and an update left out is brought in later", () => {
+			deployCopy(named);
+			release("1.1.0", { ".github/workflows/nightly.yml": "name: nightly\n", "app.ts": APP + "1\n" });
+			const kept = run({ keepWorkflows: true });
+			expect(kept.workflowsLeft).toEqual([".github/workflows/nightly.yml"]);
+			merge(kept.branch);
+			expect(here(".github/workflows/nightly.yml")).toBeNull();
+			const local = run();
+			expect(local).toMatchObject({ status: "updated", workflowsBrought: [".github/workflows/nightly.yml"] });
+			merge(local.branch);
+			expect(here(".github/workflows/nightly.yml")).toBe("name: nightly\n");
+		});
+
+		it("prints what the workflow files in older copies read", () => {
+			// Copies keep the workflow file they were made with: 1.0.0's reads
+			// these fields from --json, and pauses on any entry in workflowsKept.
+			release("1.0.1", { [CI]: "name: ci\n" });
+			deployCopy(named);
+			release("1.1.0", { [CI]: "name: ci v2\n", "app.ts": APP + "1\n" });
+			const cli = spawnSync("node", [SCRIPT, "--json", "--keep-workflows", "--upstream", up], { cwd: copy, encoding: "utf8", env: ENV });
+			expect(cli.status).toBe(0);
+			const r = JSON.parse(cli.stdout);
+			expect(r).toMatchObject({ status: "updated", branch: "cloudmail-update/v1.1.0", current: "1.0.1", target: "1.1.0", carried: [], configConflicts: [], workflowsKept: [] });
+			expect(r.notes).toHaveLength(1);
+		});
 	});
 
 	it("won't move an update branch that holds someone's commits", () => {

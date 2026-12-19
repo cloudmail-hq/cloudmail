@@ -24,6 +24,31 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.26.1 - 2026-12-19
+
+### Fixed
+
+- **Automatic merging no longer stops over workflow files.** A copy with
+  automatic merging on (`CLOUDMAIL_AUTO_MERGE`) stopped merging by itself the
+  first time a release changed a file under `.github/workflows`, and never
+  started again. **If yours stopped: merge the open "Update cloudmail to …"
+  pull request in your copy once by hand.** If there is no pull request, look
+  under Issues for one with that title; its link opens the pull request.
+  After that one merge, releases merge by themselves again.
+- Updates leave your copy's workflow files as they are and say which ones in
+  the pull request, without waiting for you. To bring the newer files in, run
+  `npm run update` on your computer once. The three release workflows only run
+  in the public repository, so updates never touch or mention them.
+- 1.26.0 changed `.github/workflows/ci.yml`, which stopped automatic merging
+  in every copy that had it on. This release puts the file back as it was, so
+  a copy that waited on 1.26.0 merges this release by itself on its next daily
+  check, unless it was already waiting on an older release (see above).
+- The tests for the release workflows run only in the public repository. In a
+  copy made before 1.14.0 they failed after an update, because that copy has
+  no `release.yml`, and a failed check also stops automatic merging.
+- The Updates page says what to do when a release is still waiting with
+  automatic merging on.
+
 ## 1.26.0 - 2026-12-19
 
 ### Changed

@@ -49,6 +49,7 @@ export function PrepareUpdate({ data, target }: { data: UpdateStatus; target: st
 			<h3 className="font-semibold text-text-primary">Upgrade to {target}</h3>
 			<p>1. Back up your mail. {me?.authMethod === "session" && <Link className={LINK} to="/settings/account">Open Account &amp; security → Your data → Export</Link>}</p>
 			<p>2. Review the changes below. Merge the update pull request after checks pass. Workers Builds deploys it when connected to your production branch.</p>
+			<p>Turned on automatic merging and this release is still waiting? Merge its pull request once. Later releases merge by themselves again.</p>
 			{!data.repository && <label className="block space-y-1">
 				<span>Your GitHub repository (optional)</span>
 				<input className={SETTINGS_INPUT_CLASS} placeholder="owner/repository" value={input} onChange={(e) => setInput(e.target.value)} autoComplete="off" />

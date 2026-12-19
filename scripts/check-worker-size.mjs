@@ -7,16 +7,27 @@
  * is room left for a release that needs it, and so growth is noticed in the
  * pull request that causes it rather than at a customer's deploy.
  *
- * Run after `npm run build`. Uses `wrangler deploy --dry-run --outdir`, which
- * bundles exactly what a deploy uploads and needs no Cloudflare account.
+ * Runs after `npm run build` (the `postbuild` script in package.json). Uses
+ * `wrangler deploy --dry-run --outdir`, which bundles exactly what a deploy
+ * uploads and needs no Cloudflare account.
  *
- *   node scripts/check-worker-size.mjs [--budget-mib 40]
+ *   node scripts/check-worker-size.mjs [--budget-mib 40] [--only-in owner/repo]
+ *
+ * `--only-in` makes it do nothing outside that repository's GitHub Actions
+ * runs. `postbuild` passes the public repository, so the check runs in its CI
+ * and never in a customer's build or deploy. It is not a step in
+ * .github/workflows/ci.yml because a release that changes a workflow file
+ * stops automatic merging in copies on older releases
+ * (test/release-workflow.test.ts).
  */
 
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+const onlyIn = process.argv.indexOf("--only-in");
+if (onlyIn !== -1 && !(process.env.GITHUB_ACTIONS === "true" && process.env.GITHUB_REPOSITORY === process.argv[onlyIn + 1])) process.exit(0);
 
 const MIB = 1024 * 1024;
 const LIMIT_MIB = 64;
@@ -56,7 +67,7 @@ try {
 	if (total > budgetMib * MIB) {
 		console.error(
 			`The Worker upload is over its ${budgetMib} MiB budget. Split rarely used code into a lazily imported module, ` +
-				"or raise the budget in .github/workflows/ci.yml with a reason in the pull request.",
+				"or raise the budget in package.json (postbuild) with a reason in the pull request.",
 		);
 		process.exit(1);
 	}

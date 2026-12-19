@@ -90,9 +90,7 @@ What the update keeps:
   The release's new bindings, Durable Objects and migrations are added beside
   them, and its comments come along. A value that you and the release both
   changed keeps yours, and the pull request lists it. The Worker name is
-  always yours. Merge the pull request with a merge commit or a squash; when
-  it kept workflow files, a merge commit keeps the record the next update
-  reads.
+  always yours. Merge the pull request with a merge commit or a squash.
 - **Your own code changes** carry over when they don't touch the same lines
   as the release. When they do, no pull request is made: an issue lists the
   files instead.
@@ -112,11 +110,14 @@ GitHub settings that change how it reports:
   organisations), the workflow pushes the branch and opens an issue with a link
   that opens the pull request in one click. Turn the setting on to get the pull
   request directly.
-- The workflow's token can't change files under `.github/workflows/`. When a
-  release changes one of those, the pull request says so. Copy the file from
-  the release into the pull request's branch and merge it. Or merge it as it
-  is with a merge commit, then run `npm run update` on your computer: it brings
-  those files in on a branch of their own.
+- The workflow's token can't change files under `.github/workflows/`, so an
+  update leaves yours as they are and the pull request says which ones. Nothing
+  stops working, and nothing waits for you: older workflow files run every
+  newer release. To bring the newer files in, run `npm run update` on your
+  computer once after merging; it prepares them on a branch of their own. The
+  three release workflows (`release.yml`, `release-sdks.yml`,
+  `release-cli.yml`) only do something in the public repository, so updates
+  never touch or mention them.
 - **CI on the pull request.** Pull requests the workflow opens don't start
   your other workflows on their own (GitHub's rule for its built-in token),
   so the workflow starts `ci.yml` on the update branch itself and its checks
@@ -133,8 +134,12 @@ GitHub settings that change how it reports:
   `npm run update`), later runs leave that branch alone and say so on the pull
   request, and a newer release's pull request closes it without deleting it.
   Delete the branch to have the next run prepare it fresh.
-- Automatic merging also waits for you when a release changed workflow files
-  the workflow couldn't write.
+- **Automatic merging stopped?** Copies on a release before 1.26.1 stop
+  merging by themselves when a release changes a workflow file,
+  and stay stopped. Merge the open "Update cloudmail to X.Y.Z" pull request
+  once by hand (if you got an issue instead, use its link to open the pull
+  request). From then on releases merge by themselves again, whether or not
+  they change workflow files.
 
 ### On your computer (GitLab, the command line, or by hand)
 
