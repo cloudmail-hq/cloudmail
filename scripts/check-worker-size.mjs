@@ -67,7 +67,7 @@ try {
 	if (total > budgetMib * MIB) {
 		console.error(
 			`The Worker upload is over its ${budgetMib} MiB budget. Split rarely used code into a lazily imported module, ` +
-				"or raise the budget in package.json (postbuild) with a reason in the pull request.",
+				"or raise the budget where this check is run from (postbuild in package.json) with a reason in the pull request.",
 		);
 		process.exit(1);
 	}

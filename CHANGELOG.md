@@ -31,10 +31,12 @@ a change to what a licence covers.
 - **Automatic merging no longer stops over workflow files.** A copy with
   automatic merging on (`CLOUDMAIL_AUTO_MERGE`) stopped merging by itself the
   first time a release changed a file under `.github/workflows`, and never
-  started again. **If yours stopped: merge the open "Update cloudmail to …"
-  pull request in your copy once by hand.** If there is no pull request, look
-  under Issues for one with that title; its link opens the pull request.
-  After that one merge, releases merge by themselves again.
+  started again. **If yours stopped: merge the pull request "Update cloudmail
+  to 1.26.1" (or a newer release) in your copy once by hand.** If the open
+  pull request is for an older release, or there is none, get a fresh one
+  first: Actions → cloudmail update → Run workflow. If your copy gets an issue
+  with that title instead, its link opens the pull request. After that one
+  merge, releases merge by themselves again.
 - Updates leave your copy's workflow files as they are and say which ones in
   the pull request, without waiting for you. To bring the newer files in, run
   `npm run update` on your computer once. The three release workflows only run

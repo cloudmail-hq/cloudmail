@@ -90,7 +90,10 @@ What the update keeps:
   The release's new bindings, Durable Objects and migrations are added beside
   them, and its comments come along. A value that you and the release both
   changed keeps yours, and the pull request lists it. The Worker name is
-  always yours. Merge the pull request with a merge commit or a squash.
+  always yours. Merge the pull request with a merge commit or a squash. If
+  you squash and edit the commit message, keep its `Kept-workflow:` lines:
+  they are how a later `npm run update` knows which workflow files to bring
+  in.
 - **Your own code changes** carry over when they don't touch the same lines
   as the release. When they do, no pull request is made: an issue lists the
   files instead.
@@ -135,11 +138,13 @@ GitHub settings that change how it reports:
   request, and a newer release's pull request closes it without deleting it.
   Delete the branch to have the next run prepare it fresh.
 - **Automatic merging stopped?** Copies on a release before 1.26.1 stop
-  merging by themselves when a release changes a workflow file,
-  and stay stopped. Merge the open "Update cloudmail to X.Y.Z" pull request
-  once by hand (if you got an issue instead, use its link to open the pull
-  request). From then on releases merge by themselves again, whether or not
-  they change workflow files.
+  merging by themselves when a release changes a workflow file, and stay
+  stopped. Merge the pull request "Update cloudmail to X.Y.Z" once by hand,
+  where X.Y.Z is 1.26.1 or newer. If the open one is for an older release, or
+  there is none, run **Actions → cloudmail update → Run workflow** first (leave
+  the version empty). If you got an issue instead, its link opens the pull
+  request. From then on releases merge by themselves again, even when they
+  change workflow files.
 
 ### On your computer (GitLab, the command line, or by hand)
 
