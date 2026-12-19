@@ -449,8 +449,12 @@ func (w *Writer) project(data any) (any, error) {
 				}
 			}
 		}
+		// A list envelope ({emails: [...], totalCount}) or a record that holds
+		// lists (a message and its attachments): the shape alone cannot tell
+		// them apart, so a name counts as known if the object or any of its
+		// rows has it. An envelope whose lists are empty says nothing either way.
 		if len(inner) > 0 {
-			w.checkSelected(inner)
+			w.checkSelected(append([]map[string]any{obj}, inner...))
 		} else if !envelope {
 			// A record that has none of the selected fields: it comes back whole,
 			// so say why rather than let the caller think the names were honoured.

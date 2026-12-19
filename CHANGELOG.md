@@ -32,6 +32,10 @@ a change to what a licence covers.
   such as `--body` or `--attach`, used to clear the recipients, the subject and
   the conversation the draft belonged to. The CLI now keeps every field you
   don't pass.
+- **`--attach` on a draft stores the file.** `draft create --attach` and
+  `draft update --attach` on a draft without attachments used to drop the
+  file. For a draft that already has attachments, the CLI now says to pass
+  `--replace-attachments` with the full set instead of dropping the new one.
 
 ### Changed
 

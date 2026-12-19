@@ -2,6 +2,9 @@ package cmd
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -29,7 +32,7 @@ func TestGuessedCommandsGetTheRightSuggestion(t *testing.T) {
 		{[]string{"approval", "fetch", "apr_1"}, "cloudmail approval show"},
 		{[]string{"approval", "view", "apr_1"}, "cloudmail approval show"},
 		{[]string{"draft", "remove", "d1"}, "cloudmail draft delete"},
-		{[]string{"update"}, "install.sh"},
+		{[]string{"update"}, updateHint(runtime.GOOS)},
 		{[]string{"upgrade"}, "cloudmail updates"},
 	}
 	for _, tc := range cases {
@@ -185,4 +188,125 @@ func runURL(t *testing.T, url string, args ...string) *fail.Error {
 		return nil
 	}
 	return classifyTopLevel(err)
+}
+
+// attachServer stores the draft below, with or without an attachment, and
+// answers reads with status.
+func attachServer(t *testing.T, status int, withFile bool) (string, func() []hit) {
+	t.Helper()
+	stored := storedDraft
+	if withFile {
+		stored = strings.Replace(stored, `"thread_id":"t9"`,
+			`"thread_id":"t9","attachments":[{"id":"a1","filename":"old.pdf","mimetype":"application/pdf","size":3}]`, 1)
+	}
+	srv, hits := fakeDeployment(t, func(r *http.Request, w http.ResponseWriter) bool {
+		if r.Method == "GET" {
+			w.WriteHeader(status)
+			if status == http.StatusOK {
+				_, _ = w.Write([]byte(stored))
+			} else {
+				_, _ = w.Write([]byte(`{"error":"no"}`))
+			}
+			return true
+		}
+		_, _ = w.Write([]byte(`{"id":"d1","status":"draft"}`))
+		return true
+	})
+	return srv.URL, hits
+}
+
+func tempFile(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "report.txt")
+	if err := os.WriteFile(p, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func posts(hs []hit) []hit {
+	var out []hit
+	for _, h := range hs {
+		if h.method == "POST" {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func TestDraftAttachmentsAreStored(t *testing.T) {
+	file := tempFile(t)
+
+	// create: the files are the new draft's whole set.
+	url, hits := attachServer(t, http.StatusOK, false)
+	if e := runURL(t, url, "--mailbox", "s@x.com", "draft", "create", "--to", "a@x.com", "--attach", file); e != nil {
+		t.Fatalf("create: %v", e)
+	}
+	if p := posts(hits()); len(p) != 1 || p[0].body["replace_attachments"] != true {
+		t.Errorf("create: %+v", p)
+	}
+
+	// update of a draft with no files: the same.
+	url, hits = attachServer(t, http.StatusOK, false)
+	if e := runURL(t, url, "--mailbox", "s@x.com", "draft", "update", "d1", "--attach", file); e != nil {
+		t.Fatalf("update: %v", e)
+	}
+	if p := posts(hits()); len(p) != 1 || p[0].body["replace_attachments"] != true || p[0].body["subject"] != "Re: Plan" {
+		t.Errorf("update: %+v", p)
+	}
+
+	// update of a draft that has files: the server cannot add, so say so.
+	url, hits = attachServer(t, http.StatusOK, true)
+	e := runURL(t, url, "--mailbox", "s@x.com", "draft", "update", "d1", "--attach", file)
+	if exitOf(e) != fail.Usage || !strings.Contains(e.Remediation, "--replace-attachments") {
+		t.Errorf("update with files: %v", e)
+	}
+	if p := posts(hits()); len(p) != 0 {
+		t.Errorf("update with files sent %+v", p)
+	}
+	url, hits = attachServer(t, http.StatusOK, true)
+	if e := runURL(t, url, "--mailbox", "s@x.com", "draft", "update", "d1", "--replace-attachments", "--attach", file); e != nil {
+		t.Fatalf("replace: %v", e)
+	}
+	if p := posts(hits()); len(p) != 1 || p[0].body["replace_attachments"] != true {
+		t.Errorf("replace: %+v", p)
+	}
+}
+
+func TestDraftUpdateWithADraftOnlyToken(t *testing.T) {
+	// Can't read the draft and not every field given: refuse, save nothing.
+	url, hits := attachServer(t, http.StatusForbidden, false)
+	e := runURL(t, url, "--mailbox", "s@x.com", "draft", "update", "d1", "--body", "x")
+	if exitOf(e) != fail.Usage {
+		t.Errorf("partial: exit %d (%v)", exitOf(e), e)
+	}
+	if p := posts(hits()); len(p) != 0 {
+		t.Errorf("partial sent %+v", p)
+	}
+
+	// Every field given: nothing to lose, so it saves.
+	url, hits = attachServer(t, http.StatusForbidden, false)
+	if e := runURL(t, url, "--mailbox", "s@x.com", "draft", "update", "d1",
+		"--to", "a@x.com", "--subject", "S", "--body", "x"); e != nil {
+		t.Fatalf("full: %v", e)
+	}
+	if p := posts(hits()); len(p) != 1 || p[0].body["to"] != "a@x.com" {
+		t.Errorf("full: %+v", p)
+	}
+}
+
+func TestDraftEmptyBodyFlagStillConflicts(t *testing.T) {
+	srv, hits := fakeDeployment(t, nil)
+	for _, args := range [][]string{
+		{"draft", "update", "d1", "--body", "", "--markdown", "x"},
+		{"draft", "create", "--to", "a@x.com", "--body", "x", "--body-file", "f.txt"},
+	} {
+		e := run(t, srv, append([]string{"--mailbox", "s@x.com"}, args...)...)
+		if exitOf(e) != fail.Usage {
+			t.Errorf("%v: exit %d (%v)", args, exitOf(e), e)
+		}
+	}
+	if len(hits()) != 0 {
+		t.Errorf("requests sent: %+v", hits())
+	}
 }

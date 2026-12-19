@@ -60,7 +60,7 @@ func (df *draftFlags) register(c *cobra.Command) {
 	f.StringVar(&df.threadID, "thread", "", "conversation this draft belongs to")
 	f.StringArrayVar(&df.attach, "attach", nil, "attach a file (repeatable)")
 	f.BoolVar(&df.replaceAtt, "replace-attachments", false,
-		"discard the draft's existing attachments rather than adding to them")
+		"make the --attach files the draft's whole set of attachments (needed when it already has some)")
 	f.SortFlags = false
 }
 
@@ -79,7 +79,7 @@ func (df *draftFlags) keepUnset(c *cobra.Command, cur *api.Email) {
 	if !changed("subject") {
 		df.subject = cur.Subject
 	}
-	if !changed("body") && !changed("body-file") && !changed("markdown") && !changed("markdown-file") {
+	if !bodyGiven(c) {
 		df.body = cur.Body
 	}
 	if !changed("in-reply-to") {
@@ -91,19 +91,28 @@ func (df *draftFlags) keepUnset(c *cobra.Command, cur *api.Email) {
 }
 
 // checkBodies refuses conflicting body flags before anything is sent or read.
-func (df *draftFlags) checkBodies() error {
-	if (df.markdown != "" || df.markdownFile != "") && (df.body != "" || df.bodyFile != "") {
+// It goes by which flags were given, so `--body ”` still counts as a body.
+func (df *draftFlags) checkBodies(c *cobra.Command) error {
+	given := c.Flags().Changed
+	if (given("markdown") || given("markdown-file")) && (given("body") || given("body-file")) {
 		return fail.Usagef("both a body and a Markdown body were given").
 			WithRemediation("use --body/--body-file or --markdown/--markdown-file, not both")
+	}
+	if (given("body") && given("body-file")) || (given("markdown") && given("markdown-file")) {
+		return fail.Usagef("both a literal body and a file were given").
+			WithRemediation("use one or the other")
 	}
 	return oneStdinBody(df.bodyFile, df.markdownFile)
 }
 
+// bodyGiven reports whether any body flag was passed.
+func bodyGiven(c *cobra.Command) bool {
+	given := c.Flags().Changed
+	return given("body") || given("body-file") || given("markdown") || given("markdown-file")
+}
+
 func (df *draftFlags) build(draftID string) (*api.DraftRequest, error) {
 	useMarkdown := df.markdown != "" || df.markdownFile != ""
-	if err := df.checkBodies(); err != nil {
-		return nil, err
-	}
 	req := &api.DraftRequest{
 		To:                 df.to,
 		CC:                 df.cc,
@@ -203,10 +212,17 @@ single line break stays a line break.`),
 			if err != nil {
 				return err
 			}
+			if err := df.checkBodies(c); err != nil {
+				return err
+			}
 			req, err := df.build("")
 			if err != nil {
 				return err
 			}
+			// The server stores attachments only as a draft's complete set. A new
+			// draft has none, so its files are that set; without this they were
+			// silently dropped.
+			req.ReplaceAttachments = req.ReplaceAttachments || len(req.Attachments) > 0
 			res, err := a.Client.SaveDraft(a.Ctx(c), mb, req)
 			if err != nil {
 				return err
@@ -232,8 +248,11 @@ func draftUpdate(a *App) *cobra.Command {
 		Short: "Amend an existing draft",
 		Long: strings.TrimSpace(`
 Amend a draft in place. Only the fields you pass change: the recipients,
-subject, body and conversation you leave out are kept as they are. New --attach
-files are added to the draft's attachments; --replace-attachments swaps them.
+subject, body and conversation you leave out are kept as they are.
+
+--attach on a draft with no attachments attaches the files. A draft that
+already has attachments can only get a new complete set: pass
+--replace-attachments and an --attach for every file it should have.
 
 Be aware that an id the server does not recognise creates a *new* draft rather than
 failing. That is the server's behaviour, and it means a typo here leaves you with
@@ -242,8 +261,8 @@ two drafts rather than an error -- so check the returned id.`),
 			"# Rewrite the body; recipients, subject and thread stay",
 			"cloudmail draft update <draft-id> --body-file reply.html",
 			"",
-			"# Add an attachment and change nothing else",
-			"cloudmail draft update <draft-id> --attach ./report.pdf",
+			"# Set the draft's attachments to exactly these files",
+			"cloudmail draft update <draft-id> --replace-attachments --attach ./report.pdf --attach ./notes.txt",
 		),
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -251,17 +270,39 @@ two drafts rather than an error -- so check the returned id.`),
 			if err != nil {
 				return err
 			}
-			if err := df.checkBodies(); err != nil {
+			if err := df.checkBodies(c); err != nil {
 				return err
 			}
 			// The save route replaces every field, so a field left out would be
 			// wiped: `draft update <id> --body x` used to clear the recipients,
 			// the subject and the thread. Read the draft and carry over what was
 			// not given. An id the server does not know stays a create, as before.
-			if cur, gerr := a.Client.GetEmail(a.Ctx(c), mb, args[0]); gerr == nil && cur != nil {
+			cur, gerr := a.Client.GetEmail(a.Ctx(c), mb, args[0])
+			hasFiles := false
+			switch {
+			case gerr == nil && cur != nil:
 				df.keepUnset(c, cur)
-			} else if gerr != nil && !fail.IsNotFound(gerr) {
+				hasFiles = len(cur.Attachments) > 0
+			case fail.IsNotFound(gerr):
+			case fail.IsDenied(gerr):
+				// A draft-only token cannot read mail. Saving is still allowed,
+				// but only when nothing would be lost: every field is given.
+				given := c.Flags().Changed
+				if !given("to") || !given("subject") || !bodyGiven(c) {
+					return fail.Usagef("this credential cannot read draft %s, so the fields you leave out would be cleared", args[0]).
+						WithRemediation("pass --to, --subject and the body (and --cc, --bcc, --thread if it has them), or use a token that can read the mailbox")
+				}
+				hasFiles = true // unknown: assume it may have some
+			default:
 				return gerr
+			}
+			if len(df.attach) > 0 && !df.replaceAtt {
+				if hasFiles {
+					return fail.Usagef("the server can only replace a draft's attachments, not add to them").
+						WithRemediation("pass --replace-attachments with --attach for every file the draft should keep")
+				}
+				// Nothing to keep: the new files are the whole set.
+				df.replaceAtt = true
 			}
 			req, err := df.build(args[0])
 			if err != nil {

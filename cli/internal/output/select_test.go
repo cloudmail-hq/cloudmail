@@ -88,3 +88,32 @@ func TestSelectWarnsInTableAndNDJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectWarnsForARecordAtATerminal(t *testing.T) {
+	for _, f := range []string{"table", "plain"} {
+		var out, errOut bytes.Buffer
+		w, err := NewWriter(Options{Format: f, Select: []string{"id", "to"}, Out: &out, ErrOut: &errOut})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = w.Emit(Result{Data: map[string]any{"id": "m1", "recipient": "a"}})
+		if !strings.Contains(errOut.String(), `"to"`) {
+			t.Errorf("%s: stderr = %q", f, errOut.String())
+		}
+	}
+}
+
+func TestSelectOnARecordWithListsNamesItsOwnFields(t *testing.T) {
+	w, _, errOut := writer(t, "suject")
+	_ = w.Emit(Result{Data: map[string]any{"id": "m1", "subject": "Hi",
+		"attachments": []any{map[string]any{"filename": "a.pdf"}}}})
+	if !strings.Contains(errOut.String(), "subject") {
+		t.Errorf("stderr = %q, want the record's own fields listed", errOut.String())
+	}
+	w, _, errOut = writer(t, "subject")
+	_ = w.Emit(Result{Data: map[string]any{"id": "m1", "subject": "Hi",
+		"attachments": []any{map[string]any{"filename": "a.pdf"}}}})
+	if errOut.Len() != 0 {
+		t.Errorf("stderr = %q, want nothing", errOut.String())
+	}
+}
