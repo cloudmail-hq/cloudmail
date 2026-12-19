@@ -26,6 +26,11 @@ a change to what a licence covers.
 
 ## 1.29.0 - 2026-12-19
 
+This release adds a Durable Object class (`ConnectorDO`, migration `v8`).
+Updating applies it on its own, with nothing to do by hand. Once it is
+deployed, Cloudflare will not roll the Worker back to a version from before
+it (`wrangler rollback` to 1.28.x is refused); a fix comes as a newer release.
+
 ### Added
 
 - **Integrations, starting with Discord.** Workspace settings has a new
