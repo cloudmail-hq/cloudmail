@@ -1048,7 +1048,15 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 											.
 										</p>
 									)}
-									{spec?.needs === "connection" && connectionChoices.length === 0 && connectionsFailed && (
+									{spec?.needs === "connection" && connectionsQuery.isLoading && (
+										<p className="mt-1 text-[11px] text-text-tertiary">Loading integrations…</p>
+									)}
+									{spec?.needs === "connection" && !canManageIntegrations && connectionChoices.length === 0 && (
+										<p className="mt-1 text-[11px] text-text-secondary">
+											Only someone who manages integrations can see the connections. Ask an admin.
+										</p>
+									)}
+									{spec?.needs === "connection" && connectionsFailed && (
 										<p className="mt-1 text-[11px] text-text-secondary">
 											Couldn't load integrations.{" "}
 											<button type="button" onClick={() => connectionsQuery.refetch()} className="font-medium text-violet hover:underline">
@@ -1056,22 +1064,17 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 											</button>
 										</p>
 									)}
-									{spec?.needs === "connection" && connectionChoices.length === 0 && !connectionsFailed && (
-										<p className="mt-1 text-[11px] text-text-secondary">
-											No integrations yet
-											{canManageIntegrations ? (
-												<>
-													. Add one in{" "}
-													<Link to="/settings/integrations" className="font-medium text-violet hover:underline">
-														Integrations
-													</Link>
-													.
-												</>
-											) : (
-												"."
-											)}
-										</p>
-									)}
+									{spec?.needs === "connection" &&
+										connections.length === 0 &&
+										connectionsQuery.isSuccess && (
+											<p className="mt-1 text-[11px] text-text-secondary">
+												No integrations yet. Add one in{" "}
+												<Link to="/settings/integrations" className="font-medium text-violet hover:underline">
+													Integrations
+												</Link>
+												.
+											</p>
+										)}
 									{spec?.needs === "template" && templateChoices.length > 0 && (
 										<p className="mt-1 text-[11px] text-text-secondary">
 											New conversations only, once per sender a day.

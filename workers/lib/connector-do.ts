@@ -129,7 +129,9 @@ export class ConnectorDO extends DurableObject<Env> {
 			last_status INTEGER,
 			last_error TEXT,
 			created_at INTEGER NOT NULL,
-			updated_at INTEGER NOT NULL
+			updated_at INTEGER NOT NULL,
+			-- Start of the 3-day window: created_at, or the time of an explicit retry.
+			window_at INTEGER
 		)`);
 		this.ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS idx_notify_jobs_due ON notify_jobs (status, next_at)`);
 	}
@@ -214,9 +216,10 @@ export class ConnectorDO extends DurableObject<Env> {
 		// One for a mailbox the connection no longer covers is not the caller's to see.
 		if (covered && !covered.includes(toDelivery(row).mailbox.toLowerCase())) return null;
 		if (row.status !== "failed" || id.startsWith("test:")) return toDelivery(row);
-		// An explicit retry starts a new 3-day window, so an old failure can be sent too.
+		// An explicit retry starts a new 3-day window, so an old failure can be sent
+		// too; the original creation time stays in the history.
 		this.ctx.storage.sql.exec(
-			`UPDATE notify_jobs SET status = 'pending', next_at = ?, created_at = ?, updated_at = ? WHERE id = ?`,
+			`UPDATE notify_jobs SET status = 'pending', next_at = ?, window_at = ?, updated_at = ? WHERE id = ?`,
 			Date.now(),
 			Date.now(),
 			Date.now(),
@@ -311,7 +314,7 @@ export class ConnectorDO extends DurableObject<Env> {
 	private prune(now: number): void {
 		this.ctx.storage.sql.exec(
 			`UPDATE notify_jobs SET status = 'failed', last_error = 'Not sent within 3 days', updated_at = ?
-			  WHERE status = 'pending' AND created_at < ?`,
+			  WHERE status = 'pending' AND COALESCE(window_at, created_at) < ?`,
 			now,
 			now - JOB_MAX_AGE_MS,
 		);
