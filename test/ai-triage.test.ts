@@ -217,6 +217,14 @@ describe("the rule for labels that move mail", () => {
 		expect(req.system).not.toContain("label_confidence");
 	});
 
+	it("limits itself to spam and cold outreach, so a person's own moving label still gets its mail", () => {
+		// The model is not told which labels have a folder. A rule about "labels
+		// that move mail" would talk it out of a Receipts label filed in Finance.
+		expect(EXPECTED_MAIL_RULE).not.toMatch(/label that moves|labels that move/i);
+		expect(EXPECTED_MAIL_RULE).toContain("Spam and cold outreach labels are only for");
+		expect(EXPECTED_MAIL_RULE).toContain("Other labels still apply");
+	});
+
 	it("names the mail a small model was measured filing as spam", () => {
 		for (const kind of ["sign-in links and codes", "invoices and receipts", "the user's own product", "sign-ups", "payments"]) {
 			expect(EXPECTED_MAIL_RULE).toContain(kind);

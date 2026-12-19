@@ -405,9 +405,13 @@ export interface ClassifyMessage {
  * message. Without it a small model files sign-in codes, invoice notices and
  * the mailbox's own product notifications as spam (measured on real mail,
  * December 2026: 25 of 87 ordinary messages on Llama 4 Scout).
+ *
+ * It names spam and cold outreach, not "labels that move mail": the model is
+ * not told which labels have a folder, and a person's own moving label
+ * ("Receipts" filed in Finance) is meant for exactly the mail listed here.
  */
 export const EXPECTED_MAIL_RULE =
-	"A label that moves mail out of the Inbox hides it from the user, so pick one only for unwanted mail from a stranger. Mail the user expects is neither spam nor cold outreach: mail from a service the user has an account with (sign-in links and codes, security and login alerts, invoices and receipts, policy and pricing notices, product updates), and automated notifications from the user's own product or systems (sign-ups, payments, alerts, reports, test messages).";
+	"Spam and cold outreach labels are only for unwanted mail from a stranger: filing a wanted message under them hides it from the user. Mail the user expects is neither spam nor cold outreach: mail from a service the user has an account with (sign-in links and codes, security and login alerts, invoices and receipts, policy and pricing notices, product updates), and automated notifications from the user's own product or systems (sign-ups, payments, alerts, reports, test messages). Other labels still apply to that mail when they fit.";
 
 /** Stable short keys for labels in the prompt, so a label name cannot be spoofed. */
 export function labelKey(index: number): string {
