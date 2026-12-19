@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+	EXPECTED_MAIL_RULE,
 	MAX_INBOX_TABS,
 	MAX_LABELS_PER_MESSAGE,
 	TRIAGE_PRESETS,
@@ -185,6 +186,41 @@ describe("injection guard in the prompt", () => {
 		expect(req.system).toContain("s0@x.example");
 		expect(req.system).toContain("NOT Customers");
 		expect(req.system).not.toContain("s8@x.example");
+	});
+});
+
+describe("the rule for labels that move mail", () => {
+	const message = { from: "a@b.c", subject: "s", text: "t" };
+
+	it("is in the prompt whenever a label has a folder, before the confidence question", () => {
+		const req = buildClassifyRequest({
+			labels: [
+				{ id: "lab-cust", name: "Customers", prompt: "Mail from customers" },
+				{ id: "lab-spam", name: "Spam", prompt: "Spam and scams", moveToFolder: "spam" },
+			],
+			message,
+			wantVerdict: false,
+			nonce: "n",
+		});
+		expect(req.system).toContain(EXPECTED_MAIL_RULE);
+		expect(req.system.indexOf(EXPECTED_MAIL_RULE)).toBeLessThan(req.system.indexOf("label_confidence"));
+	});
+
+	it("is left out when no label moves mail, so plain labelling keeps its prompt", () => {
+		const req = buildClassifyRequest({
+			labels: [{ id: "lab-cust", name: "Customers", prompt: "Mail from customers" }],
+			message,
+			wantVerdict: false,
+			nonce: "n",
+		});
+		expect(req.system).not.toContain(EXPECTED_MAIL_RULE);
+		expect(req.system).not.toContain("label_confidence");
+	});
+
+	it("names the mail a small model was measured filing as spam", () => {
+		for (const kind of ["sign-in links and codes", "invoices and receipts", "the user's own product", "sign-ups", "payments"]) {
+			expect(EXPECTED_MAIL_RULE).toContain(kind);
+		}
 	});
 });
 

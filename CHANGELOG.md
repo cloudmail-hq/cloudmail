@@ -24,6 +24,32 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.29.1 - 2026-12-19
+
+### Fixed
+
+- **AI triage filed real mail as Spam.** Since 1.26.2 made the AI checks work
+  again, a mailbox with the Spam or Cold outreach label switched on could
+  have ordinary mail moved to Spam or Sales pitch: sign-in codes, invoice
+  notices, login alerts, and its own product's notifications (new sign-ups,
+  payments). The default triage model, Llama 4 Scout, labelled about 3 in 10
+  ordinary messages spam and said it was sure. Three changes:
+  - Mail that passed sender authentication and comes from the mailbox's own
+    domain is never moved by an AI label. It still gets the label and stays
+    where it was. A forged From on your domain fails authentication and is
+    not covered.
+  - The default triage model is now
+    `@cf/meta/llama-3.3-70b-instruct-fp8-fast`. On the same 87 ordinary
+    messages it moved none to Spam, where Llama 4 Scout moved 25. A model you
+    picked for triage in Settings → AI providers is kept.
+  - The triage prompt now says that mail from services you have an account
+    with, and your own product's notifications, are neither spam nor cold
+    outreach. It is sent only when a label moves mail.
+- **Check your folders.** If AI triage was on with the Spam or Cold outreach
+  label after you updated to 1.26.2 through 1.29.0, look through Spam and
+  Sales pitch in those mailboxes and move back anything that is not junk.
+  Moving a message back also teaches triage not to label mail like it.
+
 ## 1.29.0 - 2026-12-19
 
 This release adds a Durable Object class (`ConnectorDO`, migration `v8`).

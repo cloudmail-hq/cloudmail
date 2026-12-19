@@ -36,7 +36,9 @@ import {
 	type TriageCorrection,
 	type TriagePresetKey,
 } from "../../shared/ai-triage";
+import { sameOrganization } from "../../shared/domain-safety";
 import { BULK_LIMIT, chunkIds, placeholders } from "./bulk";
+import { senderAuthFlag } from "./derived";
 import { trashOnly } from "./trash";
 import * as features from "./features";
 
@@ -245,7 +247,7 @@ export interface ApplyOutcome {
 	/** Folder a moving label filed the message in. */
 	moved?: string | null;
 	/** Why a moving label left the message where it was. */
-	kept?: "low_confidence" | "known_contact";
+	kept?: "low_confidence" | "known_contact" | "own_domain";
 	skipped?: "missing" | "excluded" | "rule";
 }
 
@@ -275,6 +277,42 @@ export function isKnownCorrespondence(ctx: DurableObjectState, emailId: string):
 		if (repliesToUs) return true;
 	}
 	return false;
+}
+
+/**
+ * This mailbox's address while triage works on `emailId`. An alarm has no
+ * `ctx.id.name`, so the queue row (written with the address when the message
+ * arrived) is read first; a backfill call from the Worker has the name.
+ */
+function mailboxAddressFor(ctx: DurableObjectState, emailId: string): string | null {
+	const queued = ctx.storage.sql
+		.exec(`SELECT mailbox_id FROM triage_queue WHERE email_id = ? LIMIT 1`, emailId)
+		.toArray()[0] as { mailbox_id: string | null } | undefined;
+	const address = queued?.mailbox_id ?? (ctx.id as { name?: string }).name ?? "";
+	return address.includes("@") ? address.trim().toLowerCase() : null;
+}
+
+/**
+ * Whether the message came from the mailbox's own organisation and passed
+ * sender authentication at our MX: the product's own notifications (sign-ups,
+ * payments, alerts) and colleagues. No one writes back to a notification, so
+ * `isKnownCorrespondence` never covers it, and a model reads "payment
+ * received" or "new account" as spam. Mail like that is never moved by an AI
+ * label. A forged From on the same domain fails authentication and is not
+ * covered. "Own" is the registrable domain of the mailbox's address.
+ */
+export function isOwnAuthenticatedMail(ctx: DurableObjectState, emailId: string): boolean {
+	const mailbox = mailboxAddressFor(ctx, emailId);
+	if (!mailbox) return false;
+	const row = ctx.storage.sql
+		.exec(`SELECT sender, sender_auth, raw_headers FROM emails WHERE id = ?`, emailId)
+		.toArray()[0] as { sender: string | null; sender_auth: number | null; raw_headers: string | null } | undefined;
+	const sender = (row?.sender ?? "").trim().toLowerCase();
+	const at = sender.lastIndexOf("@");
+	if (!row || at < 0) return false;
+	if (!sameOrganization(sender.slice(at + 1), mailbox.slice(mailbox.lastIndexOf("@") + 1))) return false;
+	// Rows from before migration 48 have no stored flag; derive it the same way.
+	return (row.sender_auth ?? senderAuthFlag(row.raw_headers, sender)) === 1;
 }
 
 /**
@@ -318,6 +356,7 @@ export function applyTriage(
 	let kept: ApplyOutcome["kept"];
 	// Checked once, outside the loop: a move needs it, a plain label does not.
 	let known: boolean | null = null;
+	let own: boolean | null = null;
 	const movable = row.folder_id === Folders.INBOX || row.folder_id === Folders.SCREENER;
 	ctx.storage.transactionSync(() => {
 		for (const labelId of new Set(labelIds)) {
@@ -349,6 +388,8 @@ export function applyTriage(
 					kept = "low_confidence";
 				} else if ((known ??= isKnownCorrespondence(ctx, emailId))) {
 					kept = "known_contact";
+				} else if (source === "ai" && (own ??= isOwnAuthenticatedMail(ctx, emailId))) {
+					kept = "own_domain";
 				} else {
 					const target = ctx.storage.sql
 						.exec(`SELECT id FROM folders WHERE id = ?`, label.move_to_folder)

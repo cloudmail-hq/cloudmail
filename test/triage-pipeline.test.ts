@@ -12,7 +12,8 @@
  *   - Screener Yes/No write the lists and move the backlog;
  *   - auto-archive, and moving an archived message back un-learns the label;
  *   - folder moves (Spam, Sales pitch): only on a high-confidence answer, never
- *     for known contacts or replies, and moving one back un-learns the label.
+ *     for known contacts or replies, never for authenticated mail from the
+ *     mailbox's own domain, and moving one back un-learns the label.
  */
 
 import { DatabaseSync } from "node:sqlite";
@@ -26,7 +27,7 @@ import { TRIAGE_MODEL } from "../workers/lib/ai";
 import { defaultMailboxSettings, type ResolvedMailboxSettings } from "../shared/mailbox-settings";
 import { BACKFILL_MAX_MESSAGES } from "../shared/ai-triage";
 
-/** A triage classifier call: the triage model, asked for JSON (the scanner, on the same model, is not). */
+/** A triage classifier call: the triage model, asked for JSON (the scanner is not). */
 function isTriageCall(model: unknown, input: unknown): boolean {
 	return model === TRIAGE_MODEL && !!(input as { response_format?: unknown } | undefined)?.response_format;
 }
@@ -131,7 +132,7 @@ function fakeAi(
 ) {
 	const run = vi.fn(async (model: string, input: Record<string, any>) => {
 		if (opts.throws) throw new Error("AI down");
-		// The scanner and the classifier share a model; only the classifier asks for JSON.
+		// Only the classifier asks for JSON; the scanner wants YES or NO.
 		if (!isTriageCall(model, input)) return { response: opts.injection ? "YES" : "NO" };
 		const keys: string[] = input.response_format?.json_schema?.properties?.labels?.items?.enum ?? [];
 		return {
@@ -793,6 +794,98 @@ describe("folder moves (spam and sales pitches)", () => {
 		store({ id: "a1", sender: "billing@vendor.example", body: "<p>Invoice attached</p>" });
 		await run("a1", fakeAi({ labelConfidence: "high" }).env);
 		expect(folderOf("a1")).toBe("inbox");
+	});
+
+	describe("authenticated mail from the mailbox's own domain", () => {
+		// The mailbox is founder@example.org (`ctx.id.name`).
+		const signup = "<p>New User Signup. Email: someone@gmail.example. Automated signup notification.</p>";
+		const passed = { "Authentication-Results": "mx.cloudflare.net; dkim=pass header.d=example.org; dmarc=pass header.from=example.org" };
+		const high = () => fakeAi({ labelConfidence: "high" }).env;
+
+		it("is labelled but never moved to Spam, however sure the model is", async () => {
+			triage.setPreset(ctx, "spam", { enabled: true });
+			store({ id: "o1", sender: "notifications@example.org", subject: "New user", body: signup, headers: passed });
+			expect(await run("o1", high())).toBe("classified");
+			expect(folderOf("o1")).toBe("inbox");
+			expect(labelsOf("o1")).toEqual([{ name: "Spam", source: "ai" }]);
+			expect(stateOf("o1")).toBe("done");
+		});
+
+		it("is never moved to another label's folder either, and says why", async () => {
+			const row = triage.setPreset(ctx, "cold_outreach", { enabled: true })!;
+			store({ id: "o2", sender: "notifications@example.org", body: signup, headers: passed });
+			expect(triage.applyTriage(ctx, "o2", [row.id], "ai", undefined, "high")).toEqual({ applied: [row.id], archived: false, kept: "own_domain" });
+			expect(folderOf("o2")).toBe("inbox");
+		});
+
+		it("covers a subdomain of the mailbox's domain", async () => {
+			triage.setPreset(ctx, "spam", { enabled: true });
+			store({
+				id: "o3",
+				sender: "billing@mail.example.org",
+				body: "<p>Payment received. Your subscription is active.</p>",
+				headers: { "Authentication-Results": "mx.cloudflare.net; dmarc=pass header.from=mail.example.org" },
+			});
+			await run("o3", high());
+			expect(folderOf("o3")).toBe("inbox");
+		});
+
+		it("does not cover a forged From on the mailbox's domain", async () => {
+			triage.setPreset(ctx, "spam", { enabled: true });
+			const phish = "<p>Your example.org password expired. Sign in here to keep your account.</p>";
+			store({ id: "f1", sender: "it-desk@example.org", body: phish });
+			store({ id: "f2", sender: "it-desk@example.org", body: phish, headers: { "Authentication-Results": "mx.cloudflare.net; spf=fail; dmarc=fail header.from=example.org" } });
+			// A pass the sender wrote itself, under a name that is not our MX.
+			store({ id: "f3", sender: "it-desk@example.org", body: phish, headers: { "Authentication-Results": "mx.attacker.example; dmarc=pass header.from=example.org" } });
+			for (const id of ["f1", "f2", "f3"]) {
+				await run(id, high());
+				expect(folderOf(id)).toBe("spam");
+			}
+		});
+
+		it("does not cover authenticated mail from someone else's domain", async () => {
+			triage.setPreset(ctx, "spam", { enabled: true });
+			store({
+				id: "x1",
+				sender: "winner@prize.example",
+				body: "<p>You have won.</p>",
+				headers: { "Authentication-Results": "mx.cloudflare.net; dmarc=pass header.from=prize.example" },
+			});
+			await run("x1", high());
+			expect(folderOf("x1")).toBe("spam");
+		});
+
+		it("believes the stored check over the headers", async () => {
+			triage.setPreset(ctx, "spam", { enabled: true });
+			store({ id: "s9", sender: "notifications@example.org", body: signup, headers: passed });
+			db.prepare(`UPDATE emails SET sender_auth = 0 WHERE id = 's9'`).run();
+			await run("s9", high());
+			expect(folderOf("s9")).toBe("spam");
+		});
+
+		it("reads the mailbox's address from the queue row inside an alarm, where the object has no name", async () => {
+			const nameless = { ...ctx, id: {} } as unknown as DurableObjectState;
+			triage.setPreset(nameless, "spam", { enabled: true });
+			store({ id: "q1", sender: "notifications@example.org", body: signup, headers: passed });
+			store({ id: "q2", sender: "notifications@example.org", body: signup, headers: passed });
+			triage.enqueueTriage(nameless, "q1", "founder@example.org");
+			await drainTriageQueue(
+				high(),
+				stubFor(nameless),
+				{ take: (n) => triage.takeTriageBatch(nameless, n), finish: (id, outcome) => triage.finishTriage(nameless, id, outcome) },
+				settings(),
+			);
+			expect(folderOf("q1")).toBe("inbox");
+			expect(labelsOf("q1")).toEqual([{ name: "Spam", source: "ai" }]);
+			// With no queue row and no name there is nothing to compare with: the guard stands aside.
+			expect(triage.isOwnAuthenticatedMail(nameless, "q2")).toBe(false);
+		});
+
+		it("leaves a header-based move alone: that is the user's own choice of folder", async () => {
+			const row = triage.setPreset(ctx, "notifications", { enabled: true, moveToFolder: "archive" })!;
+			store({ id: "h1", sender: "notifications@example.org", body: signup, headers: passed });
+			expect(triage.applyTriage(ctx, "h1", [row.id], "heuristic")).toMatchObject({ moved: "archive" });
+		});
 	});
 
 	it("learns from moving a filed message back to the Inbox", async () => {

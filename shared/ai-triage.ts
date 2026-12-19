@@ -400,6 +400,15 @@ export interface ClassifyMessage {
 	text: string;
 }
 
+/**
+ * Said whenever a label moves mail, because a wrong pick there hides a real
+ * message. Without it a small model files sign-in codes, invoice notices and
+ * the mailbox's own product notifications as spam (measured on real mail,
+ * December 2026: 25 of 87 ordinary messages on Llama 4 Scout).
+ */
+export const EXPECTED_MAIL_RULE =
+	"A label that moves mail out of the Inbox hides it from the user, so pick one only for unwanted mail from a stranger. Mail the user expects is neither spam nor cold outreach: mail from a service the user has an account with (sign-in links and codes, security and login alerts, invoices and receipts, policy and pricing notices, product updates), and automated notifications from the user's own product or systems (sign-ups, payments, alerts, reports, test messages).";
+
 /** Stable short keys for labels in the prompt, so a label name cannot be spoofed. */
 export function labelKey(index: number): string {
 	return `L${index + 1}`;
@@ -448,6 +457,7 @@ export function buildClassifyRequest(input: {
 			? `Pick the labels that clearly apply, at most ${MAX_LABELS_PER_MESSAGE}, or none. Labels:\n${labelLines.join("\n")}`
 			: "There are no labels to apply; return an empty labels array.",
 		examples.length > 0 ? `Past corrections from the user (follow them for similar mail):\n${examples.join("\n")}` : "",
+		labels.some((l) => l.moveToFolder) ? EXPECTED_MAIL_RULE : "",
 		labels.some((l) => l.moveToFolder)
 			? "Also say how sure you are that the labels you picked are right (label_confidence: high, medium, low). Say high only when the email clearly fits, never for mail that could be from a real customer, partner or someone the user knows."
 			: "",

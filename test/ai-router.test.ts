@@ -132,7 +132,7 @@ describe("every role resolves to today's Workers AI model", () => {
 		summary: "@cf/meta/llama-4-scout-17b-16e-instruct",
 		followup_classifier: "@cf/meta/llama-4-scout-17b-16e-instruct",
 		injection_scanner: "@cf/meta/llama-4-scout-17b-16e-instruct",
-		triage: "@cf/meta/llama-4-scout-17b-16e-instruct",
+		triage: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
 		draft_verifier: "@cf/meta/llama-4-scout-17b-16e-instruct",
 		embeddings: "@cf/baai/bge-m3",
 	};
@@ -144,7 +144,7 @@ describe("every role resolves to today's Workers AI model", () => {
 			"@cf/openai/gpt-oss-120b",
 			"@cf/meta/llama-4-scout-17b-16e-instruct",
 			"@cf/meta/llama-4-scout-17b-16e-instruct",
-			"@cf/meta/llama-4-scout-17b-16e-instruct",
+			"@cf/meta/llama-3.3-70b-instruct-fp8-fast",
 			"@cf/meta/llama-4-scout-17b-16e-instruct",
 			"@cf/meta/llama-4-scout-17b-16e-instruct",
 		]);

@@ -12,8 +12,8 @@
  * `output_dimensions`. It does not list JSON mode. Workers AI's JSON mode docs
  * name the models that support `response_format`
  * (https://developers.cloudflare.com/workers-ai/json-mode/); in practice the
- * function-calling models accept it too, which is why triage has always run on
- * Llama 4 Scout. So JSON is "provider" for the documented models, "hint" for
+ * function-calling models accept it too, which is how triage ran on Llama 4
+ * Scout until December 2026. So JSON is "provider" for the documented models, "hint" for
  * function-calling models, and unknown otherwise: a hint never unlocks
  * triage, Test does.
  *
@@ -56,8 +56,14 @@ export const SUMMARY_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
 export const INJECTION_SCANNER_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
 /** Yes/no needs no more than the scanner's model. */
 export const EXPECTS_REPLY_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
-/** Llama 4 Scout accepts `response_format`; the triage answer is a handful of enum values. */
-export const TRIAGE_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
+/**
+ * The triage classifier. Llama 4 Scout was the default until December 2026: on real
+ * mail it called 29% of ordinary messages spam with "high" confidence (sign-in
+ * codes, invoice notices, the mailbox's own product notifications), and a label
+ * with a folder moved them. Llama 3.3 70B gets the same sample right at the
+ * same speed, and is documented for `response_format` (JSON mode).
+ */
+export const TRIAGE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 /** The draft verifier's model. */
 export const VERIFIER_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
 
@@ -125,7 +131,8 @@ export interface WorkersAiCatalogue {
 export const JSON_MODE_DOCUMENTED = new Set([
 	"@cf/meta/llama-3.3-70b-instruct-fp8-fast",
 	"@cf/meta/llama-3.1-8b-instruct",
-	// In production since triage shipped: `response_format` with a JSON schema.
+	// Triage's model until December 2026, so in production with `response_format` and a JSON schema.
+	"@cf/meta/llama-4-scout-17b-16e-instruct",
 	TRIAGE_MODEL,
 ]);
 
