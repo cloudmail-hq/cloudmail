@@ -37,8 +37,10 @@ a change to what a licence covers.
   `@cf/meta/llama-4-scout-17b-16e-instruct` (already used for triage) for
   summaries, reply detection and the injection check. Nothing to do: a
   deployment that picked no model in Settings → AI providers uses the new
-  ones as soon as it updates. If you picked a retired model there, such as
-  Kimi K2.5 or K2.6, pick another; calls to it fail.
+  ones as soon as it updates. A model you set yourself is kept: the
+  `SUMMARY_MODEL` variable in your environment and your picks in Settings →
+  AI providers still win over the defaults. If what you set is a retired
+  model, such as Kimi K2.5 or K2.6, change it; calls to it fail.
 - The built-in model lists no longer offer models Cloudflare has retired.
 
 ## 1.26.1 - 2026-12-19
