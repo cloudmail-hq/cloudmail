@@ -25,7 +25,7 @@ is a gap in the product rather than a reason to reach for another surface.
 
 - **Frontend:** React 19, React Router v7, Tailwind CSS v4, Zustand, TanStack Query, TipTap, Radix primitives, `lucide-react`
 - **Backend:** Hono, Cloudflare Workers, Durable Objects (SQLite), R2, Email Routing
-- **AI Agent:** Cloudflare Agents SDK (`AIChatAgent`), AI SDK v7, Workers AI (`@cf/moonshotai/kimi-k2.5`), `react-markdown` + `remark-gfm`
+- **AI Agent:** Cloudflare Agents SDK (`AIChatAgent`), AI SDK v7, Workers AI (`@cf/openai/gpt-oss-120b`), `react-markdown` + `remark-gfm`
 - **Auth:** Built-in email + password sign-in (scrypt, TOTP 2FA, API tokens) with per-mailbox authorization; Cloudflare Access as an optional legacy mode. See [Security model](#security-model) and [Authorization](#authorization)
 
 ## Local development
@@ -400,7 +400,7 @@ If you suspect a breach, follow [docs/security/breach-runbook.md](security/breac
 "Remind me if no reply" on sent mail. Pick 1 day, 3 days, 1 week, Auto, a custom time or Off from the bell beside Send. If nobody else writes into the thread by then, the message returns to the Inbox unread with a **Follow up** label, and **Sent → Awaiting reply** lists every reminder by due date.
 
 - **Cancelled by a reply.** Any inbound message in the thread ends the reminder. Out-of-office replies, bounces, list mail and Spam don't count. Replying again yourself restarts the same clock. Dismissing a fired reminder puts the message back where it was.
-- **Auto** runs a small Workers AI yes/no classifier (`@cf/meta/llama-3.1-8b-instruct-fp8`) on your text with quoted history stripped. It sets a 3-day reminder only when the message asks a question or requests an action. If the model fails, no reminder is set.
+- **Auto** runs a small Workers AI yes/no classifier (`@cf/meta/llama-4-scout-17b-16e-instruct`) on your text with quoted history stripped. It sets a 3-day reminder only when the message asks a question or requests an action. If the model fails, no reminder is set.
 - **Per mailbox** (Settings → Follow-up reminders): the default for new messages (off, 3 days or auto), and an optional nudge draft written by the agent when a reminder fires. The draft goes to Drafts and is never sent automatically.
 - **API:** send bodies take `followup: {mode: "off"|"manual"|"auto", delay_seconds?|at?}`. Omit it to use the mailbox default. The routes are `GET /mailboxes/:id/followups`, `POST /emails/:id/followup` and `POST /emails/:id/followup/cancel`. MCP adds `list_awaiting_reply` and `set_followup`. The CLI is `cloudmail followup list|set|cancel`.
 
@@ -426,7 +426,7 @@ There is no Gmail API import yet. The next step is an OAuth import behind an ope
 Every conversation gets a one-line AI summary (at most 120 characters) and 3 bullets, like Gmail's summary card. The message list shows the one-liner in place of the snippet, marked with a sparkle. The reader shows a collapsible "Summary" card at the top with the bullets, which cover the whole thread so far. A message with only 2 real points shows 2; nothing is invented to fill the third. Messages with almost no text (under about 20 characters) get none. A conversation without bullets yet shows a **Summarize** button that generates them on demand, within the daily cap.
 
 - **When:** in the background, a few seconds after mail is received or sent, from a per-mailbox queue drained by the mailbox Durable Object's alarm. A summary is only regenerated when the conversation's message count changes. The newest 200 conversations of an existing mailbox are backfilled once, under the same cap.
-- **Models:** Workers AI through the existing `AI` binding. One call to `@cf/meta/llama-3.1-8b-instruct-fp8` in JSON mode returns `{line, bullets}`. If JSON mode fails, the call is retried once as plain text. Set the optional `SUMMARY_MODEL` var to use another model; pick one that supports JSON mode. Input is cut down first: quoted replies, signatures and markup are stripped, each message is truncated, and the whole thread is capped at about 6,000 characters.
+- **Models:** Workers AI through the existing `AI` binding. One call to `@cf/meta/llama-4-scout-17b-16e-instruct` in JSON mode returns `{line, bullets}`. If JSON mode fails, the call is retried once as plain text. Set the optional `SUMMARY_MODEL` var to use another model; pick one that supports JSON mode. Input is cut down first: quoted replies, signatures and markup are stripped, each message is truncated, and the whole thread is capped at about 6,000 characters.
 - **Safety:** Spam and Trash are never summarised. The prompt-injection scanner runs on exactly the text the summariser would see. If it trips, the stored summary is "Summary unavailable: message contains instructions aimed at AI". Summaries are display text and are rendered as plain text only.
 - **Cost:** one model call per summary (plus the small injection scan), and the per-mailbox daily cap (default 300) counts each one, whether it comes from live mail, the backfill or the Summarize button. Bulk or automated mail (`List-Id`, `List-Unsubscribe`, `Precedence: bulk`, `Auto-Submitted`, `noreply` senders) is summarised by default. Admins can switch it off (`bulkSummaries`; the old `bulkOneLiners` name is still accepted), switch summaries off entirely, and change the cap. These live at Settings → AI assistant, or `GET`/`PUT /api/v1/ai/settings`.
 
@@ -484,7 +484,7 @@ The built-in card has one row per role, with its model and a picker fed by Cloud
 - **Checks.** The same rules as gateway picks. Agent chat and auto-draft need function calling. Triage needs JSON mode that is either documented or tested: Cloudflare's catalogue doesn't list JSON mode, so for function-calling models it is only inferred until Test passes. A refused pick says why.
 - **Locked.** The prompt-injection scanner's model is shown but can't be changed.
 - **Embeddings.** Only models that return 1024-dimension vectors (the search index's size) are accepted. Even a same-size model maps text differently, so a change needs confirmation. Each mailbox then notices the new model on its next semantic run, queues its old vectors for deletion and re-embeds its indexed mail in the background, under the daily embedding cap. Full-text search keeps working while that runs. A mailbox that hasn't switched yet is searched with full-text only, so a query is never compared with another model's vectors. A temporary Workers AI fallback for a failing gateway never triggers a re-index. Models of another size are refused instead of re-creating the Vectorize index.
-- **Retiring models.** When a role's model is no longer in Cloudflare's catalogue (today `@cf/moonshotai/kimi-k2.5`, the agent model), the row shows "Not in Cloudflare's current catalogue — may be retired" and suggests the nearest newer listed model (`kimi-k2.6`). Nothing switches automatically.
+- **Retiring models.** When a role's model is no longer in Cloudflare's catalogue, the row shows "Not in Cloudflare's current catalogue — may be retired" and suggests the nearest newer listed model. Nothing switches automatically. A retired model fails every call (Workers AI error 5028), so pick a listed one.
 
 The picks are stored additively in `ai/providers.json` as `workersAi.models` and apply wherever a role runs on Workers AI: no active gateway, the embeddings exception, or fallback. Precedence for summaries is: the pick, then the `SUMMARY_MODEL` var, then the default.
 
@@ -495,7 +495,7 @@ CLI:
 ```sh
 cloudmail ai status                         # where AI runs, each role's model, calls this month
 cloudmail ai models list --task text        # or --task embeddings
-cloudmail ai route agent_chat @cf/moonshotai/kimi-k2.6 --provider workers-ai
+cloudmail ai route agent_chat @cf/openai/gpt-oss-120b --provider workers-ai
 cloudmail ai route summary --reset --provider workers-ai
 cloudmail ai route embeddings @cf/baai/bge-large-en-v1.5 --provider workers-ai --confirm-reindex
 ```

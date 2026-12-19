@@ -183,7 +183,7 @@ describe("EmailAgent.onChatMessage on AI SDK v7", () => {
 		expect(calls).toHaveLength(2);
 		for (const call of calls) {
 			expect(call.model).toBe(AGENT_MODEL);
-			expect(call.model).toBe("@cf/moonshotai/kimi-k2.5");
+			expect(call.model).toBe("@cf/openai/gpt-oss-120b");
 			const system = call.input.messages.filter((m: { role: string }) => m.role === "system");
 			expect(system).toHaveLength(1);
 			expect(call.input.messages[0].role).toBe("system");

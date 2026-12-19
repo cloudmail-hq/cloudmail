@@ -159,7 +159,7 @@ The injection_scanner's model is fixed.
 For a gateway's models use ` + "`cloudmail ai provider route`" + `.
 ` + personOnly),
 		Example: exampleBlock(
-			"cloudmail ai route agent_chat @cf/moonshotai/kimi-k2.6 --provider workers-ai",
+			"cloudmail ai route agent_chat @cf/openai/gpt-oss-120b --provider workers-ai",
 			"cloudmail ai route summary --reset --provider workers-ai",
 			"cloudmail ai route embeddings @cf/baai/bge-large-en-v1.5 --provider workers-ai --confirm-reindex",
 		),

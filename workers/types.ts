@@ -109,7 +109,7 @@ export interface Env extends Cloudflare.Env {
 	CF_ACCOUNT_ID?: string;
 	/**
 	 * Workers AI model id for thread summaries (one call for the one-liner and
-	 * the bullets). Unset means `@cf/meta/llama-3.1-8b-instruct-fp8`. Pick a
+	 * the bullets). Unset means `@cf/meta/llama-4-scout-17b-16e-instruct`. Pick a
 	 * model that supports JSON mode; others fall back to a plain-text retry.
 	 */
 	SUMMARY_MODEL?: string;

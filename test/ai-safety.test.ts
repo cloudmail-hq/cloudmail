@@ -160,7 +160,7 @@ describe("isPromptInjection", () => {
 		await isPromptInjection(ai, "<p>a reasonably long body of text</p>");
 
 		expect(run).toHaveBeenCalledWith(
-			"@cf/meta/llama-3.1-8b-instruct-fp8",
+			"@cf/meta/llama-4-scout-17b-16e-instruct",
 			expect.objectContaining({ temperature: 0 }),
 		);
 	});

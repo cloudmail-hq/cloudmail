@@ -73,7 +73,8 @@ function catalogueResponse(): WorkersAiCatalogueResponse {
 		roles: AI_ROLES.map((role) => ({
 			role,
 			modelId: WORKERS_AI_DEFAULTS[role],
-			unlisted: WORKERS_AI_DEFAULTS[role] === "@cf/moonshotai/kimi-k2.5" ? { successor: "@cf/moonshotai/kimi-k2.6" } : null,
+			// As if the agent model had been retired with a newer one listed.
+			unlisted: role === "agent_chat" ? { successor: "@cf/moonshotai/kimi-k2.6" } : null,
 		})),
 	};
 }

@@ -34,18 +34,28 @@ import { WORKERS_AI_MODEL_ID, type AiRole, type WorkersAiTested } from "./ai-pro
 
 // ── Defaults ───────────────────────────────────────────────────────
 
-/** The model the email agent drafts with (workers/agent). */
-export const AGENT_MODEL = "@cf/moonshotai/kimi-k2.5";
-/** Small, fast model for thread summaries. `SUMMARY_MODEL` in the environment overrides it. */
-export const SUMMARY_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8";
 /**
- * The scanner's model. Same model and size as the `-fast` alias it once
- * named, which Workers AI dropped from its catalogue (calling it threw, and
- * the scanner fails closed, so auto-draft was skipped for every message).
+ * The model the email agent drafts with (workers/agent). Kimi K2.5 was the
+ * default until Workers AI retired it on 2026-11-20 (calls fail with 5028);
+ * gpt-oss-120b calls tools in the chat format the agent sends and needs no
+ * Workers Paid plan.
  */
-export const INJECTION_SCANNER_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8";
-/** Yes/no needs no more than the scanner's model; keeps a reminder on every send cheap. */
-export const EXPECTS_REPLY_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8";
+export const AGENT_MODEL = "@cf/openai/gpt-oss-120b";
+/**
+ * Small, fast model for thread summaries. `SUMMARY_MODEL` in the environment
+ * overrides it. Llama 3.1 8B (fp8) was the default until Workers AI retired it
+ * on 2026-11-20; Llama 4 Scout is the model triage already uses, with JSON mode.
+ */
+export const SUMMARY_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
+/**
+ * The scanner's model. Its earlier models were both retired by Workers AI
+ * (the `-fast` alias, then Llama 3.1 8B fp8 on 2026-11-20); a call to a retired
+ * model throws, and the scanner fails closed, so auto-draft was skipped for
+ * every message.
+ */
+export const INJECTION_SCANNER_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
+/** Yes/no needs no more than the scanner's model. */
+export const EXPECTS_REPLY_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
 /** Llama 4 Scout accepts `response_format`; the triage answer is a handful of enum values. */
 export const TRIAGE_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
 /** The draft verifier's model. */
@@ -111,14 +121,10 @@ export interface WorkersAiCatalogue {
 	detail?: string;
 }
 
-/** Models documented as supporting JSON mode (`response_format`). */
+/** Models documented as supporting JSON mode (`response_format`), less those Workers AI has retired. */
 export const JSON_MODE_DOCUMENTED = new Set([
 	"@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-	"@cf/meta/llama-3-8b-instruct",
 	"@cf/meta/llama-3.1-8b-instruct",
-	"@hf/nousresearch/hermes-2-pro-mistral-7b",
-	"@hf/thebloke/deepseek-coder-6.7b-instruct-awq",
-	"@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
 	// In production since triage shipped: `response_format` with a JSON schema.
 	TRIAGE_MODEL,
 ]);
@@ -231,17 +237,14 @@ const p = (id: string, over: Partial<WorkersAiModel> & Pick<WorkersAiModel, "tas
 /**
  * Used when the catalogue can't be read (no token, missing "Workers AI Read"
  * permission, an outage): today's defaults and their listed successors, from
- * the catalogue as of Oct 2026. Every default is in it, so the page never
+ * the catalogue as of Dec 2026. Every default is in it, so the page never
  * flags a default as unlisted just because the search failed.
  */
 export const FALLBACK_CATALOGUE: readonly WorkersAiModel[] = [
 	p("@cf/baai/bge-m3", { task: "Text Embeddings", contextTokens: 60_000, dims: 1024, tools: { value: false, source: "provider" }, json: { value: false, source: "provider" } }),
 	p("@cf/baai/bge-large-en-v1.5", { task: "Text Embeddings", contextTokens: 512, dims: 1024, tools: { value: false, source: "provider" }, json: { value: false, source: "provider" } }),
-	p("@cf/meta/llama-3.1-8b-instruct-fp8", { task: "Text Generation", contextTokens: 32_000 }),
 	p("@cf/meta/llama-3.3-70b-instruct-fp8-fast", { task: "Text Generation", contextTokens: 24_000, tools: { value: true, source: "provider" }, json: { value: true, source: "provider" } }),
 	p("@cf/meta/llama-4-scout-17b-16e-instruct", { task: "Text Generation", contextTokens: 131_000, tools: { value: true, source: "provider" }, json: { value: true, source: "provider" }, vision: true }),
-	p("@cf/moonshotai/kimi-k2.5", { task: "Text Generation", contextTokens: 262_144, tools: { value: true, source: "provider" }, json: { value: true, source: "hint" }, reasoning: true, paid: true }),
-	p("@cf/moonshotai/kimi-k2.6", { task: "Text Generation", contextTokens: 262_144, tools: { value: true, source: "provider" }, json: { value: true, source: "hint" }, reasoning: true, vision: true, paid: true }),
 	p("@cf/openai/gpt-oss-120b", { task: "Text Generation", contextTokens: 128_000, tools: { value: true, source: "provider" }, json: { value: true, source: "hint" }, reasoning: true }),
 ];
 

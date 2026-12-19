@@ -24,7 +24,7 @@ also add their own gateway (any OpenAI- or Anthropic-compatible endpoint) and
 route each feature to one of its models.`,
 		"cloudmail ai status",
 		"cloudmail ai models list --task text",
-		"cloudmail ai route agent_chat @cf/moonshotai/kimi-k2.6 --provider workers-ai",
+		"cloudmail ai route agent_chat @cf/openai/gpt-oss-120b --provider workers-ai",
 		"cloudmail ai provider list",
 	)
 	c.AddCommand(aiStatusCommand(a), aiModelsCommand(a), aiRouteCommand(a), newAIProviderCommand(a))

@@ -24,6 +24,23 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.26.2 - 2026-12-19
+
+### Fixed
+
+- **AI works again on Workers AI.** Cloudflare retired the models cloudmail
+  used by default on 2026-11-20, so every call to them failed. Since then the
+  assistant, auto-drafts, nudges, Ask, the daily brief and writing help
+  stopped answering, thread summaries and reply reminders failed, and the
+  prompt-injection check failed closed, which skipped every auto-draft. The
+  defaults are now `@cf/openai/gpt-oss-120b` for the agent and
+  `@cf/meta/llama-4-scout-17b-16e-instruct` (already used for triage) for
+  summaries, reply detection and the injection check. Nothing to do: a
+  deployment that picked no model in Settings → AI providers uses the new
+  ones as soon as it updates. If you picked a retired model there, such as
+  Kimi K2.5 or K2.6, pick another; calls to it fail.
+- The built-in model lists no longer offer models Cloudflare has retired.
+
 ## 1.26.1 - 2026-12-19
 
 ### Fixed

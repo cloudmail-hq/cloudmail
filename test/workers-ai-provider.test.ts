@@ -509,20 +509,25 @@ describe("settings routes", () => {
 	});
 
 	it("the catalogue route filters by task and flags an unlisted role model with its successor", async () => {
+		// The admin picked a model that Cloudflare has since dropped from its catalogue.
+		catalogue = LIVE;
+		expect((await route({ agent_chat: "@cf/acme/agent-2.2" })).status).toBe(200);
+		const before = stored();
 		catalogue = {
 			source: "live",
 			fetchedAt: "2026-10-29T00:00:00.000Z",
-			models: normaliseCatalogue([...CATALOGUE_ROWS, row("@cf/moonshotai/kimi-k2.6", "Text Generation", { function_calling: "true" })]),
+			models: normaliseCatalogue(CATALOGUE_ROWS.filter((r) => r.name !== "@cf/acme/agent-2.2")),
 		};
+		resetAiProvidersCache();
 		const res = await admin()("/api/v1/ai/providers/workers-ai/models?task=Text%20Embeddings");
 		const body = await json(res);
 		expect(body.models.every((m: { task: string }) => m.task === "Text Embeddings")).toBe(true);
 		const agent = body.roles.find((r: { role: string }) => r.role === "agent_chat");
-		expect(agent).toMatchObject({ modelId: "@cf/moonshotai/kimi-k2.5", unlisted: { successor: "@cf/moonshotai/kimi-k2.6" } });
+		expect(agent).toMatchObject({ modelId: "@cf/acme/agent-2.2", unlisted: { successor: "@cf/acme/agent-2.3-code" } });
 		// Listed defaults carry no warning.
 		expect(body.roles.find((r: { role: string }) => r.role === "embeddings").unlisted).toBeNull();
 		// Never switched automatically.
-		expect(stored()).toBeNull();
+		expect(stored()).toEqual(before);
 	});
 
 	describe("authz", () => {

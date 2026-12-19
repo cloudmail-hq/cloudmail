@@ -123,15 +123,15 @@ function fakeFactory(reply = "from the gateway") {
 
 describe("every role resolves to today's Workers AI model", () => {
 	const expected: Record<AiRole, string> = {
-		agent_chat: "@cf/moonshotai/kimi-k2.5",
-		auto_draft: "@cf/moonshotai/kimi-k2.5",
-		nudge: "@cf/moonshotai/kimi-k2.5",
-		ask_answer: "@cf/moonshotai/kimi-k2.5",
-		daily_brief: "@cf/moonshotai/kimi-k2.5",
-		compose_assist: "@cf/moonshotai/kimi-k2.5",
-		summary: "@cf/meta/llama-3.1-8b-instruct-fp8",
-		followup_classifier: "@cf/meta/llama-3.1-8b-instruct-fp8",
-		injection_scanner: "@cf/meta/llama-3.1-8b-instruct-fp8",
+		agent_chat: "@cf/openai/gpt-oss-120b",
+		auto_draft: "@cf/openai/gpt-oss-120b",
+		nudge: "@cf/openai/gpt-oss-120b",
+		ask_answer: "@cf/openai/gpt-oss-120b",
+		daily_brief: "@cf/openai/gpt-oss-120b",
+		compose_assist: "@cf/openai/gpt-oss-120b",
+		summary: "@cf/meta/llama-4-scout-17b-16e-instruct",
+		followup_classifier: "@cf/meta/llama-4-scout-17b-16e-instruct",
+		injection_scanner: "@cf/meta/llama-4-scout-17b-16e-instruct",
 		triage: "@cf/meta/llama-4-scout-17b-16e-instruct",
 		draft_verifier: "@cf/meta/llama-4-scout-17b-16e-instruct",
 		embeddings: "@cf/baai/bge-m3",
@@ -141,11 +141,11 @@ describe("every role resolves to today's Workers AI model", () => {
 		expect(WORKERS_AI_DEFAULTS).toEqual(expected);
 		expect(Object.keys(WORKERS_AI_DEFAULTS).sort()).toEqual([...AI_ROLES].sort());
 		expect([AGENT_MODEL, SUMMARY_MODEL, EXPECTS_REPLY_MODEL, TRIAGE_MODEL, INJECTION_SCANNER_MODEL, VERIFIER_MODEL]).toEqual([
-			"@cf/moonshotai/kimi-k2.5",
-			"@cf/meta/llama-3.1-8b-instruct-fp8",
-			"@cf/meta/llama-3.1-8b-instruct-fp8",
+			"@cf/openai/gpt-oss-120b",
 			"@cf/meta/llama-4-scout-17b-16e-instruct",
-			"@cf/meta/llama-3.1-8b-instruct-fp8",
+			"@cf/meta/llama-4-scout-17b-16e-instruct",
+			"@cf/meta/llama-4-scout-17b-16e-instruct",
+			"@cf/meta/llama-4-scout-17b-16e-instruct",
 			"@cf/meta/llama-4-scout-17b-16e-instruct",
 		]);
 		expect(EMBEDDING_MODEL).toBe("@cf/baai/bge-m3");
