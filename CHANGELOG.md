@@ -24,6 +24,15 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.25.1 - 2026-12-19
+
+### Fixed
+
+- **CLI help works for commands with a second name.** `cloudmail approval
+  show --help`, `approval policy --help`, `agent-inbox delete --help`,
+  `import file --help` and `attachment get --help` stopped with a template
+  error instead of printing help.
+
 ## 1.25.0 - 2026-12-19
 
 ### Fixed

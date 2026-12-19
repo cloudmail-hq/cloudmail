@@ -34,7 +34,7 @@ const usageTemplate = `Usage:{{if .Runnable}}
   {{.CommandPath}} <command> [flags]{{end}}
 {{if gt (len .Aliases) 0}}
 Aliases:
-  {{.NameAliases}}
+  {{.NameAndAliases}}
 {{end}}{{if .HasExample}}
 Examples:
 {{.Example}}
