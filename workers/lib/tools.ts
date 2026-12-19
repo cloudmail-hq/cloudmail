@@ -2564,6 +2564,7 @@ export async function toolPreviewRule(
 	env: Env,
 	mailboxId: string,
 	input: Pick<RuleInput, "conditions" | "actions" | "match_type" | "trigger" | "unless"> & { limit?: number },
+	canRead: ((mailbox: string) => boolean) | null = null,
 ): Promise<object> {
 	for (const condition of [...input.conditions, ...(input.unless ?? [])]) {
 		const problem = validateCondition(condition);
@@ -2573,6 +2574,8 @@ export async function toolPreviewRule(
 		const problem = validateAction(action);
 		if (problem) return { error: problem };
 	}
+	const targetError = await ruleTargetError(env, mailboxId, input.actions ?? [], canRead);
+	if (targetError) return { error: targetError };
 	const stub = getMailboxStub(env, mailboxId) as unknown as { previewRule(rule: unknown, limit?: number): Promise<object> };
 	return stub.previewRule(
 		{

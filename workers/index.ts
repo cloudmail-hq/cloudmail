@@ -4055,6 +4055,9 @@ app.post("/api/v1/mailboxes/:mailboxId/rules/preview", async (c: AppContext) => 
 		const problem = validateAction(action);
 		if (problem) return c.json({ error: problem, code: "invalid_action" }, 422);
 	}
+	// The same target checks as saving, so a preview never shows a forward or copy that could not happen.
+	const targetProblem = await ruleTargetProblem(c, rule.actions);
+	if (targetProblem) return targetProblem;
 	return c.json(await (c.var.mailboxStub as any).previewRule(rule, body.limit));
 });
 

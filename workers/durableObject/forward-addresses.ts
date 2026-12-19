@@ -84,6 +84,10 @@ export async function requestForwardAddress(
 ): Promise<{ address: string; token: string | null; status: ForwardAddressStatus }> {
 	const address = normalizeForwardAddress(raw);
 	if (!address) throw new ForwardAddressError("Not an email address", "invalid_address");
+	// Hashed first, so the count check and the insert below run with no await
+	// between them and two requests cannot both pass the limit.
+	const token = newForwardToken();
+	const tokenHash = await hashForwardToken(token);
 	const existing = row(ctx, address);
 	if (existing?.status === "verified") return { address, token: null, status: "verified" };
 	if (!existing) {
@@ -92,8 +96,6 @@ export async function requestForwardAddress(
 			throw new ForwardAddressError(`A mailbox may have at most ${MAX_FORWARD_ADDRESSES} forward addresses`, "too_many");
 		}
 	}
-	const token = newForwardToken();
-	const tokenHash = await hashForwardToken(token);
 	ctx.storage.sql.exec(
 		`INSERT INTO forward_addresses (address, status, token_hash, requested_by, requested_at, expires_at, verified_at, source)
 		 VALUES (?1, 'pending', ?2, ?3, ?4, ?5, NULL, 'added')

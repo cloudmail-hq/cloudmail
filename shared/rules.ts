@@ -703,8 +703,10 @@ export function validateCondition(condition: RuleCondition): string | null {
 	if ((condition.value ?? "").length > MAX_RULE_VALUE_LENGTH) {
 		return `Condition values are limited to ${MAX_RULE_VALUE_LENGTH} characters`;
 	}
+	const hasValue = (condition.value ?? "").trim() !== "";
 	if (BOOLEAN_RULE_FIELDS.includes(field)) {
-		return operator === "is_true" || operator === "is_false" ? null : `${field} takes is_true or is_false`;
+		if (operator !== "is_true" && operator !== "is_false") return `${field} takes is_true or is_false`;
+		return hasValue ? `${field} ${operator} takes no value` : null;
 	}
 	if (field === "size") {
 		if (operator !== "greater_than" && operator !== "less_than") return "size takes greater_than or less_than";
@@ -717,7 +719,7 @@ export function validateCondition(condition: RuleCondition): string | null {
 	if (field === "header") {
 		const name = (condition.name ?? "").trim();
 		if (!/^[!-9;-~]{1,100}$/.test(name)) return "A header condition needs the header's name, such as X-Priority";
-		if (operator === "exists") return null;
+		if (operator === "exists") return hasValue ? "exists takes no value" : null;
 	} else if (operator === "exists") {
 		return "exists is only for header conditions";
 	}

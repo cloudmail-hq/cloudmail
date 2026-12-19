@@ -204,6 +204,8 @@ describe("rules: unless, triggers and jobs", () => {
 		expect(validateCondition(cond({ field: "subject", operator: "domain_is", value: "x.com" }))).toMatch(/address/);
 		expect(validateCondition(cond({ field: "auth", operator: "equals", value: "maybe" }))).toMatch(/pass, fail or none/);
 		expect(validateCondition(cond({ field: "subject", operator: "contains", value: "x" }))).toBeNull();
+		expect(validateCondition(cond({ field: "spam", operator: "is_true", value: "false" }))).toMatch(/takes no value/);
+		expect(validateCondition(cond({ field: "header", name: "X-Test", operator: "exists", value: "x" }))).toMatch(/takes no value/);
 		expect(validateAction({ type: "forward", value: "not-an-address" })).toMatch(/email address/);
 		expect(validateAction({ type: "forward", value: "a@b.co" })).toBeNull();
 		expect(validateAction({ type: "set_priority", value: "urgent" })).toMatch(/high or low/);

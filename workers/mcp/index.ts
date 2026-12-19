@@ -2255,7 +2255,9 @@ export class EmailMCP extends McpAgent<Env> {
 				const denied = await who.verifyMailbox(mailboxId, "manageRules");
 				if (denied) return denied;
 				return mcpResult(
-					await toolPreviewRule(env, mailboxId, { trigger, match_type, conditions, unless, actions: actions ?? [], limit } as never),
+					await toolPreviewRule(env, mailboxId, { trigger, match_type, conditions, unless, actions: actions ?? [], limit } as never, (mailbox) =>
+						canDo(who.principal, mailbox, "read"),
+					),
 				);
 			},
 		);
