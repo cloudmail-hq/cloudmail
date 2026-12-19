@@ -87,7 +87,7 @@ import {
 } from "../shared/rules";
 import { FORWARDED_HEADER } from "../shared/forwarding";
 import { normalizeForwardAddress } from "../shared/forward-addresses";
-import { requestForwardConfirmation } from "./lib/forward-notice";
+import { notifyForwardChange, requestForwardConfirmation } from "./lib/forward-notice";
 import {
 	describeDsnFailure,
 	extractOriginalMessageId,
@@ -2147,9 +2147,11 @@ app.put("/api/v1/mailboxes/:mailboxId", async (c) => {
 	};
 	let needsConfirmation = false;
 	if (nextTarget && nextTarget !== previousTarget) {
-		// Keeps the old address working. The one-time notice about it waits for
-		// the owner's approval of its wording, so nothing is sent here yet.
-		await mailboxStub.checkSettingsForward(previousTarget);
+		// Keeps the old address working, and tells the mailbox's people once.
+		const kept = await mailboxStub.checkSettingsForward(previousTarget);
+		if (kept.grandfathered) {
+			c.executionCtx.waitUntil(notifyForwardChange(c.env, { kind: "grandfathered", mailbox: mailboxId, target: kept.grandfathered }));
+		}
 		if (!(await mailboxStub.isForwardVerified(nextTarget))) {
 			if (!hasTokenScope(c.var.principal, "forwarding:manage")) return c.json(FORWARDING_SCOPE_ERROR, 403);
 			needsConfirmation = true;
@@ -5166,7 +5168,7 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 	/**
 	 * The forward address must be confirmed from the address itself (see
 	 * shared/forward-addresses.ts). A forward set before confirmation existed
-	 * is kept, as confirmed.
+	 * is kept, as confirmed, and the mailbox's people are told that one time.
 	 */
 	let forwardConfirmed = false;
 	if (forwardDecision.target && !trust.failed) {
@@ -5174,10 +5176,11 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 			const check = await (stub as unknown as {
 				checkSettingsForward(a: string | null): Promise<{ verified: boolean; grandfathered: string | null }>;
 			}).checkSettingsForward(forwardDecision.target);
-			// A forward kept from before is recorded (`grandfathered`); the
-			// one-time notice about it is not sent yet (it waits for approval
-			// of its wording).
 			forwardConfirmed = check.verified;
+			// A forward kept from before: tell the mailbox's people, once.
+			if (check.grandfathered) {
+				ctx.waitUntil(notifyForwardChange(env, { kind: "grandfathered", mailbox: mailboxId, target: check.grandfathered }));
+			}
 		} catch (e) {
 			console.error(`Forward address check failed for ${mailboxId}:`, (e as Error).message);
 		}
