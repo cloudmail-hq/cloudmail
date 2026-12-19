@@ -144,15 +144,16 @@ export async function runLedgerRules(ctx: DurableObjectState, mailbox: string | 
 export function runFollowupRules(
 	ctx: DurableObjectState,
 	mailbox: string | null,
-	fired: readonly { emailId: string }[],
+	fired: readonly { emailId: string; dueAt: string }[],
 	now: number = Date.now(),
 ): number {
 	if (fired.length === 0) return 0;
 	const list = eventRules(ctx).filter((rule) => rule.trigger === "followup_due");
 	if (list.length === 0) return 0;
 	let written = 0;
-	// A reminder can fire again after it is set again: scope by the day it fired.
-	const day = new Date(now).toISOString().slice(0, 10);
-	for (const reminder of fired) written += applyRules(ctx, list, reminder.emailId, "followup_due", `followup_due:${day}`, mailbox, now);
+	// A reminder set again fires again: scope by its due time, one firing's identity.
+	for (const reminder of fired) {
+		written += applyRules(ctx, list, reminder.emailId, "followup_due", `followup_due:${reminder.dueAt.replace(/\D/g, "")}`, mailbox, now);
+	}
 	return written;
 }

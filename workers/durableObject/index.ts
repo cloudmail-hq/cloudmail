@@ -3245,13 +3245,13 @@ export class MailboxDO extends DurableObject<Env> {
 		const hooks = stub && (!gate || gate.webhookTypes.includes("followup.due")) ? stub : null;
 		const live = stream && (!gate || streamOn(gate, now)) ? stream : null;
 		if (!hooks && !live) return;
-		const day = new Date(now).toISOString().slice(0, 10);
 		const events: { eventId: string; type: WebhookEventType; mailbox: string; payload: string; now: number }[] = [];
 		for (const reminder of fired) {
 			const summary = emailSummaryFor(this.ctx, reminder.emailId);
 			if (!summary) continue;
-			// Stable per reminder and day, so a retried alarm does not send it twice.
-			const eventId = `evt_followup_${reminder.emailId}_${day}`;
+			// Stable per firing (the reminder's due time), so a retried alarm does not
+			// send it twice and a reminder set again sends again.
+			const eventId = `evt_followup_${reminder.emailId}_${reminder.dueAt.replace(/\D/g, "")}`;
 			const payload = buildWebhookPayload({
 				id: eventId,
 				type: "followup.due",
@@ -3263,8 +3263,13 @@ export class MailboxDO extends DurableObject<Env> {
 			events.push({ eventId, type: "followup.due", mailbox, payload: JSON.stringify(payload), now });
 		}
 		if (events.length === 0) return;
-		if (hooks && (await this.wantedWebhookTypes(mailbox)).includes("followup.due")) await hooks.enqueue(events);
-		if (live) await live.publish(events);
+		// Each consumer on its own: one failing must not cost the other its event.
+		await Promise.all([
+			(async () => {
+				if (hooks && (await this.wantedWebhookTypes(mailbox)).includes("followup.due")) await hooks.enqueue(events);
+			})().catch((e) => console.error("followup.due to webhooks failed:", (e as Error).message)),
+			live ? live.publish(events).catch((e) => console.error("followup.due to the stream failed:", (e as Error).message)) : null,
+		]);
 	}
 
 	/** Run due rule jobs in the background; arms the alarm for the rest. Never throws. */

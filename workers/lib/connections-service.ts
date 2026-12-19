@@ -23,7 +23,7 @@ import {
 	type NotifyEvent,
 } from "../../shared/adapters";
 
-export type ServiceError = { ok: false; status: 403 | 404 | 409 | 422 | 502; error: string; code?: string };
+export type ServiceError = { ok: false; status: 403 | 404 | 409 | 422 | 502 | 503; error: string; code?: string };
 
 export interface ConnectorClient {
 	sendTest(e: NotifyEvent): Promise<{ ok: boolean; status: number | null; error: string | null }>;
@@ -195,7 +195,13 @@ export async function pairConnection(
 		return { ok: false, status: 422, error: `${ADAPTERS[connection.adapter].label} connections are not paired`, code: "not_pairable" };
 	}
 	const listed = await connectorClient(env, connection.id)!.pairChats();
-	if (!listed.ok) return { ok: false, status: 502, error: listed.error, code: "pair_failed" };
+	if (!listed.ok) {
+		// A refused token is for a person to fix; a busy or unreachable Telegram passes.
+		const transient = listed.status === null || listed.status === 429 || listed.status === 413 || listed.status >= 500;
+		return transient
+			? { ok: false, status: 503, error: listed.error, code: "pair_unavailable" }
+			: { ok: false, status: 502, error: listed.error, code: "pair_failed" };
+	}
 	const wanted = chatId?.trim();
 	if (!wanted) return { ok: true, chats: listed.chats, connection };
 	const chat = listed.chats.find((x) => x.id === wanted);

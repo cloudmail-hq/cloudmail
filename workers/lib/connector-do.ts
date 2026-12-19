@@ -273,12 +273,14 @@ export class ConnectorDO extends DurableObject<Env> {
 		const { telegramUpdatesRequest, chatsFromUpdates } = await import("./adapters/telegram");
 		try {
 			const response = await (this.deps.fetch ?? fetch)(telegramUpdatesRequest(token), { redirect: "manual", signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
-			const body = (await response.text().catch(() => "")).slice(0, 256 * 1024);
+			const body = await response.text().catch(() => "");
+			// Never cut and parse: a cut answer would read as "no chats".
+			if (body.length > 4 * 1024 * 1024) return { ok: false, status: 413, error: "Telegram's answer was too large to read. Try again in a minute." };
 			if (response.status === 409) {
 				return { ok: false, status: 409, error: "This bot has a webhook set, so its messages cannot be read here. Remove the webhook (deleteWebhook) or use another bot." };
 			}
 			if (response.status === 401 || response.status === 404) return { ok: false, status: response.status, error: "Telegram refused the bot token." };
-			if (!response.ok) return { ok: false, status: response.status, error: `Telegram answered ${response.status}.` };
+			if (!response.ok) return { ok: false, status: response.status, error: `Telegram answered ${response.status}. Try again in a minute.` };
 			return { ok: true, chats: chatsFromUpdates(body) };
 		} catch (e) {
 			return { ok: false, status: null, error: ((e as Error).message || "request failed").split(token).join("…") };

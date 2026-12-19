@@ -630,7 +630,9 @@ function PairPanel({
 							<li key={chat.id} className="flex items-center gap-2 py-1.5">
 								<div className="min-w-0 flex-1">
 									<p className="break-words text-sm text-text-primary">{chat.name}</p>
-									<p className="text-xs text-text-secondary">{CHAT_TYPE[chat.type] ?? chat.type}</p>
+									<p className="break-all text-xs text-text-secondary">
+										{CHAT_TYPE[chat.type] ?? chat.type} · {chat.id}
+									</p>
 								</div>
 								{current ? (
 									<Pill tone="success">Paired</Pill>

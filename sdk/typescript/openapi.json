@@ -19734,6 +19734,9 @@
 					},
 					"502": {
 						"$ref": "#/components/responses/BadGateway"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
 					}
 				},
 				"x-token-scope": "webhooks:manage"

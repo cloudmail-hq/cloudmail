@@ -832,7 +832,7 @@ Webhooks let a SaaS backend or an agent react to mail without polling. Add an en
 | `message.bounced` | A permanent bounce arrived, from a DSN or the delivery reconciler. |
 | `message.opened` | The tracking pixel was loaded. |
 | `message.clicked` | A tracked link was followed (`data.detail.url` names it). |
-| `followup.due` | A follow-up reminder on sent mail came due with no reply (`data` is the sent message, `data.detail.recipient` who it went to). Sent once when the reminder fires, id `evt_followup_<email id>_<day>`. |
+| `followup.due` | A follow-up reminder on sent mail came due with no reply (`data` is the sent message, `data.detail.recipient` who it went to). Sent once when the reminder fires, id `evt_followup_<email id>_<due time digits>`. Unlike other events it is handed over once and not retried if that hand-off fails (the reminder itself is already back in the inbox). |
 | `deliverability.warning` | A sending domain's 7-day spam complaint rate crossed 0.1%, or its bulk sending was paused at 0.3%. Sent once per rise. `data` is `{domain, level, spam_rate, complaints, delivered, window_days, bulk_paused, reason, source}` instead of a message summary. |
 | `usage.budget_exceeded` | The projected monthly Workers AI or Email Service cost passed the budget set in **Analytics → Usage**. Checked hourly, sent once per month per kind. `data` is `{kind, month, projected_usd, threshold_usd, used, unit}`. |
 

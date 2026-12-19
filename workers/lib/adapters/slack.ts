@@ -24,10 +24,11 @@ export const slackAdapter: Adapter = {
 	type: "slack",
 
 	render(event: NotifyEvent, secret: string, _options: ConnectionOptions): Request {
-		const subject = slackEscape(clip(titleLine(event), 250));
+		// Clipped after escaping: "&" grows to five characters, and a section's text may be 3,000.
+		const subject = clip(slackEscape(clip(titleLine(event), 250)), 600);
 		const people = peopleLine(event);
 		const from = slackEscape(clip(people.value, 300));
-		const snippet = slackEscape(clip(event.snippet, 600));
+		const snippet = clip(slackEscape(clip(event.snippet, 600)), 2000);
 		// The link is ours (the app's own address), so it may be a mrkdwn link.
 		const title = event.link ? `<${event.link}|${subject}>` : subject;
 		const context = [`${people.label} ${from}`, `mailbox ${slackEscape(event.mailbox)}`, ...(event.rule ? [`rule ${slackEscape(clip(event.rule, 100))}`] : [])].join(" · ");
@@ -36,8 +37,9 @@ export const slackAdapter: Adapter = {
 			unfurl_links: false,
 			unfurl_media: false,
 			blocks: [
-				{ type: "section", text: { type: "mrkdwn", text: `*${title}*${snippet ? `\n${snippet}` : ""}` } },
-				{ type: "context", elements: [{ type: "mrkdwn", text: context }] },
+				// verbatim: Slack does not turn plain "@here" or "#channel" into mentions or links.
+				{ type: "section", text: { type: "mrkdwn", text: `*${title}*${snippet ? `\n${snippet}` : ""}`, verbatim: true } },
+				{ type: "context", elements: [{ type: "mrkdwn", text: clip(context, 2000), verbatim: true }] },
 			],
 		};
 		return new Request(secret, {

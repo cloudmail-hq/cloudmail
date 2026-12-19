@@ -378,6 +378,8 @@ export interface FiredFollowup {
 	threadId: string;
 	subject: string | null;
 	recipient: string | null;
+	/** When it was due: with the email id, one firing's identity (a reminder set again fires again). */
+	dueAt: string;
 }
 
 /**
@@ -479,6 +481,7 @@ export function processDueFollowups(ctx: DurableObjectState, now = new Date()): 
 				threadId: row.thread_id,
 				subject: row.subject,
 				recipient: row.recipient,
+				dueAt: String(row.followup_at),
 			});
 		} catch (e) {
 			// One bad row must not strand the rest of the batch.

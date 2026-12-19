@@ -690,6 +690,14 @@ describe("new adapters: rendering and answers", () => {
 		expect(slackAdapter.classify(429, new Headers({ "retry-after": "2" }), "")).toMatchObject({ kind: "retry", retryAfterMs: 2000 });
 	});
 
+	it("Slack keeps plain @here and #channel as text, and stays under 3,000 characters after escaping", async () => {
+		const req = slackAdapter.render({ ...EVENT, snippet: "&".repeat(600) + " @here" }, SLACK, {});
+		const body = (await req.json()) as { blocks: { text?: { text: string; verbatim?: boolean }; elements?: { verbatim?: boolean }[] }[] };
+		expect(body.blocks[0]!.text!.verbatim).toBe(true);
+		expect(body.blocks[1]!.elements![0]!.verbatim).toBe(true);
+		expect(body.blocks[0]!.text!.text.length).toBeLessThanOrEqual(3000);
+	});
+
 	it("Telegram sends plain text to the paired chat, and refuses to render unpaired", async () => {
 		expect(() => telegramAdapter.render(EVENT, BOT, {})).toThrow(/paired/);
 		const req = telegramAdapter.render({ ...EVENT, trigger: "bounced", to: "ann@example.com" }, BOT, { chatId: "-1001" });

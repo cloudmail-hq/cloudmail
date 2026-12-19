@@ -6179,7 +6179,7 @@ const routes: RouteDef[] = [
 			"Without `chatId`, lists the chats that wrote to the bot lately (Telegram's getUpdates). With `chatId` from that list, pairs it; a chat that never wrote to the bot is refused. Pairing lifts a \"pair a chat first\" pause.",
 		body: obj({ chatId: str({ maxLength: 40 }) }),
 		responses: { 200: json(obj({ chats: arr(ref("TelegramChat")), connection: ref("Connection") }, ["chats", "connection"])) },
-		errors: [404, 409, 422, 502],
+		errors: [404, 409, 422, 502, 503],
 	},
 	{
 		method: "DELETE",
