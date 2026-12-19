@@ -119,6 +119,9 @@ describe("rule template replies", () => {
 		expect(rulesStore.claimRuleReply(c, "r1", "jo@client.com", t0 + 60_000)).toBe(false);
 		expect(rulesStore.claimRuleReply(c, "r2", "jo@client.com", t0 + 60_000)).toBe(true);
 		expect(rulesStore.claimRuleReply(c, "r1", "jo@client.com", t0 + rulesStore.RULE_REPLY_COOLDOWN_MS)).toBe(true);
+		// A refused send gives the claim back.
+		rulesStore.releaseRuleReply(c, "r1", "jo@client.com");
+		expect(rulesStore.claimRuleReply(c, "r1", "jo@client.com", t0 + rulesStore.RULE_REPLY_COOLDOWN_MS + 1)).toBe(true);
 	});
 });
 

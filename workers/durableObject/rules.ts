@@ -535,3 +535,8 @@ export function claimRuleReply(ctx: DurableObjectState, ruleId: string, recipien
 	);
 	return true;
 }
+
+/** Undo a claim whose send was refused before anything left (see `claimRuleReply`). */
+export function releaseRuleReply(ctx: DurableObjectState, ruleId: string, recipient: string): void {
+	ctx.storage.sql.exec(`DELETE FROM rule_reply_log WHERE rule_id = ? AND recipient = ?`, ruleId, recipient.trim().toLowerCase());
+}

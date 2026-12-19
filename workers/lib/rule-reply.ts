@@ -28,6 +28,8 @@ export interface RuleTemplateReply {
 	inboundMessageId: string | null;
 	/** True at most once per sender per rule per day (MailboxDO `claimRuleReply`). */
 	claim: (ruleId: string, recipient: string) => Promise<boolean>;
+	/** Gives the claim back (MailboxDO `releaseRuleReply`). */
+	release: (ruleId: string, recipient: string) => Promise<void>;
 }
 
 /** Send one rule template reply. Returns what happened; throws only when sending failed. */
@@ -59,6 +61,10 @@ export async function sendRuleTemplateReply(
 	};
 	const gate = await preSend(env, { kind: "automated", from: input.mailboxId, mailboxId: input.mailboxId, to: input.target, text, html, headers });
 	if (!gate.ok) {
+		// Refused before anything was sent: give the day's claim back, so the
+		// sender's next message can still be answered. A failed send below
+		// keeps it, since the reply may have gone out.
+		await input.release(input.ruleId, input.target).catch(() => {});
 		console.log(`Rule ${input.ruleId} template reply to ${input.target} not sent: ${gate.error}`);
 		return "refused";
 	}

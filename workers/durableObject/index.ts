@@ -101,7 +101,6 @@ import {
 	gateSupersedes,
 	hooksWantInbound,
 	hooksWantLedger,
-	hooksWantReply,
 	parseGate,
 	streamOn,
 	wantsInbound,
@@ -3383,6 +3382,11 @@ export class MailboxDO extends DurableObject<Env> {
 		return rules.claimRuleReply(this.ctx, ruleId, recipient);
 	}
 
+	/** Give a claim back when the send was refused outright, so a later message can still get the reply. */
+	async releaseRuleReply(ruleId: string, recipient: string) {
+		rules.releaseRuleReply(this.ctx, ruleId, recipient);
+	}
+
 	async claimAutoReply(recipient: string) {
 		return rules.claimAutoReply(this.ctx, recipient);
 	}
@@ -4259,8 +4263,10 @@ export class MailboxDO extends DurableObject<Env> {
 				const mailbox = this.mailboxAddress() ?? inboundEvent.mailbox;
 				writeOutboxRow(this.ctx, email.id, { ...inboundEvent, mailbox }, storedAt);
 				// `message.reply_received` too, when it replies to mail this mailbox
-				// sent and something may want it (looked up only then).
-				if ((gate === null || hooksWantReply(gate) || streamOn(gate, storedAt)) && this.#repliesToSent(email)) {
+				// sent. Recorded like the received event whatever the gate says, so
+				// a consumer added later still gets it; only messages with
+				// threading headers pay the one local lookup.
+				if (this.#repliesToSent(email)) {
 					writeOutboxRow(this.ctx, email.id, { ...inboundEvent, mailbox, eventId: replyEventId(inboundEvent.eventId) }, storedAt);
 				}
 				// Nothing listens, so no flush will expire the waiting rows: do it here.

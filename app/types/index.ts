@@ -398,4 +398,15 @@ export interface RuleTest {
 	triggerMatched: boolean;
 	conditions: { condition: import("shared/rules").RuleCondition; matched: boolean }[];
 	unless: { condition: import("shared/rules").RuleCondition; matched: boolean }[];
+	/** What the rule would do to the message; null when it does not match. */
+	outcome: {
+		folder?: string;
+		labelIds: string[];
+		markRead: boolean;
+		star: boolean;
+		priority?: "high" | "low";
+		muteThread: boolean;
+		skipAutoDraft: boolean;
+		jobs: { type: "forward" | "copy_to_mailbox"; target: string; ruleId: string }[];
+	} | null;
 }

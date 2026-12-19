@@ -5329,7 +5329,7 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 
 	/**
 	 * A rule's template reply (`reply_with_template`): an acknowledgement or a
-	 * canned answer. The vacation reply's rules apply (never to machines,
+	 * canned answer. The vacation reply's safety rules apply (never to machines,
 	 * lists, system senders, Bcc copies or a bulk sender's bounce address), and
 	 * only to an authenticated sender, only for a new conversation, not for mail
 	 * filed as spam or binned, not for muted threads, group copies or rule
@@ -5346,6 +5346,8 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 		targetFolder !== Folders.SPAM &&
 		targetFolder !== Folders.TRASH
 	) {
+		// Only the safety rules: the vacation reply's own settings (dates,
+		// audience, message) belong to the vacation reply, not to this rule.
 		const gate = decideAutoReply({
 			settings: { enabled: true, message: "template" },
 			mailboxId,
@@ -5373,6 +5375,8 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 					inboundMessageId,
 					claim: (ruleId, recipient) =>
 						(stub as unknown as { claimRuleReply(r: string, t: string): Promise<boolean> }).claimRuleReply(ruleId, recipient),
+					release: (ruleId, recipient) =>
+						(stub as unknown as { releaseRuleReply(r: string, t: string): Promise<void> }).releaseRuleReply(ruleId, recipient),
 				}).catch((e) =>
 					console.error(`Rule ${ruleReply.ruleId} template reply to ${target} failed for ${mailboxId}:`, (e as Error).message),
 				),
