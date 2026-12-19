@@ -284,10 +284,17 @@ func TestDraftUpdateWithADraftOnlyToken(t *testing.T) {
 		t.Errorf("partial sent %+v", p)
 	}
 
+	// to, subject and body alone would still clear cc, bcc and the thread.
+	url, hits = attachServer(t, http.StatusForbidden, false)
+	e = runURL(t, url, "--mailbox", "s@x.com", "draft", "update", "d1", "--to", "a@x.com", "--subject", "S", "--body", "x")
+	if exitOf(e) != fail.Usage || len(posts(hits())) != 0 {
+		t.Errorf("to+subject+body: exit %d, posts %+v", exitOf(e), posts(hits()))
+	}
+
 	// Every field given: nothing to lose, so it saves.
 	url, hits = attachServer(t, http.StatusForbidden, false)
 	if e := runURL(t, url, "--mailbox", "s@x.com", "draft", "update", "d1",
-		"--to", "a@x.com", "--subject", "S", "--body", "x"); e != nil {
+		"--to", "a@x.com", "--cc", "", "--bcc", "", "--subject", "S", "--in-reply-to", "", "--thread", "", "--body", "x"); e != nil {
 		t.Fatalf("full: %v", e)
 	}
 	if p := posts(hits()); len(p) != 1 || p[0].body["to"] != "a@x.com" {

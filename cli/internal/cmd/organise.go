@@ -289,11 +289,14 @@ two drafts rather than an error -- so check the returned id.`),
 			case fail.IsNotFound(gerr):
 			case fail.IsDenied(gerr):
 				// A draft-only token cannot read mail. Saving is still allowed,
-				// but only when nothing would be lost: every field is given.
+				// but only when nothing would be lost: every field the save
+				// replaces is given (an empty value is fine).
 				given := c.Flags().Changed
-				if !given("to") || !given("subject") || !bodyGiven(c) {
-					return fail.Usagef("this credential cannot read draft %s, so the fields you leave out would be cleared", args[0]).
-						WithRemediation("pass --to, --subject and the body (and --cc, --bcc, --thread if it has them), or use a token that can read the mailbox")
+				for _, f := range []string{"to", "cc", "bcc", "subject", "in-reply-to", "thread"} {
+					if !given(f) || !bodyGiven(c) {
+						return fail.Usagef("this credential cannot read draft %s, so the fields you leave out would be cleared", args[0]).
+							WithRemediation("pass every field: --to, --cc, --bcc, --subject, --in-reply-to, --thread (each may be '') and the body; or use a token that can read the mailbox")
+					}
 				}
 				hasFiles = true // unknown: assume it may have some
 			default:
