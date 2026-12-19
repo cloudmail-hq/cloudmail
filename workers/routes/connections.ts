@@ -130,6 +130,11 @@ async function jsonBody(c: AppContext): Promise<unknown | null> {
 	}
 }
 
+/** The store refused a write because the connection changed since it was read (the name may not survive the RPC). */
+function isChanged(e: unknown): boolean {
+	return (e as Error)?.name === "ConnectionChangedError" || /changed meanwhile/.test(String((e as Error)?.message));
+}
+
 const BAD_JSON = { error: "The request body must be JSON", code: "invalid_json" } as const;
 
 connectionRoutes.post("/connections", async (c) => {
@@ -181,7 +186,7 @@ connectionRoutes.patch("/connections/:id", async (c) => {
 			ifUpdatedAt: found.updatedAt,
 		});
 	} catch (e) {
-		if ((e as Error).name === "ConnectionChangedError" || /changed meanwhile/.test((e as Error).message)) {
+		if (isChanged(e)) {
 			return c.json({ error: "The connection changed meanwhile. Load it again.", code: "conflict" }, 409);
 		}
 		throw e;
@@ -193,7 +198,13 @@ connectionRoutes.patch("/connections/:id", async (c) => {
 connectionRoutes.delete("/connections/:id", async (c) => {
 	const found = await loadConnection(c, c.req.param("id"));
 	if (found instanceof Response) return found;
-	await webhookStub(c.env)!.deleteConnection(found.id);
+	try {
+		// Authorized against `found`: refuse if it changed meanwhile (its mailboxes may have grown).
+		await webhookStub(c.env)!.deleteConnection(found.id, found.updatedAt);
+	} catch (e) {
+		if (isChanged(e)) return c.json({ error: "The connection changed meanwhile. Load it again.", code: "conflict" }, 409);
+		throw e;
+	}
 	await audit(c, "connection.delete", found.id, { adapter: found.adapter, name: found.name }, found.mailboxes);
 	return c.body(null, 204);
 });
@@ -232,10 +243,20 @@ connectionRoutes.post("/connections/:id/adopt", async (c) => {
 		return c.json({ error: "Only an administrator can adopt a connection", code: "admin_required" }, 403);
 	}
 	const identity = c.var.principal.identity;
-	const adopted = await webhookStub(c.env)!.adoptConnection(found.id, {
-		id: identity?.id ?? null,
-		kind: identity?.kind === "service" ? "service" : identity ? "user" : null,
-	});
+	let adopted: Connection | null;
+	try {
+		adopted = await webhookStub(c.env)!.adoptConnection(
+			found.id,
+			{
+				id: identity?.id ?? null,
+				kind: identity?.kind === "service" ? "service" : identity ? "user" : null,
+			},
+			found.updatedAt,
+		);
+	} catch (e) {
+		if (isChanged(e)) return c.json({ error: "The connection changed meanwhile. Load it again.", code: "conflict" }, 409);
+		throw e;
+	}
 	await audit(c, "connection.update", found.id, { adapter: found.adapter, adopted: true }, found.mailboxes);
 	return adopted ? c.json(adopted) : c.json({ error: "Connection not found" }, 404);
 });

@@ -44,7 +44,7 @@ export const LOCKED_RETRY_MS = 60 * 60_000;
 export const PARK_RECHECK_MS = 6 * 60 * 60_000;
 
 /** A job being sent is claimed for this long, so an overlapping drain cannot send it too. */
-export const CLAIM_MS = 60_000;
+export const CLAIM_MS = 15_000; // the 10 s send timeout and a margin
 
 /** Within one batch, the connection is read again after this many sends. */
 export const RECHECK_EVERY = 10;
@@ -307,8 +307,9 @@ export class ConnectorDO extends DurableObject<Env> {
 		const next = this.ctx.storage.sql
 			.exec(`SELECT MIN(next_at) AS at FROM notify_jobs WHERE status = 'pending' AND next_at < ?`, PARKED_AT)
 			.toArray()[0] as { at: number | null } | undefined;
+		// Exactly the next due time (not merely earlier): a claim's alarm must not outlive the claim.
 		if (next?.at == null) await this.ctx.storage.deleteAlarm();
-		else await this.armAt(Number(next.at));
+		else await this.ctx.storage.setAlarm(Math.max(Number(next.at), Date.now()));
 	}
 
 	private prune(now: number): void {
@@ -409,14 +410,18 @@ export class ConnectorDO extends DurableObject<Env> {
 					if (!fresh || fresh.connection.updatedAt !== found.connection.updatedAt || fresh.connection.status !== "active" || !fresh.installed) break;
 				}
 				// Claim it, so an overlapping drain (a manual retry during the alarm's) cannot send it too.
+				// A sample keeps PARKED_AT, so a crash mid-send can never turn it into a real notification later.
 				const claimed = this.ctx.storage.sql.exec(
-					`UPDATE notify_jobs SET next_at = ? WHERE id = ? AND status = 'pending' AND (next_at <= ? OR next_at = ?)`,
+					`UPDATE notify_jobs SET next_at = CASE WHEN id LIKE 'test:%' THEN next_at ELSE ? END
+					  WHERE id = ? AND status = 'pending' AND (next_at <= ? OR next_at = ?)`,
 					Date.now() + CLAIM_MS,
 					row.id,
 					Date.now(),
 					PARKED_AT,
 				).rowsWritten;
 				if (!claimed) continue;
+				// If the object dies during the send, the alarm picks the job up when the claim ends.
+				await this.armAt(Date.now() + CLAIM_MS);
 				sent++;
 				const verdict = await this.sendOne(found.connection.adapter, adapter, secret, row, found.connection.mailboxes);
 				if (verdict.kind === "auth") {

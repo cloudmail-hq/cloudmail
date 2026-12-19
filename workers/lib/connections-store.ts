@@ -218,9 +218,10 @@ export class ConnectionStore {
 		return this.get(id);
 	}
 
-	delete(id: string): boolean {
+	delete(id: string, ifUpdatedAt?: string): boolean {
 		const before = this.get(id);
 		if (!before) return false;
+		if (ifUpdatedAt !== undefined && before.updatedAt !== ifUpdatedAt) throw new ConnectionChangedError("The connection changed meanwhile. Load it again.");
 		this.sql.exec(`DELETE FROM connections WHERE id = ?`, id);
 		return true;
 	}
@@ -236,8 +237,10 @@ export class ConnectionStore {
 	}
 
 	/** An administrator takes over a connection paused because its owner lost access. */
-	adopt(id: string, owner: { id: string | null; kind: "user" | "service" | null }, now: number): Connection | null {
-		if (!this.get(id)) return null;
+	adopt(id: string, owner: { id: string | null; kind: "user" | "service" | null }, now: number, ifUpdatedAt?: string): Connection | null {
+		const current = this.get(id);
+		if (!current) return null;
+		if (ifUpdatedAt !== undefined && current.updatedAt !== ifUpdatedAt) throw new ConnectionChangedError("The connection changed meanwhile. Load it again.");
 		this.sql.exec(
 			`UPDATE connections SET created_by = ?, created_by_kind = ?, status = 'active', paused_reason = NULL, updated_at = ? WHERE id = ?`,
 			owner.id,

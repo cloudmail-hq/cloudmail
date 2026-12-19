@@ -1051,7 +1051,7 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 									{spec?.needs === "connection" && connectionsQuery.isLoading && (
 										<p className="mt-1 text-[11px] text-text-tertiary">Loading integrations…</p>
 									)}
-									{spec?.needs === "connection" && !canManageIntegrations && connectionChoices.length === 0 && (
+									{spec?.needs === "connection" && !canManageIntegrations && (
 										<p className="mt-1 text-[11px] text-text-secondary">
 											Only someone who manages integrations can see the connections. Ask an admin.
 										</p>

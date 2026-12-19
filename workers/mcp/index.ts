@@ -3025,7 +3025,12 @@ export class EmailMCP extends McpAgent<Env> {
 				if (!canManageWebhooks(who.principal)) return mcpError("Not permitted: you cannot manage integrations.");
 				const connection = await loadManagedConnection(env, who.principal, connectionId);
 				if (!connection) return mcpError(`Connection "${connectionId}" not found. Use list_connections to see yours.`);
-				await stub.deleteConnection(connection.id);
+				try {
+					await stub.deleteConnection(connection.id, connection.updatedAt);
+				} catch (e) {
+					if (/changed meanwhile/.test((e as Error).message)) return mcpError("The connection changed meanwhile. List it again, then retry.");
+					throw e;
+				}
 				await auditConnection(
 					env,
 					(p) => this.ctx.waitUntil(p),

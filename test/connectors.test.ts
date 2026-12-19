@@ -201,6 +201,9 @@ describe("ConnectionStore", () => {
 		const r2 = store.update(CON, { name: "#b", now: 20_000 })!;
 		expect(r2.updatedAt > r1.updatedAt).toBe(true);
 		expect(() => store.update(CON, { name: "#c", now: 20_000, ifUpdatedAt: r1.updatedAt })).toThrow(/changed meanwhile/);
+		expect(() => store.adopt(CON, { id: "admin", kind: "user" }, 21_000, r1.updatedAt)).toThrow(/changed meanwhile/);
+		expect(() => store.delete(CON, r1.updatedAt)).toThrow(/changed meanwhile/);
+		expect(store.delete(CON, r2.updatedAt)).toBe(true);
 	});
 
 	it("caps a deployment at 50 connections", () => {

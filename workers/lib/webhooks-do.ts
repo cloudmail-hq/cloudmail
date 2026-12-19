@@ -201,14 +201,18 @@ export class WebhookDO extends DurableObject<Env> {
 		return updated;
 	}
 
-	async deleteConnection(id: string): Promise<boolean> {
-		const deleted = this.connections.delete(id);
+	async deleteConnection(id: string, ifUpdatedAt?: string): Promise<boolean> {
+		const deleted = this.connections.delete(id, ifUpdatedAt);
 		if (deleted) this.ctx.waitUntil(this.forgetConnector(id));
 		return deleted;
 	}
 
-	async adoptConnection(id: string, owner: { id: string | null; kind: "user" | "service" | null }): Promise<Connection | null> {
-		const adopted = this.connections.adopt(id, owner, Date.now());
+	async adoptConnection(
+		id: string,
+		owner: { id: string | null; kind: "user" | "service" | null },
+		ifUpdatedAt?: string,
+	): Promise<Connection | null> {
+		const adopted = this.connections.adopt(id, owner, Date.now(), ifUpdatedAt);
 		if (adopted?.status === "active") this.ctx.waitUntil(this.resumeConnector(id));
 		return adopted;
 	}
