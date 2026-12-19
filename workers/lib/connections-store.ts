@@ -79,6 +79,15 @@ export class ConnectionChangedError extends Error {
 	override name = "ConnectionChangedError";
 }
 
+/**
+ * `updated_at` doubles as the connection's revision (pauses and updates are
+ * conditional on it), so every write moves it forward, even two in the same
+ * millisecond.
+ */
+function nextRevision(current: Connection, now: number): number {
+	return Math.max(now, Date.parse(current.updatedAt) + 1);
+}
+
 export class ConnectionStore {
 	constructor(
 		private readonly sql: WebhookSql,
@@ -203,7 +212,7 @@ export class ConnectionStore {
 			patch.secretHint ?? null,
 			resume ? 1 : 0,
 			resume ? 1 : 0,
-			patch.now,
+			nextRevision(current, patch.now),
 			id,
 		);
 		return this.get(id);
@@ -222,7 +231,7 @@ export class ConnectionStore {
 		if (!current || current.status === "paused") return false;
 		// Read before a fix landed (a new credential, an adoption): that fix wins.
 		if (ifUpdatedAt !== undefined && current.updatedAt !== ifUpdatedAt) return false;
-		this.sql.exec(`UPDATE connections SET status = 'paused', paused_reason = ?, updated_at = ? WHERE id = ?`, reason, now, id);
+		this.sql.exec(`UPDATE connections SET status = 'paused', paused_reason = ?, updated_at = ? WHERE id = ?`, reason, nextRevision(current, now), id);
 		return true;
 	}
 
@@ -233,7 +242,7 @@ export class ConnectionStore {
 			`UPDATE connections SET created_by = ?, created_by_kind = ?, status = 'active', paused_reason = NULL, updated_at = ? WHERE id = ?`,
 			owner.id,
 			owner.kind,
-			now,
+			nextRevision(this.get(id)!, now),
 			id,
 		);
 		return this.get(id);

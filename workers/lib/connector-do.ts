@@ -234,9 +234,10 @@ export class ConnectorDO extends DurableObject<Env> {
 	async resume(): Promise<{ resumed: number }> {
 		const now = Date.now();
 		const resumed = this.ctx.storage.sql.exec(
+			// Held jobs only: a job a running drain has claimed (next_at within CLAIM_MS) keeps its claim.
 			`UPDATE notify_jobs SET next_at = ? WHERE status = 'pending' AND next_at > ? AND id NOT LIKE 'test:%'`,
 			now,
-			now,
+			now + CLAIM_MS,
 		).rowsWritten;
 		await this.rearm();
 		return { resumed };

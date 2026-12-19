@@ -196,6 +196,11 @@ describe("ConnectionStore", () => {
 		const c = store.create(input(CON));
 		store.update(CON, { name: "#ops", now: 9000 });
 		expect(() => store.update(CON, { secretCt: "x", now: 9500, ifUpdatedAt: c.updatedAt })).toThrow(/changed meanwhile/);
+		// Two writes in the same millisecond still move the revision.
+		const r1 = store.update(CON, { name: "#a", now: 20_000 })!;
+		const r2 = store.update(CON, { name: "#b", now: 20_000 })!;
+		expect(r2.updatedAt > r1.updatedAt).toBe(true);
+		expect(() => store.update(CON, { name: "#c", now: 20_000, ifUpdatedAt: r1.updatedAt })).toThrow(/changed meanwhile/);
 	});
 
 	it("caps a deployment at 50 connections", () => {
