@@ -3113,7 +3113,8 @@ export class MailboxDO extends DurableObject<Env> {
 				const parsed = JSON.parse(email.email_references);
 				if (Array.isArray(parsed)) candidates.push(...parsed.map(String));
 			} catch {
-				// not JSON: ignore
+				// An older row keeps the header as written: whitespace-separated ids.
+				candidates.push(...email.email_references.split(/\s+/).filter(Boolean));
 			}
 		}
 		return candidates.length > 0 && rulesPreview.isReplyToSent(this.ctx, candidates);
