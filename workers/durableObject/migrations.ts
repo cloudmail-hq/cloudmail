@@ -1590,4 +1590,59 @@ export const mailboxMigrations: Migration[] = [
             DELETE FROM imap_folders;
         `),
 	},
+	{
+		/**
+		 * Rules v2 and rule jobs (see shared/rules.ts):
+		 * - `rule_meta`: a rule's trigger and its `unless` conditions, beside
+		 *   `rules` rather than in it, so code from before reads rules as before.
+		 * - `automation_jobs`: forwards a rule decided on, recorded in the same
+		 *   transaction as the message and run afterwards with retries.
+		 * - `rule_runs`: the last matches per mailbox, for "why did it fire".
+		 * - `forward_addresses`: addresses this mailbox may forward to, each
+		 *   confirmed from the address itself. See shared/forward-addresses.ts.
+		 * Append-only.
+		 */
+		name: "59_automation_rules",
+		sql: txn(`
+            CREATE TABLE IF NOT EXISTS rule_meta (
+                rule_id TEXT PRIMARY KEY,
+                trigger TEXT NOT NULL DEFAULT 'received',
+                unless_json TEXT NOT NULL DEFAULT '[]'
+            );
+            CREATE TABLE IF NOT EXISTS automation_jobs (
+                id TEXT PRIMARY KEY,
+                email_id TEXT NOT NULL,
+                rule_id TEXT,
+                kind TEXT NOT NULL,
+                target TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_at INTEGER NOT NULL,
+                last_error TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_automation_jobs_due ON automation_jobs (status, next_at);
+            CREATE TABLE IF NOT EXISTS rule_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                rule_id TEXT NOT NULL,
+                email_id TEXT NOT NULL,
+                subject TEXT,
+                sender TEXT,
+                actions_json TEXT NOT NULL DEFAULT '[]',
+                at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_rule_runs_rule ON rule_runs (rule_id, id);
+            CREATE TABLE IF NOT EXISTS forward_addresses (
+                address TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                token_hash TEXT,
+                requested_by TEXT,
+                requested_at INTEGER NOT NULL,
+                expires_at INTEGER,
+                verified_at INTEGER,
+                source TEXT NOT NULL DEFAULT 'added'
+            );
+        `),
+	},
 ];

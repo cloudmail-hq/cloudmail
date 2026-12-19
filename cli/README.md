@@ -92,8 +92,12 @@ cloudmail label apply <message-id> <label-id>
 cloudmail mail delete <message-id>
 
 # Automate
+cloudmail rule preview --if automated:is_true --unless sender_known:is_true --then archive
 cloudmail rule create --name Receipts \
     --if subject:contains:receipt --then move_to_folder:archive
+cloudmail forward-address add archive@example.org   # the address confirms from its inbox
+cloudmail rule create --name 'Replies' --when reply_received \
+    --if always:is_true --then forward:archive@example.org
 cloudmail schedule create --to bob@example.com --subject Reminder \
     --text 'As discussed.' --in 4h
 

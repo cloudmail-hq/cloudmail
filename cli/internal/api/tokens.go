@@ -20,6 +20,7 @@ var TokenScopes = []string{
 	"mailboxes:manage",
 	"domains:manage",
 	"webhooks:manage",
+	"forwarding:manage",
 	"admin",
 }
 

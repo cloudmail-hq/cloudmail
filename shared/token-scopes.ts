@@ -23,6 +23,7 @@ export const TOKEN_SCOPES = [
 	"mailboxes:manage",
 	"domains:manage",
 	"webhooks:manage",
+	"forwarding:manage",
 	"admin",
 ] as const;
 
@@ -44,6 +45,7 @@ export const TOKEN_SCOPE_LABELS: Record<TokenScope, string> = {
 	"mailboxes:manage": "Manage mailboxes",
 	"domains:manage": "Manage domains",
 	"webhooks:manage": "Manage webhooks",
+	"forwarding:manage": "Add forward addresses",
 	admin: "Administration",
 };
 
@@ -59,6 +61,8 @@ export const TOKEN_SCOPE_DESCRIPTIONS: Record<TokenScope, string> = {
 	"mailboxes:manage": "Mailbox settings, rules, sender lists and delegates; create or delete mailboxes (admins).",
 	"domains:manage": "Domains, DNS checks, catch-all and aliases (admins).",
 	"webhooks:manage": "Create and manage webhooks.",
+	"forwarding:manage":
+		"Add forward addresses and turn on forwarding to a new address, which sends a mailbox's mail elsewhere. The address still has to confirm. Only give this to integrations you trust.",
 	admin: "Instance administration: users, access grants, branding, preferences, migration.",
 };
 
@@ -69,7 +73,7 @@ export const TOKEN_SCOPE_DESCRIPTIONS: Record<TokenScope, string> = {
  * access" leaves it off. It only means anything alongside `mail:send`; see
  * {@link mayAutoSend}.
  */
-export const EXPLICIT_ONLY_SCOPES: readonly TokenScope[] = ["mail:send:auto", "approvals:manage"];
+export const EXPLICIT_ONLY_SCOPES: readonly TokenScope[] = ["mail:send:auto", "approvals:manage", "forwarding:manage"];
 
 /**
  * Whether a token's scope list allows agent sends without approval: it must

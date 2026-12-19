@@ -145,6 +145,14 @@ func (c *Client) classify(req Request, full string, resp *http.Response, raw []b
 					"run `cloudmail auth whoami` to see them"
 			}
 			return stamp(e)
+		case "forwarding_scope_required":
+			// Adding a forward address sends a mailbox's mail elsewhere, so a
+			// token needs a scope of its own for it, whatever else it holds.
+			e.Code = "FORWARDING_SCOPE_REQUIRED"
+			e.Remediation = "create a token that includes the \"forwarding:manage\" scope " +
+				"(`cloudmail token create <name> --scope forwarding:manage`, from a session or an " +
+				"unscoped token), or add the address in the mailbox's settings in the web app"
+			return stamp(e)
 		case "session_required", "reauth_required":
 			e.Code = strings.ToUpper(body.Code)
 			session := "a signed-in browser session"

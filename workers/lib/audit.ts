@@ -83,6 +83,9 @@ export const AUDIT_ACTIONS = [
 	"mail.destroy",
 	/** Mailbox settings were written — identity, forwarding, auto-reply. */
 	"mailbox.settings",
+	/** A forward address was added (it must still confirm) or removed. */
+	"mailbox.forward_address.add",
+	"mailbox.forward_address.remove",
 	/** A mailbox was created. */
 	"mailbox.create",
 	/** A mailbox was deleted, taking its mail with it. */
@@ -407,6 +410,8 @@ export const AUDIT_CATEGORIES = {
 	mail: ["mail.send", "mail.delete", "mail.destroy"],
 	settings: [
 		"mailbox.settings",
+		"mailbox.forward_address.add",
+		"mailbox.forward_address.remove",
 		"security.policy",
 		"security.imap_bridge",
 		"mailbox.create",

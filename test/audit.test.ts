@@ -448,6 +448,16 @@ function buildApp(options: { identity?: string; grants?: Record<string, unknown>
 				async deleteEmail() {
 					return { trashed: 1, deleted: 0, attachmentKeys: [] };
 				},
+				// A new forwarding address has to confirm first (forward addresses).
+				async checkSettingsForward() {
+					return { verified: false, grandfathered: null };
+				},
+				async isForwardVerified() {
+					return false;
+				},
+				async requestForwardAddress(address: string) {
+					return { address, token: null, status: "pending" };
+				},
 			}),
 		},
 	} as unknown as Env;

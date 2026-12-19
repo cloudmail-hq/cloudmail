@@ -122,6 +122,8 @@ export function useUpdateMailbox() {
 		onSuccess: (_data, { mailboxId }) => {
 			qc.invalidateQueries({ queryKey: queryKeys.mailboxes.detail(mailboxId) });
 			qc.invalidateQueries({ queryKey: queryKeys.mailboxes.all });
+			// A new forwarding address joins the forward-address list, waiting.
+			qc.invalidateQueries({ queryKey: queryKeys.forwardAddresses.list(mailboxId) });
 		},
 	});
 }

@@ -658,6 +658,7 @@ A token can be limited to **scopes** and to specific **mailboxes**. Its effectiv
 | `mailboxes:manage` | mailbox settings, signatures, rules, sender lists, delegates; create or delete mailboxes (admins) |
 | `domains:manage` | domains, DNS verify/provision, catch-all and mailbox aliases, plus the MCP domain tools (administrators only; `admin` also covers it) |
 | `webhooks:manage` | reserved for the webhook API |
+| `forwarding:manage` | add forward addresses, and point mailbox forwarding at a new address. Never implied, not even by full access: give it on purpose. The address still has to confirm |
 | `admin` | administrator routes: access grants, audit log, branding, preferences, migration, user admin |
 
 Tokens created with neither scopes nor mailboxes keep acting with your full authority, as every token did before scopes existed. A token limited to mailboxes but given no scopes holds only the `mail:*` scopes: `admin`, `domains:manage`, `webhooks:manage` and `mailboxes:manage` are never implied and must be listed explicitly. Template and sequence-definition writes from a mailbox-limited token need `admin`, since those are shared by every mailbox. Each token records when and from which IP it was last used. Enforcement is central: scopes are folded into the request's principal, so the REST API, MCP and the agent socket all apply the same intersection. For a bot, you can also invite a dedicated user and grant it only the mailboxes it needs.
@@ -756,6 +757,37 @@ A per-mailbox **recipient allowlist** (addresses, or a domain for anyone there) 
 
 Prefer the allowlist when an integration only ever writes to a known set of recipients.
 
+## Rules and forwarding
+
+Rules act on mail as it arrives: where it is filed, how it is flagged, and whether a copy goes elsewhere. They run top to bottom; `stop_processing` ends the pass. They apply to new mail only.
+
+**When.** `trigger` is `received` (any new mail, the default) or `reply_received` (only replies to a message this mailbox sent, found from the message's `In-Reply-To` and `References`).
+
+**If.** Conditions are `field · operator · value`, all or any of them (`match_type`). Any `unless` condition that matches skips the rule. Text compares ignore case.
+
+| Field | Operators | Notes |
+|---|---|---|
+| `from`, `to`, `cc`, `recipient`, `delivered_to` | contains, not_contains, equals, not_equals, starts_with, ends_with, matches, domain_is | `delivered_to` is the address that routed the mail here: the group, alias or catch-all. `domain_is .example.com` also matches subdomains |
+| `from_domain`, `from_name`, `subject`, `list_id`, `attachment_name`, `attachment_type` | the text operators | `attachment_type` matches the MIME type or the file extension |
+| `body` | contains, not_contains, equals, not_equals, starts_with, ends_with | The plain-text part (or the HTML), first 32 KB |
+| `header` (with `name`) | exists, and the text operators | First 1 KB of the value |
+| `auth` | equals, not_equals | `pass`, `fail` or `none`, from this deployment's own Authentication-Results |
+| `size` | greater_than, less_than | Bytes, or `500k`, `10mb` |
+| `is_list`, `automated`, `is_reply`, `reply_to_sent`, `has_attachment`, `spam`, `sender_known`, `always` | is_true, is_false | `always` matches every message, so "all new mail" is deliberate |
+
+`matches` takes `*` and `?` wildcards and compares the whole value (each address, for address lists). It is not offered for the body. There are no regular expressions. Limits per mailbox: 100 rules; per rule, 20 conditions, 10 `unless` conditions and 20 actions; 25 body or header conditions across all rules.
+
+**Then.** Filing actions: `move_to_folder`, `archive`, `trash`, `mark_spam`, `apply_label`, `mark_read`, `star`, `set_priority`, `mute_thread`, `skip_auto_draft`. Job actions run after the message is stored:
+
+- `forward` sends it to a **confirmed** forward address of this mailbox (below). It is recorded in the same transaction as the message and retried up to three times (1, 5 and 15 minutes). It is not sent for mail whose sender authentication failed, mail forwarded once already, mail filed as spam or binned, or an address that is a mailbox here.
+- `copy_to_mailbox` delivers a copy into another mailbox here that the rule's author can read. The copy gets that mailbox's own rules and events with `via: "copy"`. It does not copy again, and it never draws a vacation reply.
+
+One message causes at most 5 jobs and forwards to at most 3 addresses.
+
+**Try before you save.** `POST /api/v1/mailboxes/:id/rules/preview` runs an unsaved rule over the newest 50 stored messages (up to 200) and says which match and what it would do. `POST /rules/:ruleId/test` with `email_id` explains one message condition by condition. `GET /rules/:ruleId/runs` lists what a rule matched lately (the last 200 matches per mailbox are kept). The CLI is `cloudmail rule preview|test|runs`; MCP has `preview_rule`, `test_rule` and `list_rule_runs`.
+
+**Forward addresses.** Mail is forwarded only to addresses that confirmed from their own inbox, as Gmail does. `POST /api/v1/mailboxes/:id/forward-addresses` with `address` emails it a link from the mailbox, valid for 7 days. The page at the link changes nothing until **Confirm** is pressed, so link scanners cannot confirm. The mailbox's people (administrators, the owner account, and everyone granted the mailbox) are told by email and push when an address is added and when it confirms. With an API token, adding an address, or pointing mailbox forwarding at a new one, needs the `forwarding:manage` scope. Mailbox forwarding (`forwarding.email` in settings) uses the same list: saving a new address returns `forwarding_address` with `status: "pending"`, and nothing is forwarded until it confirms. A forward that was set before confirmation existed keeps working (`source: "grandfathered"`), and the mailbox's people get a one-time notice naming it. `GET` lists the addresses; `DELETE /forward-addresses/:address` removes one. The CLI is `cloudmail forward-address list|add|remove`; MCP has `list_forward_addresses`, `add_forward_address` and `remove_forward_address`.
+
 ## Webhooks
 
 Webhooks let a SaaS backend or an agent react to mail without polling. Add an endpoint at **Settings → Webhooks**, with `cloudmail webhook create`, or through the API, and the app POSTs a signed JSON event to it.
@@ -773,7 +805,7 @@ Webhooks let a SaaS backend or an agent react to mail without polling. Add an en
 
 Each endpoint has a name, an `https://` URL, the events it wants, and either every mailbox or a list. Private, loopback, link-local and internal hosts are refused, and redirects are not followed.
 
-**Groups and aliases.** An endpoint's mailbox list may name a group or alias address, such as `support@`. For `message.received` it then matches mail sent to that address, whichever member mailboxes store a copy. Every member copy of one group message carries the same event `id`, and each endpoint gets it once. The payload says where the mail was addressed: `delivered_to` (the group, alias or catch-all address) and `via` (`direct`, `alias`, `group` or `catch_all`). An endpoint that names member mailboxes still matches each member copy it covers, but is sent the event once.
+**Groups and aliases.** An endpoint's mailbox list may name a group or alias address, such as `support@`. For `message.received` it then matches mail sent to that address, whichever member mailboxes store a copy. Every member copy of one group message carries the same event `id`, and each endpoint gets it once. The payload says where the mail was addressed: `delivered_to` (the group, alias or catch-all address) and `via` (`direct`, `alias`, `group`, `catch_all`, or `copy` for a copy a rule delivered from another mailbox). An endpoint that names member mailboxes still matches each member copy it covers, but is sent the event once.
 
 **Payload.** The body never includes the message itself, only a summary:
 
@@ -904,6 +936,7 @@ Access mode is used when `AUTH_MODE=access`, or when `AUTH_MODE` is unset and bo
 1. Enable [one-click Cloudflare Access](https://developers.cloudflare.com/changelog/post/2025-10-03-one-click-access-for-workers/) on the Worker under **Settings → Domains & Routes**. The modal shows `POLICY_AUD` and `TEAM_DOMAIN`; set both as Worker secrets. `TEAM_DOMAIN` may be the team URL or the full `.../cdn-cgi/access/certs` URL.
 2. **If you use open/click tracking**, add a second, path-scoped Access application for `<your-host>/t` with a single **Bypass — Everyone** policy. Access sits in front of the Worker, so without it the recipient's pixel and link requests get a login redirect. Nothing under `/t` is trusted without a valid HMAC token (see `shared/tracking-token.ts`); `curl -s -o /dev/null -w '%{http_code}' https://<your-host>/t/o/garbage` should reach the Worker rather than return a `302`.
 3. Add the same **Bypass — Everyone** application for `<your-host>/img`, the remote-image proxy. Images load from the sandboxed message frame, which sends no cookies, so without the bypass every allowed image fails. Each `/img` URL carries an expiring HMAC signature the Worker issues only inside an authenticated read.
+4. **If you forward mail**, add the same **Bypass — Everyone** application for `<your-host>/forward-confirm`. The person at a new forward address opens its confirmation link without signing in. The random token in the link is the only credential, and the page changes nothing until its Confirm button is pressed.
 
 In Access mode, while `ADMIN_EMAILS` is unset every caller who passes the Access policy is an administrator of every mailbox, which is how this app originally shipped (`GET /api/v1/me` reports `enforced: false`). Setting `ADMIN_EMAILS` turns per-mailbox enforcement on as described in [Authorization](#authorization). If `ADMIN_EMAILS` is set but nothing parses out of it, enforcement stays **off** and the Worker logs an error on every request, so a malformed value cannot silently switch authorization on while matching nobody.
 

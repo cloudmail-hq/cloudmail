@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/cloudmail-hq/cloudmail/cli/internal/api"
 	"github.com/cloudmail-hq/cloudmail/cli/internal/fail"
 	"github.com/cloudmail-hq/cloudmail/cli/internal/output"
 	"github.com/spf13/cobra"
@@ -303,6 +304,9 @@ var readCommands = map[string]bool{
 	"notification devices":    true,
 	"notification prefs":      true,
 	"product resolve":         true,
+	"rule preview":            true,
+	"rule runs":               true,
+	"rule test":               true,
 	"sending health":          true,
 	"sending limits":          true,
 	"sequence person":         true,
@@ -351,6 +355,7 @@ var flagEnums = map[string][]string{
 	"sort":          {"date", "subject", "sender", "recipient", "read", "starred", "priority"},
 	"threaded-mode": {"reply", "forward"},
 	"match":         {"all", "any"},
+	"when":          {"received", "reply_received"},
 	"wire":          {"anthropic", "openai"},
 	"auth":          {"bearer", "x-api-key", "api-key", "custom", "none"},
 	"fallback":      {"on", "off"},
@@ -369,11 +374,11 @@ func schemaEnums() map[string][]string {
 		"priorities":      {"high", "low", "none"},
 		"bulk_actions": {"read", "unread", "star", "unstar", "delete",
 			"delete_permanently", "restore", "move", "label", "unlabel"},
-		"rule_fields": {"from", "to", "cc", "recipient", "subject", "body", "has_attachment"},
-		"rule_operators": {"contains", "not_contains", "equals", "starts_with",
-			"ends_with", "domain_is", "is_true"},
-		"rule_actions": {"move_to_folder", "apply_label", "mark_read", "star",
-			"trash", "set_priority", "skip_auto_draft"},
+		"rule_fields":         api.RuleFields,
+		"rule_boolean_fields": api.BooleanRuleFields,
+		"rule_operators":      api.RuleOperators,
+		"rule_actions":        api.RuleActions,
+		"rule_triggers":       api.RuleTriggers,
 		"search_flags": {"read", "unread", "starred", "unstarred", "attachment",
 			"muted", "important", "snoozed"},
 		"search_operators": {"from", "to", "cc", "bcc", "subject", "label", "filename",

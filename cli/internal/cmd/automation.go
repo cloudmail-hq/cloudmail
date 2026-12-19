@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -201,27 +202,73 @@ shortening it.`),
 
 func newRuleCommand(a *App) *cobra.Command {
 	c := group("rule", "Sort inbound mail automatically", `
-Rules act on mail as it arrives: file it, label it, flag it, deprioritise it or bin
-it before you ever see it. They apply to new mail only, never retroactively.
+Rules act on mail as it arrives: file it, label it, flag it, forward it or bin it
+before you see it. They apply to new mail only, never retroactively. Try a rule on
+stored mail first with `+"`rule preview`"+`.
+
+A rule is When, If, Then --
+
+  --when    received (the default), or reply_received: only replies to mail this
+            mailbox sent
+  --if      conditions; --match all (the default) needs every one, any needs one
+  --unless  conditions; if any of them matches, the rule is skipped
+  --then    actions
 
 Order matters. Rules run top to bottom, and an earlier rule can pre-empt a later one
 by binning or filing the message. Change the order with `+"`rule reorder`"+`.
 
-Conditions are written field:operator:value --
+Conditions are written field:operator:value. Values ignore case.
 
-  fields     `+strings.Join(api.RuleFields, "  ")+`
-  operators  `+strings.Join(api.RuleOperators, "  ")+`
+  text fields     `+strings.Join(ruleTextFields(), " ")+`
+  operators       `+strings.Join(api.TextRuleOperators, " ")+` domain_is
+  yes/no fields   `+strings.Join(api.BooleanRuleFields, " ")+`
+                  take is_true or is_false and no value: automated:is_true
+  header          header[Name]:exists, or header[Name]:operator:value
+  size            size:greater_than:10mb, size:less_than:500k
+  auth            auth:equals:pass|fail|none, or not_equals
+
+  matches is a whole-value wildcard (* and ?); body does not take it.
+  domain_is is for from, to, cc, recipient and delivered_to; a leading dot
+  (.example.com) also matches subdomains.
+  always:is_true matches every message.
+  Quote header conditions: [ and ] are glob characters in most shells.
 
 Actions are written type[:value] --
 
-  `+strings.Join(api.RuleActions, "  ")+`
-
-is_true takes no value; it tests a boolean field such as has_attachment.`,
-		`cloudmail rule create --name 'File receipts' --if subject:contains:receipt --then move_to_folder:archive`,
-		"cloudmail rule list",
+  no value        archive mark_read star trash mark_spam mute_thread skip_auto_draft
+  with a value    move_to_folder:<folder-id> apply_label:<label-id> set_priority:high|low
+  forward:<address>          the address must be confirmed first; see `+"`cloudmail forward-address`"+`
+  copy_to_mailbox:<address>  another mailbox on this deployment`,
+		"# Archive a vendor's mail unless it is urgent",
+		"cloudmail rule create --name 'Vendor mail' --if from_domain:equals:vendor.example \\",
+		"    --unless subject:contains:urgent --then archive",
+		"",
+		"# Star every reply to mail this mailbox sent",
+		"cloudmail rule create --name 'Replies' --when reply_received --if always:is_true \\",
+		"    --then star --then set_priority:high",
+		"",
+		"# Label bulk mail from unknown senders, after checking what it would catch",
+		"cloudmail rule preview --if 'header[List-Unsubscribe]:exists' --unless sender_known:is_true \\",
+		"    --then apply_label:<label-id>",
 	)
-	c.AddCommand(ruleList(a), ruleCreate(a), ruleUpdate(a), ruleDelete(a), ruleReorder(a))
+	c.AddCommand(ruleList(a), ruleCreate(a), ruleUpdate(a), ruleDelete(a), ruleReorder(a),
+		rulePreview(a), ruleTest(a), ruleRuns(a))
 	return c
+}
+
+// ruleTextFields are the fields that take text operators: everything but the
+// yes/no fields and the ones with their own syntax.
+func ruleTextFields() []string {
+	var out []string
+	for _, f := range api.RuleFields {
+		switch {
+		case f == "header", f == "size", f == "auth":
+		case containsStr(api.BooleanRuleFields, f):
+		default:
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 func ruleList(a *App) *cobra.Command {
@@ -249,24 +296,61 @@ func ruleList(a *App) *cobra.Command {
 	}
 }
 
-// ruleSpecFlags parses the --if and --then shorthand.
-type ruleSpecFlags struct {
-	name      string
-	matchType string
-	ifSpecs   []string
-	thenSpecs []string
-	enabled   bool
-	disabled  bool
+// ruleLogicFlags are the When/If/Then flags, shared by create, update and preview.
+type ruleLogicFlags struct {
+	matchType   string
+	when        string
+	ifSpecs     []string
+	unlessSpecs []string
+	thenSpecs   []string
 }
 
-func (rf *ruleSpecFlags) register(c *cobra.Command) {
+func (lf *ruleLogicFlags) register(c *cobra.Command) {
+	f := c.Flags()
+	f.StringVar(&lf.when, "when", "", "received (default) or reply_received")
+	f.StringVar(&lf.matchType, "match", "", "all (every condition) or any (at least one)")
+	f.StringArrayVar(&lf.ifSpecs, "if", nil,
+		"condition as field:operator:value (repeatable)")
+	f.StringArrayVar(&lf.unlessSpecs, "unless", nil,
+		"skip the rule when this condition matches (repeatable)")
+	f.StringArrayVar(&lf.thenSpecs, "then", nil,
+		"action as type[:value] (repeatable)")
+}
+
+func (lf *ruleLogicFlags) parse() (conds, unless []api.RuleCondition, acts []api.RuleAction, err error) {
+	if conds, err = parseConditions(lf.ifSpecs); err != nil {
+		return nil, nil, nil, err
+	}
+	if unless, err = parseConditions(lf.unlessSpecs); err != nil {
+		return nil, nil, nil, err
+	}
+	for _, spec := range lf.thenSpecs {
+		act, err := parseAction(spec)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		acts = append(acts, act)
+	}
+	return conds, unless, acts, nil
+}
+
+// ruleSpecFlags are the flags of rule create and update.
+type ruleSpecFlags struct {
+	ruleLogicFlags
+	name        string
+	enabled     bool
+	disabled    bool
+	clearUnless bool
+}
+
+func (rf *ruleSpecFlags) register(c *cobra.Command, update bool) {
 	f := c.Flags()
 	f.StringVar(&rf.name, "name", "", "a name for the rule")
-	f.StringVar(&rf.matchType, "match", "", "all (every condition) or any (at least one)")
-	f.StringArrayVar(&rf.ifSpecs, "if", nil,
-		"condition as field:operator:value (repeatable)")
-	f.StringArrayVar(&rf.thenSpecs, "then", nil,
-		"action as type[:value] (repeatable)")
+	rf.ruleLogicFlags.register(c)
+	if update {
+		f.BoolVar(&rf.clearUnless, "clear-unless", false, "remove every unless condition")
+		c.MarkFlagsMutuallyExclusive("unless", "clear-unless")
+	}
 	f.BoolVar(&rf.enabled, "enable", false, "enable the rule")
 	f.BoolVar(&rf.disabled, "disable", false, "disable the rule without deleting it")
 	f.SortFlags = false
@@ -274,21 +358,17 @@ func (rf *ruleSpecFlags) register(c *cobra.Command) {
 }
 
 func (rf *ruleSpecFlags) build(c *cobra.Command) (api.RuleInput, error) {
-	in := api.RuleInput{Name: rf.name, MatchType: rf.matchType}
-
-	for _, spec := range rf.ifSpecs {
-		cond, err := parseCondition(spec)
-		if err != nil {
-			return in, err
-		}
-		in.Conditions = append(in.Conditions, cond)
+	in := api.RuleInput{Name: rf.name, MatchType: rf.matchType, Trigger: rf.when}
+	conds, unless, acts, err := rf.parse()
+	if err != nil {
+		return in, err
 	}
-	for _, spec := range rf.thenSpecs {
-		act, err := parseAction(spec)
-		if err != nil {
-			return in, err
-		}
-		in.Actions = append(in.Actions, act)
+	in.Conditions, in.Actions = conds, acts
+	switch {
+	case rf.clearUnless:
+		in.Unless = &[]api.RuleCondition{}
+	case len(unless) > 0:
+		in.Unless = &unless
 	}
 	if c.Flags().Changed("enable") {
 		v := true
@@ -301,24 +381,60 @@ func (rf *ruleSpecFlags) build(c *cobra.Command) (api.RuleInput, error) {
 	return in, nil
 }
 
-// parseCondition reads field:operator:value.
+func parseConditions(specs []string) ([]api.RuleCondition, error) {
+	var out []api.RuleCondition
+	for _, spec := range specs {
+		cond, err := parseCondition(spec)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, cond)
+	}
+	return out, nil
+}
+
+// parseCondition reads field:operator[:value], or header[Name]:operator[:value].
 //
-// The value is everything after the second colon, not the third field of a split:
-// a condition like subject:contains:Re: Q3 has a colon in its value, and splitting
-// on every colon would silently truncate it.
+// The value is everything after the operator's colon, not the third field of a
+// split: a condition like subject:contains:Re: Q3 has a colon in its value, and
+// splitting on every colon would silently truncate it. A header name cannot
+// contain a colon, so the closing bracket ends it.
 func parseCondition(spec string) (api.RuleCondition, error) {
-	field, rest, ok := strings.Cut(spec, ":")
-	if !ok {
-		return api.RuleCondition{}, fail.Usagef("cannot read condition %q", spec).
-			WithRemediation("write it as field:operator:value, "+
-				"e.g. subject:contains:invoice (fields: %s)",
-				strings.Join(api.RuleFields, ", "))
+	var cond api.RuleCondition
+	var rest string
+	trimmed := strings.TrimSpace(spec)
+	if len(trimmed) >= 7 && strings.EqualFold(trimmed[:7], "header[") {
+		end := strings.IndexByte(trimmed, ']')
+		if end < 0 {
+			return cond, fail.Usagef("cannot read condition %q: the header name has no closing ]", spec).
+				WithRemediation("write it as header[X-Priority]:exists or header[X-Priority]:equals:1")
+		}
+		cond.Field = "header"
+		cond.Name = strings.TrimSpace(trimmed[7:end])
+		after := trimmed[end+1:]
+		if !strings.HasPrefix(after, ":") {
+			return cond, fail.Usagef("cannot read condition %q: no operator after the header name", spec).
+				WithRemediation("write it as header[X-Priority]:exists or header[X-Priority]:equals:1")
+		}
+		rest = after[1:]
+	} else {
+		field, r, ok := strings.Cut(spec, ":")
+		if !ok {
+			return cond, fail.Usagef("cannot read condition %q", spec).
+				WithRemediation("write it as field:operator:value, "+
+					"e.g. subject:contains:invoice or automated:is_true (fields: %s)",
+					strings.Join(api.RuleFields, ", "))
+		}
+		cond.Field = strings.TrimSpace(field)
+		rest = r
+		if cond.Field == "header" {
+			return cond, fail.Usagef("condition %q names no header", spec).
+				WithRemediation("write it as header[X-Priority]:exists or header[X-Priority]:equals:1, " +
+					"quoted so the shell leaves the brackets alone")
+		}
 	}
 	operator, value, hasValue := strings.Cut(rest, ":")
-	cond := api.RuleCondition{
-		Field:    strings.TrimSpace(field),
-		Operator: strings.TrimSpace(operator),
-	}
+	cond.Operator = strings.TrimSpace(operator)
 	if hasValue {
 		cond.Value = value
 	}
@@ -348,20 +464,28 @@ func ruleCreate(a *App) *cobra.Command {
 		Use:   "create",
 		Short: "Create an inbound rule",
 		Long: strings.TrimSpace(`
-Create a rule. It needs at least one condition and one action, and applies to mail
-arriving from now on -- existing messages are not reprocessed.`),
+Create a rule. It needs a name, at least one condition and one action, and applies
+to mail arriving from now on -- existing messages are not reprocessed. To see what
+it would catch first, run ` + "`cloudmail rule preview`" + ` with the same flags.
+
+The condition and action syntax is in ` + "`cloudmail rule --help`" + `.`),
 		Example: exampleBlock(
-			"# File anything from a vendor",
+			"# File anything from a vendor, unless it is urgent",
 			"cloudmail rule create --name 'Vendor mail' \\",
-			"    --if from:domain_is:vendor.example --then move_to_folder:archive",
+			"    --if from:domain_is:vendor.example --unless subject:contains:urgent \\",
+			"    --then move_to_folder:archive",
 			"",
 			"# Label and flag invoices with an attachment",
 			"cloudmail rule create --name Invoices --match all \\",
 			"    --if subject:contains:invoice --if has_attachment:is_true \\",
 			"    --then apply_label:<label-id> --then star",
 			"",
-			"# Bin a nuisance sender",
-			"cloudmail rule create --name Spammer --if from:contains:noise@example --then trash",
+			"# Forward replies to mail this mailbox sent (the address must be confirmed)",
+			"cloudmail rule create --name 'Replies to boss' --when reply_received \\",
+			"    --if always:is_true --then forward:boss@example.com",
+			"",
+			"# Bin mail that failed authentication",
+			"cloudmail rule create --name 'Failed auth' --if auth:equals:fail --then trash",
 		),
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
@@ -373,6 +497,10 @@ arriving from now on -- existing messages are not reprocessed.`),
 			if err != nil {
 				return err
 			}
+			if strings.TrimSpace(in.Name) == "" {
+				return fail.Usagef("a rule needs a name").
+					WithRemediation("add --name 'File receipts'")
+			}
 			rule, err := a.Client.CreateRule(a.Ctx(c), mb, in)
 			if err != nil {
 				return err
@@ -383,7 +511,7 @@ arriving from now on -- existing messages are not reprocessed.`),
 			return a.emitMutation(output.Result{Data: rule, Columns: ruleColumns()})
 		},
 	}
-	rf.register(c)
+	rf.register(c, false)
 	return c
 }
 
@@ -395,8 +523,15 @@ func ruleUpdate(a *App) *cobra.Command {
 		Long: strings.TrimSpace(`
 Change a rule.
 
-Conditions and actions are replaced wholesale when given: passing one --if replaces
-every condition the rule had. To disable a rule rather than change it, use --disable.`),
+Conditions, unless conditions and actions are each replaced wholesale when given:
+passing one --if replaces every condition the rule had, and one --unless replaces
+every unless condition. --clear-unless removes the unless conditions. To disable a
+rule rather than change it, use --disable.`),
+		Example: exampleBlock(
+			"cloudmail rule update <rule-id> --unless from:equals:ceo@example.com",
+			"cloudmail rule update <rule-id> --when reply_received",
+			"cloudmail rule update <rule-id> --disable",
+		),
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			mb, err := a.mustMailbox()
@@ -414,7 +549,7 @@ every condition the rule had. To disable a rule rather than change it, use --dis
 			return a.emitMutation(output.Result{Data: rule, Columns: ruleColumns()})
 		},
 	}
-	rf.register(c)
+	rf.register(c, true)
 	return c
 }
 
@@ -469,6 +604,413 @@ from seeing it at all.`),
 			}
 			return a.emitMutation(output.Result{Data: res})
 		},
+	}
+}
+
+func rulePreview(a *App) *cobra.Command {
+	lf := &ruleLogicFlags{}
+	var limit int
+	c := &cobra.Command{
+		Use:   "preview",
+		Short: "Try a rule on recent mail without saving it",
+		Long: strings.TrimSpace(`
+Run a rule over the newest stored messages and list the ones it would match, with
+what it would do to each. Nothing is saved, changed or sent.
+
+Takes the same --when, --if, --unless, --match and --then flags as
+` + "`rule create`" + `; --then is optional. --limit sets how many recent messages
+to scan: 50 by default, at most 200.`),
+		Example: exampleBlock(
+			"cloudmail rule preview --if automated:is_true --unless sender_known:is_true --then archive",
+			"cloudmail rule preview --if 'header[X-Priority]:equals:1' --then star --limit 200",
+		),
+		Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			mb, err := a.mustMailbox()
+			if err != nil {
+				return err
+			}
+			conds, unless, acts, err := lf.parse()
+			if err != nil {
+				return err
+			}
+			p, err := a.Client.PreviewRule(a.Ctx(c), mb, api.RulePreviewInput{
+				MatchType: lf.matchType, Trigger: lf.when,
+				Conditions: conds, Unless: unless, Actions: acts, Limit: limit,
+			})
+			if err != nil {
+				return err
+			}
+			return a.emit(output.Result{
+				Data:      p,
+				Rows:      p.Matches,
+				Columns:   rulePreviewColumns(),
+				Summary:   fmt.Sprintf("%d of %d recent messages match", len(p.Matches), p.Scanned),
+				Untrusted: []string{"subject", "sender"},
+				Empty:     fmt.Sprintf("none of %d recent messages match", p.Scanned),
+			})
+		},
+	}
+	lf.register(c)
+	c.Flags().IntVar(&limit, "limit", 0, "recent messages to scan (default 50, at most 200)")
+	c.Flags().SortFlags = false
+	return c
+}
+
+func ruleTest(a *App) *cobra.Command {
+	var message string
+	c := &cobra.Command{
+		Use:   "test <rule-id>",
+		Short: "Show why a rule does or does not match a message",
+		Long: strings.TrimSpace(`
+Check a saved rule against one stored message, condition by condition. Prints the
+trigger, each condition and each unless condition with whether it matched, then
+the result and what the rule would do. Nothing is changed.`),
+		Example: exampleBlock(
+			"cloudmail rule test <rule-id> --message <email-id>",
+		),
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			mb, err := a.mustMailbox()
+			if err != nil {
+				return err
+			}
+			res, err := a.Client.TestRule(a.Ctx(c), mb, args[0], message)
+			if err != nil {
+				return err
+			}
+			return a.emit(output.Result{
+				Data:    res,
+				Rows:    ruleTestRows(res),
+				Columns: ruleTestColumns(),
+				Summary: ruleTestVerdict(res),
+			})
+		},
+	}
+	c.Flags().StringVar(&message, "message", "", "the message to test against (an email id)")
+	_ = c.MarkFlagRequired("message")
+	return c
+}
+
+func ruleRuns(a *App) *cobra.Command {
+	var limit int
+	c := &cobra.Command{
+		Use:   "runs <rule-id>",
+		Short: "List the messages a rule matched lately",
+		Long: strings.TrimSpace(`
+List the messages a rule acted on, newest first, with what it did to each.
+--limit caps the list: 50 by default, at most 200.`),
+		Example: exampleBlock(
+			"cloudmail rule runs <rule-id> --limit 20",
+		),
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			mb, err := a.mustMailbox()
+			if err != nil {
+				return err
+			}
+			runs, err := a.Client.ListRuleRuns(a.Ctx(c), mb, args[0], limit)
+			if err != nil {
+				return err
+			}
+			return a.emit(output.Result{
+				Data:      runs,
+				Columns:   ruleRunColumns(),
+				Summary:   fmt.Sprintf("%d run(s), newest first", len(runs)),
+				Untrusted: []string{"subject", "sender"},
+				Empty:     "this rule has not matched any message lately",
+			})
+		},
+	}
+	c.Flags().IntVar(&limit, "limit", 0, "most runs to list (default 50, at most 200)")
+	return c
+}
+
+// ruleTestRow is one line of `rule test`: the trigger, a condition or an
+// unless condition, and whether it matched.
+type ruleTestRow struct {
+	Part      string `json:"part"`
+	Condition string `json:"condition"`
+	Matched   bool   `json:"matched"`
+}
+
+func ruleTestRows(t *api.RuleTest) []ruleTestRow {
+	// Older deployments do not say which trigger the rule has. A received rule
+	// always passes its trigger, so only a reply rule can fail it.
+	trigger := t.Trigger
+	switch {
+	case trigger != "":
+	case !t.TriggerMatched:
+		trigger = "reply_received"
+	default:
+		trigger = "trigger"
+	}
+	rows := []ruleTestRow{{Part: "when", Condition: trigger, Matched: t.TriggerMatched}}
+	for _, c := range t.Conditions {
+		rows = append(rows, ruleTestRow{Part: "if", Condition: conditionText(c.Condition), Matched: c.Matched})
+	}
+	for _, c := range t.Unless {
+		rows = append(rows, ruleTestRow{Part: "unless", Condition: conditionText(c.Condition), Matched: c.Matched})
+	}
+	return rows
+}
+
+// ruleTestVerdict is the one-line result of `rule test`.
+func ruleTestVerdict(t *api.RuleTest) string {
+	if t.Matched {
+		return "matches: the rule would " + outcomeText(t.Outcome)
+	}
+	if t.Outcome != nil && !t.Enabled {
+		return "the rule is disabled; enabled, it would " + outcomeText(t.Outcome)
+	}
+	if !t.TriggerMatched {
+		return "no match: the rule runs on replies to mail this mailbox sent, and this message is not one"
+	}
+	for _, u := range t.Unless {
+		if u.Matched {
+			return "no match: skipped because an unless condition matched (" + conditionText(u.Condition) + ")"
+		}
+	}
+	switch t.MatchType {
+	case "any":
+		return "no match: none of the conditions is met"
+	case "all":
+		return "no match: not every condition is met"
+	}
+	return "no match: the conditions are not met"
+}
+
+func ruleTestColumns() []output.Column {
+	return []output.Column{
+		{Header: "part", Field: "part"},
+		{Header: "condition", Field: "condition", Truncate: 60},
+		{Header: "matched", Field: "matched", Value: func(r map[string]any) string {
+			if truthy(r["matched"]) {
+				return "yes"
+			}
+			return "no"
+		}},
+	}
+}
+
+func rulePreviewColumns() []output.Column {
+	return []output.Column{
+		{Header: "id", Field: "emailId", Truncate: 24},
+		{Header: "date", Field: "date", Truncate: 20},
+		{Header: "from", Field: "sender", Truncate: 30},
+		{Header: "subject", Field: "subject", Truncate: 40},
+		{Header: "would", Field: "outcome", Value: func(r map[string]any) string {
+			return outcomeTextOf(r["outcome"])
+		}, Truncate: 40},
+	}
+}
+
+func ruleRunColumns() []output.Column {
+	return []output.Column{
+		{Header: "at", Field: "at", Truncate: 20},
+		{Header: "id", Field: "emailId", Truncate: 24},
+		{Header: "from", Field: "sender", Truncate: 30},
+		{Header: "subject", Field: "subject", Truncate: 40},
+		{Header: "did", Field: "actions", Value: func(r map[string]any) string {
+			list, _ := r["actions"].([]any)
+			parts := make([]string, 0, len(list))
+			for _, v := range list {
+				parts = append(parts, output.Stringify(v))
+			}
+			return strings.Join(parts, ", ")
+		}, Truncate: 40},
+	}
+}
+
+// conditionText writes a condition the way --if takes it.
+func conditionText(c api.RuleCondition) string {
+	field := c.Field
+	if field == "header" {
+		field = "header[" + c.Name + "]"
+	}
+	if c.Value == "" {
+		return field + ":" + c.Operator
+	}
+	return field + ":" + c.Operator + ":" + c.Value
+}
+
+// outcomeText says what a rule would do, in words.
+func outcomeText(o *api.RuleOutcome) string {
+	if o == nil {
+		return "do nothing"
+	}
+	var parts []string
+	switch o.Folder {
+	case "":
+	case "trash":
+		parts = append(parts, "move to trash")
+	case "spam":
+		parts = append(parts, "mark as spam")
+	case "archive":
+		parts = append(parts, "archive")
+	default:
+		parts = append(parts, "move to "+o.Folder)
+	}
+	for _, l := range o.LabelIDs {
+		parts = append(parts, "label "+l)
+	}
+	if o.MarkRead {
+		parts = append(parts, "mark read")
+	}
+	if o.Star {
+		parts = append(parts, "star")
+	}
+	if o.Priority != "" {
+		parts = append(parts, "set priority "+o.Priority)
+	}
+	if o.MuteThread {
+		parts = append(parts, "mute the thread")
+	}
+	if o.SkipAutoDraft {
+		parts = append(parts, "skip the auto draft")
+	}
+	for _, j := range o.Jobs {
+		if j.Type == "forward" {
+			parts = append(parts, "forward to "+j.Target)
+		} else {
+			parts = append(parts, "copy to "+j.Target)
+		}
+	}
+	if len(parts) == 0 {
+		return "do nothing (no actions)"
+	}
+	return strings.Join(parts, ", ")
+}
+
+// outcomeTextOf reads an outcome from a decoded table row.
+func outcomeTextOf(v any) string {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	var o api.RuleOutcome
+	if json.Unmarshal(raw, &o) != nil {
+		return ""
+	}
+	return outcomeText(&o)
+}
+
+// ── forward addresses ──────────────────────────────────────────────
+
+func newForwardAddressCommand(a *App) *cobra.Command {
+	c := group("forward-address", "Addresses this mailbox may forward to", `
+Addresses this mailbox may forward mail to. A rule's forward action sends only to
+an address on this list that has confirmed.
+
+Adding an address emails it a confirmation link, valid for 7 days. Forwarding to it
+starts once someone follows that link from the address's own inbox; the mailbox's
+people are told about each address added. A scoped API token needs the
+forwarding:manage scope to add one.
+
+To forward one message now, use `+"`cloudmail mail forward`"+`.`,
+		"cloudmail forward-address list",
+		"cloudmail forward-address add archive@example.org",
+		"cloudmail rule create --name 'Copy invoices' --if subject:contains:invoice \\",
+		"    --then forward:archive@example.org",
+		"cloudmail forward-address remove archive@example.org",
+	)
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "List forward addresses, confirmed or waiting",
+		Long: strings.TrimSpace(`
+List the addresses this mailbox may forward to. status is verified once the address
+confirmed, pending while the link waits; a pending address gets no mail.`),
+		Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			mb, err := a.mustMailbox()
+			if err != nil {
+				return err
+			}
+			items, err := a.Client.ListForwardAddresses(a.Ctx(c), mb)
+			if err != nil {
+				return err
+			}
+			return a.emit(output.Result{
+				Data:    items,
+				Columns: forwardColumns(),
+				Summary: fmt.Sprintf("%d forward address(es)", len(items)),
+				Empty:   "no forward addresses",
+			})
+		},
+	}
+
+	add := &cobra.Command{
+		Use:   "add <address>",
+		Short: "Add a forward address; it must confirm from its own inbox",
+		Long: strings.TrimSpace(`
+Add an address this mailbox may forward to. The address is emailed a confirmation
+link, valid for 7 days, and forwarding starts once that link is followed. Adding a
+waiting address again sends a new link.
+
+A scoped API token needs the forwarding:manage scope; without it the server answers
+403 forwarding_scope_required.`),
+		Example: exampleBlock("cloudmail forward-address add archive@example.org"),
+		Args:    cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			mb, err := a.mustMailbox()
+			if err != nil {
+				return err
+			}
+			res, err := a.Client.AddForwardAddress(a.Ctx(c), mb, args[0])
+			if err != nil {
+				return err
+			}
+			var summary string
+			switch {
+			case a.DryRun():
+			case res.Status == "verified":
+				summary = fmt.Sprintf("%s is already confirmed; forwarding to it works now", res.Address)
+			case res.ConfirmationError != "":
+				a.Out.Warn("the confirmation email could not be sent: %s", res.ConfirmationError)
+				summary = fmt.Sprintf("%s is waiting, but no link reached it; run `cloudmail forward-address add %s` again to resend",
+					res.Address, res.Address)
+			default:
+				summary = fmt.Sprintf("a confirmation link was emailed to %s; forwarding starts once it is confirmed",
+					res.Address)
+			}
+			return a.emitMutation(output.Result{Data: res, Columns: forwardColumns(), Summary: summary})
+		},
+	}
+
+	remove := &cobra.Command{
+		Use:   "remove <address>",
+		Short: "Remove a forward address",
+		Long: strings.TrimSpace(`
+Remove an address. Rules stop forwarding to it at once; adding it back needs a new
+confirmation.`),
+		Example: exampleBlock("cloudmail forward-address remove archive@example.org"),
+		Args:    cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			mb, err := a.mustMailbox()
+			if err != nil {
+				return err
+			}
+			if _, err := a.Client.RemoveForwardAddress(a.Ctx(c), mb, args[0]); err != nil {
+				return err
+			}
+			return a.emitMutation(output.Result{
+				Data:    map[string]any{"status": "removed", "address": args[0]},
+				Summary: fmt.Sprintf("%s removed", args[0]),
+			})
+		},
+	}
+
+	c.AddCommand(list, add, remove)
+	return c
+}
+
+func forwardColumns() []output.Column {
+	return []output.Column{
+		{Header: "address", Field: "address", Truncate: 40},
+		{Header: "status", Field: "status"},
+		{Header: "requested", Field: "requestedAt", Truncate: 20},
+		{Header: "expires", Field: "expiresAt", Truncate: 20},
+		{Header: "confirmed", Field: "verifiedAt", Truncate: 20},
 	}
 }
 

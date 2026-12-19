@@ -351,3 +351,27 @@ export interface BlockedSender {
 	reason: string | null;
 	created_at: string;
 }
+
+/** One stored message an unsaved rule would match (`POST /rules/preview`). */
+export interface RulePreviewMatch {
+	emailId: string;
+	subject: string;
+	sender: string;
+	date: string | null;
+}
+
+/** What `POST /rules/preview` answers: matches among the newest `scanned` messages. */
+export interface RulePreview {
+	scanned: number;
+	matches: RulePreviewMatch[];
+}
+
+/**
+ * A forward address just added, or named by a settings save: whether it still
+ * has to confirm, and why the confirmation email could not be sent if it failed.
+ */
+export interface ForwardAddressRequest {
+	address: string;
+	status: "pending" | "verified";
+	confirmation_error?: string;
+}

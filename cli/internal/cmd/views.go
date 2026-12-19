@@ -320,10 +320,20 @@ func ruleColumns() []output.Column {
 			}
 			return "yes"
 		}},
+		{Header: "when", Field: "trigger", Value: func(r map[string]any) string {
+			// Absent means received, the only trigger rules had before.
+			if t := output.Stringify(r["trigger"]); t != "" {
+				return t
+			}
+			return "received"
+		}, Truncate: 14},
 		{Header: "match", Field: "match_type", Truncate: 6},
 		{Header: "if", Field: "conditions", Value: func(r map[string]any) string {
 			return summariseConditions(r["conditions"])
 		}, Truncate: 38},
+		{Header: "unless", Field: "unless", Value: func(r map[string]any) string {
+			return summariseConditions(r["unless"])
+		}, Truncate: 30},
 		{Header: "then", Field: "actions", Value: func(r map[string]any) string {
 			return summariseActions(r["actions"])
 		}, Truncate: 30},
@@ -342,6 +352,9 @@ func summariseConditions(v any) string {
 			continue
 		}
 		field := output.Stringify(m["field"])
+		if name := output.Stringify(m["name"]); field == "header" && name != "" {
+			field = "header[" + name + "]"
+		}
 		op := output.Stringify(m["operator"])
 		val := output.Stringify(m["value"])
 		if val == "" {

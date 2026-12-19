@@ -617,6 +617,35 @@ export class RulesResource extends Resource {
 	reorder(mailbox: string, ids: string[]) {
 		return this.call("reorderRules", { params: mb(mailbox), body: { ids } });
 	}
+	/** Try a rule on the newest stored mail without saving it. Nothing is changed or sent. */
+	preview(mailbox: string, input: RequestBody<"previewRule">) {
+		return this.call("previewRule", { params: mb(mailbox), body: input });
+	}
+	/** Why a saved rule does, or does not, match one stored message. */
+	test(mailbox: string, ruleId: string, emailId: string) {
+		return this.call("testRule", { params: mb(mailbox, { ruleId }), body: { email_id: emailId } });
+	}
+	/** Messages the rule matched lately, newest first. */
+	runs(mailbox: string, ruleId: string, opts: { limit?: number } = {}) {
+		return this.call("listRuleRuns", {
+			params: mb(mailbox, { ruleId }),
+			query: { limit: opts.limit === undefined ? undefined : String(opts.limit) },
+		});
+	}
+}
+
+/** Addresses a mailbox may forward to. Each confirms from its own inbox first. */
+export class ForwardAddressesResource extends Resource {
+	list(mailbox: string) {
+		return this.call("listForwardAddresses", { params: mb(mailbox) });
+	}
+	/** Emails the address a confirmation link; forwarding to it starts once it is confirmed. Tokens need `forwarding:manage`. */
+	add(mailbox: string, address: string) {
+		return this.call("addForwardAddress", { params: mb(mailbox), body: { address } });
+	}
+	remove(mailbox: string, address: string) {
+		return this.call("removeForwardAddress", { params: mb(mailbox, { address }) });
+	}
 }
 
 export class ImportsResource extends Resource {

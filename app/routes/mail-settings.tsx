@@ -31,6 +31,7 @@ import TriageSettings from "~/components/settings/TriageSettings";
 import MailboxDelegates from "~/components/settings/MailboxDelegates";
 import MailboxAccessLog from "~/components/settings/MailboxAccessLog";
 import MailboxAliases from "~/components/settings/MailboxAliases";
+import ForwardAddresses, { forwardRequestNotice } from "~/components/settings/ForwardAddresses";
 import TrackingSettingsSection from "~/components/settings/TrackingSettings";
 import SendLimitsSettings from "~/components/settings/SendLimitsSettings";
 import StorageSettings from "~/components/settings/StorageSettings";
@@ -156,6 +157,8 @@ export default function MailSettingsRoute() {
 	});
 	const [forwardingEnabled, setForwardingEnabled] = useState(false);
 	const [forwardingEmail, setForwardingEmail] = useState("");
+	/** Set when a forward address was just asked to confirm. */
+	const [forwardNotice, setForwardNotice] = useState<string | null>(null);
 	const [agentPrompt, setAgentPrompt] = useState("");
 	const [followupDefault, setFollowupDefault] = useState<FollowupDefault>("off");
 	const [followupNudge, setFollowupNudge] = useState(false);
@@ -291,7 +294,7 @@ export default function MailSettingsRoute() {
 		}
 		setSaving(true);
 		try {
-			await updateMailbox.mutateAsync({
+			const saved = await updateMailbox.mutateAsync({
 				mailboxId,
 				// Only the fields this screen owns. The route merges the patch into
 				// the stored blob, so spreading `mailbox.settings` back in is no
@@ -311,7 +314,11 @@ export default function MailSettingsRoute() {
 				},
 			});
 			setBaseline(snapshot);
-			showToast({ kind: "success", message: "Settings saved" });
+			// A new forwarding address waits for its own confirmation; say so
+			// rather than letting "Settings saved" read as "forwarding works".
+			const notice = saved.forwarding_address ? forwardRequestNotice(saved.forwarding_address) : null;
+			if (notice) setForwardNotice(notice);
+			showToast({ kind: notice ? "info" : "success", message: notice ?? "Settings saved" });
 		} catch (err) {
 			showToast({
 				kind: "error",
@@ -521,6 +528,7 @@ export default function MailSettingsRoute() {
 						) : null}
 					</div>
 				)}
+				<ForwardAddresses mailboxId={mailboxId} notice={forwardNotice} onNotice={setForwardNotice} />
 			</SettingsCard>
 
 			<SettingsCard

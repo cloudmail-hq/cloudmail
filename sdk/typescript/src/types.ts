@@ -69,7 +69,7 @@ export interface WebhookEvent<Data = WebhookEventData> {
 	 * one group message carries the same `id`.
 	 */
 	delivered_to?: string;
-	via?: "direct" | "alias" | "group" | "catch_all";
+	via?: "direct" | "alias" | "group" | "catch_all" | "copy";
 	/** Present and true only on deliveries from "Send test". */
 	test?: true;
 	data: Data;

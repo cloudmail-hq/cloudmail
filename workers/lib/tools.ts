@@ -106,6 +106,7 @@ import {
 	type EmailTemplate,
 } from "./templates";
 import type { RuleInput } from "../durableObject/rules";
+import { validateAction, validateCondition } from "../../shared/rules";
 import { productTemplateVariables } from "./products";
 import type { MailboxCapability } from "./capabilities";
 import type { ApprovalRecord } from "../durableObject/approvals";
@@ -2513,8 +2514,41 @@ export async function toolListRules(env: Env, mailboxId: string) {
 	return { rules: await stub.getRules() };
 }
 
-export async function toolCreateRule(env: Env, mailboxId: string, input: RuleInput) {
+/**
+ * A rule's forward and copy targets must be allowed now, as on the HTTP route
+ * (`ruleTargetProblem` in ../index.ts): a confirmed forward address of this
+ * mailbox, and another mailbox here the caller can read. Without a caller to
+ * check, copies are refused.
+ */
+export async function ruleTargetError(
+	env: Env,
+	mailboxId: string,
+	actions: readonly { type: string; value?: string }[],
+	canRead: ((mailbox: string) => boolean) | null,
+): Promise<string | null> {
+	const stub = getMailboxStub(env, mailboxId) as unknown as { isForwardVerified(a: string): Promise<boolean> };
+	for (const action of actions) {
+		const target = (action.value ?? "").trim().toLowerCase();
+		if (action.type === "forward" && !(await stub.isForwardVerified(target))) {
+			return `${target} is not a confirmed forward address of this mailbox. Add it with add_forward_address; it must confirm from its own inbox first.`;
+		}
+		if (action.type === "copy_to_mailbox") {
+			const exists = target !== mailboxId && (await env.BUCKET.head(`mailboxes/${target}.json`)) !== null;
+			if (!exists || !canRead || !canRead(target)) return `${target} is not another mailbox here that you can read.`;
+		}
+	}
+	return null;
+}
+
+export async function toolCreateRule(
+	env: Env,
+	mailboxId: string,
+	input: RuleInput,
+	canRead: ((mailbox: string) => boolean) | null = null,
+) {
 	const stub = getMailboxStub(env, mailboxId);
+	const targetError = await ruleTargetError(env, mailboxId, input.actions, canRead);
+	if (targetError) return { error: targetError };
 	try {
 		return { status: "created", rule: await stub.createRule(input) };
 	} catch (e) {
@@ -2524,6 +2558,53 @@ export async function toolCreateRule(env: Env, mailboxId: string, input: RuleInp
 		}
 		throw e;
 	}
+}
+
+export async function toolPreviewRule(
+	env: Env,
+	mailboxId: string,
+	input: Pick<RuleInput, "conditions" | "actions" | "match_type" | "trigger" | "unless"> & { limit?: number },
+): Promise<object> {
+	for (const condition of [...input.conditions, ...(input.unless ?? [])]) {
+		const problem = validateCondition(condition);
+		if (problem) return { error: problem };
+	}
+	for (const action of input.actions ?? []) {
+		const problem = validateAction(action);
+		if (problem) return { error: problem };
+	}
+	const stub = getMailboxStub(env, mailboxId) as unknown as { previewRule(rule: unknown, limit?: number): Promise<object> };
+	return stub.previewRule(
+		{
+			id: "preview",
+			name: "Preview",
+			enabled: true,
+			sort_order: 0,
+			match_type: input.match_type ?? "all",
+			conditions: input.conditions,
+			actions: input.actions ?? [],
+			stop_processing: false,
+			trigger: input.trigger ?? "received",
+			unless: input.unless ?? [],
+		},
+		input.limit,
+	);
+}
+
+export async function toolTestRule(env: Env, mailboxId: string, ruleId: string, emailId: string) {
+	const stub = getMailboxStub(env, mailboxId) as unknown as { testRule(r: string, e: string): Promise<object | null> };
+	return (await stub.testRule(ruleId, emailId)) ?? { error: "Rule or message not found" };
+}
+
+export async function toolListRuleRuns(env: Env, mailboxId: string, ruleId: string, limit?: number) {
+	const stub = getMailboxStub(env, mailboxId) as unknown as { listRuleRuns(r: string, l?: number): Promise<unknown> };
+	const runs = await stub.listRuleRuns(ruleId, limit);
+	return runs ? { runs } : { error: "Rule not found" };
+}
+
+export async function toolListForwardAddresses(env: Env, mailboxId: string) {
+	const stub = getMailboxStub(env, mailboxId) as unknown as { listForwardAddresses(): Promise<unknown> };
+	return { forward_addresses: await stub.listForwardAddresses() };
 }
 
 // ── Signatures ─────────────────────────────────────────────────────

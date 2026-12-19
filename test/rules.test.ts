@@ -177,7 +177,9 @@ describe("evaluateRules", () => {
 			markRead: false,
 			star: false,
 			skipAutoDraft: false,
+			muteThread: false,
 			matchedRuleIds: [],
+			jobs: [],
 		});
 	});
 
@@ -206,6 +208,8 @@ describe("evaluateRules", () => {
 			priority: "low",
 			skipAutoDraft: true,
 			matchedRuleIds: ["r1"],
+			muteThread: false,
+			jobs: [],
 		});
 	});
 

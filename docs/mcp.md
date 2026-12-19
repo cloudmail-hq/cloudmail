@@ -165,7 +165,13 @@ The Capability column names what the session needs. A plain word such as `read` 
 | `list_people` | Correspondents merged across readable mailboxes | read |
 | `get_person_history` | Everything exchanged with one address | read |
 | `list_rules` | Inbound filter rules, in run order | read |
-| `create_rule` | New inbound filter rule | manageRules |
+| `create_rule` | New inbound filter rule: `trigger` (`received` or `reply_received`), conditions, `unless` conditions and actions, including `forward` to a confirmed forward address and `copy_to_mailbox` | manageRules |
+| `preview_rule` | Try a rule on the newest stored mail without saving it: which messages match and what it would do | manageRules |
+| `test_rule` | Why a saved rule does or does not match one message, condition by condition | manageRules |
+| `list_rule_runs` | Messages a rule matched lately | manageRules |
+| `list_forward_addresses` | Addresses the mailbox may forward to, and whether each has confirmed | manageSettings |
+| `add_forward_address` | Ask an address to confirm forwarding; nothing is forwarded until it does. An API token needs `forwarding:manage` | manageSettings |
+| `remove_forward_address` | Remove a forward address | manageSettings |
 | `list_signatures` | Signatures as text | read |
 | `create_signature` | New signature (remote images and unsafe links removed) | manageSettings |
 | `list_pending_sends` | Sends held for approval, with status, revision, `approval_url` and `yours`; read-only | read |

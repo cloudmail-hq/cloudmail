@@ -137,6 +137,7 @@ class Cloudmail:
         self.scheduled_sends = _r.ScheduledSendsResource(self)
         self.senders = _r.SendersResource(self)
         self.rules = _r.RulesResource(self)
+        self.forward_addresses = _r.ForwardAddressesResource(self)
         self.imports = _r.ImportsResource(self)
         self.delegates = _r.DelegatesResource(self)
         self.audit = _r.AuditResource(self)

@@ -31,6 +31,8 @@ Scopes:
   mailboxes:manage   mailbox settings, rules, sender lists, delegates
   domains:manage     sending domains (administrators)
   webhooks:manage    webhooks
+  forwarding:manage  add forward addresses, which send a mailbox's mail elsewhere
+                     (never implied; the address still has to confirm)
   admin              users, access grants, branding, migration (administrators)
 
 A token with neither scopes nor mailboxes acts with your full access; every token

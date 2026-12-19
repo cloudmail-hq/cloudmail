@@ -476,6 +476,8 @@ export class DemoBackend {
 			list.push(row);
 			return ok(row, 201);
 		}
+		// Trying a rule needs the real rule engine over stored mail.
+		if (key === "rules" && id === "preview") return notFound();
 		if (id === "reorder" && method === "POST") {
 			const ids: string[] = Array.isArray(body.ids) ? body.ids : [];
 			list.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id));

@@ -108,7 +108,7 @@ export interface WebhookEventDetail {
 }
 
 /** How inbound mail reached the mailbox. */
-export const INBOUND_VIA = ["direct", "alias", "group", "catch_all"] as const;
+export const INBOUND_VIA = ["direct", "alias", "group", "catch_all", "copy"] as const;
 export type InboundVia = (typeof INBOUND_VIA)[number];
 
 export interface WebhookPayload {

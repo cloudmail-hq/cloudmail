@@ -14,11 +14,18 @@
 
 import {
 	MAX_RULE_CLAUSES,
+	MAX_RULE_HEAVY_CONDITIONS,
+	MAX_RULE_UNLESS,
 	MAX_RULE_VALUE_LENGTH,
 	MAX_RULES,
+	RULE_TRIGGERS,
+	heavyConditionCount,
+	validateAction,
+	validateCondition,
 	type Rule,
 	type RuleAction,
 	type RuleCondition,
+	type RuleTrigger,
 } from "../../shared/rules";
 
 interface RuleRow {
@@ -32,6 +39,9 @@ interface RuleRow {
 	stop_processing: number;
 	created_at: string;
 	updated_at: string;
+	/** From `rule_meta` (migration 59); null for a rule written before it. */
+	trigger?: string | null;
+	unless_json?: string | null;
 }
 
 export class RuleLimitError extends Error {
@@ -69,6 +79,18 @@ function toRule(row: RuleRow): Rule {
 		corrupt = true;
 	}
 
+	let unless: RuleCondition[] = [];
+	if (row.unless_json) {
+		try {
+			const parsed = JSON.parse(row.unless_json);
+			if (Array.isArray(parsed)) unless = parsed;
+			else corrupt = true;
+		} catch {
+			corrupt = true;
+		}
+	}
+	const trigger: RuleTrigger = RULE_TRIGGERS.includes(row.trigger as RuleTrigger) ? (row.trigger as RuleTrigger) : "received";
+
 	return {
 		id: row.id,
 		name: row.name,
@@ -78,16 +100,20 @@ function toRule(row: RuleRow): Rule {
 		conditions,
 		actions,
 		stop_processing: row.stop_processing === 1,
+		trigger,
+		unless,
 	};
 }
+
+const RULE_COLUMNS = `r.id, r.name, r.enabled, r.sort_order, r.match_type, r.conditions, r.actions,
+			        r.stop_processing, r.created_at, r.updated_at, m.trigger, m.unless_json`;
 
 export function getRules(ctx: DurableObjectState): Rule[] {
 	const rows = ctx.storage.sql
 		.exec(
-			`SELECT id, name, enabled, sort_order, match_type, conditions, actions,
-			        stop_processing, created_at, updated_at
-			   FROM rules
-			  ORDER BY sort_order ASC, created_at ASC`,
+			`SELECT ${RULE_COLUMNS}
+			   FROM rules r LEFT JOIN rule_meta m ON m.rule_id = r.id
+			  ORDER BY r.sort_order ASC, r.created_at ASC`,
 		)
 		.toArray() as unknown as RuleRow[];
 
@@ -104,9 +130,8 @@ export function getEnabledRules(ctx: DurableObjectState): Rule[] {
 export function getRule(ctx: DurableObjectState, id: string): Rule | null {
 	const rows = ctx.storage.sql
 		.exec(
-			`SELECT id, name, enabled, sort_order, match_type, conditions, actions,
-			        stop_processing, created_at, updated_at
-			   FROM rules WHERE id = ?`,
+			`SELECT ${RULE_COLUMNS}
+			   FROM rules r LEFT JOIN rule_meta m ON m.rule_id = r.id WHERE r.id = ?`,
 			id,
 		)
 		.toArray() as unknown as RuleRow[];
@@ -124,7 +149,19 @@ export function getRule(ctx: DurableObjectState, id: string): Rule | null {
 function assertClausesWithinLimits(
 	conditions: RuleCondition[],
 	actions: RuleAction[],
+	unless: RuleCondition[] = [],
 ): void {
+	if (unless.length > MAX_RULE_UNLESS) {
+		throw new RuleLimitError(`A rule may have at most ${MAX_RULE_UNLESS} unless conditions`);
+	}
+	for (const condition of [...conditions, ...unless]) {
+		const problem = validateCondition(condition);
+		if (problem) throw new RuleLimitError(problem);
+	}
+	for (const action of actions) {
+		const problem = validateAction(action);
+		if (problem) throw new RuleLimitError(problem);
+	}
 	if (conditions.length > MAX_RULE_CLAUSES) {
 		throw new RuleLimitError(
 			`A rule may have at most ${MAX_RULE_CLAUSES} conditions`,
@@ -152,6 +189,31 @@ export interface RuleInput {
 	actions: RuleAction[];
 	stop_processing?: boolean;
 	sort_order?: number;
+	trigger?: RuleTrigger;
+	unless?: RuleCondition[];
+}
+
+/**
+ * Body and header conditions across the mailbox's rules, with `replacing`
+ * swapped for `next`, must stay within {@link MAX_RULE_HEAVY_CONDITIONS}.
+ */
+function assertHeavyWithinLimit(ctx: DurableObjectState, next: Pick<Rule, "conditions" | "unless">, replacing?: string): void {
+	const others = getRules(ctx).filter((rule) => rule.id !== replacing);
+	if (heavyConditionCount([...others, next]) > MAX_RULE_HEAVY_CONDITIONS) {
+		throw new RuleLimitError(
+			`A mailbox's rules may have at most ${MAX_RULE_HEAVY_CONDITIONS} body or header conditions in total`,
+		);
+	}
+}
+
+function writeMeta(ctx: DurableObjectState, id: string, trigger: RuleTrigger, unless: RuleCondition[]): void {
+	ctx.storage.sql.exec(
+		`INSERT INTO rule_meta (rule_id, trigger, unless_json) VALUES (?1, ?2, ?3)
+		 ON CONFLICT(rule_id) DO UPDATE SET trigger = ?2, unless_json = ?3`,
+		id,
+		trigger,
+		JSON.stringify(unless),
+	);
 }
 
 export function createRule(ctx: DurableObjectState, input: RuleInput): Rule {
@@ -163,7 +225,8 @@ export function createRule(ctx: DurableObjectState, input: RuleInput): Rule {
 	if (count >= MAX_RULES) {
 		throw new RuleLimitError(`A mailbox may have at most ${MAX_RULES} rules`);
 	}
-	assertClausesWithinLimits(input.conditions, input.actions);
+	assertClausesWithinLimits(input.conditions, input.actions, input.unless ?? []);
+	assertHeavyWithinLimit(ctx, { conditions: input.conditions, unless: input.unless ?? [] });
 
 	const id = crypto.randomUUID();
 	// New rules land at the end of the list, which is where someone adding one
@@ -190,6 +253,7 @@ export function createRule(ctx: DurableObjectState, input: RuleInput): Rule {
 		JSON.stringify(input.actions),
 		input.stop_processing ? 1 : 0,
 	);
+	writeMeta(ctx, id, input.trigger ?? "received", input.unless ?? []);
 
 	const created = getRule(ctx, id);
 	if (!created) throw new Error("createRule: row vanished after insert");
@@ -201,9 +265,18 @@ export function updateRule(
 	id: string,
 	patch: Partial<RuleInput>,
 ): Rule | null {
-	if (!getRule(ctx, id)) return null;
-	if (patch.conditions || patch.actions) {
-		assertClausesWithinLimits(patch.conditions ?? [], patch.actions ?? []);
+	const current = getRule(ctx, id);
+	if (!current) return null;
+	if (patch.conditions || patch.actions || patch.unless) {
+		assertClausesWithinLimits(patch.conditions ?? [], patch.actions ?? [], patch.unless ?? []);
+		assertHeavyWithinLimit(
+			ctx,
+			{ conditions: patch.conditions ?? current.conditions, unless: patch.unless ?? current.unless ?? [] },
+			id,
+		);
+	}
+	if (patch.trigger !== undefined || patch.unless !== undefined) {
+		writeMeta(ctx, id, patch.trigger ?? current.trigger ?? "received", patch.unless ?? current.unless ?? []);
 	}
 
 	const assignments: string[] = [];
@@ -240,9 +313,81 @@ export function updateRule(
 }
 
 export function deleteRule(ctx: DurableObjectState, id: string): boolean {
-	return (
-		ctx.storage.sql.exec(`DELETE FROM rules WHERE id = ?`, id).rowsWritten > 0
+	const deleted = ctx.storage.sql.exec(`DELETE FROM rules WHERE id = ?`, id).rowsWritten > 0;
+	ctx.storage.sql.exec(`DELETE FROM rule_meta WHERE rule_id = ?`, id);
+	return deleted;
+}
+
+// ── Rule runs ──────────────────────────────────────────────────────
+
+/** Matches kept per mailbox, newest first. */
+export const RULE_RUNS_KEPT = 200;
+
+export interface RuleRun {
+	ruleId: string;
+	emailId: string;
+	subject: string | null;
+	sender: string | null;
+	/** What the rule asked for, as action types (with targets for jobs). */
+	actions: string[];
+	at: string;
+}
+
+/**
+ * Record which rules matched a stored message. Called inside the insert's
+ * transaction. Only matches are kept: recording every non-match would write a
+ * row per rule per message. "Why didn't it fire" is answered by `rule test`.
+ */
+export function recordRuleRuns(
+	ctx: DurableObjectState,
+	runs: { ruleId: string; actions: string[] }[],
+	email: { id: string; subject: string | null; sender: string | null },
+	now: number,
+): void {
+	if (runs.length === 0) return;
+	for (const run of runs.slice(0, MAX_RULES)) {
+		ctx.storage.sql.exec(
+			`INSERT INTO rule_runs (rule_id, email_id, subject, sender, actions_json, at) VALUES (?, ?, ?, ?, ?, ?)`,
+			run.ruleId,
+			email.id,
+			(email.subject ?? "").slice(0, 200),
+			email.sender,
+			JSON.stringify(run.actions.slice(0, MAX_RULE_CLAUSES)),
+			now,
+		);
+	}
+	ctx.storage.sql.exec(
+		`DELETE FROM rule_runs WHERE id <= (SELECT id FROM rule_runs ORDER BY id DESC LIMIT 1 OFFSET ?)`,
+		RULE_RUNS_KEPT,
 	);
+}
+
+export function listRuleRuns(ctx: DurableObjectState, ruleId: string, limit = 50): RuleRun[] {
+	const rows = ctx.storage.sql
+		.exec(
+			`SELECT rule_id, email_id, subject, sender, actions_json, at FROM rule_runs
+			  WHERE rule_id = ? ORDER BY id DESC LIMIT ?`,
+			ruleId,
+			Math.min(Math.max(Math.floor(limit) || 50, 1), RULE_RUNS_KEPT),
+		)
+		.toArray() as { rule_id: string; email_id: string; subject: string | null; sender: string | null; actions_json: string; at: number }[];
+	return rows.map((row) => {
+		let actions: string[] = [];
+		try {
+			const parsed = JSON.parse(row.actions_json);
+			if (Array.isArray(parsed)) actions = parsed.map(String);
+		} catch {
+			// a damaged row still says that the rule matched
+		}
+		return {
+			ruleId: row.rule_id,
+			emailId: row.email_id,
+			subject: row.subject,
+			sender: row.sender,
+			actions,
+			at: new Date(Number(row.at)).toISOString(),
+		};
+	});
 }
 
 /**

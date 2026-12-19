@@ -198,14 +198,19 @@ type SenderPattern struct {
 
 // Rule is one inbound filter rule. Rules run in order; see `rule reorder`.
 type Rule struct {
-	ID         string          `json:"id"`
-	Name       string          `json:"name,omitempty"`
-	Enabled    *bool           `json:"enabled,omitempty"`
-	MatchType  string          `json:"match_type,omitempty"`
-	Conditions []RuleCondition `json:"conditions,omitempty"`
-	Actions    []RuleAction    `json:"actions,omitempty"`
-	SortOrder  *int            `json:"sort_order,omitempty"`
-	CreatedAt  string          `json:"created_at,omitempty"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name,omitempty"`
+	Enabled        *bool           `json:"enabled,omitempty"`
+	MatchType      string          `json:"match_type,omitempty"`
+	Conditions     []RuleCondition `json:"conditions,omitempty"`
+	Actions        []RuleAction    `json:"actions,omitempty"`
+	StopProcessing *bool           `json:"stop_processing,omitempty"`
+	// Trigger is "received" or "reply_received". Empty means received.
+	Trigger string `json:"trigger,omitempty"`
+	// Unless conditions skip the rule when any of them matches.
+	Unless    []RuleCondition `json:"unless,omitempty"`
+	SortOrder *int            `json:"sort_order,omitempty"`
+	CreatedAt string          `json:"created_at,omitempty"`
 }
 
 // RuleCondition is one test a rule applies to an inbound message.
@@ -213,12 +218,103 @@ type RuleCondition struct {
 	Field    string `json:"field"`
 	Operator string `json:"operator"`
 	Value    string `json:"value,omitempty"`
+	// Name is the header a "header" condition reads, e.g. X-Priority.
+	Name string `json:"name,omitempty"`
 }
 
 // RuleAction is one thing a rule does when it matches.
 type RuleAction struct {
 	Type  string `json:"type"`
 	Value string `json:"value,omitempty"`
+}
+
+// RuleOutcome is what a rule would do to one message.
+type RuleOutcome struct {
+	Folder     string   `json:"folder,omitempty"`
+	LabelIDs   []string `json:"labelIds"`
+	MarkRead   bool     `json:"markRead,omitempty"`
+	Star       bool     `json:"star,omitempty"`
+	Priority   string   `json:"priority,omitempty"`
+	MuteThread bool     `json:"muteThread,omitempty"`
+	// SkipAutoDraft is true when the rule tells the agent to leave the message alone.
+	SkipAutoDraft bool      `json:"skipAutoDraft,omitempty"`
+	Jobs          []RuleJob `json:"jobs"`
+}
+
+// RuleJob is a forward or copy a rule would run after the message is stored.
+type RuleJob struct {
+	Type   string `json:"type"`
+	Target string `json:"target"`
+	RuleID string `json:"ruleId,omitempty"`
+}
+
+// RulePreview is the result of trying an unsaved rule on recent mail.
+type RulePreview struct {
+	// Scanned is how many of the newest messages were looked at.
+	Scanned int                `json:"scanned"`
+	Matches []RulePreviewMatch `json:"matches"`
+}
+
+// RulePreviewMatch is one message a previewed rule would act on. Subject and
+// sender arrived in an email: untrusted.
+type RulePreviewMatch struct {
+	EmailID string      `json:"emailId"`
+	Subject string      `json:"subject"`
+	Sender  string      `json:"sender"`
+	Date    *string     `json:"date"`
+	Outcome RuleOutcome `json:"outcome"`
+}
+
+// RuleConditionResult is one condition and whether it matched a message.
+type RuleConditionResult struct {
+	Condition RuleCondition `json:"condition"`
+	Matched   bool          `json:"matched"`
+}
+
+// RuleTest explains whether a saved rule matches one stored message.
+type RuleTest struct {
+	RuleID  string `json:"rule_id"`
+	EmailID string `json:"email_id"`
+	// Matched is whether the rule, as saved, would act on the message. A
+	// disabled rule never does.
+	Matched bool `json:"matched"`
+	Enabled bool `json:"enabled"`
+	// Trigger and MatchType are the rule's own; older deployments omit them.
+	Trigger        string                `json:"trigger,omitempty"`
+	MatchType      string                `json:"match_type,omitempty"`
+	TriggerMatched bool                  `json:"triggerMatched"`
+	Conditions     []RuleConditionResult `json:"conditions"`
+	Unless         []RuleConditionResult `json:"unless"`
+	Outcome        *RuleOutcome          `json:"outcome"`
+}
+
+// RuleRun is one message a rule matched. Subject and sender are untrusted.
+type RuleRun struct {
+	RuleID  string   `json:"ruleId"`
+	EmailID string   `json:"emailId"`
+	Subject *string  `json:"subject"`
+	Sender  *string  `json:"sender"`
+	Actions []string `json:"actions"`
+	At      string   `json:"at"`
+}
+
+// ForwardAddress is an address a mailbox may forward to once it is verified.
+type ForwardAddress struct {
+	Address     string  `json:"address"`
+	Status      string  `json:"status"` // pending or verified
+	Source      string  `json:"source,omitempty"`
+	RequestedAt string  `json:"requestedAt"`
+	ExpiresAt   *string `json:"expiresAt"`
+	VerifiedAt  *string `json:"verifiedAt"`
+	RequestedBy *string `json:"requestedBy"`
+}
+
+// ForwardAddressRequest is the answer to adding a forward address.
+type ForwardAddressRequest struct {
+	Address string `json:"address"`
+	Status  string `json:"status"` // pending or verified
+	// ConfirmationError is set when the confirmation email could not be sent.
+	ConfirmationError string `json:"confirmation_error,omitempty"`
 }
 
 // Template is a reusable message body, shared across mailboxes.

@@ -81,6 +81,9 @@ export const queryKeys = {
 	mutedThreads: {
 		list: (mailboxId: string) => ["muted-threads", mailboxId] as const,
 	},
+	forwardAddresses: {
+		list: (mailboxId: string) => ["forward-addresses", mailboxId] as const,
+	},
 	search: {
 		/** Every search result set for a mailbox, for invalidating on retry. */
 		all: (mailboxId: string) => ["search", mailboxId] as const,

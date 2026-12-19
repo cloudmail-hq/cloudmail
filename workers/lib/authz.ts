@@ -267,6 +267,8 @@ export const SCOPE_CAPABILITIES: Record<TokenScope, readonly MailboxCapability[]
 	"mailboxes:manage": ["manageRules", "manageSettings", "manageDelegates"],
 	"domains:manage": [],
 	"webhooks:manage": [],
+	// Checked by the forward-address routes; see `mayAddForwardAddress`.
+	"forwarding:manage": [],
 	admin: [],
 };
 

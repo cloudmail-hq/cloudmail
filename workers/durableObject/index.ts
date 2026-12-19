@@ -57,6 +57,13 @@ import * as references from "./references";
 import * as folders from "./folders";
 import * as rateLimit from "./rate-limit";
 import * as rules from "./rules";
+import * as forwardAddresses from "./forward-addresses";
+import * as automationJobs from "./automation-jobs";
+import * as rulesPreview from "./rules-preview";
+import { forwardInboundMessage } from "../lib/forwarding";
+import { FORWARDED_HEADER } from "../../shared/forwarding";
+import type { Rule } from "../../shared/rules";
+import PostalMime from "postal-mime";
 import * as transfer from "./transfer";
 import * as threading from "./threading";
 import * as derived from "./derived";
@@ -256,6 +263,28 @@ const AUTOMATION_GATE_KEY = "automation:gate";
 const RETENTION_PENDING_KEY = "retention_pending";
 /** Gap between continuation batches, so a big purge never monopolises the object. */
 const RETENTION_CONTINUE_MS = 5_000;
+
+/**
+ * The rule outcome the inbound handler passes to `createEmail`, validated: it
+ * crosses an RPC boundary, so its shape is checked rather than trusted.
+ */
+function parseRuleWork(raw: unknown): { jobs: { kind: "forward"; target: string; ruleId: string | null }[]; runs: { ruleId: string; actions: string[] }[] } | null {
+	if (!raw || typeof raw !== "object") return null;
+	const r = raw as { jobs?: unknown; runs?: unknown };
+	const jobs = (Array.isArray(r.jobs) ? r.jobs : [])
+		.filter(
+			(j): j is { kind: "forward"; target: string; ruleId?: unknown } =>
+				!!j && typeof j === "object" && (j as { kind?: unknown }).kind === "forward" && typeof (j as { target?: unknown }).target === "string",
+		)
+		.slice(0, 5)
+		.map((j) => ({ kind: "forward" as const, target: j.target.trim().toLowerCase().slice(0, 254), ruleId: typeof j.ruleId === "string" ? j.ruleId : null }));
+	const runs = (Array.isArray(r.runs) ? r.runs : [])
+		.filter((x): x is { ruleId: string; actions?: unknown } => !!x && typeof x === "object" && typeof (x as { ruleId?: unknown }).ruleId === "string")
+		.slice(0, 100)
+		.map((x) => ({ ruleId: x.ruleId, actions: Array.isArray(x.actions) ? x.actions.map(String).slice(0, 20) : [] }));
+	if (jobs.length === 0 && runs.length === 0) return null;
+	return { jobs, runs };
+}
 
 export class MailboxDO extends DurableObject<Env> {
 	declare __DURABLE_OBJECT_BRAND: never;
@@ -3058,6 +3087,151 @@ export class MailboxDO extends DurableObject<Env> {
 		return rules.reorderRules(this.ctx, ids);
 	}
 
+	/** Run a rule, saved or not, over the newest stored messages. Changes nothing. */
+	async previewRule(rule: Rule, limit?: number) {
+		return rulesPreview.previewRule(this.ctx, rule, this.mailboxAddress(), limit);
+	}
+
+	/** Why a saved rule does or does not match one stored message. Null when either is missing. */
+	async testRule(ruleId: string, emailId: string) {
+		const rule = rules.getRule(this.ctx, ruleId);
+		if (!rule) return null;
+		const result = rulesPreview.testRule(this.ctx, rule, emailId, this.mailboxAddress());
+		return result ? { rule_id: rule.id, email_id: emailId, ...result } : null;
+	}
+
+	async listRuleRuns(ruleId: string, limit?: number) {
+		return rules.getRule(this.ctx, ruleId) ? rules.listRuleRuns(this.ctx, ruleId, limit) : null;
+	}
+
+	/** Whether a message with these ancestor Message-IDs replies to mail this mailbox sent. */
+	async isReplyToSent(candidates: string[]): Promise<boolean> {
+		if (!Array.isArray(candidates)) return false;
+		return rulesPreview.isReplyToSent(this.ctx, candidates.filter((c) => typeof c === "string"));
+	}
+
+	// ── Forward addresses (./forward-addresses.ts) ──────────────────
+
+	async listForwardAddresses() {
+		return forwardAddresses.listForwardAddresses(this.ctx);
+	}
+
+	async isForwardVerified(address: string) {
+		return forwardAddresses.isForwardVerified(this.ctx, address);
+	}
+
+	/** Throws ForwardAddressError (`code`: invalid_address, too_many). */
+	async requestForwardAddress(address: string, requestedBy: string | null) {
+		return forwardAddresses.requestForwardAddress(this.ctx, address, requestedBy, Date.now());
+	}
+
+	async forwardAddressForToken(token: string) {
+		return forwardAddresses.forwardAddressForToken(this.ctx, token, Date.now());
+	}
+
+	async confirmForwardAddress(token: string) {
+		return forwardAddresses.confirmForwardAddress(this.ctx, token, Date.now());
+	}
+
+	async removeForwardAddress(address: string) {
+		return forwardAddresses.removeForwardAddress(this.ctx, address);
+	}
+
+	/**
+	 * The forward in mailbox settings, checked: keeps an address that was set
+	 * before addresses were confirmed (once; `grandfathered` names it so the
+	 * caller sends the one-time notice), then says whether it is confirmed.
+	 */
+	async checkSettingsForward(address: string | null): Promise<{ verified: boolean; grandfathered: string | null }> {
+		const grandfathered = await forwardAddresses.grandfatherForward(this.ctx, address, Date.now());
+		return { verified: address ? forwardAddresses.isForwardVerified(this.ctx, address) : false, grandfathered };
+	}
+
+	// ── Rule jobs (./automation-jobs.ts) ────────────────────────────
+
+	#jobsRunning: Promise<void> | null = null;
+	#jobsAgain = false;
+
+	/** Run due rule jobs in the background; arms the alarm for the rest. Never throws. */
+	queueAutomationJobs(): void {
+		if (this.#jobsRunning) {
+			this.#jobsAgain = true;
+			return;
+		}
+		const run = async () => {
+			try {
+				do {
+					this.#jobsAgain = false;
+					await this.#runDueJobs();
+				} while (this.#jobsAgain);
+			} catch (e) {
+				console.error("rule jobs failed:", (e as Error).message);
+			} finally {
+				this.#jobsRunning = null;
+			}
+		};
+		this.#jobsRunning = run();
+		this.ctx.waitUntil(this.#jobsRunning);
+	}
+
+	async #runDueJobs(): Promise<void> {
+		const now = Date.now();
+		automationJobs.pruneJobs(this.ctx, now);
+		if (await backgroundLocked(this.env)) {
+			// Waits with the message, as the webhook outbox does.
+			if (automationJobs.nextJobAt(this.ctx) !== null) await summaries.armAlarmAt(this.ctx, now + OUTBOX_LOCKED_RECHECK_MS);
+			return;
+		}
+		const due = automationJobs.claimDueJobs(this.ctx, now);
+		for (const job of due) {
+			let result: { outcome: "done" | "skipped" | "retry" | "failed"; error?: string | null };
+			try {
+				result = await this.#runForwardJob(job);
+			} catch (e) {
+				result = { outcome: "retry", error: (e as Error).message };
+			}
+			const status = automationJobs.finishJob(this.ctx, job, result, Date.now());
+			if (status !== "done") console.log(`rule job ${job.id}: ${status}${result.error ? ` (${result.error})` : ""}`);
+		}
+		const next = automationJobs.nextJobAt(this.ctx);
+		if (next !== null) await summaries.armAlarmAt(this.ctx, Math.max(next, Date.now() + 1000));
+	}
+
+	/** One forward a rule decided on. Checked again here: the address may have been removed since. */
+	async #runForwardJob(job: automationJobs.AutomationJob): Promise<{ outcome: "done" | "skipped" | "retry" | "failed"; error?: string | null }> {
+		const mailbox = this.mailboxAddress();
+		if (!mailbox) return { outcome: "failed", error: "mailbox address unknown" };
+		if (!forwardAddresses.isForwardVerified(this.ctx, job.target)) {
+			return { outcome: "skipped", error: "forward address not confirmed" };
+		}
+		const row = this.ctx.storage.sql
+			.exec(`SELECT recipient, cc, folder_id FROM emails WHERE id = ?`, job.emailId)
+			.toArray()[0] as { recipient: string | null; cc: string | null; folder_id: string } | undefined;
+		if (!row) return { outcome: "skipped", error: "message deleted" };
+		if (row.folder_id === Folders.SPAM || row.folder_id === Folders.TRASH) {
+			return { outcome: "skipped", error: `message is in ${row.folder_id}` };
+		}
+		const raw = await this.env.BUCKET.get(rawMessageKey(job.emailId));
+		if (!raw) return { outcome: "retry", error: "original message not found" };
+		const parsed = await new PostalMime().parse(await raw.arrayBuffer());
+		if ((parsed.headers ?? []).some((h) => (h.key ?? "").toLowerCase() === FORWARDED_HEADER.toLowerCase())) {
+			return { outcome: "skipped", error: "already forwarded once" };
+		}
+		const settings = await readMailboxSettings(this.env, mailbox);
+		const split = (v: string | null) => (v ?? "").split(",").map((a) => a.trim()).filter(Boolean);
+		await forwardInboundMessage({
+			binding: this.env,
+			env: this.env,
+			mailboxId: mailbox,
+			mailboxName: settings.fromName || null,
+			target: job.target,
+			parsed,
+			to: split(row.recipient),
+			cc: split(row.cc),
+		});
+		return { outcome: "done" };
+	}
+
 	/**
 	 * Apply the label side of a rule outcome.
 	 *
@@ -3443,6 +3617,10 @@ export class MailboxDO extends DurableObject<Env> {
 		// next retry must be armed before it returns. The flush never throws.
 		this.queueWebhookFlush();
 		if (this.webhookFlushRunning) await this.webhookFlushRunning;
+
+		// Rule forwards that failed or were not reached; same reasoning.
+		this.queueAutomationJobs();
+		if (this.#jobsRunning) await this.#jobsRunning;
 
 		/**
 		 * Mail import: one bounded step (about 20 s or 250 messages), last so
@@ -3978,6 +4156,7 @@ export class MailboxDO extends DurableObject<Env> {
 		email: EmailData,
 		attachments: AttachmentData[],
 		inbound?: unknown,
+		automation?: unknown,
 	) {
 		// Resolve folder name or ID to the actual folder ID.
 		const folderRow = this.db
@@ -4009,6 +4188,9 @@ export class MailboxDO extends DurableObject<Env> {
 		// backstop alarm, when something listens. See ../../shared/automation-gate.ts.
 		const gate = inboundEvent ? await this.#automationGate() : null;
 		const eventPending = !!inboundEvent && (gate === null || wantsInbound(gate, storedAt));
+		// What the inbound handler's rules decided: forwards to run after the
+		// insert, and which rules matched. Only for mail that arrived.
+		const ruleWork = inbound !== undefined && !isSent ? parseRuleWork(automation) : null;
 
 		this.ctx.storage.transactionSync(() => {
 			// Sent emails are always read — the sender obviously knows what they wrote.
@@ -4058,7 +4240,14 @@ export class MailboxDO extends DurableObject<Env> {
 				// Nothing listens, so no flush will expire the waiting rows: do it here.
 				if (!eventPending) expireOutbox(this.ctx, storedAt);
 			}
+
+			if (ruleWork) {
+				automationJobs.writeJobs(this.ctx, email.id, ruleWork.jobs, storedAt);
+				rules.recordRuleRuns(this.ctx, ruleWork.runs, { id: email.id, subject: email.subject ?? null, sender: email.sender ?? null }, storedAt);
+			}
 		});
+
+		if (ruleWork && ruleWork.jobs.length > 0) this.queueAutomationJobs();
 
 		// The backstop: forwards the event if the handler never asks for it.
 		if (eventPending) await summaries.armAlarmAt(this.ctx, storedAt + OUTBOX_BACKSTOP_MS);

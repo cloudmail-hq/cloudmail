@@ -259,6 +259,14 @@ var operationCommands = map[string]string{
 	"updateRule":   "rule update",
 	"deleteRule":   "rule delete",
 	"reorderRules": "rule reorder",
+	"previewRule":  "rule preview",
+	"testRule":     "rule test",
+	"listRuleRuns": "rule runs",
+
+	// Forward addresses
+	"listForwardAddresses": "forward-address list",
+	"addForwardAddress":    "forward-address add",
+	"removeForwardAddress": "forward-address remove",
 
 	// Scheduled sends
 	"listScheduledSends":  "schedule list",

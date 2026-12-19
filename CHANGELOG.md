@@ -24,6 +24,47 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.27.0 - 2026-12-19
+
+### Added
+
+- **Rules can check much more.** Besides sender, recipients, subject, body
+  and attachments, a rule can now look at the sender's domain and name, the
+  address the mail was sent to (an alias or a group), any header, mailing
+  list mail, automated mail, attachment names and types, size, whether the
+  sender passed authentication, spam, and whether you have written to the
+  sender before. Text can be matched with `*` and `?` wildcards.
+- **"Unless" and reply rules.** A rule can have conditions that skip it
+  ("unless it is a mailing list"), and can run only when someone replies to
+  mail you sent.
+- **Rules can forward and copy.** A rule can forward a message to a confirmed
+  forward address, or put a copy in another mailbox you can read. A forward
+  is recorded together with the message and is retried if sending fails. It is
+  never sent for spam, binned mail, mail that failed authentication, or mail
+  that was forwarded once already.
+- **Try a rule before you save it.** Preview shows which of your 50 most
+  recent messages a rule would match and what it would do, without changing
+  anything. You can also see why a rule did or didn't match a message, and
+  which messages it matched lately.
+- All of this works from the API, `cloudmail rule preview|test|runs`,
+  `cloudmail forward-address list|add|remove`, both SDKs and the MCP tools
+  `preview_rule`, `test_rule`, `list_rule_runs` and `*_forward_address`.
+
+### Changed
+
+- **Forward addresses must confirm.** Mail is forwarded only to an address
+  that confirmed with a link sent to it. The mailbox's people are told when
+  an address is added and when it confirms. Forwarding that was set up before
+  this release keeps working, and the mailbox's people get one email naming
+  it. An API token needs the new `forwarding:manage` scope to add a forward
+  address.
+
+### After you deploy
+
+- Only if you sign in with Cloudflare Access and add new forward addresses:
+  add a Bypass application for `/forward-confirm`, as for `/u` and `/img`.
+  See docs/reference.md.
+
 ## 1.26.2 - 2026-12-19
 
 ### Fixed

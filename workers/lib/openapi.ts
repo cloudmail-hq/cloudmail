@@ -15,6 +15,7 @@
 import type { MailboxCapability } from "./capabilities";
 import { requiredTokenScope } from "./token-scope-guard";
 import { TOKEN_SCOPES, type TokenScope } from "../../shared/token-scopes";
+import { RULE_ACTION_TYPES, RULE_FIELDS, RULE_OPERATORS, RULE_TRIGGERS } from "../../shared/rules";
 import { WEBHOOK_EVENT_TYPES } from "../../shared/webhooks";
 import { SENDER_KINDS, TRIAGE_PRESET_KEYS } from "../../shared/ai-triage";
 import { AGENT_SEND_MODES } from "../../shared/agent-inboxes";
@@ -208,33 +209,22 @@ const RecipientField: SchemaObject = {
 
 const RuleCondition = obj(
 	{
-		field: strEnum(["from", "to", "cc", "recipient", "subject", "body", "has_attachment"]),
-		operator: strEnum([
-			"contains",
-			"not_contains",
-			"equals",
-			"starts_with",
-			"ends_with",
-			"domain_is",
-			"is_true",
-		]),
-		value: str({ maxLength: 500 }),
+		field: strEnum([...RULE_FIELDS]),
+		operator: strEnum([...RULE_OPERATORS]),
+		value: str({ maxLength: 500, description: "Compared case-insensitively. Not used by is_true, is_false and exists. For size: bytes, or with k or mb (`500k`, `10mb`)." }),
+		name: str({ maxLength: 100, description: "For `header` conditions: the header's name, such as `X-Priority`." }),
 	},
 	["field", "operator"],
 );
 
 const RuleAction = obj(
 	{
-		type: strEnum([
-			"move_to_folder",
-			"apply_label",
-			"mark_read",
-			"star",
-			"trash",
-			"set_priority",
-			"skip_auto_draft",
-		]),
-		value: str({ maxLength: 200 }),
+		type: strEnum([...RULE_ACTION_TYPES]),
+		value: str({
+			maxLength: 254,
+			description:
+				"Folder id, label id, `high`/`low`, or an address. `forward` needs a confirmed forward address of this mailbox; `copy_to_mailbox` another mailbox here that you can read.",
+		}),
 	},
 	["type"],
 );
@@ -1430,8 +1420,74 @@ const schemas: Record<string, SchemaObject> = {
 			conditions: arr(ref("RuleCondition")),
 			actions: arr(ref("RuleAction")),
 			stop_processing: bool(),
+			trigger: strEnum([...RULE_TRIGGERS], { description: "`received`, or `reply_received`: only replies to mail this mailbox sent." }),
+			unless: arr(ref("RuleCondition"), { description: "If any of these matches, the rule is skipped." }),
 		},
 		["id", "name", "enabled", "conditions", "actions"],
+	),
+	RuleOutcome: obj(
+		{
+			folder: str(),
+			labelIds: arr(str()),
+			markRead: bool(),
+			star: bool(),
+			priority: strEnum(["high", "low"]),
+			muteThread: bool(),
+			skipAutoDraft: bool(),
+			jobs: arr(obj({ type: strEnum(["forward", "copy_to_mailbox"]), target: str(), ruleId: str() }, ["type", "target"])),
+		},
+		["labelIds", "jobs"],
+	),
+	RulePreview: obj(
+		{
+			scanned: int({ description: "Messages looked at, newest first." }),
+			matches: arr(
+				obj(
+					{ emailId: str(), subject: str(), sender: str(), date: nullable(str()), outcome: ref("RuleOutcome") },
+					["emailId", "subject", "sender", "outcome"],
+				),
+			),
+		},
+		["scanned", "matches"],
+	),
+	RuleTest: obj(
+		{
+			rule_id: str(),
+			email_id: str(),
+			matched: bool({ description: "Whether the rule, as saved, would act on this message (an off rule never does)." }),
+			enabled: bool(),
+			trigger: strEnum([...RULE_TRIGGERS]),
+			match_type: strEnum(["all", "any"]),
+			triggerMatched: bool(),
+			conditions: arr(obj({ condition: ref("RuleCondition"), matched: bool() }, ["condition", "matched"])),
+			unless: arr(obj({ condition: ref("RuleCondition"), matched: bool() }, ["condition", "matched"])),
+			outcome: nullable(ref("RuleOutcome")),
+		},
+		["rule_id", "email_id", "matched", "enabled", "trigger", "match_type", "triggerMatched", "conditions", "unless", "outcome"],
+	),
+	RuleRun: obj(
+		{ ruleId: str(), emailId: str(), subject: nullable(str()), sender: nullable(str()), actions: arr(str()), at: str() },
+		["ruleId", "emailId", "actions", "at"],
+	),
+	ForwardAddress: obj(
+		{
+			address: str(),
+			status: strEnum(["pending", "verified"]),
+			source: strEnum(["added", "grandfathered"]),
+			requestedAt: str(),
+			expiresAt: nullable(str()),
+			verifiedAt: nullable(str()),
+			requestedBy: nullable(str()),
+		},
+		["address", "status", "source", "requestedAt"],
+	),
+	ForwardAddressRequest: obj(
+		{
+			address: str(),
+			status: strEnum(["pending", "verified"]),
+			confirmation_error: str({ description: "Set when the confirmation email could not be sent." }),
+		},
+		["address", "status"],
 	),
 	Template: obj(
 		{
@@ -2019,6 +2075,7 @@ const PATH_PARAM_DESCRIPTIONS: Record<string, string> = {
 	attachmentId: "Attachment id.",
 	signatureId: "Signature id.",
 	ruleId: "Rule id.",
+	address: "Forward address (URL-encoded).",
 	blockId: "Blocked-sender entry id.",
 	allowId: "Allowed-sender entry id.",
 	kind: 'Principal kind: "user" or "service".',
@@ -4625,6 +4682,8 @@ const routes: RouteDef[] = [
 				conditions: arr(ref("RuleCondition"), { minItems: 1, maxItems: 20 }),
 				actions: arr(ref("RuleAction"), { minItems: 1, maxItems: 20 }),
 				stop_processing: bool(),
+				trigger: strEnum([...RULE_TRIGGERS]),
+				unless: arr(ref("RuleCondition"), { maxItems: 10 }),
 			},
 			["name", "conditions", "actions"],
 		),
@@ -4645,6 +4704,8 @@ const routes: RouteDef[] = [
 			conditions: arr(ref("RuleCondition"), { minItems: 1, maxItems: 20 }),
 			actions: arr(ref("RuleAction"), { minItems: 1, maxItems: 20 }),
 			stop_processing: bool(),
+			trigger: strEnum([...RULE_TRIGGERS]),
+			unless: arr(ref("RuleCondition"), { maxItems: 10 }),
 		}),
 		responses: { 200: json(ref("Rule")) },
 		errors: [422],
@@ -4667,6 +4728,84 @@ const routes: RouteDef[] = [
 		capability: RULES,
 		body: obj({ ids: arr(str({ minLength: 1 }), { maxItems: 100 }) }, ["ids"]),
 		responses: { 200: json(obj({ updated: int() })) },
+	},
+	{
+		method: "POST",
+		path: `${MB}/rules/preview`,
+		operationId: "previewRule",
+		tag: "Rules",
+		summary: "Try a rule on recent mail without saving it",
+		description: "Runs the rule over the newest stored messages (50 by default, up to 200) and says which would match and what it would do. Nothing is changed or sent.",
+		capability: RULES,
+		body: obj(
+			{
+				match_type: strEnum(["all", "any"]),
+				conditions: arr(ref("RuleCondition"), { minItems: 1, maxItems: 20 }),
+				actions: arr(ref("RuleAction"), { maxItems: 20 }),
+				trigger: strEnum([...RULE_TRIGGERS]),
+				unless: arr(ref("RuleCondition"), { maxItems: 10 }),
+				limit: int({ minimum: 1, maximum: 200 }),
+			},
+			["conditions"],
+		),
+		responses: { 200: json(ref("RulePreview")) },
+		errors: [422],
+	},
+	{
+		method: "POST",
+		path: `${MB}/rules/:ruleId/test`,
+		operationId: "testRule",
+		tag: "Rules",
+		summary: "Why a rule does or does not match a stored message",
+		capability: RULES,
+		body: obj({ email_id: str({ minLength: 1, maxLength: 200 }) }, ["email_id"]),
+		responses: { 200: json(ref("RuleTest")) },
+		errors: [404],
+	},
+	{
+		method: "GET",
+		path: `${MB}/rules/:ruleId/runs`,
+		operationId: "listRuleRuns",
+		tag: "Rules",
+		summary: "Messages a rule matched lately, newest first",
+		capability: RULES,
+		query: [q("limit", int({ minimum: 1, maximum: 200 }), "Default 50.")],
+		responses: { 200: json(arr(ref("RuleRun"))) },
+		errors: [404],
+	},
+
+	// ---- Forward addresses
+	{
+		method: "GET",
+		path: `${MB}/forward-addresses`,
+		operationId: "listForwardAddresses",
+		tag: "Forwarding",
+		summary: "Addresses this mailbox may forward to, confirmed or waiting",
+		capability: SETTINGS,
+		responses: { 200: json(arr(ref("ForwardAddress"))) },
+	},
+	{
+		method: "POST",
+		path: `${MB}/forward-addresses`,
+		operationId: "addForwardAddress",
+		tag: "Forwarding",
+		summary: "Add a forward address; it must confirm from its own inbox",
+		description:
+			"Emails the address a confirmation link (valid 7 days) and tells the mailbox's people. 202 while it waits; 200 when it was already confirmed. With an API token this needs the `forwarding:manage` scope (403 `forwarding_scope_required`).",
+		capability: SETTINGS,
+		body: obj({ address: str({ minLength: 3, maxLength: 254 }) }, ["address"]),
+		responses: { 200: json(ref("ForwardAddressRequest")), 202: json(ref("ForwardAddressRequest"), "Waiting for confirmation") },
+		errors: [403, 422],
+	},
+	{
+		method: "DELETE",
+		path: `${MB}/forward-addresses/:address`,
+		operationId: "removeForwardAddress",
+		tag: "Forwarding",
+		summary: "Remove a forward address",
+		capability: SETTINGS,
+		responses: { 204: noContent("Removed") },
+		errors: [404],
 	},
 
 	// ---- Export / audit
@@ -6398,6 +6537,7 @@ const TAGS = [
 	"Screener",
 	"Scheduled sends",
 	"Rules",
+	"Forwarding",
 	"Senders",
 	"Export",
 	"Approvals",
@@ -6449,7 +6589,7 @@ export const openApiDocument: OpenApiDocument = {
 				bearerFormat: "ttk_<id>_<secret>",
 				description:
 					"API token. A token may carry scopes: mail:read, mail:send, mail:draft, mail:organize, " +
-					"mailboxes:manage, domains:manage, webhooks:manage, admin. Scopes only narrow; the effective " +
+					"mailboxes:manage, domains:manage, webhooks:manage, forwarding:manage, admin. Scopes only narrow; the effective " +
 					"permission is the intersection of the user's grant and the token's scopes. A token without " +
 					"scopes acts with the user's full access.",
 			},

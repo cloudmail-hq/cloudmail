@@ -22,6 +22,7 @@ import {
 } from "./lib/unsubscribe-endpoint";
 import { publicProductRoutes } from "./routes/products";
 import { publicPushRoutes } from "./routes/push";
+import { handleForwardConfirmPage, handleForwardConfirmPost } from "./lib/forward-confirm-endpoint";
 import { sendingWebhookRoutes } from "./routes/sending-webhooks";
 import { getZones } from "./lib/zones";
 import { renderPrivacyPage } from "./lib/privacy";
@@ -214,6 +215,19 @@ app.get("/u/:token", (c) => handleUnsubscribePage(c.req.param("token"), c.env, c
 app.get("/privacy", (c) => renderPrivacyPage(c.env.BUCKET));
 app.post("/u/:token", (c) =>
 	handleUnsubscribePost(c.req.param("token"), c.env, (p) => c.executionCtx.waitUntil(p), c.req.url, c.req.raw),
+);
+
+/**
+ * PUBLIC forward confirmation, for the same reason as `/u/`: the person at
+ * the forward address has no session. GET shows a Confirm button and changes
+ * nothing (link scanners open it); POST, a same-origin form, confirms. The
+ * random token in the path is the credential. See ./lib/forward-confirm-endpoint.ts.
+ */
+app.get("/forward-confirm/:mailbox/:token", (c) =>
+	handleForwardConfirmPage(c.req.param("mailbox"), c.req.param("token"), c.env),
+);
+app.post("/forward-confirm/:mailbox/:token", (c) =>
+	handleForwardConfirmPost(c.req.param("mailbox"), c.req.param("token"), c.env, (p) => c.executionCtx.waitUntil(p)),
 );
 
 /**

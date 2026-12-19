@@ -51,6 +51,10 @@ import {
 	toolGetPersonHistory,
 	toolListRules,
 	toolCreateRule,
+	toolPreviewRule,
+	toolTestRule,
+	toolListRuleRuns,
+	toolListForwardAddresses,
 	toolListSignatures,
 	toolMailboxSummary,
 	toolGetDailyBrief,
@@ -81,7 +85,16 @@ import {
 	MOVE_FOLDER_TOOL_DESCRIPTION,
 	canMoveInto,
 } from "../../shared/folders";
-import { MAX_RULE_CLAUSES, MAX_RULE_VALUE_LENGTH } from "../../shared/rules";
+import {
+	MAX_RULE_CLAUSES,
+	MAX_RULE_UNLESS,
+	MAX_RULE_VALUE_LENGTH,
+	RULE_ACTION_TYPES,
+	RULE_FIELDS,
+	RULE_OPERATORS,
+	RULE_TRIGGERS,
+} from "../../shared/rules";
+import { requestForwardConfirmation } from "../lib/forward-notice";
 import { MAX_FOLLOWUP_SECONDS } from "../../shared/followups";
 import { UNIFIED_MAILBOX_CAP } from "../../shared/products";
 import { MARKDOWN_MAX_CHARS } from "../../shared/markdown-email";
@@ -2143,33 +2156,38 @@ export class EmailMCP extends McpAgent<Env> {
 		);
 
 		// ── create_rule ────────────────────────────────────────────
+		const ruleCondition = z.object({
+			field: z.enum(RULE_FIELDS as unknown as [string, ...string[]]).describe(
+				"What to test. Text: from, from_domain, from_name, to, cc, recipient, delivered_to (the alias/group address it was sent to), subject, body (first 32 KB), header (set name), list_id, attachment_name, attachment_type, auth (pass/fail/none). True/false: is_list, automated, is_reply, reply_to_sent, has_attachment, spam, sender_known, always. Number: size.",
+			),
+			operator: z.enum(RULE_OPERATORS as unknown as [string, ...string[]]).describe(
+				"contains, not_contains, equals, not_equals, starts_with, ends_with, matches (* and ? wildcards, not body), domain_is (address fields; a leading dot also matches subdomains), exists (header), is_true/is_false (true/false fields), greater_than/less_than (size)",
+			),
+			value: z.string().max(MAX_RULE_VALUE_LENGTH).optional().describe("Value to compare with; omit for is_true, is_false and exists. Size: 500k, 10mb"),
+			name: z.string().max(100).optional().describe("Header name, for field header (e.g. X-Priority)"),
+		});
 		this.server.tool(
 			"create_rule",
-			"Create an inbound filter rule, appended after existing rules. It applies to mail that arrives from now on, not to mail already stored.",
+			"Create an inbound filter rule, appended after existing rules. It applies to mail that arrives from now on, not to mail already stored. Try it first with preview_rule. A forward action needs a confirmed forward address (add_forward_address); copy_to_mailbox needs another mailbox you can read.",
 			{
 				mailboxId: mailboxParam,
 				name: z.string().min(1).max(120).describe("Rule name"),
+				trigger: z
+					.enum(RULE_TRIGGERS as unknown as [string, ...string[]])
+					.default("received")
+					.describe("received: any new mail (default); reply_received: only replies to mail this mailbox sent"),
 				match_type: z.enum(["all", "any"]).default("all").describe("all: every condition must match (default); any: one is enough"),
-				conditions: z
-					.array(
-						z.object({
-							field: z.enum(["from", "to", "cc", "recipient", "subject", "body", "has_attachment"]).describe("What to test"),
-							operator: z
-								.enum(["contains", "not_contains", "equals", "starts_with", "ends_with", "domain_is", "is_true"])
-								.describe("How to test it; is_true is for has_attachment"),
-							value: z.string().max(MAX_RULE_VALUE_LENGTH).optional().describe("Value to compare with (omit for is_true)"),
-						}),
-					)
-					.min(1)
-					.max(MAX_RULE_CLAUSES)
-					.describe("Conditions"),
+				conditions: z.array(ruleCondition).min(1).max(MAX_RULE_CLAUSES).describe("Conditions"),
+				unless: z.array(ruleCondition).max(MAX_RULE_UNLESS).optional().describe("Skip the rule when any of these matches"),
 				actions: z
 					.array(
 						z.object({
-							type: z
-								.enum(["move_to_folder", "apply_label", "mark_read", "star", "trash", "set_priority", "skip_auto_draft"])
-								.describe("What to do"),
-							value: z.string().max(200).optional().describe("Folder id, label id, or high/low, depending on type"),
+							type: z.enum(RULE_ACTION_TYPES as unknown as [string, ...string[]]).describe("What to do"),
+							value: z
+								.string()
+								.max(254)
+								.optional()
+								.describe("Folder id, label id, high/low, or an address for forward and copy_to_mailbox"),
 						}),
 					)
 					.min(1)
@@ -2181,23 +2199,155 @@ export class EmailMCP extends McpAgent<Env> {
 			},
 			ANNOTATIONS.write,
 			async (args, extra) => {
-				const { mailboxId, name, match_type, conditions, actions, stop_processing, enabled } = args;
+				const { mailboxId, name, trigger, match_type, conditions, unless, actions, stop_processing, enabled } = args;
 				const who = this.caller(extra);
 				if (!who.ok) return who.refusal;
 				const denied = await who.verifyMailbox(mailboxId, "manageRules");
 				if (denied) return denied;
 				return once(who.principal, mailboxId, "create_rule", args, async () => {
 					return mcpResult(
-						await toolCreateRule(env, mailboxId, {
-							name,
-							match_type,
-							conditions,
-							actions,
-							stop_processing,
-							enabled,
-						}),
+						await toolCreateRule(
+							env,
+							mailboxId,
+							{
+								name,
+								trigger,
+								match_type,
+								conditions,
+								unless,
+								actions,
+								stop_processing,
+								enabled,
+							} as never,
+							(mailbox) => canDo(who.principal, mailbox, "read"),
+						),
 					);
 				});
+			},
+		);
+
+		// ── preview_rule ───────────────────────────────────────────
+		this.server.tool(
+			"preview_rule",
+			"Try a rule on the newest stored mail without saving it: which messages would match and what it would do. Nothing is changed or sent.",
+			{
+				mailboxId: mailboxParam,
+				trigger: z.enum(RULE_TRIGGERS as unknown as [string, ...string[]]).default("received").describe("As for create_rule"),
+				match_type: z.enum(["all", "any"]).default("all").describe("all: every condition must match; any: one is enough"),
+				conditions: z.array(ruleCondition).min(1).max(MAX_RULE_CLAUSES).describe("Conditions, as for create_rule"),
+				unless: z.array(ruleCondition).max(MAX_RULE_UNLESS).optional().describe("Skip messages where any of these matches"),
+				limit: z.number().int().min(1).max(200).default(50).describe("Newest messages to look at"),
+			},
+			ANNOTATIONS.readOnly,
+			async ({ mailboxId, trigger, match_type, conditions, unless, limit }, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				const denied = await who.verifyMailbox(mailboxId, "manageRules");
+				if (denied) return denied;
+				return mcpResult(
+					await toolPreviewRule(env, mailboxId, { trigger, match_type, conditions, unless, actions: [], limit } as never),
+				);
+			},
+		);
+
+		// ── test_rule ──────────────────────────────────────────────
+		this.server.tool(
+			"test_rule",
+			"Why a saved rule does or does not match one stored message, condition by condition.",
+			{
+				mailboxId: mailboxParam,
+				ruleId: z.string().min(1).max(100).describe("Rule id, from list_rules"),
+				emailId: z.string().min(1).max(200).describe("Message id"),
+			},
+			ANNOTATIONS.readOnly,
+			async ({ mailboxId, ruleId, emailId }, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				const denied = await who.verifyMailbox(mailboxId, "manageRules");
+				if (denied) return denied;
+				return mcpResult(await toolTestRule(env, mailboxId, ruleId, emailId));
+			},
+		);
+
+		// ── list_rule_runs ─────────────────────────────────────────
+		this.server.tool(
+			"list_rule_runs",
+			"Messages a rule matched lately, newest first, with what it did.",
+			{
+				mailboxId: mailboxParam,
+				ruleId: z.string().min(1).max(100).describe("Rule id, from list_rules"),
+				limit: z.number().int().min(1).max(200).default(50).describe("How many, newest first"),
+			},
+			ANNOTATIONS.readOnly,
+			async ({ mailboxId, ruleId, limit }, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				const denied = await who.verifyMailbox(mailboxId, "manageRules");
+				if (denied) return denied;
+				return mcpResult(await toolListRuleRuns(env, mailboxId, ruleId, limit));
+			},
+		);
+
+		// ── list_forward_addresses ─────────────────────────────────
+		this.server.tool(
+			"list_forward_addresses",
+			"Addresses this mailbox may forward to: confirmed, waiting for confirmation, or kept from before confirmation existed.",
+			{ mailboxId: mailboxParam },
+			ANNOTATIONS.readOnly,
+			async ({ mailboxId }, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				const denied = await who.verifyMailbox(mailboxId, "manageSettings");
+				if (denied) return denied;
+				return mcpResult(await toolListForwardAddresses(env, mailboxId));
+			},
+		);
+
+		// ── add_forward_address ────────────────────────────────────
+		this.server.tool(
+			"add_forward_address",
+			"Add an address this mailbox may forward to. It gets a confirmation link and nothing is forwarded until someone confirms from that inbox; the mailbox's people are told. An API token needs the forwarding:manage scope. Confirm with the user before adding one.",
+			{
+				mailboxId: mailboxParam,
+				address: z.string().min(3).max(254).describe("The address to forward to"),
+			},
+			ANNOTATIONS.write,
+			async ({ mailboxId, address }, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				const denied = await who.verifyMailbox(mailboxId, "manageSettings");
+				if (denied) return denied;
+				if (!hasTokenScope(who.principal, "forwarding:manage")) return mcpError(scopeRefusal("forwarding:manage"));
+				const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailboxId)) as never;
+				try {
+					return mcpResult(
+						await requestForwardConfirmation(env, stub, mailboxId, address, who.principal.identity?.id ?? null, (p) =>
+							this.ctx.waitUntil(p),
+						),
+					);
+				} catch (e) {
+					return mcpError((e as Error).message);
+				}
+			},
+		);
+
+		// ── remove_forward_address ─────────────────────────────────
+		this.server.tool(
+			"remove_forward_address",
+			"Remove a forward address. Rules that forward to it stop forwarding.",
+			{
+				mailboxId: mailboxParam,
+				address: z.string().min(3).max(254).describe("The forward address to remove"),
+			},
+			ANNOTATIONS.idempotentWrite,
+			async ({ mailboxId, address }, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				const denied = await who.verifyMailbox(mailboxId, "manageSettings");
+				if (denied) return denied;
+				const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailboxId)) as unknown as { removeForwardAddress(a: string): Promise<boolean> };
+				const removed = await stub.removeForwardAddress(address);
+				return mcpResult(removed ? { status: "removed", address } : { error: "Forward address not found" });
 			},
 		);
 

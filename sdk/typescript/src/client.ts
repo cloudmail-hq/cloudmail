@@ -24,6 +24,7 @@ import {
 	ContactsResource,
 	FoldersResource,
 	ImportsResource,
+	ForwardAddressesResource,
 	LabelsResource,
 	LicenceResource,
 	MetaResource,
@@ -649,6 +650,7 @@ export class Cloudmail {
 	readonly scheduledSends: ScheduledSendsResource;
 	readonly senders: SendersResource;
 	readonly rules: RulesResource;
+	readonly forwardAddresses: ForwardAddressesResource;
 	readonly imports: ImportsResource;
 	readonly delegates: DelegatesResource;
 	readonly audit: AuditResource;
@@ -699,6 +701,7 @@ export class Cloudmail {
 		this.scheduledSends = new ScheduledSendsResource(http);
 		this.senders = new SendersResource(http);
 		this.rules = new RulesResource(http);
+		this.forwardAddresses = new ForwardAddressesResource(http);
 		this.imports = new ImportsResource(http);
 		this.delegates = new DelegatesResource(http);
 		this.audit = new AuditResource(http);
