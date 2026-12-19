@@ -733,9 +733,11 @@ class ConnectionsResource(_Base):
         params = {k: v for k, v in {"adapter": adapter, "mailbox": mailbox}.items() if v is not None}
         return self._get("/api/v1/connections", **params)
 
-    def create(self, *, adapter: str, name: str, mailboxes: Optional[Sequence[str]], secret: str) -> Json:
-        """createConnection: secret is the adapter's credential (for Discord, the channel webhook URL)."""
-        body = {"adapter": adapter, "name": name, "mailboxes": list(mailboxes) if mailboxes is not None else None, "secret": secret}
+    def create(self, *, adapter: str, name: str, mailboxes: Optional[Sequence[str]], secret: str, options: Optional[Mapping[str, Any]] = None) -> Json:
+        """createConnection: secret is the adapter's credential (Discord/Slack: webhook URL; Telegram: bot token; Teams: workflow URL; ntfy: topic URL)."""
+        body: Dict[str, Any] = {"adapter": adapter, "name": name, "mailboxes": list(mailboxes) if mailboxes is not None else None, "secret": secret}
+        if options:
+            body["options"] = dict(options)
         return self._send("POST", "/api/v1/connections", body)
 
     def get(self, connection_id: str) -> Json:
@@ -765,6 +767,10 @@ class ConnectionsResource(_Base):
     def adopt(self, connection_id: str) -> Json:
         """adoptConnection."""
         return self._send("POST", f"/api/v1/connections/{_seg(connection_id)}/adopt", None)
+
+    def pair(self, connection_id: str, chat_id: Optional[str] = None) -> Json:
+        """pairConnection: Telegram only. Lists the chats that messaged the bot, or pairs chat_id."""
+        return self._send("POST", f"/api/v1/connections/{_seg(connection_id)}/pair", {"chatId": chat_id} if chat_id else {})
 
 
 class ForwardAddressesResource(_Base):

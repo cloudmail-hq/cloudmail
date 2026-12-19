@@ -78,7 +78,7 @@ const SETTINGS_KEYWORDS: Partial<Record<SettingsSectionId, readonly string[]>> =
 	access: ["permissions", "grants"],
 	"access-log": ["audit"],
 	webhooks: ["events", "http", "callbacks"],
-	integrations: ["discord", "slack", "chat", "notify", "adapters"],
+	integrations: ["discord", "slack", "telegram", "teams", "ntfy", "push", "chat", "notify", "adapters"],
 	branding: ["logo", "name", "colour", "color"],
 	sending: ["undo send", "desktop alerts", "sound"],
 	notifications: ["push", "phone", "mobile", "quiet hours", "vip", "alerts"],

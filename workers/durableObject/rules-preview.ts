@@ -20,6 +20,7 @@ import { hasSentTo } from "./features";
 import {
 	RULE_BODY_LIMIT,
 	evaluateRules,
+	isEventTrigger,
 	matchesCondition,
 	matchesRule,
 	prepareRuleMessage,
@@ -191,7 +192,13 @@ export interface PreviewMatch {
 	outcome: Pick<RuleOutcome, "folder" | "labelIds" | "markRead" | "star" | "priority" | "muteThread" | "skipAutoDraft" | "jobs">;
 }
 
-function recentRows(ctx: DurableObjectState, limit: number): EmailRow[] {
+function recentRows(ctx: DurableObjectState, limit: number, sent = false): EmailRow[] {
+	// An event rule (sent, bounced, opened, follow-up due) is about mail this mailbox sent.
+	if (sent) {
+		return ctx.storage.sql
+			.exec(`SELECT ${ROW_COLUMNS} FROM emails WHERE folder_id = ?1 ORDER BY date DESC LIMIT ?2`, Folders.SENT, limit)
+			.toArray() as unknown as EmailRow[];
+	}
 	return ctx.storage.sql
 		.exec(
 			`SELECT ${ROW_COLUMNS} FROM emails
@@ -205,6 +212,12 @@ function recentRows(ctx: DurableObjectState, limit: number): EmailRow[] {
 		.toArray() as unknown as EmailRow[];
 }
 
+/** The rule message for one stored email, or null when it is gone. */
+export function ruleMessageForEmail(ctx: DurableObjectState, emailId: string, mailbox: string | null): { message: RuleMessage; subject: string | null; sender: string | null } | null {
+	const row = ctx.storage.sql.exec(`SELECT ${ROW_COLUMNS} FROM emails WHERE id = ?`, emailId).toArray()[0] as unknown as EmailRow | undefined;
+	return row ? { message: ruleMessageForRow(ctx, row, mailbox), subject: row.subject, sender: row.sender } : null;
+}
+
 /** Run one rule (saved or not) over the newest messages. Nothing is changed. */
 export function previewRule(
 	ctx: DurableObjectState,
@@ -212,11 +225,13 @@ export function previewRule(
 	mailbox: string | null,
 	limit = PREVIEW_DEFAULT,
 ): { scanned: number; matches: PreviewMatch[] } {
-	const rows = recentRows(ctx, Math.min(Math.max(Math.floor(limit) || PREVIEW_DEFAULT, 1), PREVIEW_MAX));
+	const event = isEventTrigger(rule.trigger) ? rule.trigger : undefined;
+	const rows = recentRows(ctx, Math.min(Math.max(Math.floor(limit) || PREVIEW_DEFAULT, 1), PREVIEW_MAX), !!event);
 	const matches: PreviewMatch[] = [];
 	const enabled = { ...rule, enabled: true };
 	for (const row of rows) {
-		const message = prepareRuleMessage(ruleMessageForRow(ctx, row, mailbox));
+		// An event rule is previewed as if its event happened to each sent message.
+		const message = prepareRuleMessage({ ...ruleMessageForRow(ctx, row, mailbox), ...(event ? { event } : {}) });
 		if (!matchesRule(message, enabled)) continue;
 		const outcome = withoutRefusedForwards(evaluateRules([enabled], message), message.message, row.folder_id);
 		matches.push({
@@ -262,11 +277,13 @@ export function testRule(
 } | null {
 	const row = ctx.storage.sql.exec(`SELECT ${ROW_COLUMNS} FROM emails WHERE id = ?`, emailId).toArray()[0] as unknown as EmailRow | undefined;
 	if (!row) return null;
-	const message = prepareRuleMessage(ruleMessageForRow(ctx, row, mailbox));
+	const event = isEventTrigger(rule.trigger) ? rule.trigger : undefined;
+	const message = prepareRuleMessage({ ...ruleMessageForRow(ctx, row, mailbox), ...(event ? { event } : {}) });
 	const conditions = rule.conditions.map((condition) => ({ condition, matched: matchesCondition(message, condition) }));
 	const unless = (rule.unless ?? []).map((condition) => ({ condition, matched: matchesCondition(message, condition) }));
-	const triggerMatched = (rule.trigger ?? "received") === "received" || !!message.message.replyToSent;
-	const matched = matchesRule(message, { ...rule, enabled: true });
+	// An event rule's trigger is about sent mail: it can match a message in Sent.
+	const triggerMatched = event ? row.folder_id === Folders.SENT : (rule.trigger ?? "received") === "received" || !!message.message.replyToSent;
+	const matched = triggerMatched && matchesRule(message, { ...rule, enabled: true });
 	const outcome = matched ? withoutRefusedForwards(evaluateRules([{ ...rule, enabled: true }], message), message.message, row.folder_id) : null;
 	return {
 		matched: matched && rule.enabled,

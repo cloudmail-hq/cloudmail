@@ -302,6 +302,7 @@ describe("MCP tool gating", () => {
 			"list_connections",
 			"create_connection",
 			"test_connection",
+			"pair_connection",
 			"delete_connection",
 		];
 		const ungated = tools
@@ -315,7 +316,7 @@ describe("MCP tool gating", () => {
 		);
 		expect(source).toMatch(/canManageWebhooks\(who\.principal\)/);
 		expect(source).toMatch(/canManageEndpoint\(who\.principal, endpoint\.mailboxes\)/);
-		for (const name of ["list_adapters", "install_adapter", "list_connections", "create_connection", "test_connection", "delete_connection"]) {
+		for (const name of ["list_adapters", "install_adapter", "list_connections", "create_connection", "test_connection", "pair_connection", "delete_connection"]) {
 			const at = tools.find((t) => t.name === name)!.at;
 			const next = tools.find((t) => t.at > at)?.at ?? source.length;
 			expect(source.slice(at, next), name).toMatch(/if \(!canManageWebhooks\(who\.principal\)\) return mcpError/);

@@ -440,6 +440,20 @@ export function checkSafe(ours, result) {
  *   value the customer's file has then counts as theirs to keep.
  * @returns {{ text: string, value: unknown, conflicts: {path: string, ours: unknown, theirs: unknown}[], problems: string[] }}
  */
+/** Durable Object migration tags the merged config has and this copy's does not. */
+export function newMigrationTags(oursText, mergedText) {
+	const tags = (text) => {
+		try {
+			const cfg = parseJsonc(text);
+			return Array.isArray(cfg?.migrations) ? cfg.migrations.map((m) => m?.tag).filter((t) => typeof t === "string") : [];
+		} catch {
+			return [];
+		}
+	};
+	const have = new Set(tags(oursText));
+	return tags(mergedText).filter((t) => !have.has(t));
+}
+
 export function mergeWrangler({ base, ours, theirs }) {
 	const o = parseJsonc(ours);
 	const tTree = parseJsoncTree(theirs);
@@ -956,6 +970,14 @@ export function runUpdate({ cwd, upstream = DEFAULT_UPSTREAM, to, check = false,
 		configText = merged.text;
 	}
 	if (result.problems.length) return { ...result, status: "unsafe" };
+	const addedMigrations = newMigrationTags(ours, configText);
+	if (addedMigrations.length) {
+		result.notes.push(
+			`This update adds a Durable Object migration (${addedMigrations.map((t) => `\`${t}\``).join(", ")}). ` +
+				"The Workers Builds preview check on this pull request fails, because Cloudflare cannot upload a preview version that carries a migration (error 10211). " +
+				"The deploy after merging applies it, so merging is safe. Once it is deployed, the Worker cannot be rolled back to a version from before it.",
+		);
+	}
 
 	// Put the merged config into the tree through a throwaway index.
 	const tmp = mkdtempSync(join(tmpdir(), "cloudmail-update-"));

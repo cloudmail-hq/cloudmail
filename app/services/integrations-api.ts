@@ -30,6 +30,20 @@ export interface ConnectionInput {
 	secret: string;
 }
 
+/** Telegram: a chat that wrote to the bot lately, which a connection can pair with. */
+export interface TelegramChat {
+	id: string;
+	name: string;
+	/** Telegram's chat type: private, group, supergroup or channel. */
+	type: string;
+}
+
+/** `POST /connections/:id/pair`: the chats found, and the connection (paired when `chatId` was sent). */
+export interface PairResult {
+	chats: TelegramChat[];
+	connection: Connection;
+}
+
 export interface ConnectionTestResult {
 	ok: boolean;
 	status: number | null;
@@ -62,6 +76,9 @@ export const integrationsApi = {
 			`/api/v1/connections/${id(connectionId)}/deliveries/${id(deliveryId)}/retry`,
 			json("POST"),
 		),
+	/** Without `chatId`, lists the chats that wrote to the bot; with it, pairs that chat. */
+	pair: (connectionId: string, chatId?: string) =>
+		request<PairResult>(`/api/v1/connections/${id(connectionId)}/pair`, json("POST", chatId ? { chatId } : {})),
 	adopt: (connectionId: string) =>
 		request<Connection>(`/api/v1/connections/${id(connectionId)}/adopt`, json("POST")),
 };

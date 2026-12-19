@@ -11,6 +11,7 @@ import {
 	isAdapterType,
 	type AdapterType,
 	type Connection,
+	type ConnectionOptions,
 	type ConnectionStatus,
 } from "../../shared/adapters";
 import type { WebhookSql, WebhookTransaction } from "./webhooks-store";
@@ -28,6 +29,8 @@ interface Row {
 	created_by_kind: string | null;
 	created_at: number;
 	updated_at: number;
+	/** JSON ConnectionOptions; absent on rows from before migration 0004. */
+	options?: string | null;
 }
 
 export class ConnectionLimitError extends Error {
@@ -47,6 +50,16 @@ function parseMailboxes(raw: string | null): string[] | null {
 	}
 }
 
+function parseOptions(raw: string | null | undefined): ConnectionOptions {
+	if (!raw) return {};
+	try {
+		const parsed = JSON.parse(raw);
+		return parsed && typeof parsed === "object" ? (parsed as ConnectionOptions) : {};
+	} catch {
+		return {};
+	}
+}
+
 function toConnection(row: Row): Connection {
 	return {
 		id: row.id,
@@ -56,6 +69,7 @@ function toConnection(row: Row): Connection {
 		status: (row.status === "paused" ? "paused" : "active") as ConnectionStatus,
 		pausedReason: row.paused_reason,
 		secretHint: row.secret_hint,
+		options: parseOptions(row.options),
 		createdBy: row.created_by,
 		createdAt: new Date(Number(row.created_at)).toISOString(),
 		updatedAt: new Date(Number(row.updated_at)).toISOString(),
@@ -158,6 +172,7 @@ export class ConnectionStore {
 		mailboxes: string[] | null;
 		secretCt: string;
 		secretHint: string;
+		options?: ConnectionOptions;
 		createdBy: string | null;
 		createdByKind: "user" | "service" | null;
 		now: number;
@@ -168,15 +183,16 @@ export class ConnectionStore {
 			const count = Number(this.sql.exec(`SELECT COUNT(*) AS n FROM connections`).toArray()[0]?.n ?? 0);
 			if (count >= MAX_CONNECTIONS) throw new ConnectionLimitError(`A deployment may have at most ${MAX_CONNECTIONS} connections`);
 			this.sql.exec(
-				`INSERT INTO connections (id, adapter, name, mailboxes, secret_ct, secret_hint, status, paused_reason,
+				`INSERT INTO connections (id, adapter, name, mailboxes, secret_ct, secret_hint, options, status, paused_reason,
 				                          created_by, created_by_kind, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?)`,
+				 VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?)`,
 				input.id,
 				input.adapter,
 				input.name,
 				input.mailboxes === null ? null : JSON.stringify(input.mailboxes),
 				input.secretCt,
 				input.secretHint,
+				JSON.stringify(input.options ?? {}),
 				input.createdBy,
 				input.createdByKind,
 				input.now,
@@ -192,16 +208,27 @@ export class ConnectionStore {
 	 */
 	update(
 		id: string,
-		patch: { name?: string; mailboxes?: string[] | null; secretCt?: string; secretHint?: string; now: number; ifUpdatedAt?: string },
+		patch: {
+			name?: string;
+			mailboxes?: string[] | null;
+			secretCt?: string;
+			secretHint?: string;
+			/** Replaces the options (Telegram's paired chat). */
+			options?: ConnectionOptions;
+			now: number;
+			ifUpdatedAt?: string;
+		},
 	): Connection | null {
 		const current = this.get(id);
 		if (!current) return null;
 		// The caller was authorized against the connection as it read it; if it changed since, refuse.
 		if (patch.ifUpdatedAt !== undefined && current.updatedAt !== patch.ifUpdatedAt) throw new ConnectionChangedError("The connection changed meanwhile. Load it again.");
-		const resume = patch.secretCt !== undefined || patch.mailboxes !== undefined;
+		// A new credential, new mailboxes, or a newly paired chat: the things a pause asks a person to fix.
+		const resume = patch.secretCt !== undefined || patch.mailboxes !== undefined || patch.options?.chatId !== undefined;
 		this.sql.exec(
 			`UPDATE connections
 			    SET name = ?, mailboxes = ?, secret_ct = COALESCE(?, secret_ct), secret_hint = COALESCE(?, secret_hint),
+			        options = COALESCE(?, options),
 			        status = CASE WHEN ? = 1 THEN 'active' ELSE status END,
 			        paused_reason = CASE WHEN ? = 1 THEN NULL ELSE paused_reason END,
 			        updated_at = ?
@@ -210,6 +237,7 @@ export class ConnectionStore {
 			patch.mailboxes === undefined ? (current.mailboxes === null ? null : JSON.stringify(current.mailboxes)) : patch.mailboxes === null ? null : JSON.stringify(patch.mailboxes),
 			patch.secretCt ?? null,
 			patch.secretHint ?? null,
+			patch.options === undefined ? null : JSON.stringify(patch.options),
 			resume ? 1 : 0,
 			resume ? 1 : 0,
 			nextRevision(current, patch.now),

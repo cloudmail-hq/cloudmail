@@ -762,7 +762,7 @@ Prefer the allowlist when an integration only ever writes to a known set of reci
 
 Rules act on mail as it arrives: where it is filed, how it is flagged, and whether a copy goes elsewhere. They run top to bottom; `stop_processing` ends the pass. They apply to new mail only.
 
-**When.** `trigger` is `received` (any new mail, the default) or `reply_received` (only replies to a message this mailbox sent, found from the message's `In-Reply-To` and `References`).
+**When.** `trigger` is `received` (any new mail, the default) or `reply_received` (only replies to a message this mailbox sent, found from the message's `In-Reply-To` and `References`). Four more triggers run on mail this mailbox sent: `sent`, `bounced` (once per bounced recipient), `opened` (the first open only) and `followup_due` (a follow-up reminder came due with no reply). Their conditions look at the sent message (its recipients in `to`, its subject and so on), and they can only `notify` ([Integrations](#integrations)); the card says what happened ("Bounced: …") and who it went to. A mailbox reads its delivery ledger for them only while it has such a rule, and a new rule starts from now, not from past mail.
 
 **If.** Conditions are `field · operator · value`, all or any of them (`match_type`). Any `unless` condition that matches skips the rule. Text compares ignore case.
 
@@ -795,15 +795,29 @@ One message causes at most 5 jobs and forwards to at most 3 addresses.
 
 ## Integrations
 
-Integrations send to services other than email. Each kind is an **adapter**, and none costs anything until a rule uses it: a deployment that installs nothing does no extra work per message. Discord is the first; Slack, Telegram and others follow.
+Integrations send to services other than email. Each kind is an **adapter**, and none costs anything until a rule uses it: a deployment that installs nothing does no extra work per message. There are five: Discord, Slack, Telegram, Microsoft Teams and ntfy.
 
 **Install.** An administrator installs an adapter once: Workspace settings → Integrations, `POST /api/v1/adapters/:type/install`, `cloudmail adapter install discord`, or MCP `install_adapter`. `GET /api/v1/adapters` lists what is offered and installed. `DELETE /api/v1/adapters/:type` removes it and every connection made with it.
 
-**Connect.** A **connection** is one destination, such as a Discord channel. `POST /api/v1/connections` takes `adapter`, `name`, `mailboxes` (or `null` for every mailbox) and `secret`, the adapter's credential. For Discord that is the channel's webhook URL (Channel settings → Integrations → Webhooks); only `discord.com` webhook URLs are accepted. The credential is encrypted at rest with the same key as AI provider keys (from `AUTH_SECRET`, or a key the deployment stores) and is never returned; the API shows its last four characters. Who may manage a connection is the same as for a webhook endpoint covering those mailboxes (see [Webhooks](#webhooks)). A deployment has at most 50 connections.
+**Connect.** A **connection** is one destination, such as a Discord channel. `POST /api/v1/connections` takes `adapter`, `name`, `mailboxes` (or `null` for every mailbox) and `secret`, the adapter's credential:
+
+| Adapter | Credential | Where it comes from |
+|---|---|---|
+| Discord | Channel webhook URL (`discord.com/api/webhooks/…`) | Server settings → Integrations → Webhooks |
+| Slack | Incoming webhook URL (`hooks.slack.com/services/…`) | A Slack app with Incoming Webhooks turned on, added to one channel |
+| Telegram | Bot token | @BotFather's `/newbot`; then pair a chat (below) |
+| Microsoft Teams | Workflows URL (on `logic.azure.com` or `powerplatform.com`) | The channel's Workflows → "Post to a channel when a webhook request is received". The old Office 365 connector webhooks were retired in May 2026. A workflow belongs to the person who made it |
+| ntfy | Topic URL, such as `https://ntfy.sh/a-long-random-name` | ntfy.sh or your own server (any public https host). For a protected topic add ntfy's `?auth=` parameter |
+
+Each adapter calls only its own service's hosts (for ntfy, the host in its topic URL), checked again before every request. Sender-written text never pings anyone: Discord's `allowed_mentions` is empty, Slack's `<!channel>` is escaped, Telegram gets plain text, and Teams' card text is escaped.
+
+**Telegram pairing.** A Telegram connection sends nothing until a chat is paired. Send any message to the bot (or add it to a group), then `POST /api/v1/connections/:id/pair` lists the chats that wrote to it lately (Telegram's `getUpdates`), and the same call with `chatId` pairs one. A chat that never wrote to the bot cannot be paired. A bot with a webhook set cannot be read this way. The CLI is `cloudmail connection pair <id>`; MCP has `pair_connection`.
+
+The credential is encrypted at rest with the same key as AI provider keys (from `AUTH_SECRET`, or a key the deployment stores) and is never returned; the API shows its last four characters. Who may manage a connection is the same as for a webhook endpoint covering those mailboxes (see [Webhooks](#webhooks)). A deployment has at most 50 connections.
 
 **Use.** A rule action `notify` with the connection's id sends a card for each matching message, only while the connection covers that message's mailbox (checked when it is sent). Delivery is queued per connection and sent 20 at a time. A failed send is retried on the webhook schedule (1 minute, 5 minutes, 30 minutes, then hours apart), sooner or later if the service asks (`retry_after`), and given up after 3 days. If the service says the credential is gone (401, 403 or 404), or the saved credential can no longer be opened (the deployment's key changed), the connection is paused with the reason and its notifications wait; replacing the credential (`PATCH /api/v1/connections/:id` with `secret`) sends them, if they are under 3 days old. A connection whose creator no longer has settings access to its mailboxes is paused the same way, and an administrator can take it over with `POST /api/v1/connections/:id/adopt`.
 
-`POST /api/v1/connections/:id/test` sends a sample card now. `GET /api/v1/connections/:id/deliveries` lists recent deliveries for the mailboxes it covers now (`limit`, default 50, up to the 200 kept), and `POST /api/v1/connections/:id/deliveries/:deliveryId/retry` sends a failed one again. The CLI is `cloudmail connection list|create|show|update|delete|test|deliveries|retry|adopt`; MCP has `list_adapters`, `install_adapter`, `list_connections`, `create_connection`, `test_connection` and `delete_connection`.
+`POST /api/v1/connections/:id/test` sends a sample card now (Telegram: once a chat is paired). `GET /api/v1/connections/:id/deliveries` lists recent deliveries for the mailboxes it covers now (`limit`, default 50, up to the 200 kept), and `POST /api/v1/connections/:id/deliveries/:deliveryId/retry` sends a failed one again. The CLI is `cloudmail connection list|create|show|update|delete|test|pair|deliveries|retry|adopt`; MCP has `list_adapters`, `install_adapter`, `list_connections`, `create_connection`, `test_connection`, `pair_connection` and `delete_connection`.
 
 ## Webhooks
 
@@ -818,6 +832,7 @@ Webhooks let a SaaS backend or an agent react to mail without polling. Add an en
 | `message.bounced` | A permanent bounce arrived, from a DSN or the delivery reconciler. |
 | `message.opened` | The tracking pixel was loaded. |
 | `message.clicked` | A tracked link was followed (`data.detail.url` names it). |
+| `followup.due` | A follow-up reminder on sent mail came due with no reply (`data` is the sent message, `data.detail.recipient` who it went to). Sent once when the reminder fires, id `evt_followup_<email id>_<day>`. |
 | `deliverability.warning` | A sending domain's 7-day spam complaint rate crossed 0.1%, or its bulk sending was paused at 0.3%. Sent once per rise. `data` is `{domain, level, spam_rate, complaints, delivered, window_days, bulk_paused, reason, source}` instead of a message summary. |
 | `usage.budget_exceeded` | The projected monthly Workers AI or Email Service cost passed the budget set in **Analytics → Usage**. Checked hourly, sent once per month per kind. `data` is `{kind, month, projected_usd, threshold_usd, used, unit}`. |
 

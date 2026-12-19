@@ -19,6 +19,7 @@ import {
 	ruleHeaderMap,
 	validateAction,
 	validateCondition,
+	validateTriggerActions,
 	wildcardMatch,
 	type Rule,
 	type RuleCondition,
@@ -170,6 +171,19 @@ describe("rules: unless, triggers and jobs", () => {
 		expect(matchesRule({ ...base, replyToSent: false }, r)).toBe(false);
 		expect(fieldsUsed([r]).has("reply_to_sent")).toBe(true);
 		expect(fieldsUsed([rule({ enabled: false, trigger: "reply_received" })]).size).toBe(0);
+	});
+
+	it("runs an event rule only for its own event, and only to notify", () => {
+		const sent = rule({ trigger: "sent", actions: [{ type: "notify", value: `con_${"a".repeat(24)}` }] });
+		expect(matchesRule(base, sent)).toBe(false);
+		expect(matchesRule({ ...base, event: "sent" }, sent)).toBe(true);
+		expect(matchesRule({ ...base, event: "bounced" }, sent)).toBe(false);
+		// Incoming-mail rules never run on an event.
+		expect(matchesRule({ ...base, event: "sent" }, rule())).toBe(false);
+		expect(matchesRule({ ...base, event: "opened" }, rule({ trigger: "reply_received" }))).toBe(false);
+		expect(validateTriggerActions("bounced", [{ type: "notify" }])).toBeNull();
+		expect(validateTriggerActions("bounced", [{ type: "archive" }])).toMatch(/can only notify/);
+		expect(validateTriggerActions("received", [{ type: "archive" }])).toBeNull();
 	});
 
 	it("notifies through a connection, once per connection per message", () => {

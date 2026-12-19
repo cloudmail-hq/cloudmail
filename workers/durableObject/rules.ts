@@ -22,6 +22,7 @@ import {
 	heavyConditionCount,
 	validateAction,
 	validateCondition,
+	validateTriggerActions,
 	type Rule,
 	type RuleAction,
 	type RuleCondition,
@@ -227,6 +228,8 @@ export function createRule(ctx: DurableObjectState, input: RuleInput): Rule {
 	}
 	assertClausesWithinLimits(input.conditions, input.actions, input.unless ?? []);
 	assertHeavyWithinLimit(ctx, { conditions: input.conditions, unless: input.unless ?? [] });
+	const pairing = validateTriggerActions(input.trigger ?? "received", input.actions);
+	if (pairing) throw new RuleLimitError(pairing);
 
 	const id = crypto.randomUUID();
 	// New rules land at the end of the list, which is where someone adding one
@@ -267,6 +270,10 @@ export function updateRule(
 ): Rule | null {
 	const current = getRule(ctx, id);
 	if (!current) return null;
+	if (patch.trigger !== undefined || patch.actions) {
+		const pairing = validateTriggerActions(patch.trigger ?? current.trigger ?? "received", patch.actions ?? current.actions);
+		if (pairing) throw new RuleLimitError(pairing);
+	}
 	if (patch.conditions || patch.actions || patch.unless) {
 		assertClausesWithinLimits(patch.conditions ?? [], patch.actions ?? [], patch.unless ?? []);
 		assertHeavyWithinLimit(

@@ -47,6 +47,9 @@ type errorBody struct {
 		Role   string `json:"role"`
 		Reason string `json:"reason"`
 	} `json:"problems"`
+	// Chats accompanies a 422 chat_not_found from Telegram pairing: the chats
+	// that did write to the bot lately.
+	Chats []TelegramChat `json:"chats"`
 }
 
 // classify turns an HTTP failure into a fail.Error carrying the right exit code
@@ -219,6 +222,13 @@ func (c *Client) classify(req Request, full string, resp *http.Response, raw []b
 			e.Remediation = "use a new --idempotency-key for a different request, " +
 				"or omit the flag to get a fresh one"
 			return stamp(e)
+		case "not_paired":
+			// A Telegram connection with no chat yet: nothing to send to.
+			e := fail.New(fail.Conflict, "NOT_PAIRED",
+				orDefault(msg, "no chat is paired with this connection yet"))
+			e.Remediation = "send any message to the bot (or add it to the group), " +
+				"then run `cloudmail connection pair <connection-id>`"
+			return stamp(e)
 		}
 		e := fail.New(fail.Conflict, "CONFLICT",
 			orDefault(msg, "the request conflicts with the resource's current state"))
@@ -279,6 +289,11 @@ func (c *Client) classify(req Request, full string, resp *http.Response, raw []b
 		for _, p := range body.Problems {
 			e.Details = append(e.Details, fail.Detail{Field: p.Role, Message: p.Reason})
 		}
+		// Telegram pairing names the chats that did write to the bot, one per
+		// line, so the right id is visible without --json.
+		for _, ch := range body.Chats {
+			e.Details = append(e.Details, fail.Detail{Field: ch.ID, Message: ch.Label()})
+		}
 		if len(body.Problems) > 0 {
 			e.Remediation = "route each role listed above to a model that has the capability " +
 				"it needs (`cloudmail ai provider test <id> --model M` checks one), " +
@@ -321,6 +336,14 @@ func (c *Client) classify(req Request, full string, resp *http.Response, raw []b
 		e.Retryable = true
 		e.Remediation = "transient; retry shortly. If it persists, check the Worker's logs " +
 			"with `npx wrangler tail`"
+		if body.Code == "pair_failed" {
+			// Telegram, not the deployment, refused: a bad token or a bot with a
+			// webhook set. Repeating the same request will not change that.
+			e.Code = "PAIR_FAILED"
+			e.Retryable = false
+			e.Remediation = "the message above is what Telegram answered. A refused token is replaced with " +
+				"`cloudmail connection update <connection-id> --secret -`"
+		}
 		return stamp(e)
 	}
 

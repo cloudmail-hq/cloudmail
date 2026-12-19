@@ -19,10 +19,14 @@ An adapter is a kind of destination a rule can notify, such as Discord. An
 administrator installs it once; then anyone who manages webhooks can connect a
 destination with `+"`cloudmail connection create`"+`.
 
+The adapters, and the credential each connection needs:
+`+adapterCredentialHelp()+`
+
 Installing costs nothing until a connection uses it. With an API token, installing
 and removing need an administrator's token with webhooks:manage or admin.`,
 		"cloudmail adapter list",
 		"cloudmail adapter install discord",
+		"cloudmail adapter install telegram",
 	)
 
 	list := &cobra.Command{
@@ -52,8 +56,8 @@ and removing need an administrator's token with webhooks:manage or admin.`,
 	install := &cobra.Command{
 		Use:     "install <type>",
 		Short:   "Install an adapter (administrators)",
-		Long:    "Install an adapter so connections can be made with it. Types come from `cloudmail adapter list`.",
-		Example: exampleBlock("cloudmail adapter install discord"),
+		Long:    "Install an adapter so connections can be made with it. Types come from `cloudmail adapter list`: " + strings.Join(api.AdapterTypes, ", ") + ".",
+		Example: exampleBlock("cloudmail adapter install discord", "cloudmail adapter install ntfy"),
 		Args:    cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			res, err := a.Client.InstallAdapter(a.Ctx(c), args[0])
@@ -103,21 +107,27 @@ A connection is one destination made with an adapter: for Discord, one channel. 
 rule posts to it with the action notify:<connection-id>.
 
 Each connection names the mailboxes whose rules may use it, or --all-mailboxes
-(administrators). Its credential (for Discord, the channel's webhook URL) is read
-from stdin, a file or an environment variable, never from a flag value; it is
-stored encrypted and never shown again.
+(administrators). Its credential is read from stdin, a file or an environment
+variable, never from a flag value; it is stored encrypted and never shown again.
+The credential each adapter takes:
+`+adapterCredentialHelp()+`
+
+A Telegram connection sends nothing until a chat is paired: send any message to
+the bot (or add it to the group), then run `+"`connection pair`"+`.
 
 A connection pauses when its destination keeps failing or its owner loses access.
 Replacing the credential with `+"`connection update --secret`"+` lifts a pause;
 an administrator can take one over with `+"`connection adopt`"+`.`,
 		"cloudmail adapter list",
 		"cloudmail connection create discord --name 'Sales alerts' --mailbox sales@example.com --secret-env DISCORD_WEBHOOK",
+		"cloudmail connection create telegram --name 'On call' --mailbox ops@example.com --secret-env TELEGRAM_BOT_TOKEN",
+		"cloudmail connection pair <connection-id>",
 		"cloudmail rule create --name 'Big deals' --if subject:contains:contract --then notify:<connection-id>",
 		"cloudmail connection test <connection-id>",
 	)
 	c.AddCommand(connectionList(a), connectionCreate(a), connectionShow(a), connectionUpdate(a),
-		connectionDelete(a), connectionTest(a), connectionDeliveries(a), connectionRetry(a),
-		connectionAdopt(a))
+		connectionDelete(a), connectionTest(a), connectionPair(a), connectionDeliveries(a),
+		connectionRetry(a), connectionAdopt(a))
 	return c
 }
 
@@ -131,8 +141,50 @@ func connectionColumns() []output.Column {
 		}, Truncate: 36},
 		{Header: "status", Field: "status"},
 		{Header: "paused_reason", Field: "pausedReason", Truncate: 30},
-		{Header: "secret", Field: "secretHint", Truncate: 12},
+		{Header: "chat", Field: "options", Value: connectionChat, Truncate: 32},
+		{Header: "secret", Field: "secretHint", Truncate: 28},
 	}
+}
+
+// connectionUntrusted are the connection fields set outside this deployment: a
+// Telegram chat's name is whatever its maker called it.
+var connectionUntrusted = []string{"options"}
+
+// connectionChat is the paired chat of a Telegram connection, as
+// "name (id)", or "not paired"; empty for other adapters.
+func connectionChat(r map[string]any) string {
+	if r["adapter"] != "telegram" {
+		return ""
+	}
+	opts, _ := r["options"].(map[string]any)
+	id, _ := opts["chatId"].(string)
+	name, _ := opts["chatName"].(string)
+	return chatText(id, name)
+}
+
+// chatText is a paired chat as "name (id)", or "not paired".
+func chatText(id, name string) string {
+	switch {
+	case id == "":
+		return "not paired"
+	case strings.TrimSpace(name) == "":
+		return id
+	}
+	return fmt.Sprintf("%s (%s)", api.TelegramChat{Name: name}.DisplayName(), id)
+}
+
+// adapterCredentialHelp is one line per adapter: what its credential is.
+func adapterCredentialHelp() string {
+	var b strings.Builder
+	for _, t := range api.AdapterTypes {
+		fmt.Fprintf(&b, "  %-9s %s\n", t+":", api.AdapterCredentials[t])
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// pairHint is the next step for a Telegram connection with no chat.
+func pairHint(id string) string {
+	return fmt.Sprintf("send any message to your bot (or add it to the group), then run `cloudmail connection pair %s`", id)
 }
 
 func yesNo(field string) func(map[string]any) string {
@@ -152,6 +204,7 @@ type connectionFlags struct {
 	secret       string
 	secretFile   string
 	secretEnv    string
+	chat         string
 }
 
 func (cf *connectionFlags) register(c *cobra.Command) {
@@ -215,6 +268,7 @@ func (cf *connectionFlags) input(a *App) (api.ConnectionInput, error) {
 		Mailboxes:    cf.mailboxes,
 		AllMailboxes: cf.allMailboxes,
 		Secret:       secret,
+		ChatID:       strings.TrimSpace(cf.chat),
 	}, nil
 }
 
@@ -231,10 +285,11 @@ func connectionList(a *App) *cobra.Command {
 				return err
 			}
 			return a.emit(output.Result{
-				Data:    items,
-				Columns: connectionColumns(),
-				Summary: fmt.Sprintf("%d connection(s)", len(items)),
-				Empty:   "no connections; make one with `cloudmail connection create`",
+				Data:      items,
+				Columns:   connectionColumns(),
+				Summary:   fmt.Sprintf("%d connection(s)", len(items)),
+				Untrusted: connectionUntrusted,
+				Empty:     "no connections; make one with `cloudmail connection create`",
 			})
 		},
 	}
@@ -248,17 +303,22 @@ func connectionCreate(a *App) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "create <adapter>",
 		Short: "Connect a destination, such as a Discord channel",
-		Long: strings.TrimSpace(`
-Connect a destination. It needs a name, the mailboxes whose rules may use it (or
---all-mailboxes, administrators only), and the adapter's credential: for Discord,
-the channel's webhook URL (Channel settings, Integrations, Webhooks).
+		Long: `Connect a destination. It needs a name, the mailboxes whose rules may use it (or
+--all-mailboxes, administrators only), and the adapter's credential:
+` + adapterCredentialHelp() + `
 
 The credential comes from --secret - (stdin), --secret-file or --secret-env, never
 from a flag value. Prints the new connection's id; use it in a rule as
---then notify:<connection-id>.`),
+--then notify:<connection-id>.
+
+A Telegram connection then needs a chat: send any message to the bot (or add it
+to the group) and run ` + "`cloudmail connection pair <connection-id>`" + `. If you know
+the chat id already, pass --chat instead.`,
 		Example: exampleBlock(
 			"cloudmail connection create discord --name 'Sales alerts' --mailbox sales@example.com --secret-env DISCORD_WEBHOOK",
-			"pbpaste | cloudmail connection create discord --name Ops --all-mailboxes --secret -",
+			"pbpaste | cloudmail connection create slack --name Ops --all-mailboxes --secret -",
+			"cloudmail connection create telegram --name 'On call' --mailbox ops@example.com --secret-file ./bot-token",
+			"cloudmail connection create ntfy --name Phone --mailbox me@example.com --secret-env NTFY_TOPIC_URL",
 		),
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -272,14 +332,20 @@ from a flag value. Prints the new connection's id; use it in a rule as
 				return err
 			}
 			summary := ""
-			if !a.DryRun() {
+			switch {
+			case a.DryRun():
+			case conn.Adapter == "telegram" && conn.Options.ChatID == "":
+				summary = fmt.Sprintf("created %s; next, pair a chat: %s", conn.ID, pairHint(conn.ID))
+			default:
 				summary = fmt.Sprintf("created %s; check it with `cloudmail connection test %s`, then use it in a rule with --then notify:%s",
 					conn.ID, conn.ID, conn.ID)
 			}
-			return a.emitMutation(output.Result{Data: conn, Columns: connectionColumns(), Summary: summary})
+			return a.emitMutation(output.Result{Data: conn, Columns: connectionColumns(), Summary: summary,
+				Untrusted: connectionUntrusted})
 		},
 	}
 	cf.register(c)
+	c.Flags().StringVar(&cf.chat, "chat", "", "telegram: the chat id to send to, if you know it (otherwise run `connection pair`)")
 	return c
 }
 
@@ -287,14 +353,21 @@ func connectionShow(a *App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <connection-id>",
 		Short: "Show one connection",
-		Long:  "Show a connection: its adapter, mailboxes, status and the end of its credential.",
+		Long:  "Show a connection: its adapter, mailboxes, status, the end of its credential and, for Telegram, the paired chat.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			conn, err := a.Client.GetConnection(a.Ctx(c), args[0])
 			if err != nil {
 				return err
 			}
-			return a.emit(output.Result{Data: conn, Columns: connectionColumns()})
+			// The record view leaves out an empty options object, so an unpaired
+			// Telegram connection says so here.
+			summary := ""
+			if conn.Adapter == "telegram" && conn.Options.ChatID == "" {
+				summary = "not paired: " + pairHint(conn.ID)
+			}
+			return a.emit(output.Result{Data: conn, Columns: connectionColumns(), Summary: summary,
+				Untrusted: connectionUntrusted})
 		},
 	}
 }
@@ -321,7 +394,7 @@ list. A new credential (--secret -, --secret-file, --secret-env) also lifts a pa
 			if err != nil {
 				return err
 			}
-			return a.emitMutation(output.Result{Data: conn, Columns: connectionColumns()})
+			return a.emitMutation(output.Result{Data: conn, Columns: connectionColumns(), Untrusted: connectionUntrusted})
 		},
 	}
 	cf.register(c)
@@ -360,6 +433,10 @@ func connectionTest(a *App) *cobra.Command {
 		RunE: func(c *cobra.Command, args []string) error {
 			res, err := a.Client.TestConnection(a.Ctx(c), args[0])
 			if err != nil {
+				if e := fail.AsError(err); e != nil && e.Code == "NOT_PAIRED" {
+					e.Remediation = pairHint(args[0])
+					return e
+				}
 				return err
 			}
 			cols := []output.Column{
@@ -379,7 +456,7 @@ func connectionTest(a *App) *cobra.Command {
 					return err
 				}
 				return fail.Errf("the sample notification failed: %s", msg).
-					WithRemediation("check the credential (for Discord, that the channel webhook still exists); "+
+					WithRemediation("check the credential (the webhook, workflow or topic URL still exists, or the bot token is still valid); "+
 						"replace it with `cloudmail connection update %s --secret -`", args[0])
 			}
 			summary := ""
@@ -389,6 +466,123 @@ func connectionTest(a *App) *cobra.Command {
 			return a.emitMutation(output.Result{Data: res, Columns: cols, Summary: summary})
 		},
 	}
+}
+
+func connectionPair(a *App) *cobra.Command {
+	var chat string
+	c := &cobra.Command{
+		Use:   "pair <connection-id>",
+		Short: "Telegram: list the chats that messaged the bot, or pair one",
+		Long: strings.TrimSpace(`
+A Telegram connection sends nothing until a chat is paired. Send any message to
+the bot (or add it to the group or channel), then run this.
+
+Without --chat it lists the chats that wrote to the bot lately and changes
+nothing. When exactly one chat wrote, it asks whether to pair it; --yes pairs it
+without asking. When several did, pass the one you want with --chat. Only a chat
+that wrote to the bot can be paired.`),
+		Example: exampleBlock(
+			"cloudmail connection pair <connection-id>",
+			"cloudmail connection pair <connection-id> --yes",
+			"cloudmail connection pair <connection-id> --chat -1001234567890",
+		),
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			id := args[0]
+			if strings.TrimSpace(chat) != "" {
+				return pairChat(a, c, id, chat)
+			}
+			res, err := a.Client.PairConnection(a.Ctx(c), id, "")
+			if err != nil {
+				return pairError(err, id)
+			}
+			chats := res.Chats
+			yes := a.assumeYes || a.force
+			switch {
+			case len(chats) == 1 && (yes || isStdinTerminal() && !a.Cfg.ReadOnly):
+				if err := a.Confirm(fmt.Sprintf("Pair %s (%s)?", chats[0].DisplayName(), chats[0].ID), false); err != nil {
+					return err
+				}
+				return pairChat(a, c, id, chats[0].ID)
+			case len(chats) > 1 && yes:
+				return fail.New(fail.Usage, "CHAT_REQUIRED",
+					fmt.Sprintf("%d chats wrote to the bot, so --yes cannot pick one", len(chats))).
+					WithDetails(chatDetails(chats)...).
+					WithRemediation("pass the one to pair: `cloudmail connection pair %s --chat <chat-id>`", id)
+			case len(chats) == 0 && yes:
+				return fail.New(fail.Conflict, "NO_CHATS", "no chat has written to the bot yet").
+					WithRemediation("%s", noChatsYet)
+			}
+			summary := ""
+			switch {
+			case len(chats) == 1:
+				summary = fmt.Sprintf("pair it with `cloudmail connection pair %s --chat %s` (or --yes)", id, chats[0].ID)
+			case len(chats) > 1:
+				summary = fmt.Sprintf("%d chats; pass the one to pair: `cloudmail connection pair %s --chat <chat-id>`", len(chats), id)
+			}
+			return a.emit(output.Result{
+				Data: chats,
+				Columns: []output.Column{
+					{Header: "id", Field: "id"},
+					{Header: "name", Field: "name", Truncate: 40},
+					{Header: "type", Field: "type"},
+				},
+				Summary:   summary,
+				Untrusted: []string{"name"},
+				Empty:     noChatsYet,
+			})
+		},
+	}
+	c.Flags().StringVar(&chat, "chat", "", "the chat id to pair, from the list this command prints")
+	return c
+}
+
+const noChatsYet = "No chats yet. Send any message to your bot (or add it to the group), then run this again."
+
+// pairChat pairs one chat and prints the connection.
+func pairChat(a *App, c *cobra.Command, id, chat string) error {
+	res, err := a.Client.PairConnection(a.Ctx(c), id, chat)
+	if err != nil {
+		return pairError(err, id)
+	}
+	summary := ""
+	if !a.DryRun() {
+		summary = fmt.Sprintf("paired %s; check it with `cloudmail connection test %s`",
+			chatText(res.Connection.Options.ChatID, res.Connection.Options.ChatName), id)
+	}
+	return a.emitMutation(output.Result{Data: res.Connection, Columns: connectionColumns(), Summary: summary,
+		Untrusted: connectionUntrusted})
+}
+
+// pairError names the next step for the server's pairing refusals.
+func pairError(err error, id string) error {
+	e := fail.AsError(err)
+	if e == nil {
+		return err
+	}
+	switch e.Code {
+	case "CHAT_NOT_FOUND":
+		if len(e.Details) > 0 {
+			e.Remediation = fmt.Sprintf("pair one of the chats above with `cloudmail connection pair %s --chat <chat-id>`, "+
+				"or send the bot a message from that chat and run this again", id)
+		} else {
+			e.Remediation = noChatsYet
+		}
+	case "NOT_PAIRABLE":
+		e.Remediation = fmt.Sprintf("only Telegram connections are paired; check this one with `cloudmail connection test %s`", id)
+	case "PAIR_FAILED":
+		e.Remediation = fmt.Sprintf("the message above is what Telegram answered. A refused token is replaced with "+
+			"`cloudmail connection update %s --secret -`", id)
+	}
+	return e
+}
+
+func chatDetails(chats []api.TelegramChat) []fail.Detail {
+	out := make([]fail.Detail, 0, len(chats))
+	for _, ch := range chats {
+		out = append(out, fail.Detail{Field: ch.ID, Message: ch.Label()})
+	}
+	return out
 }
 
 func connectionDeliveries(a *App) *cobra.Command {
@@ -454,7 +648,7 @@ You become its owner and it resumes. Administrators only.`),
 			if err != nil {
 				return err
 			}
-			return a.emitMutation(output.Result{Data: conn, Columns: connectionColumns()})
+			return a.emitMutation(output.Result{Data: conn, Columns: connectionColumns(), Untrusted: connectionUntrusted})
 		},
 	}
 }

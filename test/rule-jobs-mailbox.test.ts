@@ -240,3 +240,63 @@ describe("rule notifications on a real mailbox", () => {
 		expect(notified).toEqual([]);
 	});
 });
+
+describe("event rules on a real mailbox (sent, bounced, opened, follow-up due)", () => {
+	const CON = `con_${"b".repeat(24)}`;
+	const SENT = (id: string) => ({ ...email(id), sender: "support@acme.com", recipient: "ann@example.com", subject: "Invoice 42", message_id: `<${id}@acme.com>` });
+
+	it("starts from now, then notifies on a bounce and the first open, once each", async () => {
+		const box = makeMailbox();
+		await box.mailbox.createEmail("sent", SENT("s0") as never, [], undefined);
+		await box.mailbox.appendDeliveryEvent({ emailId: "s0", type: "bounced", source: "dsn", recipient: "ann@example.com" } as never);
+		await box.settle();
+		// The first event rule: history before it is not replayed.
+		await box.mailbox.createRule({
+			name: "Bounces to Slack",
+			conditions: [{ field: "subject", operator: "contains", value: "invoice" }],
+			actions: [{ type: "notify", value: CON }],
+			trigger: "bounced",
+		} as never);
+		await box.mailbox.createRule({
+			name: "Opens",
+			conditions: [{ field: "always", operator: "is_true" }],
+			actions: [{ type: "notify", value: CON }],
+			trigger: "opened",
+		} as never);
+		await box.mailbox.appendDeliveryEvent({ emailId: "s0", type: "sent", source: "send" } as never);
+		await box.settle();
+		expect(notified).toEqual([]);
+
+		await box.mailbox.appendDeliveryEvent({ emailId: "s0", type: "bounced", source: "dsn", recipient: "bob@example.com" } as never);
+		await box.mailbox.appendDeliveryEvent({ emailId: "s0", type: "opened", source: "pixel" } as never);
+		await box.mailbox.appendDeliveryEvent({ emailId: "s0", type: "opened", source: "pixel" } as never);
+		await box.settle();
+		await box.settle();
+		const events = notified.flatMap((n) => n.jobs.map((j) => j.event));
+		expect(events.map((e) => e.trigger).sort()).toEqual(["bounced", "opened"]);
+		expect(events[0]).toMatchObject({ subject: "Invoice 42", to: "ann@example.com" });
+		// Event cards dedup by their job, not the Message-ID.
+		expect(notified.flatMap((n) => n.jobs.map((j) => j.id)).every((id) => id.startsWith("ev:"))).toBe(true);
+	});
+
+	it("refuses an event rule that would do anything but notify", async () => {
+		const box = makeMailbox();
+		await expect(
+			box.mailbox.createRule({
+				name: "Bad",
+				conditions: [{ field: "always", operator: "is_true" }],
+				actions: [{ type: "archive" }],
+				trigger: "sent",
+			} as never),
+		).rejects.toThrow(/can only notify/);
+	});
+
+	it("reads nothing while the mailbox has no event rule", async () => {
+		const box = makeMailbox();
+		await box.mailbox.createEmail("sent", SENT("s1") as never, [], undefined);
+		await box.mailbox.appendDeliveryEvent({ emailId: "s1", type: "sent", source: "send" } as never);
+		await box.settle();
+		expect(box.db.prepare("SELECT COUNT(*) AS n FROM automation_jobs").get()).toEqual({ n: 0 });
+	});
+});
+

@@ -8,8 +8,8 @@
  * 1024 characters; 429 carries `retry_after` (seconds).
  */
 
-import type { NotifyEvent } from "../../../shared/adapters";
-import { retryAfterMs, type Adapter, type DeliveryVerdict } from "./index";
+import type { ConnectionOptions, NotifyEvent } from "../../../shared/adapters";
+import { peopleLine, retryAfterMs, titleLine, type Adapter, type DeliveryVerdict } from "./index";
 
 function clip(text: string, max: number): string {
 	const clean = text.replace(/\s+/g, " ").trim();
@@ -19,20 +19,20 @@ function clip(text: string, max: number): string {
 export const discordAdapter: Adapter = {
 	type: "discord",
 
-	render(event: NotifyEvent, secret: string): Request {
-		const from = event.fromName ? `${event.fromName} <${event.from}>` : event.from;
+	render(event: NotifyEvent, secret: string, _options?: ConnectionOptions): Request {
+		const people = peopleLine(event);
 		const body = {
 			content: "",
 			allowed_mentions: { parse: [] as string[] },
 			embeds: [
 				{
-					title: clip(event.subject || "(no subject)", 256),
+					title: clip(titleLine(event), 256),
 					...(event.link ? { url: event.link } : {}),
 					// Discord refuses empty embed text, which would fail the notification for good.
 					description: clip(event.snippet, 600) || "(no text)",
 					fields: [
-						{ name: "From", value: clip(from, 1024) || "(unknown sender)", inline: true },
-						{ name: "To", value: clip(event.mailbox, 1024), inline: true },
+						{ name: people.label, value: clip(people.value, 1024) || (people.label === "From" ? "(unknown sender)" : "(unknown)"), inline: true },
+						{ name: "Mailbox", value: clip(event.mailbox, 1024), inline: true },
 						...(event.rule ? [{ name: "Rule", value: clip(event.rule, 1024), inline: true }] : []),
 					],
 					timestamp: event.receivedAt,

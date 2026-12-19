@@ -82,6 +82,7 @@ import {
 	RULE_TRIGGERS,
 	validateAction,
 	validateCondition,
+	validateTriggerActions,
 	type Rule,
 	type RuleOutcome,
 } from "../shared/rules";
@@ -4085,6 +4086,8 @@ app.post("/api/v1/mailboxes/:mailboxId/rules/preview", async (c: AppContext) => 
 		const problem = validateAction(action);
 		if (problem) return c.json({ error: problem, code: "invalid_action" }, 422);
 	}
+	const pairing = validateTriggerActions(rule.trigger, rule.actions);
+	if (pairing) return c.json({ error: pairing, code: "invalid_action" }, 422);
 	// The same target checks as saving, so a preview never shows a forward or copy that could not happen.
 	const targetProblem = await ruleTargetProblem(c, rule.actions);
 	if (targetProblem) return targetProblem;

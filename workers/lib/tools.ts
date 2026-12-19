@@ -106,7 +106,7 @@ import {
 	type EmailTemplate,
 } from "./templates";
 import type { RuleInput } from "../durableObject/rules";
-import { validateAction, validateCondition } from "../../shared/rules";
+import { validateAction, validateCondition, validateTriggerActions } from "../../shared/rules";
 import { webhookStub } from "./webhooks";
 import { productTemplateVariables } from "./products";
 import type { MailboxCapability } from "./capabilities";
@@ -2584,6 +2584,8 @@ export async function toolPreviewRule(
 		const problem = validateAction(action);
 		if (problem) return { error: problem };
 	}
+	const pairing = validateTriggerActions(input.trigger ?? "received", input.actions ?? []);
+	if (pairing) return { error: pairing };
 	const targetError = await ruleTargetError(env, mailboxId, input.actions ?? [], canRead);
 	if (targetError) return { error: targetError };
 	const stub = getMailboxStub(env, mailboxId) as unknown as { previewRule(rule: unknown, limit?: number): Promise<object> };

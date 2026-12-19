@@ -60,9 +60,13 @@ function toJob(row: Row): AutomationJob {
 	};
 }
 
-/** One job per message, kind and target, so a redelivered message cannot queue a second forward. */
-export function jobId(emailId: string, kind: JobKind, target: string): string {
-	return `${emailId}:${kind}:${target}`;
+/**
+ * One job per message, kind and target, so a redelivered message cannot queue
+ * a second forward. Event rules add a scope (the event, and for bounces the
+ * ledger row), so "sent" and "bounced" on one message are two notifications.
+ */
+export function jobId(emailId: string, kind: JobKind, target: string, scope?: string): string {
+	return scope ? `${emailId}:${kind}:${target}:${scope}` : `${emailId}:${kind}:${target}`;
 }
 
 /** Record jobs for a stored message. Call inside the insert's transaction. */
@@ -71,13 +75,14 @@ export function writeJobs(
 	emailId: string,
 	jobs: readonly { kind: JobKind; target: string; ruleId: string | null }[],
 	now: number,
+	scope?: string,
 ): number {
 	let written = 0;
 	for (const job of jobs) {
 		written += ctx.storage.sql.exec(
 			`INSERT OR IGNORE INTO automation_jobs (id, email_id, rule_id, kind, target, status, attempts, next_at, created_at, updated_at)
 			 VALUES (?1, ?2, ?3, ?4, ?5, 'pending', 0, ?6, ?6, ?6)`,
-			jobId(emailId, job.kind, job.target),
+			jobId(emailId, job.kind, job.target, scope),
 			emailId,
 			job.ruleId,
 			job.kind,

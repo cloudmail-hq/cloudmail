@@ -12160,7 +12160,11 @@
 										"type": "string",
 										"enum": [
 											"received",
-											"reply_received"
+											"reply_received",
+											"sent",
+											"bounced",
+											"opened",
+											"followup_due"
 										]
 									},
 									"unless": {
@@ -12285,7 +12289,11 @@
 										"type": "string",
 										"enum": [
 											"received",
-											"reply_received"
+											"reply_received",
+											"sent",
+											"bounced",
+											"opened",
+											"followup_due"
 										]
 									},
 									"unless": {
@@ -12506,7 +12514,11 @@
 										"type": "string",
 										"enum": [
 											"received",
-											"reply_received"
+											"reply_received",
+											"sent",
+											"bounced",
+											"opened",
+											"followup_due"
 										]
 									},
 									"unless": {
@@ -19159,6 +19171,7 @@
 															"message.bounced",
 															"message.opened",
 															"message.clicked",
+															"followup.due",
 															"deliverability.warning",
 															"usage.budget_exceeded"
 														]
@@ -19350,7 +19363,11 @@
 						"schema": {
 							"type": "string",
 							"enum": [
-								"discord"
+								"discord",
+								"slack",
+								"telegram",
+								"teams",
+								"ntfy"
 							]
 						}
 					},
@@ -19392,8 +19409,8 @@
 				"tags": [
 					"Integrations"
 				],
-				"summary": "Connect a destination (a Discord channel, say) for some mailboxes",
-				"description": "`secret` is the adapter's credential (for Discord, the channel webhook URL). It is stored encrypted and never returned. A rule's `notify` action then names the connection's id. `mailboxes: null` (every mailbox) needs an administrator.",
+				"summary": "Connect a destination (a Discord or Slack channel, a Telegram chat, a Teams channel, an ntfy topic) for some mailboxes",
+				"description": "`secret` is the adapter's credential: Discord, the channel webhook URL; Slack, the incoming webhook URL; Telegram, the bot token (then pair a chat); Teams, the Workflows URL; ntfy, the topic URL (`?auth=` for a protected topic). It is stored encrypted and never returned. A rule's `notify` action then names the connection's id. `mailboxes: null` (every mailbox) needs an administrator.",
 				"requestBody": {
 					"required": true,
 					"content": {
@@ -19404,7 +19421,11 @@
 									"adapter": {
 										"type": "string",
 										"enum": [
-											"discord"
+											"discord",
+											"slack",
+											"telegram",
+											"teams",
+											"ntfy"
 										]
 									},
 									"name": {
@@ -19427,6 +19448,9 @@
 										"type": "string",
 										"minLength": 1,
 										"maxLength": 2000
+									},
+									"options": {
+										"$ref": "#/components/schemas/ConnectionOptions"
 									}
 								},
 								"required": [
@@ -19554,6 +19578,9 @@
 										"type": "string",
 										"minLength": 1,
 										"maxLength": 2000
+									},
+									"options": {
+										"$ref": "#/components/schemas/ConnectionOptions"
 									}
 								}
 							}
@@ -19582,6 +19609,9 @@
 					},
 					"404": {
 						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
 					},
 					"422": {
 						"$ref": "#/components/responses/Unprocessable"
@@ -19618,6 +19648,92 @@
 					},
 					"404": {
 						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			}
+		},
+		"/api/v1/connections/{id}/pair": {
+			"post": {
+				"operationId": "pairConnection",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "Telegram: list the chats that messaged the bot, or pair one",
+				"description": "Without `chatId`, lists the chats that wrote to the bot lately (Telegram's getUpdates). With `chatId` from that list, pairs it; a chat that never wrote to the bot is refused. Pairing lifts a \"pair a chat first\" pause.",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"chatId": {
+										"type": "string",
+										"maxLength": 40
+									}
+								}
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"chats": {
+											"type": "array",
+											"items": {
+												"$ref": "#/components/schemas/TelegramChat"
+											}
+										},
+										"connection": {
+											"$ref": "#/components/schemas/Connection"
+										}
+									},
+									"required": [
+										"chats",
+										"connection"
+									]
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"422": {
+						"$ref": "#/components/responses/Unprocessable"
+					},
+					"502": {
+						"$ref": "#/components/responses/BadGateway"
 					}
 				},
 				"x-token-scope": "webhooks:manage"
@@ -19926,6 +20042,7 @@
 												"message.bounced",
 												"message.opened",
 												"message.clicked",
+												"followup.due",
 												"deliverability.warning",
 												"usage.budget_exceeded"
 											]
@@ -20098,6 +20215,7 @@
 												"message.bounced",
 												"message.opened",
 												"message.clicked",
+												"followup.due",
 												"deliverability.warning",
 												"usage.budget_exceeded"
 											]
@@ -20199,6 +20317,7 @@
 												"message.bounced",
 												"message.opened",
 												"message.clicked",
+												"followup.due",
 												"deliverability.warning",
 												"usage.budget_exceeded"
 											]
@@ -21402,6 +21521,7 @@
 															"message.bounced",
 															"message.opened",
 															"message.clicked",
+															"followup.due",
 															"deliverability.warning",
 															"usage.budget_exceeded"
 														]
@@ -22052,6 +22172,7 @@
 													"message.bounced",
 													"message.opened",
 													"message.clicked",
+													"followup.due",
 													"deliverability.warning",
 													"usage.budget_exceeded"
 												]
@@ -22117,6 +22238,7 @@
 								"message.bounced",
 								"message.opened",
 								"message.clicked",
+								"followup.due",
 								"deliverability.warning",
 								"usage.budget_exceeded"
 							]
@@ -22270,6 +22392,7 @@
 								"message.bounced",
 								"message.opened",
 								"message.clicked",
+								"followup.due",
 								"deliverability.warning",
 								"usage.budget_exceeded"
 							]
@@ -22366,6 +22489,7 @@
 							"message.bounced",
 							"message.opened",
 							"message.clicked",
+							"followup.due",
 							"deliverability.warning",
 							"usage.budget_exceeded"
 						]
@@ -27139,7 +27263,11 @@
 						"type": "string",
 						"enum": [
 							"received",
-							"reply_received"
+							"reply_received",
+							"sent",
+							"bounced",
+							"opened",
+							"followup_due"
 						],
 						"description": "`received`, or `reply_received`: only replies to mail this mailbox sent."
 					},
@@ -27286,7 +27414,11 @@
 						"type": "string",
 						"enum": [
 							"received",
-							"reply_received"
+							"reply_received",
+							"sent",
+							"bounced",
+							"opened",
+							"followup_due"
 						]
 					},
 					"match_type": {
@@ -27403,7 +27535,11 @@
 					"type": {
 						"type": "string",
 						"enum": [
-							"discord"
+							"discord",
+							"slack",
+							"telegram",
+							"teams",
+							"ntfy"
 						]
 					},
 					"label": {
@@ -27419,6 +27555,10 @@
 					"secretHelp": {
 						"type": "string",
 						"description": "Where to get it."
+					},
+					"needsPairing": {
+						"type": "boolean",
+						"description": "Telegram: a chat must be paired (POST /connections/{id}/pair) before anything is sent."
 					},
 					"installed": {
 						"type": "boolean"
@@ -27443,7 +27583,11 @@
 					"adapter": {
 						"type": "string",
 						"enum": [
-							"discord"
+							"discord",
+							"slack",
+							"telegram",
+							"teams",
+							"ntfy"
 						]
 					},
 					"name": {
@@ -27474,7 +27618,10 @@
 					},
 					"secretHint": {
 						"type": "string",
-						"description": "The end of the credential. The credential itself is never returned."
+						"description": "The end of the credential (for ntfy, also its server). The credential itself is never returned."
+					},
+					"options": {
+						"$ref": "#/components/schemas/ConnectionOptions"
 					},
 					"createdBy": {
 						"type": [
@@ -27496,8 +27643,42 @@
 					"mailboxes",
 					"status",
 					"secretHint",
+					"options",
 					"createdAt",
 					"updatedAt"
+				]
+			},
+			"ConnectionOptions": {
+				"type": "object",
+				"properties": {
+					"chatId": {
+						"type": "string",
+						"description": "Telegram: the paired chat (a user or group id, or a channel's @name)."
+					},
+					"chatName": {
+						"type": "string",
+						"description": "Telegram: the chat's name when it was paired."
+					}
+				}
+			},
+			"TelegramChat": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"type": {
+						"type": "string",
+						"description": "private, group, supergroup or channel."
+					}
+				},
+				"required": [
+					"id",
+					"name",
+					"type"
 				]
 			},
 			"NotifyDelivery": {

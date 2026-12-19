@@ -15,11 +15,12 @@ import type { MailboxContext } from "../lib/mailbox";
 import { canManageEndpoint, canManageWebhooks, webhookStub } from "../lib/webhooks";
 import type { AuditAction } from "../lib/audit";
 import { isAdminFor } from "../lib/authz";
-import { checkAdapterSecret, isAdapterType, ADAPTERS, ADAPTER_TYPES, secretHint, type AdapterType, type Connection } from "../../shared/adapters";
+import { checkAdapterSecret, cleanConnectionOptions, connectionSecretHint, isAdapterType, ADAPTERS, ADAPTER_TYPES, type AdapterType, type Connection, type ConnectionOptions } from "../../shared/adapters";
 import {
 	auditConnection,
 	connectorClient,
 	createConnectionFor,
+	pairConnection,
 	integrationsReady,
 	listManagedConnections,
 	loadManagedConnection,
@@ -34,18 +35,25 @@ export const connectionRoutes = new Hono<MailboxContext>();
 
 const MailboxList = z.array(z.string().min(3).max(320)).min(1).max(100).nullable();
 
+/** Plain per-adapter settings; checked per adapter by cleanConnectionOptions. */
+const OptionsBody = z.object({ chatId: z.string().max(40).optional(), chatName: z.string().max(100).optional() }).optional();
+
 const CreateConnectionBody = z.object({
 	adapter: z.enum(ADAPTER_TYPES as unknown as [string, ...string[]]),
 	name: z.string().trim().min(1).max(100),
 	mailboxes: MailboxList,
 	secret: z.string().min(1).max(2000),
+	options: OptionsBody,
 });
 
 const UpdateConnectionBody = z.object({
 	name: z.string().trim().min(1).max(100).optional(),
 	mailboxes: MailboxList.optional(),
 	secret: z.string().min(1).max(2000).optional(),
+	options: OptionsBody,
 });
+
+const PairBody = z.object({ chatId: z.string().max(40).optional() });
 
 function waitUntilOf(c: AppContext): ((p: Promise<unknown>) => void) | null {
 	try {
@@ -144,7 +152,7 @@ connectionRoutes.post("/connections", async (c) => {
 	const created = await createConnectionFor(
 		c.env,
 		c.var.principal,
-		{ adapter: body.adapter as AdapterType, name: body.name, mailboxes: body.mailboxes, secret: body.secret },
+		{ adapter: body.adapter as AdapterType, name: body.name, mailboxes: body.mailboxes, secret: body.secret, options: body.options },
 		waitUntilOf(c),
 	);
 	if (!created.ok) return c.json({ error: created.error, code: created.code }, created.status);
@@ -172,7 +180,13 @@ connectionRoutes.patch("/connections/:id", async (c) => {
 		const checked = checkAdapterSecret(found.adapter, body.secret);
 		if (!checked.ok) return c.json({ error: checked.error, code: "invalid_secret" }, 422);
 		secretCt = await sealConnectionSecret(checked.secret, await connectionKeyMaterial(c.env), found.id);
-		hint = secretHint(checked.secret);
+		hint = connectionSecretHint(found.adapter, checked.secret);
+	}
+	let options: ConnectionOptions | undefined;
+	if (body.options !== undefined) {
+		const cleaned = cleanConnectionOptions(found.adapter, body.options);
+		if (!cleaned.ok) return c.json({ error: cleaned.error, code: "invalid_options" }, 422);
+		options = cleaned.options;
 	}
 	let updated: Connection | null;
 	try {
@@ -181,6 +195,7 @@ connectionRoutes.patch("/connections/:id", async (c) => {
 			mailboxes,
 			secretCt,
 			secretHint: hint,
+			options,
 			now: Date.now(),
 			// Authorized against `found`: refuse if it changed meanwhile (its mailboxes may have grown).
 			ifUpdatedAt: found.updatedAt,
@@ -233,6 +248,21 @@ connectionRoutes.post("/connections/:id/deliveries/:deliveryId/retry", async (c)
 	// Only for a mailbox it covers now (null: all mailboxes).
 	const delivery = await connectorClient(c.env, found.id)!.retry(c.req.param("deliveryId"), found.mailboxes);
 	return delivery ? c.json(delivery) : c.json({ error: "Delivery not found" }, 404);
+});
+
+/**
+ * Telegram: list the chats that wrote to the bot lately; with `chatId`, pair
+ * that one (it must be in the list, so nobody can point a bot at a chat that
+ * never wrote to it). Pairing lifts a "pair a chat first" pause.
+ */
+connectionRoutes.post("/connections/:id/pair", async (c) => {
+	const found = await loadConnection(c, c.req.param("id"));
+	if (found instanceof Response) return found;
+	const raw = (await jsonBody(c)) ?? {};
+	const body = PairBody.parse(raw);
+	const paired = await pairConnection(c.env, c.var.principal, found, body.chatId, waitUntilOf(c));
+	if (!paired.ok) return c.json({ error: paired.error, code: paired.code, ...(paired.chats ? { chats: paired.chats } : {}) }, paired.status);
+	return c.json({ chats: paired.chats, connection: paired.connection });
 });
 
 /** An administrator takes over a connection paused because its owner lost access. */

@@ -63,7 +63,9 @@ import * as automationJobs from "./automation-jobs";
 import * as rulesPreview from "./rules-preview";
 import { forwardInboundMessage } from "../lib/forwarding";
 import { FORWARDED_HEADER } from "../../shared/forwarding";
-import type { Rule } from "../../shared/rules";
+import { isEventTrigger, type Rule } from "../../shared/rules";
+import type { NotifyEvent } from "../../shared/adapters";
+import * as ruleEvents from "./rule-events";
 import PostalMime from "postal-mime";
 import { deploymentOrigin } from "../lib/deployment-origin";
 import * as transfer from "./transfer";
@@ -89,6 +91,7 @@ import {
 	clearOutbox,
 	expireOutbox,
 	flushLedgerToWebhooks,
+	emailSummaryFor,
 	flushOutbox,
 	outboxNextAt,
 	outboxRetryDelayMs,
@@ -116,7 +119,7 @@ import { notifyApproval, notifyFollowups, notifyNewMail } from "../lib/push";
 import { emailApprovalNotice } from "../lib/approval-notice";
 import type { ApprovalStatus } from "../../shared/agent-send-policy";
 import { webhookStub } from "../lib/webhooks";
-import { WEBHOOK_EVENT_TYPES, replyEventId, type WebhookEventType } from "../../shared/webhooks";
+import { WEBHOOK_EVENT_TYPES, buildWebhookPayload, replyEventId, type WebhookEventType } from "../../shared/webhooks";
 import {
 	ALLOWED_SORT_COLUMNS,
 	type ListFilterOptions,
@@ -474,6 +477,8 @@ export class MailboxDO extends DurableObject<Env> {
 	 * inbound messages whose events go now, without the grace period.
 	 */
 	private queueWebhookFlush(emailIds: string[] = []): void {
+		// Rules on events about sent mail read the same ledger, from their own cursor.
+		this.#queueEventRules();
 		const stub = webhookStub(this.env);
 		// The realtime stream (EventsDO) is fed from the same ledger, from its own
 		// cursor, with every event type: subscribers filter, not this object.
@@ -3190,6 +3195,72 @@ export class MailboxDO extends DurableObject<Env> {
 
 	#jobsRunning: Promise<void> | null = null;
 	#jobsAgain = false;
+	#eventRulesRunning: Promise<void> | null = null;
+	#eventRulesAgain = false;
+
+	/**
+	 * Run rules on sent, bounced and opened (./rule-events.ts) in the background
+	 * after the ledger changed. Reads nothing when the mailbox has no such rule.
+	 * Never throws.
+	 */
+	#queueEventRules(): void {
+		if (this.#eventRulesRunning) {
+			this.#eventRulesAgain = true;
+			return;
+		}
+		const run = async () => {
+			try {
+				do {
+					this.#eventRulesAgain = false;
+					const written = await ruleEvents.runLedgerRules(this.ctx, this.mailboxAddress());
+					if (written > 0) this.queueAutomationJobs();
+				} while (this.#eventRulesAgain);
+			} catch (e) {
+				console.error("event rules failed:", (e as Error).message);
+			} finally {
+				this.#eventRulesRunning = null;
+			}
+		};
+		this.#eventRulesRunning = run();
+		this.ctx.waitUntil(this.#eventRulesRunning);
+	}
+
+	/**
+	 * `followup.due` to webhook endpoints that want it and to the live stream,
+	 * once, when reminders fire. Best effort: a failed hand-off is logged, not
+	 * retried (the reminder itself is already back in the inbox).
+	 */
+	async #publishFollowupsDue(fired: readonly followups.FiredFollowup[]): Promise<void> {
+		const mailbox = this.mailboxAddress();
+		if (!mailbox || fired.length === 0) return;
+		const stub = webhookStub(this.env);
+		const stream = eventsStub(this.env);
+		const gate = await this.#automationGate();
+		const now = Date.now();
+		const hooks = stub && (!gate || gate.webhookTypes.includes("followup.due")) ? stub : null;
+		const live = stream && (!gate || streamOn(gate, now)) ? stream : null;
+		if (!hooks && !live) return;
+		const day = new Date(now).toISOString().slice(0, 10);
+		const events: { eventId: string; type: WebhookEventType; mailbox: string; payload: string; now: number }[] = [];
+		for (const reminder of fired) {
+			const summary = emailSummaryFor(this.ctx, reminder.emailId);
+			if (!summary) continue;
+			// Stable per reminder and day, so a retried alarm does not send it twice.
+			const eventId = `evt_followup_${reminder.emailId}_${day}`;
+			const payload = buildWebhookPayload({
+				id: eventId,
+				type: "followup.due",
+				createdAt: new Date(now).toISOString(),
+				mailbox,
+				data: summary,
+				detail: { recipient: reminder.recipient },
+			});
+			events.push({ eventId, type: "followup.due", mailbox, payload: JSON.stringify(payload), now });
+		}
+		if (events.length === 0) return;
+		if (hooks && (await this.wantedWebhookTypes(mailbox)).includes("followup.due")) await hooks.enqueue(events);
+		if (live) await live.publish(events);
+	}
 
 	/** Run due rule jobs in the background; arms the alarm for the rest. Never throws. */
 	queueAutomationJobs(): void {
@@ -3247,11 +3318,21 @@ export class MailboxDO extends DurableObject<Env> {
 		if (!mailbox || !ns) return { outcome: "skipped", error: "integrations are not set up on this deployment" };
 		const row = this.ctx.storage.sql
 			.exec(
-				`SELECT id, subject, sender, sender_name, snippet, date, message_id, folder_id FROM emails WHERE id = ?`,
+				`SELECT id, subject, sender, sender_name, recipient, snippet, date, message_id, folder_id FROM emails WHERE id = ?`,
 				job.emailId,
 			)
 			.toArray()[0] as
-			| { id: string; subject: string | null; sender: string | null; sender_name: string | null; snippet: string | null; date: string | null; message_id: string | null; folder_id: string }
+			| {
+					id: string;
+					subject: string | null;
+					sender: string | null;
+					sender_name: string | null;
+					recipient: string | null;
+					snippet: string | null;
+					date: string | null;
+					message_id: string | null;
+					folder_id: string;
+			  }
 			| undefined;
 		if (!row) return { outcome: "skipped", error: "message deleted" };
 		if (row.folder_id === Folders.SPAM || row.folder_id === Folders.TRASH) {
@@ -3259,7 +3340,9 @@ export class MailboxDO extends DurableObject<Env> {
 		}
 		const rule = job.ruleId ? rules.getRule(this.ctx, job.ruleId) : null;
 		const origin = await deploymentOrigin(this.env).catch(() => null);
-		const event = {
+		// An event rule (sent, bounced, opened, follow-up due) is about mail this mailbox sent.
+		const trigger = isEventTrigger(rule?.trigger) ? rule!.trigger : undefined;
+		const event: NotifyEvent = {
 			mailbox,
 			emailId: row.id,
 			rule: rule?.name ?? null,
@@ -3269,10 +3352,13 @@ export class MailboxDO extends DurableObject<Env> {
 			snippet: (row.snippet ?? "").slice(0, 600),
 			receivedAt: row.date ?? new Date().toISOString(),
 			link: origin ? `${origin}${messageDeepLink(mailbox, row.id, row.folder_id)}` : null,
+			...(trigger ? { trigger: trigger as NonNullable<NotifyEvent["trigger"]>, to: (row.recipient ?? "").slice(0, 300) || null } : {}),
 		};
 		// The connector refuses ids over 300 characters; a long Message-ID is
 		// hashed (not cut: two could share a prefix), so it still notifies once.
-		const raw = `msg:${row.message_id || row.id}`;
+		// Incoming mail dedups by Message-ID (group copies notify once); an event
+		// on sent mail by its job, so "sent" and "bounced" are two notifications.
+		const raw = trigger ? `ev:${job.id}` : `msg:${row.message_id || row.id}`;
 		const key =
 			raw.length <= 200
 				? raw
@@ -3589,6 +3675,13 @@ export class MailboxDO extends DurableObject<Env> {
 			const fired = followups.processDueFollowups(this.ctx);
 			if (fired.length > 0) {
 				console.log(`alarm: ${fired.length} follow-up reminder(s) returned to the inbox.`);
+				// Rules on "no reply yet", and the followup.due webhook.
+				try {
+					if (ruleEvents.runFollowupRules(this.ctx, this.mailboxAddress(), fired) > 0) this.queueAutomationJobs();
+				} catch (e) {
+					console.error("alarm: follow-up rules failed:", (e as Error).message);
+				}
+				this.ctx.waitUntil(this.#publishFollowupsDue(fired).catch((e) => console.error("followup.due webhook failed:", (e as Error).message)));
 				this.ctx.waitUntil(this.#requestNudgeDrafts(fired));
 				const mailboxId = this.mailboxAddress();
 				if (mailboxId) this.ctx.waitUntil(notifyFollowups(this.env, mailboxId, fired).then(() => {}, () => {}));

@@ -682,6 +682,13 @@ export class ConnectionsResource extends Resource {
 	adopt(id: string) {
 		return this.call("adoptConnection", { params: { id } });
 	}
+	/**
+	 * Telegram: list the chats that messaged the bot lately, or pair one by
+	 * `chatId` (from that list). Nothing is sent until a chat is paired.
+	 */
+	pair(id: string, chatId?: string) {
+		return this.call("pairConnection", { params: { id }, body: chatId ? { chatId } : {} });
+	}
 }
 
 /** Addresses a mailbox may forward to. Each confirms from its own inbox first. */

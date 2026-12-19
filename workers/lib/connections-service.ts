@@ -15,19 +15,21 @@ import { connectionKeyMaterial, sealConnectionSecret } from "./connection-secret
 import {
 	ADAPTERS,
 	checkAdapterSecret,
+	cleanConnectionOptions,
+	connectionSecretHint,
 	isConnectionId,
-	secretHint,
 	type AdapterType,
 	type Connection,
 	type NotifyEvent,
 } from "../../shared/adapters";
 
-export type ServiceError = { ok: false; status: 403 | 404 | 409 | 422; error: string; code?: string };
+export type ServiceError = { ok: false; status: 403 | 404 | 409 | 422 | 502; error: string; code?: string };
 
 export interface ConnectorClient {
 	sendTest(e: NotifyEvent): Promise<{ ok: boolean; status: number | null; error: string | null }>;
 	listDeliveries(limit?: number): Promise<unknown[]>;
 	retry(id: string, covered?: string[] | null): Promise<unknown | null>;
+	pairChats(): Promise<{ ok: true; chats: { id: string; name: string; type: string }[] } | { ok: false; status: number | null; error: string }>;
 }
 
 export function connectorClient(env: unknown, id: string): ConnectorClient | null {
@@ -93,7 +95,7 @@ export async function listManagedConnections(
 export async function createConnectionFor(
 	env: Env,
 	principal: Principal,
-	input: { adapter: AdapterType; name: string; mailboxes: string[] | null; secret: string },
+	input: { adapter: AdapterType; name: string; mailboxes: string[] | null; secret: string; options?: unknown },
 	waitUntil: ((p: Promise<unknown>) => void) | null,
 ): Promise<{ ok: true; connection: Connection } | ServiceError> {
 	const mailboxes = normalizeMailboxes(input.mailboxes);
@@ -112,6 +114,8 @@ export async function createConnectionFor(
 	}
 	const checked = checkAdapterSecret(input.adapter, input.secret);
 	if (!checked.ok) return { ok: false, status: 422, error: checked.error, code: "invalid_secret" };
+	const options = cleanConnectionOptions(input.adapter, input.options);
+	if (!options.ok) return { ok: false, status: 422, error: options.error, code: "invalid_options" };
 	const id = `con_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
 	const secretCt = await sealConnectionSecret(checked.secret, await connectionKeyMaterial(env), id);
 	try {
@@ -121,7 +125,8 @@ export async function createConnectionFor(
 			name: input.name,
 			mailboxes,
 			secretCt,
-			secretHint: secretHint(checked.secret),
+			secretHint: connectionSecretHint(input.adapter, checked.secret),
+			options: options.options,
 			createdBy: principal.identity?.id ?? null,
 			createdByKind: principal.identity?.kind === "service" ? "service" : "user",
 			now: Date.now(),
@@ -153,6 +158,9 @@ export async function testConnection(
 	if (connection.status !== "active") {
 		return { ok: false, status: 409, error: `This connection is paused: ${connection.pausedReason ?? "fix it first"}`, code: "paused" };
 	}
+	if (ADAPTERS[connection.adapter].needsPairing && !connection.options?.chatId) {
+		return { ok: false, status: 409, error: "No chat is paired yet. Message the bot, then pair the chat.", code: "not_paired" };
+	}
 	const mailbox = connection.mailboxes?.[0] ?? "you@example.com";
 	const result = await connectorClient(env, connection.id)!.sendTest({
 		mailbox,
@@ -166,4 +174,53 @@ export async function testConnection(
 		link: null,
 	});
 	return { ok: true, result };
+}
+
+export type TelegramChat = { id: string; name: string; type: string };
+
+/**
+ * Telegram: list the chats that wrote to the bot lately; with `chatId`, pair
+ * that one. It must be in the list, so nobody can point a bot at a chat that
+ * never wrote to it. Pairing lifts a "pair a chat first" pause.
+ */
+export async function pairConnection(
+	env: Env,
+	principal: Principal,
+	connection: Connection,
+	chatId: string | undefined,
+	waitUntil: ((p: Promise<unknown>) => void) | null,
+): Promise<{ ok: true; chats: TelegramChat[]; connection: Connection } | (ServiceError & { chats?: TelegramChat[] })> {
+	if (!ADAPTERS[connection.adapter].needsPairing) {
+		return { ok: false, status: 422, error: `${ADAPTERS[connection.adapter].label} connections are not paired`, code: "not_pairable" };
+	}
+	const listed = await connectorClient(env, connection.id)!.pairChats();
+	if (!listed.ok) return { ok: false, status: 502, error: listed.error, code: "pair_failed" };
+	const wanted = chatId?.trim();
+	if (!wanted) return { ok: true, chats: listed.chats, connection };
+	const chat = listed.chats.find((x) => x.id === wanted);
+	if (!chat) {
+		return {
+			ok: false,
+			status: 422,
+			error: "That chat has not written to the bot lately. Send it a message, then try again.",
+			code: "chat_not_found",
+			chats: listed.chats,
+		};
+	}
+	let updated: Connection | null;
+	try {
+		updated = await webhookStub(env)!.updateConnection(connection.id, {
+			options: { ...connection.options, chatId: chat.id, chatName: chat.name },
+			now: Date.now(),
+			ifUpdatedAt: connection.updatedAt,
+		});
+	} catch (e) {
+		if ((e as Error)?.name === "ConnectionChangedError" || /changed meanwhile/.test(String((e as Error)?.message))) {
+			return { ok: false, status: 409, error: "The connection changed meanwhile. Load it again.", code: "conflict" };
+		}
+		throw e;
+	}
+	if (!updated) return { ok: false, status: 404, error: "Connection not found" };
+	await auditConnection(env, waitUntil, principal, "connection.update", connection.id, { adapter: connection.adapter, paired: true }, connection.mailboxes);
+	return { ok: true, chats: listed.chats, connection: updated };
 }

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-expect-error: plain JavaScript module
-import { compareVersions, mergeWrangler, parseJsonc, runUpdate, VENDOR_WORKFLOWS } from "../scripts/update.mjs";
+import { compareVersions, mergeWrangler, newMigrationTags, parseJsonc, runUpdate, VENDOR_WORKFLOWS } from "../scripts/update.mjs";
 
 const ROOT = join(__dirname, "..");
 const SCRIPT = join(ROOT, "scripts/update.mjs");
@@ -610,6 +610,14 @@ describe("wrangler.jsonc merge", () => {
 		// Every comment of the release survives.
 		const comments = (t: string) => t.split("\n").filter((l) => l.trim().startsWith("//")).length;
 		expect(comments(r.text)).toBe(comments(theirs));
+	});
+
+	it("names the Durable Object migrations an update adds, for the pull request's note", () => {
+		const ours = JSON.stringify({ ...parseJsonc(base), migrations: (parseJsonc(base).migrations as unknown[]).slice(0, -1) });
+		const added = (parseJsonc(base).migrations as { tag: string }[]).at(-1)!.tag;
+		expect(newMigrationTags(ours, base)).toEqual([added]);
+		expect(newMigrationTags(base, base)).toEqual([]);
+		expect(newMigrationTags("not json", base).length).toBeGreaterThan(0);
 	});
 
 	it("adds a release's new Durable Object and migration beside the customer's own", () => {

@@ -23,6 +23,7 @@ export const WEBHOOK_EVENT_TYPES = [
 	"message.bounced",
 	"message.opened",
 	"message.clicked",
+	"followup.due",
 	"deliverability.warning",
 	"usage.budget_exceeded",
 ] as const;
@@ -43,6 +44,10 @@ export const WEBHOOK_EVENT_LABELS: Record<WebhookEventType, { label: string; hin
 	"message.bounced": { label: "Bounced", hint: "The recipient's server permanently rejected it." },
 	"message.opened": { label: "Opened", hint: "The tracking pixel was loaded." },
 	"message.clicked": { label: "Link clicked", hint: "A tracked link was followed." },
+	"followup.due": {
+		label: "Follow-up due",
+		hint: "A follow-up reminder on sent mail came due with no reply. Sent once, when the reminder fires.",
+	},
 	"deliverability.warning": {
 		label: "Deliverability warning",
 		hint: "A sending domain's spam complaint rate crossed 0.1%, or bulk sending was paused at 0.3%.",

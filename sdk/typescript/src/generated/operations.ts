@@ -275,6 +275,7 @@ export const OPERATIONS = {
 	getConnection: { method: "GET", path: "/api/v1/connections/{id}" },
 	updateConnection: { method: "PATCH", path: "/api/v1/connections/{id}" },
 	deleteConnection: { method: "DELETE", path: "/api/v1/connections/{id}" },
+	pairConnection: { method: "POST", path: "/api/v1/connections/{id}/pair" },
 	testConnection: { method: "POST", path: "/api/v1/connections/{id}/test" },
 	listConnectionDeliveries: { method: "GET", path: "/api/v1/connections/{id}/deliveries" },
 	retryConnectionDelivery: { method: "POST", path: "/api/v1/connections/{id}/deliveries/{deliveryId}/retry" },

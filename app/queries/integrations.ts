@@ -1,11 +1,12 @@
 /**
- * Integrations: installable adapters (Discord, …) and their connections.
+ * Integrations: installable adapters (Discord, Slack, Telegram, …) and their connections.
  *
  * Same permission as webhooks: a person who cannot manage integrations gets a
  * 403, so these queries do not retry.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Connection } from "shared/adapters";
 import { integrationsApi, type ConnectionInput } from "~/services/integrations-api";
 
 const keys = {
@@ -79,6 +80,30 @@ export function useTestConnection() {
 	const invalidate = useInvalidate();
 	// Also after a refusal: a 409 means it is paused, which the list should show.
 	return useMutation({ mutationFn: integrationsApi.test, onSettled: invalidate });
+}
+
+/**
+ * Telegram pairing. Without `chatId` it only lists the chats that wrote to the
+ * bot. With one it pairs that chat: the paired connection goes into the cached
+ * lists at once (so the row stops asking to pair before the refetch lands),
+ * then everything reloads, since pairing can also lift a pause. A refusal
+ * reloads too: a 409 means the connection changed meanwhile.
+ */
+export function usePairConnection() {
+	const qc = useQueryClient();
+	const invalidate = useInvalidate();
+	return useMutation({
+		mutationFn: ({ id, chatId }: { id: string; chatId?: string }) => integrationsApi.pair(id, chatId),
+		onSuccess: (result, { chatId }) => {
+			if (!chatId) return;
+			qc.setQueriesData<Connection[]>({ queryKey: keys.connections }, (list) =>
+				Array.isArray(list) ? list.map((c) => (c.id === result.connection.id ? result.connection : c)) : list,
+			);
+		},
+		onSettled: (_data, _error, { chatId }) => {
+			if (chatId) void invalidate();
+		},
+	});
 }
 
 export function useRetryConnectionDelivery() {

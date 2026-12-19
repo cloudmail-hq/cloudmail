@@ -255,6 +255,11 @@ const MIGRATIONS: { name: string; statements: string[] }[] = [
 			)`,
 		],
 	},
+	{
+		// Per-adapter settings that are not secret (Telegram's paired chat).
+		name: "0004_connection_options",
+		statements: [`ALTER TABLE connections ADD COLUMN options TEXT`],
+	},
 ];
 
 export const WEBHOOK_MIGRATION_NAMES = MIGRATIONS.map((m) => m.name);

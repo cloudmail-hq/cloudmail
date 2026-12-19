@@ -24,6 +24,34 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.30.0 - 2026-12-21
+
+### Added
+
+- **Slack, Telegram, Microsoft Teams and ntfy integrations**, beside
+  Discord. An administrator installs each one in Workspace settings →
+  Integrations; then a rule's **Notify** action can post to a Slack channel
+  (incoming webhook), a Telegram chat (your own bot), a Teams channel (a
+  Workflows URL) or a phone through ntfy (ntfy.sh or your own server). Each
+  calls only its own service, and nothing in an email can ping a channel.
+- **Telegram pairing.** Make a Telegram connection with your bot's token,
+  send the bot a message, then pick the chat in the app,
+  `cloudmail connection pair` or MCP `pair_connection`.
+- **Rules on mail you sent.** A rule can now run when a message is sent,
+  bounces, is first opened, or a follow-up reminder comes due with no reply.
+  These rules notify (for example "Bounced: Invoice 42" in Slack). A
+  mailbox does this work only while it has such a rule.
+- **New webhook event `followup.due`** when a follow-up reminder comes due.
+- **Update pull requests explain a Durable Object migration.** When a future
+  release adds one, its update pull request says that the Workers Builds
+  preview check fails for that reason (Cloudflare cannot upload a preview of a
+  migration) and that merging is safe.
+
+### Changed
+
+- In Discord notifications the field that named the mailbox is now called
+  "Mailbox" (it was "To").
+
 ## 1.29.2 - 2026-12-20
 
 ### Changed

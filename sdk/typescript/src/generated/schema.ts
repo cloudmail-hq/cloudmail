@@ -3645,8 +3645,8 @@ export interface paths {
         get: operations["listConnections"];
         put?: never;
         /**
-         * Connect a destination (a Discord channel, say) for some mailboxes
-         * @description `secret` is the adapter's credential (for Discord, the channel webhook URL). It is stored encrypted and never returned. A rule's `notify` action then names the connection's id. `mailboxes: null` (every mailbox) needs an administrator.
+         * Connect a destination (a Discord or Slack channel, a Telegram chat, a Teams channel, an ntfy topic) for some mailboxes
+         * @description `secret` is the adapter's credential: Discord, the channel webhook URL; Slack, the incoming webhook URL; Telegram, the bot token (then pair a chat); Teams, the Workflows URL; ntfy, the topic URL (`?auth=` for a protected topic). It is stored encrypted and never returned. A rule's `notify` action then names the connection's id. `mailboxes: null` (every mailbox) needs an administrator.
          */
         post: operations["createConnection"];
         delete?: never;
@@ -3672,6 +3672,26 @@ export interface paths {
         head?: never;
         /** Rename, change mailboxes, or replace the credential (which also lifts a pause) */
         patch: operations["updateConnection"];
+        trace?: never;
+    };
+    "/api/v1/connections/{id}/pair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Telegram: list the chats that messaged the bot, or pair one
+         * @description Without `chatId`, lists the chats that wrote to the bot lately (Telegram's getUpdates). With `chatId` from that list, pairs it; a chat that never wrote to the bot is refused. Pairing lifts a "pair a chat first" pause.
+         */
+        post: operations["pairConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/connections/{id}/test": {
@@ -4131,7 +4151,7 @@ export interface components {
              * @description Public https:// endpoint.
              */
             url?: string;
-            events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
+            events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
             /** @description null means every mailbox (administrators only). */
             mailboxes?: string[] | null;
             enabled?: boolean;
@@ -4155,7 +4175,7 @@ export interface components {
             endpointId?: string;
             eventId?: string;
             /** @enum {string} */
-            eventType?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded";
+            eventType?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded";
             /** Format: email */
             mailbox?: string;
             /** @enum {string} */
@@ -5508,7 +5528,7 @@ export interface components {
              * @description `received`, or `reply_received`: only replies to mail this mailbox sent.
              * @enum {string}
              */
-            trigger?: "received" | "reply_received";
+            trigger?: "received" | "reply_received" | "sent" | "bounced" | "opened" | "followup_due";
             /** @description If any of these matches, the rule is skipped. */
             unless?: components["schemas"]["RuleCondition"][];
         };
@@ -5546,7 +5566,7 @@ export interface components {
             matched: boolean;
             enabled: boolean;
             /** @enum {string} */
-            trigger: "received" | "reply_received";
+            trigger: "received" | "reply_received" | "sent" | "bounced" | "opened" | "followup_due";
             /** @enum {string} */
             match_type: "all" | "any";
             triggerMatched: boolean;
@@ -5570,30 +5590,45 @@ export interface components {
         };
         Adapter: {
             /** @enum {string} */
-            type: "discord";
+            type: "discord" | "slack" | "telegram" | "teams" | "ntfy";
             label: string;
             description: string;
             /** @description What the credential is. */
             secretLabel: string;
             /** @description Where to get it. */
             secretHelp: string;
+            /** @description Telegram: a chat must be paired (POST /connections/{id}/pair) before anything is sent. */
+            needsPairing?: boolean;
             installed: boolean;
         };
         Connection: {
             /** @description `con_` and 24 hex characters. */
             id: string;
             /** @enum {string} */
-            adapter: "discord";
+            adapter: "discord" | "slack" | "telegram" | "teams" | "ntfy";
             name: string;
             mailboxes: string[] | null;
             /** @enum {string} */
             status: "active" | "paused";
             pausedReason?: string | null;
-            /** @description The end of the credential. The credential itself is never returned. */
+            /** @description The end of the credential (for ntfy, also its server). The credential itself is never returned. */
             secretHint: string;
+            options: components["schemas"]["ConnectionOptions"];
             createdBy?: string | null;
             createdAt: string;
             updatedAt: string;
+        };
+        ConnectionOptions: {
+            /** @description Telegram: the paired chat (a user or group id, or a channel's @name). */
+            chatId?: string;
+            /** @description Telegram: the chat's name when it was paired. */
+            chatName?: string;
+        };
+        TelegramChat: {
+            id: string;
+            name: string;
+            /** @description private, group, supergroup or channel. */
+            type: string;
         };
         NotifyDelivery: {
             id: string;
@@ -11990,7 +12025,7 @@ export interface operations {
                     actions: components["schemas"]["RuleAction"][];
                     stop_processing?: boolean;
                     /** @enum {string} */
-                    trigger?: "received" | "reply_received";
+                    trigger?: "received" | "reply_received" | "sent" | "bounced" | "opened" | "followup_due";
                     unless?: components["schemas"]["RuleCondition"][];
                 };
             };
@@ -12035,7 +12070,7 @@ export interface operations {
                     actions?: components["schemas"]["RuleAction"][];
                     stop_processing?: boolean;
                     /** @enum {string} */
-                    trigger?: "received" | "reply_received";
+                    trigger?: "received" | "reply_received" | "sent" | "bounced" | "opened" | "followup_due";
                     unless?: components["schemas"]["RuleCondition"][];
                 };
             };
@@ -12136,7 +12171,7 @@ export interface operations {
                     conditions: components["schemas"]["RuleCondition"][];
                     actions?: components["schemas"]["RuleAction"][];
                     /** @enum {string} */
-                    trigger?: "received" | "reply_received";
+                    trigger?: "received" | "reply_received" | "sent" | "bounced" | "opened" | "followup_due";
                     unless?: components["schemas"]["RuleCondition"][];
                     limit?: number;
                 };
@@ -15291,7 +15326,7 @@ export interface operations {
                     "application/json": {
                         events?: {
                             /** @enum {string} */
-                            type?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded";
+                            type?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded";
                             label?: string;
                             hint?: string;
                         }[];
@@ -15388,7 +15423,7 @@ export interface operations {
     listConnections: {
         parameters: {
             query?: {
-                adapter?: "discord";
+                adapter?: "discord" | "slack" | "telegram" | "teams" | "ntfy";
                 /** @description Only connections that cover this mailbox. */
                 mailbox?: string;
             };
@@ -15422,10 +15457,11 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    adapter: "discord";
+                    adapter: "discord" | "slack" | "telegram" | "teams" | "ntfy";
                     name: string;
                     mailboxes: string[] | null;
                     secret: string;
+                    options?: components["schemas"]["ConnectionOptions"];
                 };
             };
         };
@@ -15512,6 +15548,7 @@ export interface operations {
                     name?: string;
                     mailboxes?: string[] | null;
                     secret?: string;
+                    options?: components["schemas"]["ConnectionOptions"];
                 };
             };
         };
@@ -15529,7 +15566,47 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
+        };
+    };
+    pairConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    chatId?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        chats: components["schemas"]["TelegramChat"][];
+                        connection: components["schemas"]["Connection"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            502: components["responses"]["BadGateway"];
         };
     };
     testConnection: {
@@ -15690,7 +15767,7 @@ export interface operations {
                      * @description https only; private and internal hosts are refused.
                      */
                     url: string;
-                    events: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
+                    events: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
                     /** @description Omit or null for every mailbox (administrators only). */
                     mailboxes?: string[] | null;
                     enabled?: boolean;
@@ -15764,7 +15841,7 @@ export interface operations {
                     name?: string;
                     /** Format: uri */
                     url?: string;
-                    events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
+                    events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
                     mailboxes?: string[] | null;
                     enabled?: boolean;
                 };
@@ -15833,7 +15910,7 @@ export interface operations {
                     name?: string;
                     /** Format: uri */
                     url?: string;
-                    events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
+                    events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
                     mailboxes?: string[] | null;
                     enabled?: boolean;
                 };
@@ -16443,7 +16520,7 @@ export interface operations {
                         webhook?: {
                             id?: string;
                             url?: string;
-                            events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
+                            events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
                             /** @description whsec_…, shown once. */
                             secret?: string | null;
                         } | null;
@@ -16633,7 +16710,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         error?: string;
-                        events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
+                        events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
                     };
                 };
             };
@@ -16649,7 +16726,7 @@ export interface operations {
                 /** @description Repeatable. Only these mailboxes (must be readable). */
                 mailbox?: string;
                 /** @description Repeatable. Only these event types. */
-                event?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded";
+                event?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded";
             };
             header?: never;
             path?: never;

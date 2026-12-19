@@ -64,6 +64,7 @@ const REQUESTED_TOOLS = [
 	"list_connections",
 	"create_connection",
 	"test_connection",
+	"pair_connection",
 	"delete_connection",
 	"get_mailbox_summary",
 	"list_signatures",

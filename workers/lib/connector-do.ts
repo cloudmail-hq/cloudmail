@@ -14,7 +14,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../types";
-import { adapterHosts, isConnectionId, type AdapterType, type NotifyEvent } from "../../shared/adapters";
+import { ADAPTERS, adapterHostAllowed, isConnectionId, type AdapterType, type ConnectionOptions, type NotifyEvent } from "../../shared/adapters";
 import { webhookRetryDelayMs, WEBHOOK_MAX_ATTEMPTS, WEBHOOK_RETRY_AFTER_MAX_MS } from "../../shared/webhooks";
 import { loadAdapter, type DeliveryVerdict } from "./adapters";
 import { connectionKeyMaterial, openConnectionSecret } from "./connection-secrets";
@@ -53,6 +53,8 @@ const COOLDOWN_KEY = "cooldown_until";
 
 /** After a drain that failed before sending (a registry call threw, say), due jobs wait this long. */
 export const ERROR_RETRY_MS = 5 * 60_000;
+
+export const PAIR_FIRST_REASON = "No chat is paired yet. Message the bot, then pair the chat.";
 
 export const UNREADABLE_SECRET_REASON =
 	"The saved credential could not be opened (the deployment's encryption key changed). Enter it again.";
@@ -252,6 +254,38 @@ export class ConnectorDO extends DurableObject<Env> {
 	}
 
 	/**
+	 * Telegram pairing: the chats that wrote to the bot lately (getUpdates),
+	 * newest first, so a person picks theirs. Only this object opens the token.
+	 */
+	async pairChats(): Promise<{ ok: true; chats: { id: string; name: string; type: string }[] } | { ok: false; status: number | null; error: string }> {
+		const id = this.connectionId();
+		const registry = this.registry();
+		if (!id || !registry) return { ok: false, status: null, error: "Integrations are not set up on this deployment." };
+		const found = await registry.getConnectionForDelivery(id);
+		if (!found) return { ok: false, status: null, error: "Connection not found" };
+		if (found.connection.adapter !== "telegram") return { ok: false, status: null, error: "Only Telegram connections are paired." };
+		let token: string;
+		try {
+			token = await openConnectionSecret(found.secretCt, await (this.deps.keyMaterial ?? (() => connectionKeyMaterial(this.env)))(), id);
+		} catch {
+			return { ok: false, status: null, error: UNREADABLE_SECRET_REASON };
+		}
+		const { telegramUpdatesRequest, chatsFromUpdates } = await import("./adapters/telegram");
+		try {
+			const response = await (this.deps.fetch ?? fetch)(telegramUpdatesRequest(token), { redirect: "manual", signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
+			const body = (await response.text().catch(() => "")).slice(0, 256 * 1024);
+			if (response.status === 409) {
+				return { ok: false, status: 409, error: "This bot has a webhook set, so its messages cannot be read here. Remove the webhook (deleteWebhook) or use another bot." };
+			}
+			if (response.status === 401 || response.status === 404) return { ok: false, status: response.status, error: "Telegram refused the bot token." };
+			if (!response.ok) return { ok: false, status: response.status, error: `Telegram answered ${response.status}.` };
+			return { ok: true, chats: chatsFromUpdates(body) };
+		} catch (e) {
+			return { ok: false, status: null, error: ((e as Error).message || "request failed").split(token).join("…") };
+		}
+	}
+
+	/**
 	 * Hold every waiting job until {@link resume}, or the next look in
 	 * {@link PARK_RECHECK_MS}, so the alarm does not spin for a connection that
 	 * cannot send.
@@ -373,6 +407,11 @@ export class ConnectorDO extends DurableObject<Env> {
 				this.park();
 				return;
 			}
+			// Telegram: nothing can be sent until a chat is paired; hold until then.
+			if (ADAPTERS[found.connection.adapter].needsPairing && !found.connection.options?.chatId) {
+				await this.pauseAndHold(registry, id, PAIR_FIRST_REASON, found.connection.updatedAt);
+				return;
+			}
 
 			const verdict = await (this.deps.ownerVerdict ?? ((o, m) => this.owners.verdict(o, m, now)))(found.owner, found.connection.mailboxes);
 			if (verdict === "lost") {
@@ -438,7 +477,7 @@ export class ConnectorDO extends DurableObject<Env> {
 					);
 					break;
 				}
-				const verdict = await this.sendOne(found.connection.adapter, adapter, secret, row, found.connection.mailboxes);
+				const verdict = await this.sendOne(found.connection.adapter, adapter, secret, found.connection.options ?? {}, row, found.connection.mailboxes);
 				if (verdict.kind === "auth") {
 					await this.pauseAndHold(registry, id, AUTH_PAUSE_REASON(verdict.status), found.connection.updatedAt);
 					break;
@@ -467,6 +506,7 @@ export class ConnectorDO extends DurableObject<Env> {
 		type: AdapterType,
 		adapter: Awaited<ReturnType<typeof loadAdapter>>,
 		secret: string,
+		options: ConnectionOptions,
 		row: JobRow,
 		mailboxes: string[] | null,
 	): Promise<DeliveryVerdict> {
@@ -475,12 +515,12 @@ export class ConnectorDO extends DurableObject<Env> {
 		let verdict: DeliveryVerdict;
 		try {
 			const event = JSON.parse(row.payload) as NotifyEvent;
-			const request = adapter.render(event, secret);
+			const request = adapter.render(event, secret, options);
 			// Checked at send time: the connection's mailboxes may have been narrowed
 			// since the rule queued this, and then that mailbox's mail stays out.
 			if (mailboxes !== null && !mailboxes.includes(String(event.mailbox).toLowerCase())) {
 				verdict = { kind: "reject", status: 0, error: `This connection no longer covers ${event.mailbox}.` };
-			} else if (!adapterHosts(type).includes(new URL(request.url).hostname)) {
+			} else if (!adapterHostAllowed(type, new URL(request.url).hostname, secret)) {
 				// The adapter may only call its own service.
 				verdict = { kind: "reject", status: 0, error: "The adapter tried to call a host it may not." };
 			} else {
@@ -494,6 +534,8 @@ export class ConnectorDO extends DurableObject<Env> {
 		} catch (e) {
 			verdict = { kind: "retry", status: 0, error: (e as Error).message || "request failed", retryAfterMs: null };
 		}
+		// A credential can sit in a request URL (Telegram's bot token): never store it in an error.
+		if (verdict.kind !== "ok" && secret) verdict = { ...verdict, error: verdict.error.split(secret).join("…") };
 
 		if (verdict.kind === "ok") {
 			this.ctx.storage.sql.exec(

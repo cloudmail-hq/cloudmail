@@ -195,7 +195,7 @@ export class WebhookDO extends DurableObject<Env> {
 	async updateConnection(id: string, patch: Parameters<ConnectionStore["update"]>[1]): Promise<Connection | null> {
 		const updated = this.connections.update(id, patch);
 		// A new credential or new mailboxes lift a pause: send what was held.
-		if (updated?.status === "active" && (patch.secretCt !== undefined || patch.mailboxes !== undefined)) {
+		if (updated?.status === "active" && (patch.secretCt !== undefined || patch.mailboxes !== undefined || patch.options?.chatId !== undefined)) {
 			this.ctx.waitUntil(this.resumeConnector(id));
 		}
 		return updated;

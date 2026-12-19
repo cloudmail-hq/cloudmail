@@ -23,7 +23,12 @@ import { discordAdapter } from "../workers/lib/adapters/discord";
 import { retryAfterMs } from "../workers/lib/adapters";
 import { ConnectionStore } from "../workers/lib/connections-store";
 import { WebhookStore } from "../workers/lib/webhooks-store";
-import { ConnectorDO, ERROR_RETRY_MS, LOCKED_RETRY_MS, PARK_RECHECK_MS, UNREADABLE_SECRET_REASON, type ConnectionRegistry } from "../workers/lib/connector-do";
+import { ConnectorDO, ERROR_RETRY_MS, LOCKED_RETRY_MS, PAIR_FIRST_REASON, PARK_RECHECK_MS, UNREADABLE_SECRET_REASON, type ConnectionRegistry } from "../workers/lib/connector-do";
+import { adapterHostAllowed, cleanConnectionOptions, connectionSecretHint } from "../shared/adapters";
+import { slackAdapter, slackEscape } from "../workers/lib/adapters/slack";
+import { chatsFromUpdates, telegramAdapter } from "../workers/lib/adapters/telegram";
+import { teamsAdapter } from "../workers/lib/adapters/teams";
+import { ntfyAdapter, ntfyTarget } from "../workers/lib/adapters/ntfy";
 import { openConnectionSecret, sealConnectionSecret } from "../workers/lib/connection-secrets";
 import { Hono } from "hono";
 import { connectionRoutes } from "../workers/routes/connections";
@@ -110,7 +115,7 @@ describe("Discord adapter", () => {
 		expect(body.embeds[0]!.title).toBe("Order 7 @everyone");
 		expect(body.embeds[0]!.url).toBe(EVENT.link);
 		expect(body.embeds[0]!.description).toBe("Hello there");
-		expect(body.embeds[0]!.fields.map((f) => f.name)).toEqual(["From", "To", "Rule"]);
+		expect(body.embeds[0]!.fields.map((f) => f.name)).toEqual(["From", "Mailbox", "Rule"]);
 		expect(body.embeds[0]!.fields[0]!.value).toBe("Jo <jo@shop.example.com>");
 	});
 
@@ -249,6 +254,7 @@ function connection(over: Partial<Connection> = {}): Connection {
 		status: "active",
 		pausedReason: null,
 		secretHint: "…_123",
+		options: {},
 		createdBy: "u1",
 		createdAt: "2026-12-19T00:00:00.000Z",
 		updatedAt: "2026-12-19T00:00:00.000Z",
@@ -625,3 +631,169 @@ describe("connection routes", () => {
 		expect((await app.request("/api/v1/adapters/discord/install", { method: "POST" })).status).toBe(403);
 	});
 });
+
+// ── Phase 2b: Slack, Telegram, Teams, ntfy ─────────────────────────
+
+const SLACK = "https://hooks.slack.com/services/T0123ABC/B0456DEF/abcdefGHIJKL1234";
+const BOT = "123456789:AAH-abcdefghijklmnopqrstuvwxyz_0123";
+const TEAMS = "https://prod-12.westeurope.logic.azure.com:443/workflows/abc/triggers/manual/paths/invoke?api-version=2016-06-01&sig=SIGNATURE";
+const TEAMS_NOPORT = TEAMS.replace(":443", "");
+const NTFY = "https://ntfy.sh/cloudmail-alerts-9f2k";
+
+describe("new adapters: credentials and hosts", () => {
+	it("accepts each service's own credential and refuses look-alikes", () => {
+		expect(checkAdapterSecret("slack", SLACK)).toEqual({ ok: true, secret: SLACK });
+		expect(checkAdapterSecret("slack", "https://hooks.slack.com.evil.example/services/T/B/x").ok).toBe(false);
+		expect(checkAdapterSecret("slack", "https://hooks.slack.com/workflows/abc").ok).toBe(false);
+		expect(checkAdapterSecret("telegram", ` ${BOT} `)).toEqual({ ok: true, secret: BOT });
+		expect(checkAdapterSecret("telegram", "not-a-token").ok).toBe(false);
+		expect(checkAdapterSecret("teams", TEAMS_NOPORT)).toMatchObject({ ok: true });
+		expect(checkAdapterSecret("teams", "https://evil.example/workflows/x").ok).toBe(false);
+		expect(checkAdapterSecret("teams", "https://logic.azure.com.evil.example/x").ok).toBe(false);
+		expect(checkAdapterSecret("ntfy", NTFY)).toEqual({ ok: true, secret: NTFY });
+		expect(checkAdapterSecret("ntfy", "https://ntfy.example.org/topic?auth=QmVhcmVy&x=1")).toEqual({ ok: true, secret: "https://ntfy.example.org/topic?auth=QmVhcmVy" });
+		for (const bad of ["http://ntfy.sh/t", "https://127.0.0.1/t", "https://localhost/t", "https://10.0.0.5/t", "https://ntfy.sh/a/b", "https://ntfy.sh/"]) {
+			expect(checkAdapterSecret("ntfy", bad).ok, bad).toBe(false);
+		}
+	});
+
+	it("allows only each adapter's hosts; ntfy only its own topic's", () => {
+		expect(adapterHostAllowed("slack", "hooks.slack.com", SLACK)).toBe(true);
+		expect(adapterHostAllowed("slack", "evil.example", SLACK)).toBe(false);
+		expect(adapterHostAllowed("telegram", "api.telegram.org", BOT)).toBe(true);
+		expect(adapterHostAllowed("teams", "prod-12.westeurope.logic.azure.com", TEAMS)).toBe(true);
+		expect(adapterHostAllowed("teams", "x.environment.api.powerplatform.com", TEAMS)).toBe(true);
+		expect(adapterHostAllowed("teams", "azure.com", TEAMS)).toBe(false);
+		expect(adapterHostAllowed("ntfy", "ntfy.sh", NTFY)).toBe(true);
+		expect(adapterHostAllowed("ntfy", "ntfy.example.org", NTFY)).toBe(false);
+		expect(connectionSecretHint("ntfy", NTFY)).toBe("ntfy.sh/…9f2k");
+	});
+
+	it("keeps only the options an adapter uses", () => {
+		expect(cleanConnectionOptions("telegram", { chatId: "-100123", chatName: "Ops", other: 1 })).toEqual({ ok: true, options: { chatId: "-100123", chatName: "Ops" } });
+		expect(cleanConnectionOptions("telegram", { chatId: "@my_channel" })).toMatchObject({ ok: true });
+		expect(cleanConnectionOptions("telegram", { chatId: "1; drop" }).ok).toBe(false);
+		expect(cleanConnectionOptions("slack", { chatId: "1" })).toEqual({ ok: true, options: {} });
+	});
+});
+
+describe("new adapters: rendering and answers", () => {
+	it("Slack escapes what the sender wrote, so <!channel> cannot ping", async () => {
+		const req = slackAdapter.render({ ...EVENT, subject: "<!channel> pay now", snippet: "<https://evil|click> & more" }, SLACK, {});
+		expect(req.url).toBe(SLACK);
+		const body = (await req.json()) as { text: string; blocks: { text?: { text: string } }[] };
+		expect(JSON.stringify(body)).not.toContain("<!channel>");
+		expect(body.blocks[0]!.text!.text).toContain("&lt;!channel&gt; pay now");
+		expect(body.blocks[0]!.text!.text).toContain("&lt;https://evil|click&gt; &amp; more");
+		expect(slackEscape("a<b>&")).toBe("a&lt;b&gt;&amp;");
+		expect(slackAdapter.classify(410, new Headers(), "channel_is_archived").kind).toBe("auth");
+		expect(slackAdapter.classify(429, new Headers({ "retry-after": "2" }), "")).toMatchObject({ kind: "retry", retryAfterMs: 2000 });
+	});
+
+	it("Telegram sends plain text to the paired chat, and refuses to render unpaired", async () => {
+		expect(() => telegramAdapter.render(EVENT, BOT, {})).toThrow(/paired/);
+		const req = telegramAdapter.render({ ...EVENT, trigger: "bounced", to: "ann@example.com" }, BOT, { chatId: "-1001" });
+		expect(new URL(req.url).pathname).toBe(`/bot${BOT}/sendMessage`);
+		const body = (await req.json()) as { chat_id: string; text: string; parse_mode?: string };
+		expect(body.chat_id).toBe("-1001");
+		expect(body.parse_mode).toBeUndefined();
+		expect(body.text.split("\n")[0]).toBe("Bounced: Order 7 @everyone");
+		expect(body.text).toContain("To: ann@example.com");
+		expect(telegramAdapter.classify(400, new Headers(), '{"ok":false,"description":"Bad Request: chat not found"}').kind).toBe("auth");
+		expect(telegramAdapter.classify(400, new Headers(), '{"ok":false,"description":"Bad Request: message is too long"}').kind).toBe("reject");
+		expect(telegramAdapter.classify(429, new Headers(), '{"ok":false,"parameters":{"retry_after":7}}')).toMatchObject({ kind: "retry", retryAfterMs: 7000 });
+		expect(telegramAdapter.classify(403, new Headers(), '{"description":"Forbidden: bot was blocked by the user"}').kind).toBe("auth");
+	});
+
+	it("Telegram pairing reads distinct chats, newest first", () => {
+		const updates = JSON.stringify({
+			ok: true,
+			result: [
+				{ message: { chat: { id: 42, type: "private", first_name: "Ann", last_name: "Lee" } } },
+				{ message: { chat: { id: -100, type: "supergroup", title: "Ops" } } },
+				{ message: { chat: { id: 42, type: "private", first_name: "Ann" } } },
+			],
+		});
+		expect(chatsFromUpdates(updates)).toEqual([
+			{ id: "42", name: "Ann", type: "private" },
+			{ id: "-100", name: "Ops", type: "supergroup" },
+		]);
+		expect(chatsFromUpdates("nope")).toEqual([]);
+	});
+
+	it("Teams posts an Adaptive Card with the sender's markdown escaped", async () => {
+		const req = teamsAdapter.render({ ...EVENT, subject: "**Urgent** [click](https://evil)" }, TEAMS, {});
+		const body = (await req.json()) as { attachments: { contentType: string; content: { body: { text?: string }[]; actions?: unknown[] } }[] };
+		expect(body.attachments[0]!.contentType).toBe("application/vnd.microsoft.card.adaptive");
+		expect(body.attachments[0]!.content.body[0]!.text).toBe("\\*\\*Urgent\\*\\* \\[click\\]\\(https://evil\\)");
+		expect(body.attachments[0]!.content.actions).toHaveLength(1);
+		expect(teamsAdapter.classify(202, new Headers(), "").kind).toBe("ok");
+	});
+
+	it("ntfy publishes JSON to the server root, keeping the login", async () => {
+		expect(ntfyTarget("https://ntfy.example.org/alerts?auth=QmVhcmVy")).toEqual({ url: "https://ntfy.example.org/?auth=QmVhcmVy", topic: "alerts" });
+		const req = ntfyAdapter.render(EVENT, NTFY, {});
+		expect(req.url).toBe("https://ntfy.sh/");
+		const body = (await req.json()) as { topic: string; title: string; click?: string };
+		expect(body).toMatchObject({ topic: "cloudmail-alerts-9f2k", title: "Order 7 @everyone", click: EVENT.link });
+		expect(ntfyAdapter.classify(404, new Headers(), "").kind).toBe("retry");
+		expect(ntfyAdapter.classify(403, new Headers(), "").kind).toBe("auth");
+	});
+});
+
+describe("ConnectorDO with the new adapters", () => {
+	it("holds an unpaired Telegram connection instead of retrying", async () => {
+		const c = await makeConnector({ secret: BOT, conn: connection({ adapter: "telegram" }) });
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(0);
+		expect(c.pauses).toEqual([PAIR_FIRST_REASON]);
+		expect(c.jobs()[0]).toMatchObject({ status: "pending", attempts: 0 });
+	});
+
+	it("sends to a paired Telegram chat and never stores the token in an error", async () => {
+		const c = await makeConnector({ secret: BOT, conn: connection({ adapter: "telegram", options: { chatId: "42" } }) });
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		c.object.deps.fetch = (async () => {
+			throw new Error(`fetch failed for https://api.telegram.org/bot${BOT}/sendMessage`);
+		}) as typeof fetch;
+		await c.object.alarm();
+		const row = c.jobs()[0]!;
+		expect(row.status).toBe("pending");
+		expect(row.last_error).not.toContain(BOT);
+		expect(row.last_error).toContain("bot…/sendMessage");
+	});
+
+	it("lists Telegram chats for pairing, and explains a bot with a webhook", async () => {
+		const c = await makeConnector({ secret: BOT, conn: connection({ adapter: "telegram" }) });
+		c.answers.push(new Response(JSON.stringify({ ok: true, result: [{ message: { chat: { id: 7, type: "private", username: "ann" } } }] }), { status: 200 }));
+		expect(await c.object.pairChats()).toEqual({ ok: true, chats: [{ id: "7", name: "@ann", type: "private" }] });
+		expect(c.sent[0]!.url).toContain("/getUpdates");
+		c.answers.push(new Response("{}", { status: 409 }));
+		expect(await c.object.pairChats()).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/webhook/) });
+		const discord = await makeConnector();
+		expect(await discord.object.pairChats()).toMatchObject({ ok: false });
+	});
+
+	it("ntfy may call only its own topic's host", async () => {
+		const c = await makeConnector({ secret: NTFY, conn: connection({ adapter: "ntfy" }) });
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(1);
+		expect(new URL(c.sent[0]!.url).hostname).toBe("ntfy.sh");
+	});
+});
+
+describe("ConnectionStore options (migration 0004)", () => {
+	it("stores Telegram's paired chat, and pairing lifts a pause", () => {
+		const store = registry();
+		store.install("telegram", "admin", 1);
+		const created = store.create({ ...input(CON), adapter: "telegram" });
+		expect(created.options).toEqual({});
+		store.pause(CON, PAIR_FIRST_REASON, 2000);
+		const paired = store.update(CON, { options: { chatId: "42", chatName: "Ann" }, now: 3000 })!;
+		expect(paired).toMatchObject({ status: "active", options: { chatId: "42", chatName: "Ann" } });
+		expect(store.update(CON, { name: "#x", now: 4000 })!.options).toEqual({ chatId: "42", chatName: "Ann" });
+	});
+});
+

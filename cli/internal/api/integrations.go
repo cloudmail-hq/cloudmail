@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/cloudmail-hq/cloudmail/cli/internal/fail"
@@ -10,6 +12,24 @@ import (
 
 // Integrations: adapters (kinds of destination, such as Discord) and
 // connections (one configured destination, used by a rule's notify action).
+
+// AdapterTypes are the adapters this CLI knows, in the server's order. The
+// server is the authority: a newer deployment may offer more, so the CLI never
+// refuses a type that is not listed here.
+var AdapterTypes = []string{"discord", "slack", "telegram", "teams", "ntfy"}
+
+// AdapterCredentials says, in one line each, what credential an adapter takes.
+var AdapterCredentials = map[string]string{
+	"discord":  "the channel's webhook URL (https://discord.com/api/webhooks/…)",
+	"slack":    "an incoming webhook URL (https://hooks.slack.com/services/…)",
+	"telegram": "the bot token from @BotFather (123456789:AA…); then pair a chat",
+	"teams":    "the channel's Workflows URL (…logic.azure.com or …powerplatform.com)",
+	"ntfy":     "the topic URL (https://ntfy.sh/a-long-random-name), with ?auth=… for a protected topic",
+}
+
+// TelegramChatIDPattern is a Telegram user or group id (negative for groups),
+// or a public channel's @name: what the server accepts as options.chatId.
+var TelegramChatIDPattern = regexp.MustCompile(`^(-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$`)
 
 // Adapter is one integration the deployment offers.
 type Adapter struct {
@@ -19,6 +39,54 @@ type Adapter struct {
 	SecretLabel string `json:"secretLabel"`
 	SecretHelp  string `json:"secretHelp"`
 	Installed   bool   `json:"installed"`
+	// NeedsPairing is set for Telegram: a connection sends nothing until a
+	// chat is paired with `connection pair`.
+	NeedsPairing bool `json:"needsPairing,omitempty"`
+}
+
+// ConnectionOptions are a connection's settings that are not secret. Telegram
+// keeps the paired chat here; other adapters have none.
+type ConnectionOptions struct {
+	ChatID   string `json:"chatId,omitempty"`
+	ChatName string `json:"chatName,omitempty"`
+}
+
+// TelegramChat is a chat that wrote to a Telegram bot lately. Name comes from
+// Telegram, set by whoever made the chat: untrusted.
+type TelegramChat struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+// DisplayName is the chat's name for a terminal. The name is set by whoever
+// made the chat, so control characters (terminal escapes) are dropped.
+func (ch TelegramChat) DisplayName() string {
+	name := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, ch.Name))
+	if name == "" {
+		return "(no name)"
+	}
+	return name
+}
+
+// Label is the chat's name and kind, such as "Ops (group)".
+func (ch TelegramChat) Label() string {
+	if ch.Type == "" {
+		return ch.DisplayName()
+	}
+	return ch.DisplayName() + " (" + ch.Type + ")"
+}
+
+// PairResult is the answer to pairing: the chats that wrote to the bot lately,
+// and the connection (paired, when a chat was given).
+type PairResult struct {
+	Chats      []TelegramChat `json:"chats"`
+	Connection Connection     `json:"connection"`
 }
 
 // Connection is one destination. Its credential is never returned; SecretHint
@@ -32,9 +100,11 @@ type Connection struct {
 	Status       string   `json:"status"` // active or paused
 	PausedReason *string  `json:"pausedReason"`
 	SecretHint   string   `json:"secretHint"`
-	CreatedBy    *string  `json:"createdBy"`
-	CreatedAt    string   `json:"createdAt"`
-	UpdatedAt    string   `json:"updatedAt"`
+	// Options are per-adapter settings; for Telegram, the paired chat.
+	Options   ConnectionOptions `json:"options"`
+	CreatedBy *string           `json:"createdBy"`
+	CreatedAt string            `json:"createdAt"`
+	UpdatedAt string            `json:"updatedAt"`
 }
 
 // NotifyDelivery is one notification sent, or queued, through a connection.
@@ -67,6 +137,9 @@ type ConnectionInput struct {
 	Mailboxes    []string
 	AllMailboxes bool
 	Secret       string
+	// ChatID sets options.chatId on create: a Telegram chat whose id is known
+	// already, instead of pairing.
+	ChatID string
 }
 
 func (in ConnectionInput) body(create bool) map[string]any {
@@ -85,6 +158,9 @@ func (in ConnectionInput) body(create bool) map[string]any {
 	}
 	if in.Secret != "" {
 		b["secret"] = in.Secret
+	}
+	if in.ChatID != "" {
+		b["options"] = map[string]any{"chatId": in.ChatID}
 	}
 	return b
 }
@@ -124,6 +200,23 @@ func (in ConnectionInput) validate(create bool) error {
 	if strings.TrimSpace(in.Secret) == "" {
 		return fail.Usagef("no credential given").
 			WithRemediation("pass --secret - (stdin), --secret-file <path> or --secret-env <VAR>")
+	}
+	if in.ChatID != "" {
+		if strings.TrimSpace(in.Adapter) != "telegram" {
+			return fail.Usagef("--chat is for telegram connections only")
+		}
+		if err := checkChatID(in.ChatID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkChatID(id string) error {
+	if !TelegramChatIDPattern.MatchString(id) {
+		return fail.Usagef("%q is not a Telegram chat id", id).
+			WithRemediation("a chat id is a number (negative for a group, such as -1001234567890) or a public channel's @name; " +
+				"`cloudmail connection pair <connection-id>` lists the chats that wrote to the bot")
 	}
 	return nil
 }
@@ -278,6 +371,48 @@ func (c *Client) TestConnection(ctx context.Context, id string) (*ConnectionTest
 		Path:       path("connections", id, "test"),
 		Reversible: false,
 		Note:       "posts a sample notification to the destination now",
+	}, &out)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PairConnection is Telegram pairing. With chatID empty it only lists the
+// chats that wrote to the bot lately and changes nothing, so it runs under
+// --read-only and --dry-run. With chatID it pairs that chat, which must be in
+// the list.
+func (c *Client) PairConnection(ctx context.Context, id, chatID string) (*PairResult, error) {
+	if err := requireID("connection", id); err != nil {
+		return nil, err
+	}
+	chatID = strings.TrimSpace(chatID)
+	var out PairResult
+	if chatID == "" {
+		resp, err := c.Do(ctx, Request{
+			Method:     "POST",
+			Path:       path("connections", id, "pair"),
+			Body:       map[string]any{},
+			Idempotent: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := resp.Decode(&out); err != nil {
+			return nil, err
+		}
+		return &out, nil
+	}
+	if err := checkChatID(chatID); err != nil {
+		return nil, err
+	}
+	_, err := c.mutate(ctx, Request{
+		Method:     "POST",
+		Path:       path("connections", id, "pair"),
+		Body:       map[string]any{"chatId": chatID},
+		Idempotent: true,
+		Reversible: true,
+		Note:       "rules that notify through this connection post to this chat from now on",
 	}, &out)
 	if err != nil {
 		return nil, err

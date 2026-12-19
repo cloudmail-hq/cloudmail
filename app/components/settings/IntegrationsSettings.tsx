@@ -1,18 +1,25 @@
 /**
- * Integrations: chat apps that rules can notify (Discord now, more later).
+ * Integrations: chat apps that rules can notify (Discord, Slack, Telegram,
+ * Microsoft Teams, ntfy).
  *
  * An administrator installs an adapter; then anyone who can manage webhooks
- * adds connections to it, each one a destination (a Discord channel) covering
- * some mailboxes. A rule's "Notify" action names a connection. Everything is
- * plain rows: on a phone this page's sections are not cards, and nothing here
- * puts a card inside one.
+ * adds connections to it, each one a destination (a Discord channel, a
+ * Telegram chat) covering some mailboxes. A rule's "Notify" action names a
+ * connection. Everything is plain rows: on a phone this page's sections are
+ * not cards, nothing here puts a card inside one, and nothing is indented
+ * under an icon. Labels, descriptions and credential help come from the
+ * shared catalogue (`shared/adapters.ts`), never from this file.
+ *
+ * Telegram (`needsPairing`) needs one more step after the bot token: pairing
+ * a chat that wrote to the bot. Until then the row shows "Pair a chat" where
+ * Test would be.
  */
 
 import { useId, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import type { Connection } from "shared/adapters";
 import { ApiError } from "~/services/api";
-import type { Adapter, NotifyDelivery } from "~/services/integrations-api";
+import type { Adapter, NotifyDelivery, TelegramChat } from "~/services/integrations-api";
 import { confirmAction } from "~/lib/confirm";
 import { errorMessage, toast } from "~/lib/toast";
 import { cn, formatListDate } from "~/lib/utils";
@@ -26,6 +33,7 @@ import {
 	useCreateConnection,
 	useDeleteConnection,
 	useInstallAdapter,
+	usePairConnection,
 	useRetryConnectionDelivery,
 	useTestConnection,
 	useUpdateConnection,
@@ -40,6 +48,42 @@ import {
 	SettingsField,
 	SettingsPageHeader,
 } from "./settings-ui";
+
+/** Telegram's chat types, in plain words. */
+const CHAT_TYPE: Record<string, string> = {
+	private: "Direct chat",
+	group: "Group",
+	supergroup: "Group",
+	channel: "Channel",
+};
+
+/**
+ * A small neutral tile with the adapter's initials ("D", "MT"). The repo has
+ * no vendor logo files, and the owner wants small tiles rather than art. It
+ * sits on the name's own line, so the description under it is not indented.
+ */
+function AdapterTile({ label }: { label: string }) {
+	const initials = label
+		.split(/\s+/)
+		.filter(Boolean)
+		.map((word) => word[0])
+		.join("")
+		.slice(0, 2)
+		.toUpperCase();
+	return (
+		<span
+			aria-hidden
+			className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-bg-muted text-[10px] font-semibold leading-none text-text-secondary ring-1 ring-inset ring-border"
+		>
+			{initials}
+		</span>
+	);
+}
+
+/** Whether a connection still waits for a chat to be paired (Telegram). */
+function needsChat(adapter: Pick<Adapter, "needsPairing">, connection: Connection): boolean {
+	return !!adapter.needsPairing && !connection.options?.chatId;
+}
 
 const DELIVERY_STATUS: Record<NotifyDelivery["status"], string> = {
 	pending: "Waiting",
@@ -102,7 +146,10 @@ export default function IntegrationsSettings({ isAdmin }: { isAdmin: boolean }) 
 							<li key={adapter.type} className="py-4 first:pt-0 last:pb-0">
 								<div className="flex items-start justify-between gap-3">
 									<div className="min-w-0">
-										<p className="text-sm font-medium text-text-primary">{adapter.label}</p>
+										<p className="flex items-center gap-2 text-sm font-medium text-text-primary">
+											<AdapterTile label={adapter.label} />
+											<span className="min-w-0 break-words">{adapter.label}</span>
+										</p>
 										<p className="mt-0.5 text-[13px] text-text-secondary">{adapter.description}</p>
 									</div>
 									<div className="shrink-0">
@@ -287,7 +334,7 @@ function ConnectionForm({ adapter, isAdmin, onDone }: { adapter: Adapter; isAdmi
 				spellCheck={false}
 				value={secret}
 				onChange={(e) => setSecret(e.target.value)}
-				hint={adapter.secretHelp}
+				hint={<span className="block break-words">{adapter.secretHelp}</span>}
 			/>
 
 			<InlineError message={error} />
@@ -317,10 +364,21 @@ function ConnectionRow({ connection, adapter, isAdmin }: { connection: Connectio
 	const [replacing, setReplacing] = useState(false);
 	const [secret, setSecret] = useState("");
 	const [replaceError, setReplaceError] = useState<string | null>(null);
+	/** "Change chat" on a paired Telegram connection. */
+	const [changingChat, setChangingChat] = useState(false);
+	const [pairedNotice, setPairedNotice] = useState<string | null>(null);
 	const paused = connection.status === "paused";
+	const pairable = !!adapter.needsPairing;
+	const unpaired = needsChat(adapter, connection);
+	const chatName = connection.options?.chatName || connection.options?.chatId;
+	// "No chat is paired yet…" says what the Not paired pill and the panel below
+	// already say; any other reason (a refused token) still shows.
+	const pausedForPairing = paused && unpaired && /^No chat is paired/i.test(connection.pausedReason ?? "");
+	const pausedReason = paused && !pausedForPairing ? connection.pausedReason : null;
 
 	const sendTest = () => {
 		setTestResult(null);
+		setPairedNotice(null);
 		test.mutate(connection.id, {
 			onSuccess: (r) =>
 				setTestResult(
@@ -354,20 +412,37 @@ function ConnectionRow({ connection, adapter, isAdmin }: { connection: Connectio
 			<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
 				<span className="min-w-0 break-words text-sm font-medium text-text-primary">{connection.name}</span>
 				{paused ? <Pill tone="warning">Paused</Pill> : <Pill tone="success">Active</Pill>}
+				{unpaired ? <Pill tone="warning">Not paired</Pill> : null}
 			</div>
+			{pairable && !unpaired && chatName ? (
+				<p className="mt-0.5 break-words text-xs text-text-secondary">Chat: {chatName}</p>
+			) : null}
 			<p className="mt-0.5 break-words text-xs text-text-secondary">
 				{connection.mailboxes === null ? "All mailboxes" : connection.mailboxes.join(", ")}
 				<span aria-hidden> · </span>
 				<span className="font-mono">{connection.secretHint}</span>
 			</p>
-			{paused && connection.pausedReason ? (
-				<p className="mt-0.5 break-words text-xs text-warning-text">{connection.pausedReason}</p>
-			) : null}
+			{pausedReason ? <p className="mt-0.5 break-words text-xs text-warning-text">{pausedReason}</p> : null}
 
 			<div className="-ml-2 mt-1 flex flex-wrap items-center gap-x-1">
-				<button type="button" onClick={sendTest} disabled={test.isPending || paused} className={ROW_ACTION_CLASS}>
-					{test.isPending ? "Testing…" : "Test"}
-				</button>
+				{!unpaired && (
+					<button type="button" onClick={sendTest} disabled={test.isPending || paused} className={ROW_ACTION_CLASS}>
+						{test.isPending ? "Testing…" : "Test"}
+					</button>
+				)}
+				{pairable && !unpaired && (
+					<button
+						type="button"
+						onClick={() => {
+							setPairedNotice(null);
+							setChangingChat((v) => !v);
+						}}
+						aria-expanded={changingChat}
+						className={ROW_ACTION_CLASS}
+					>
+						Change chat
+					</button>
+				)}
 				<button
 					type="button"
 					onClick={() => setShowDeliveries((v) => !v)}
@@ -376,12 +451,13 @@ function ConnectionRow({ connection, adapter, isAdmin }: { connection: Connectio
 				>
 					Recent notifications
 				</button>
-				{paused && (
+				{/* Unpaired too: a wrong bot token is why Find chats fails. */}
+				{(paused || unpaired) && (
 					<button type="button" onClick={() => setReplacing((v) => !v)} className={ROW_ACTION_CLASS}>
 						Replace credential
 					</button>
 				)}
-				{paused && isAdmin && (
+				{paused && !pausedForPairing && isAdmin && (
 					<button
 						type="button"
 						onClick={() =>
@@ -415,6 +491,24 @@ function ConnectionRow({ connection, adapter, isAdmin }: { connection: Connectio
 				</button>
 			</div>
 
+			{pairedNotice ? (
+				<p role="status" className="mt-1 break-words text-xs text-success">
+					{pairedNotice}
+				</p>
+			) : null}
+
+			{(unpaired || changingChat) && (
+				<PairPanel
+					connection={connection}
+					onCancel={unpaired ? undefined : () => setChangingChat(false)}
+					onPaired={(name) => {
+						setChangingChat(false);
+						setTestResult(null);
+						setPairedNotice(`Paired with ${name}`);
+					}}
+				/>
+			)}
+
 			{testResult ? (
 				<p
 					role="status"
@@ -433,7 +527,7 @@ function ConnectionRow({ connection, adapter, isAdmin }: { connection: Connectio
 						spellCheck={false}
 						value={secret}
 						onChange={(e) => setSecret(e.target.value)}
-						hint={adapter.secretHelp}
+						hint={<span className="block break-words">{adapter.secretHelp}</span>}
 						error={replaceError}
 					/>
 					<div className="flex justify-end gap-2">
@@ -449,6 +543,126 @@ function ConnectionRow({ connection, adapter, isAdmin }: { connection: Connectio
 
 			{showDeliveries && <Deliveries connectionId={connection.id} />}
 		</li>
+	);
+}
+
+/**
+ * Telegram: pair the connection with a chat that wrote to the bot. A plain
+ * block under the row (a rule above it, no card, no indent): two numbered
+ * steps, then the chats found as rows with a Pair button each.
+ */
+function PairPanel({
+	connection,
+	onCancel,
+	onPaired,
+}: {
+	connection: Connection;
+	/** Shown when changing the chat of a paired connection; an unpaired one has nothing to go back to. */
+	onCancel?: () => void;
+	onPaired: (chatName: string) => void;
+}) {
+	const find = usePairConnection();
+	const pair = usePairConnection();
+	/** null until "Find chats" has answered once. */
+	const [chats, setChats] = useState<TelegramChat[] | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	const [pairingId, setPairingId] = useState<string | null>(null);
+	const headingId = useId();
+	const busy = find.isPending || pair.isPending;
+
+	/** A 422 chat_not_found also lists the chats found, so the list stays current. */
+	const keepChats = (e: unknown) => {
+		const listed = e instanceof ApiError ? e.body.chats : undefined;
+		if (Array.isArray(listed)) setChats(listed as TelegramChat[]);
+	};
+
+	const findChats = () => {
+		setError(null);
+		find.mutate(
+			{ id: connection.id },
+			{
+				onSuccess: (r) => setChats(r.chats),
+				onError: (e) => {
+					keepChats(e);
+					setError(errorMessage(e, "Couldn't reach Telegram."));
+				},
+			},
+		);
+	};
+
+	// mutateAsync, not mutate's callbacks: pairing an unpaired connection
+	// unmounts this panel (the row stops asking), and the row must still hear it.
+	const pairWith = async (chat: TelegramChat) => {
+		setError(null);
+		setPairingId(chat.id);
+		try {
+			const r = await pair.mutateAsync({ id: connection.id, chatId: chat.id });
+			setChats(r.chats);
+			onPaired(r.connection.options?.chatName || chat.name);
+		} catch (e) {
+			keepChats(e);
+			setError(errorMessage(e, "Couldn't pair that chat."));
+		} finally {
+			setPairingId(null);
+		}
+	};
+
+	return (
+		<section aria-labelledby={headingId} className="mt-2 space-y-2 border-t border-border pt-2">
+			<p id={headingId} className="text-[11px] font-medium text-text-secondary">
+				Pair a chat
+			</p>
+			<ol className="list-inside list-decimal space-y-2 text-xs text-text-secondary">
+				<li className="break-words">Send any message to your bot in Telegram (or add it to a group).</li>
+				<li>
+					<button type="button" onClick={findChats} disabled={busy} className={SECONDARY_BUTTON_CLASS}>
+						{find.isPending ? <Loader2 size={13} className="animate-spin" aria-hidden /> : null}
+						Find chats
+					</button>
+				</li>
+			</ol>
+
+			{chats && chats.length > 0 ? (
+				<ul className="divide-y divide-border border-t border-border">
+					{chats.map((chat) => {
+						const current = chat.id === connection.options?.chatId;
+						return (
+							<li key={chat.id} className="flex items-center gap-2 py-1.5">
+								<div className="min-w-0 flex-1">
+									<p className="break-words text-sm text-text-primary">{chat.name}</p>
+									<p className="text-xs text-text-secondary">{CHAT_TYPE[chat.type] ?? chat.type}</p>
+								</div>
+								{current ? (
+									<Pill tone="success">Paired</Pill>
+								) : (
+									<button
+										type="button"
+										onClick={() => void pairWith(chat)}
+										disabled={busy}
+										className={cn(ROW_ACTION_CLASS, "shrink-0")}
+									>
+										{pairingId === chat.id ? "Pairing…" : "Pair"}
+									</button>
+								)}
+							</li>
+						);
+					})}
+				</ul>
+			) : null}
+			{chats && chats.length === 0 ? (
+				<p className="text-xs text-text-tertiary">No chats yet. Send your bot a message, then Find chats again.</p>
+			) : null}
+
+			<InlineError message={error} />
+
+			{onCancel ? (
+				<div className="flex justify-end">
+					<button type="button" onClick={onCancel} className={SECONDARY_BUTTON_CLASS}>
+						Cancel
+					</button>
+				</div>
+			) : null}
+		</section>
 	);
 }
 

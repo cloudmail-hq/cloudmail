@@ -13,7 +13,9 @@
  *
  * A rule is When → If → Then:
  * - `trigger` (When): a message is received, or a reply to a message this
- *   mailbox sent is received.
+ *   mailbox sent is received; or an event on mail this mailbox sent: it was
+ *   sent, it bounced, it was first opened, or a follow-up reminder came due.
+ *   Event rules can only notify (they run after the fact, on mail already filed).
  * - `conditions` with `match_type` all/any, and `unless` (If): any `unless`
  *   condition that matches skips the rule, like Outlook's "except if".
  * - `actions` (Then): filing actions decide where the message is stored and
@@ -139,8 +141,28 @@ export interface RuleCondition {
 }
 
 /** What starts a rule. */
-export type RuleTrigger = "received" | "reply_received";
-export const RULE_TRIGGERS: readonly RuleTrigger[] = ["received", "reply_received"];
+export type RuleTrigger = "received" | "reply_received" | "sent" | "bounced" | "opened" | "followup_due";
+export const RULE_TRIGGERS: readonly RuleTrigger[] = ["received", "reply_received", "sent", "bounced", "opened", "followup_due"];
+
+/** Triggers on events about mail this mailbox sent, read from its delivery ledger or follow-up reminders. */
+export type RuleEventTrigger = "sent" | "bounced" | "opened" | "followup_due";
+export const RULE_EVENT_TRIGGERS: readonly RuleEventTrigger[] = ["sent", "bounced", "opened", "followup_due"];
+
+export function isEventTrigger(trigger: RuleTrigger | null | undefined): trigger is RuleEventTrigger {
+	return (RULE_EVENT_TRIGGERS as readonly string[]).includes(trigger ?? "");
+}
+
+/** The actions an event rule may take: only notifications (the mail is already filed, and sent by us). */
+export const EVENT_RULE_ACTIONS: readonly RuleActionType[] = ["notify"];
+
+/** Why a rule's trigger and actions do not go together, or null. */
+export function validateTriggerActions(trigger: RuleTrigger | null | undefined, actions: readonly { type: string }[]): string | null {
+	if (!isEventTrigger(trigger)) return null;
+	const other = actions.find((a) => !(EVENT_RULE_ACTIONS as readonly string[]).includes(a.type));
+	return other
+		? `A rule that runs when mail is sent, bounces, is opened or a follow-up comes due can only notify; "${other.type}" is not allowed`
+		: null;
+}
 
 /**
  * What a matching rule does.
@@ -253,6 +275,11 @@ export interface RuleMessage {
 	auth?: "pass" | "fail" | "none";
 	spam?: boolean;
 	senderKnown?: boolean;
+	/**
+	 * What happened: "received" (the default, incoming mail), or an event on
+	 * mail this mailbox sent. A rule runs only for its own trigger's event.
+	 */
+	event?: RuleTrigger;
 }
 
 /** A forward or copy, decided by rules and run once the message is stored. */
@@ -588,7 +615,11 @@ export function matchesRule(input: RuleMessage | PreparedRuleMessage, rule: Rule
 	// someone meant to build. Matching everything is the `always` field.
 	if (rule.conditions.length === 0) return false;
 	const message = prepareRuleMessage(input);
-	if ((rule.trigger ?? "received") === "reply_received" && !message.message.replyToSent) return false;
+	const trigger = rule.trigger ?? "received";
+	const event = message.message.event ?? "received";
+	if (isEventTrigger(trigger) || isEventTrigger(event)) {
+		if (trigger !== event) return false;
+	} else if (trigger === "reply_received" && !message.message.replyToSent) return false;
 
 	const matched =
 		rule.match_type === "any"

@@ -1,7 +1,10 @@
 package cmd
 
 import (
+	"bytes"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -216,4 +219,394 @@ func TestIntegrationReadsAreNotMutations(t *testing.T) {
 			t.Errorf("%s: mutates = %v, want %v", path, got, mutates)
 		}
 	}
+}
+
+// ── more adapters, options and Telegram pairing ───────────────────
+
+const botToken = "123456789:AAbcdefghijklmnopqrstuvwxyz0123456789"
+
+func TestNewAdapterTypesAreAccepted(t *testing.T) {
+	t.Setenv("CRED", botToken)
+	for _, typ := range []string{"slack", "telegram", "teams", "ntfy"} {
+		run, hits := connectionServer(t)
+		if e := run("adapter", "install", typ); e != nil {
+			t.Errorf("install %s: %v", typ, e)
+		}
+		if e := run("connection", "create", typ, "--name", "x", "--mailbox", "s@x.com", "--secret-env", "CRED"); e != nil {
+			t.Errorf("create %s: %v", typ, e)
+		}
+		h := hits()
+		if len(h) != 2 || h[0].path != "/api/v1/adapters/"+typ+"/install" || h[1].body["adapter"] != typ {
+			t.Errorf("%s: requests = %+v", typ, h)
+		}
+	}
+	root, _ := NewRootCommand()
+	for _, path := range []string{"adapter", "connection", "connection create"} {
+		c, _, err := root.Find(strings.Fields(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, typ := range api.AdapterTypes {
+			if !strings.Contains(c.Long, typ+": ") || !strings.Contains(c.Long, api.AdapterCredentials[typ]) {
+				t.Errorf("%s --help does not say what the %s credential is", path, typ)
+			}
+		}
+	}
+	if got := schemaEnums()["adapter_types"]; strings.Join(got, ",") != "discord,slack,telegram,teams,ntfy" {
+		t.Errorf("schema adapter_types = %v", got)
+	}
+}
+
+const telegramConnJSON = `{"id":"` + conID + `","adapter":"telegram","name":"On call","mailboxes":null,"status":"active","secretHint":"…6789","options":%s,"createdAt":"x","updatedAt":"x"}`
+
+func telegramConn(options string) string { return strings.Replace(telegramConnJSON, "%s", options, 1) }
+
+const twoChats = `[{"id":"111","name":"Ann","type":"private"},{"id":"-100222","name":"Ops","type":"group"}]`
+const oneChat = `[{"id":"-100222","name":"Ops","type":"group"}]`
+
+// pairServer answers pair requests: a list (no chatId) with chats, and a
+// pair with the connection paired to that chat, or with refuse when set.
+func pairServer(t *testing.T, chats string, refuse func(chatID string, w http.ResponseWriter) bool) (*httptest.Server, func() []hit) {
+	t.Helper()
+	var hits func() []hit
+	srv, hits := fakeDeployment(t, func(r *http.Request, w http.ResponseWriter) bool {
+		if !strings.HasSuffix(r.URL.Path, "/pair") {
+			return false
+		}
+		// fakeDeployment has read the body already; it is the newest hit.
+		h := hits()
+		chatID, _ := h[len(h)-1].body["chatId"].(string)
+		if refuse != nil && refuse(chatID, w) {
+			return true
+		}
+		options := `{}`
+		if chatID != "" {
+			options = `{"chatId":"` + chatID + `","chatName":"Ops"}`
+		}
+		_, _ = w.Write([]byte(`{"chats":` + chats + `,"connection":` + telegramConn(options) + `}`))
+		return true
+	})
+	return srv, hits
+}
+
+func TestConnectionPairWithoutChatOnlyLists(t *testing.T) {
+	for _, chats := range []string{twoChats, oneChat} {
+		srv, hits := pairServer(t, chats, nil)
+		// No --yes and no terminal: even one chat is only listed.
+		if e := run(t, srv, "connection", "pair", conID); e != nil {
+			t.Fatalf("%s: %v", chats, e)
+		}
+		h := hits()
+		if len(h) != 1 || h[0].method+" "+h[0].path != "POST /api/v1/connections/"+conID+"/pair" {
+			t.Fatalf("requests = %+v", h)
+		}
+		if _, has := h[0].body["chatId"]; has {
+			t.Errorf("listing sent a chatId: %v", h[0].body)
+		}
+		// Listing changes nothing, so it works read-only.
+		if e := run(t, srv, "--read-only", "connection", "pair", conID); e != nil {
+			t.Errorf("--read-only list: %v", e)
+		}
+	}
+}
+
+func TestConnectionPairListRendersTheChats(t *testing.T) {
+	srv, _ := pairServer(t, twoChats, nil)
+	out, errOut, e := runCapture(t, srv, "table", "connection", "pair", conID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, want := range []string{"111", "Ann", "-100222", "Ops", "group"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("table lacks %q:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(errOut, "--chat <chat-id>") {
+		t.Errorf("no hint to pass --chat: %q", errOut)
+	}
+}
+
+func TestConnectionPairOneChatWithYesPairsIt(t *testing.T) {
+	srv, hits := pairServer(t, oneChat, nil)
+	if e := run(t, srv, "connection", "pair", conID, "--yes"); e != nil {
+		t.Fatal(e)
+	}
+	h := hits()
+	if len(h) != 2 || h[1].body["chatId"] != "-100222" {
+		t.Fatalf("requests = %+v", h)
+	}
+	if _, has := h[0].body["chatId"]; has {
+		t.Errorf("first request should only list: %v", h[0].body)
+	}
+}
+
+func TestConnectionPairSeveralChatsNeedChat(t *testing.T) {
+	srv, hits := pairServer(t, twoChats, nil)
+	e := run(t, srv, "connection", "pair", conID, "--yes")
+	if exitOf(e) != fail.Usage || e.Code != "CHAT_REQUIRED" {
+		t.Fatalf("exit = %d, err = %v", exitOf(e), e)
+	}
+	if len(e.Details) != 2 || e.Details[1].Field != "-100222" || !strings.Contains(e.Remediation, "--chat") {
+		t.Errorf("details = %+v, remediation = %q", e.Details, e.Remediation)
+	}
+	if h := hits(); len(h) != 1 {
+		t.Errorf("paired anyway: %+v", h)
+	}
+
+	// --chat pairs the one named.
+	srv, hits = pairServer(t, twoChats, nil)
+	if e := run(t, srv, "connection", "pair", conID, "--chat", "111"); e != nil {
+		t.Fatal(e)
+	}
+	if h := hits(); len(h) != 1 || h[0].body["chatId"] != "111" {
+		t.Errorf("requests = %+v", h)
+	}
+}
+
+func TestConnectionPairIsAMutation(t *testing.T) {
+	srv, hits := pairServer(t, oneChat, nil)
+	if e := run(t, srv, "--read-only", "connection", "pair", conID, "--chat", "111"); exitOf(e) != fail.WriteRefused {
+		t.Errorf("--read-only pair: exit = %d", exitOf(e))
+	}
+	if e := run(t, srv, "--dry-run", "connection", "pair", conID, "--chat", "111"); exitOf(e) != fail.DryRun {
+		t.Errorf("--dry-run pair: exit = %d", exitOf(e))
+	}
+	if e := run(t, srv, "connection", "pair", conID, "--chat", "not a chat"); exitOf(e) != fail.Usage {
+		t.Errorf("bad chat id: exit = %d", exitOf(e))
+	}
+	if h := hits(); len(h) != 0 {
+		t.Errorf("sent %+v", h)
+	}
+	root, _ := NewRootCommand()
+	c, _, _ := root.Find([]string{"connection", "pair"})
+	if !commandMutates(c) {
+		t.Error("connection pair is not marked as a mutation")
+	}
+}
+
+func TestConnectionPairChatNotFoundListsTheChats(t *testing.T) {
+	srv, _ := pairServer(t, twoChats, func(chatID string, w http.ResponseWriter) bool {
+		if chatID == "" {
+			return false
+		}
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(`{"error":"That chat has not written to the bot lately. Send it a message, then try again.","code":"chat_not_found","chats":` + twoChats + `}`))
+		return true
+	})
+	e := run(t, srv, "connection", "pair", conID, "--chat", "999")
+	if exitOf(e) != fail.Invalid || e.Code != "CHAT_NOT_FOUND" || !strings.Contains(e.Message, "has not written to the bot") {
+		t.Fatalf("exit = %d, err = %+v", exitOf(e), e)
+	}
+	if len(e.Details) != 2 || e.Details[0].Field != "111" || e.Details[0].Message != "Ann (private)" {
+		t.Errorf("details = %+v", e.Details)
+	}
+	if !strings.Contains(e.Remediation, "cloudmail connection pair "+conID+" --chat") {
+		t.Errorf("remediation = %q", e.Remediation)
+	}
+}
+
+func TestConnectionPairWithNoChatsSaysWhatToDo(t *testing.T) {
+	srv, hits := pairServer(t, `[]`, nil)
+	out, errOut, e := runCapture(t, srv, "table", "connection", "pair", conID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(out+errOut, noChatsYet) {
+		t.Errorf("output lacks %q: stdout %q, stderr %q", noChatsYet, out, errOut)
+	}
+	// --yes asked for a pairing, which could not happen: not a success.
+	e = run(t, srv, "connection", "pair", conID, "--yes")
+	if exitOf(e) != fail.Conflict || e.Code != "NO_CHATS" || e.Remediation != noChatsYet {
+		t.Errorf("--yes with no chats: exit = %d, err = %+v", exitOf(e), e)
+	}
+	if h := hits(); len(h) != 2 {
+		t.Errorf("requests = %+v", h)
+	}
+}
+
+func TestConnectionPairServerRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		status    int
+		body      string
+		exit      int
+		code, fix string
+	}{
+		{422, `{"error":"Discord connections are not paired","code":"not_pairable"}`, fail.Invalid, "NOT_PAIRABLE", "only Telegram"},
+		{502, `{"error":"Telegram refused the bot token.","code":"pair_failed"}`, fail.Server, "PAIR_FAILED", "connection update " + conID + " --secret -"},
+	} {
+		srv, _ := fakeDeployment(t, func(r *http.Request, w http.ResponseWriter) bool {
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(tc.body))
+			return true
+		})
+		e := run(t, srv, "connection", "pair", conID)
+		if exitOf(e) != tc.exit || e.Code != tc.code || !strings.Contains(e.Remediation, tc.fix) {
+			t.Errorf("%s: exit = %d, err = %+v", tc.code, exitOf(e), e)
+		}
+		if tc.code == "PAIR_FAILED" && e.Retryable {
+			t.Error("pair_failed is marked retryable")
+		}
+	}
+}
+
+func TestConnectionCreateWithChatSetsOptions(t *testing.T) {
+	t.Setenv("BOT", botToken)
+	t.Setenv("HOOK", discordURL)
+	run, hits := connectionServer(t)
+	if e := run("connection", "create", "telegram", "--name", "x", "--mailbox", "s@x.com", "--secret-env", "BOT",
+		"--chat", "-100222"); e != nil {
+		t.Fatal(e)
+	}
+	opts, _ := hits()[0].body["options"].(map[string]any)
+	if opts["chatId"] != "-100222" || len(opts) != 1 {
+		t.Errorf("options = %v", hits()[0].body["options"])
+	}
+	// Without --chat, no options are sent.
+	run, hits = connectionServer(t)
+	if e := run("connection", "create", "telegram", "--name", "x", "--mailbox", "s@x.com", "--secret-env", "BOT"); e != nil {
+		t.Fatal(e)
+	}
+	if _, has := hits()[0].body["options"]; has {
+		t.Errorf("options sent without --chat: %v", hits()[0].body)
+	}
+	for _, args := range [][]string{
+		{"discord", "--secret-env", "HOOK", "--chat", "-100222"}, // only Telegram has a chat
+		{"telegram", "--secret-env", "BOT", "--chat", "ops chat"},
+	} {
+		run, hits := connectionServer(t)
+		if e := run(append([]string{"connection", "create", args[0], "--name", "x", "--mailbox", "s@x.com"}, args[1:]...)...); exitOf(e) != fail.Usage {
+			t.Errorf("%v: exit = %d", args, exitOf(e))
+		}
+		if h := hits(); len(h) != 0 {
+			t.Errorf("%v: sent %+v", args, h)
+		}
+	}
+}
+
+func TestConnectionCreateTelegramPointsAtPair(t *testing.T) {
+	t.Setenv("BOT", botToken)
+	srv, _ := fakeDeployment(t, func(r *http.Request, w http.ResponseWriter) bool {
+		_, _ = w.Write([]byte(telegramConn(`{}`)))
+		return true
+	})
+	_, errOut, e := runCapture(t, srv, "json", "connection", "create", "telegram", "--name", "x", "--mailbox", "s@x.com", "--secret-env", "BOT")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(errOut, "cloudmail connection pair "+conID) || strings.Contains(errOut, "connection test") {
+		t.Errorf("next step = %q", errOut)
+	}
+}
+
+func TestConnectionTestUnpairedHintsAtPair(t *testing.T) {
+	srv, _ := fakeDeployment(t, func(r *http.Request, w http.ResponseWriter) bool {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"No chat is paired yet. Message the bot, then pair the chat.","code":"not_paired"}`))
+		return true
+	})
+	e := run(t, srv, "connection", "test", conID)
+	if exitOf(e) != fail.Conflict || e.Code != "NOT_PAIRED" || !strings.Contains(e.Message, "No chat is paired yet") {
+		t.Fatalf("exit = %d, err = %+v", exitOf(e), e)
+	}
+	if !strings.Contains(e.Remediation, "cloudmail connection pair "+conID) {
+		t.Errorf("remediation = %q", e.Remediation)
+	}
+}
+
+func TestConnectionShowAndListRenderTheChat(t *testing.T) {
+	for _, tc := range []struct {
+		row  map[string]any
+		want string
+	}{
+		{map[string]any{"adapter": "telegram", "options": map[string]any{"chatId": "-100222", "chatName": "Ops"}}, "Ops (-100222)"},
+		{map[string]any{"adapter": "telegram", "options": map[string]any{"chatId": "@news_channel"}}, "@news_channel"},
+		{map[string]any{"adapter": "telegram", "options": map[string]any{}}, "not paired"},
+		{map[string]any{"adapter": "telegram", "options": map[string]any{"chatId": "1", "chatName": "a\x1b[31mb"}}, "a[31mb (1)"},
+		{map[string]any{"adapter": "discord", "options": map[string]any{}}, ""},
+	} {
+		if got := connectionChat(tc.row); got != tc.want {
+			t.Errorf("connectionChat(%v) = %q, want %q", tc.row, got, tc.want)
+		}
+	}
+
+	paired := telegramConn(`{"chatId":"-100222","chatName":"Ops"}`)
+	unpaired := strings.Replace(telegramConn(`{}`), conID, "con_ffffffffffffffffffffffff", 1)
+	ntfy := `{"id":"con_eeeeeeeeeeeeeeeeeeeeeeee","adapter":"ntfy","name":"Phone","mailboxes":null,"status":"active","secretHint":"ntfy.example.com/…abcd","options":{},"createdAt":"x","updatedAt":"x"}`
+	srv, _ := fakeDeployment(t, func(r *http.Request, w http.ResponseWriter) bool {
+		switch r.URL.Path {
+		case "/api/v1/connections":
+			_, _ = w.Write([]byte(`[` + paired + `,` + unpaired + `,` + ntfy + `]`))
+		case "/api/v1/connections/" + conID:
+			_, _ = w.Write([]byte(paired))
+		default:
+			_, _ = w.Write([]byte(unpaired))
+		}
+		return true
+	})
+	// Plain: a table would shrink columns to fit 100 runes.
+	out, _, e := runCapture(t, srv, "plain", "connection", "list")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, want := range []string{"Ops (-100222)", "not paired", "ntfy.example.com/…abcd"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("list lacks %q:\n%s", want, out)
+		}
+	}
+	out, _, e = runCapture(t, srv, "table", "connection", "show", conID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(out, "Ops (-100222)") {
+		t.Errorf("show lacks the chat:\n%s", out)
+	}
+	_, errOut, e := runCapture(t, srv, "table", "connection", "show", "con_ffffffffffffffffffffffff")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(errOut, "not paired") || !strings.Contains(errOut, "cloudmail connection pair con_ffffffffffffffffffffffff") {
+		t.Errorf("show of an unpaired connection: stderr %q", errOut)
+	}
+}
+
+// runCapture runs the CLI in the given format, without --quiet, and returns
+// stdout, stderr and the classified error.
+func runCapture(t *testing.T, srv *httptest.Server, format string, args ...string) (string, string, *fail.Error) {
+	t.Helper()
+	t.Setenv("CLOUDMAIL_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLOUDMAIL_BASE_URL", srv.URL)
+	t.Setenv("CLOUDMAIL_TOKEN", "ttk_test_secret")
+	t.Setenv("CLOUDMAIL_RETRIES", "0")
+
+	capture := func(target **os.File) func() string {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := *target
+		*target = w
+		done := make(chan string)
+		go func() {
+			var b bytes.Buffer
+			_, _ = io.Copy(&b, r)
+			done <- b.String()
+		}()
+		return func() string {
+			_ = w.Close()
+			*target = old
+			return <-done
+		}
+	}
+	stopOut := capture(&os.Stdout)
+	stopErr := capture(&os.Stderr)
+
+	root, _ := NewRootCommand()
+	root.SetArgs(append([]string{"--output", format, "--color", "never"}, args...))
+	_, runErr := root.ExecuteC()
+
+	out, errOut := stopOut(), stopErr()
+	if runErr == nil {
+		return out, errOut, nil
+	}
+	return out, errOut, classifyTopLevel(runErr)
 }
