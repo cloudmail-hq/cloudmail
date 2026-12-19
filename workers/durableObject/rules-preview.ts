@@ -104,9 +104,10 @@ function textOf(body: string): string {
 		.replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, " ")
 		.replace(/<[^>]+>/g, " ")
 		.replace(/&nbsp;/g, " ")
-		.replace(/&amp;/g, "&")
 		.replace(/&lt;/g, "<")
 		.replace(/&gt;/g, ">")
+		// Last, so "&amp;lt;" stays "&lt;" rather than becoming "<".
+		.replace(/&amp;/g, "&")
 		.replace(/\s+/g, " ");
 }
 
