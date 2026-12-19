@@ -411,13 +411,6 @@ export class ConnectorDO extends DurableObject<Env> {
 			}
 			const adapter = await loadAdapter(found.connection.adapter);
 			for (const row of rows) {
-				// Right before every send, the first included, read the connection
-				// again: its mailboxes or credential may have changed during the owner
-				// check, the decryption or the previous send. If so, stop; the rest are
-				// still due and the next drain starts at once with the new state.
-				// Batches of 20 keep the sends and reads inside the 50-subrequest budget.
-				const fresh = await registry.getConnectionForDelivery(id);
-				if (!fresh || fresh.connection.updatedAt !== found.connection.updatedAt || fresh.connection.status !== "active" || !fresh.installed) break;
 				// Claim it, so an overlapping drain (a manual retry during the alarm's) cannot send it too.
 				// A sample keeps PARKED_AT, so a crash mid-send can never turn it into a real notification later.
 				const claimed = this.ctx.storage.sql.exec(
@@ -431,6 +424,20 @@ export class ConnectorDO extends DurableObject<Env> {
 				if (!claimed) continue;
 				// If the object dies during the send, the alarm picks the job up when the claim ends.
 				await this.armAt(Date.now() + CLAIM_MS);
+				// Last, right before the request (nothing awaited in between), read the
+				// connection again: its mailboxes or credential may have changed during
+				// the owner check, the decryption, the alarm call or the previous send.
+				// If so, give the claim back and stop; the next drain starts at once with
+				// the new state. Batches of 20 keep sends and reads under 50 subrequests.
+				const fresh = await registry.getConnectionForDelivery(id);
+				if (!fresh || fresh.connection.updatedAt !== found.connection.updatedAt || fresh.connection.status !== "active" || !fresh.installed) {
+					this.ctx.storage.sql.exec(
+						`UPDATE notify_jobs SET next_at = ? WHERE id = ? AND status = 'pending' AND id NOT LIKE 'test:%'`,
+						Date.now(),
+						row.id,
+					);
+					break;
+				}
 				const verdict = await this.sendOne(found.connection.adapter, adapter, secret, row, found.connection.mailboxes);
 				if (verdict.kind === "auth") {
 					await this.pauseAndHold(registry, id, AUTH_PAUSE_REASON(verdict.status), found.connection.updatedAt);

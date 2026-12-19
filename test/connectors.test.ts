@@ -313,7 +313,7 @@ async function makeConnector(
 		last_status: number | null;
 		last_error: string | null;
 	}[];
-	return { object, db, state, pauses, answers, sent, jobs, alarm: () => alarm, wiped: () => wiped };
+	return { object, db, storage, state, pauses, answers, sent, jobs, alarm: () => alarm, wiped: () => wiped };
 }
 
 describe("ConnectorDO", () => {
@@ -481,6 +481,24 @@ describe("ConnectorDO", () => {
 		};
 		await c.object.alarm();
 		expect(c.sent).toHaveLength(0);
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(0);
+		expect(c.jobs()[0]).toMatchObject({ status: "failed", last_error: "This connection no longer covers support@acme.com." });
+	});
+
+	it("sends nothing when coverage changes while the claim's alarm is being set", async () => {
+		const c = await makeConnector();
+		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);
+		const real = c.storage.getAlarm;
+		let armed = 0;
+		c.storage.getAlarm = async () => {
+			// The claim's armAt is the first look at the alarm in this drain.
+			if (++armed === 1) c.state.conn = connection({ mailboxes: ["sales@acme.com"], updatedAt: "2026-12-19T12:00:00.000Z" });
+			return real();
+		};
+		await c.object.alarm();
+		expect(c.sent).toHaveLength(0);
+		// The claim was given back: the next drain fails it as not covered, at once.
 		await c.object.alarm();
 		expect(c.sent).toHaveLength(0);
 		expect(c.jobs()[0]).toMatchObject({ status: "failed", last_error: "This connection no longer covers support@acme.com." });
