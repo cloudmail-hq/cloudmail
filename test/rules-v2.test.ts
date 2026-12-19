@@ -535,3 +535,38 @@ describe("forward confirmation page", () => {
 		expect((await handleForwardConfirmPost("sales@acme.com", token, envWith(state), () => {})).status).toBe(404);
 	});
 });
+
+describe("the one-time notice for a kept forward", () => {
+	function kv2() {
+		const s = mailboxSqlite();
+		const kv = new Map<string, unknown>();
+		Object.assign(s.ctx.storage, { get: async (k: string) => kv.get(k), put: async (k: string, v: unknown) => void kv.set(k, v) });
+		return { ...s, kv };
+	}
+
+	it("names the kept forward once", async () => {
+		const { ctx } = kv2();
+		await forwardStore.grandfatherForward(ctx, "old@example.com", T0);
+		expect(await forwardStore.claimGrandfatherNotice(ctx)).toBe("old@example.com");
+		expect(await forwardStore.claimGrandfatherNotice(ctx)).toBeNull();
+	});
+
+	it("still names a forward that 1.27.0 kept without telling anyone", async () => {
+		const { ctx, kv } = kv2();
+		await forwardStore.grandfatherForward(ctx, "old@example.com", T0);
+		// 1.27.0 set the kept flag and sent nothing; the notice flag is unset.
+		expect(kv.has(forwardStore.FORWARD_GRANDFATHER_NOTICED_KEY)).toBe(false);
+		await forwardStore.grandfatherForward(ctx, "new@example.com", T0 + MIN);
+		expect(await forwardStore.claimGrandfatherNotice(ctx)).toBe("old@example.com");
+	});
+
+	it("sends nothing for a mailbox that had no forward, and waits for an unchecked one", async () => {
+		const unchecked = kv2();
+		expect(await forwardStore.claimGrandfatherNotice(unchecked.ctx)).toBeNull();
+		expect(unchecked.kv.has(forwardStore.FORWARD_GRANDFATHER_NOTICED_KEY)).toBe(false);
+		const none = kv2();
+		await forwardStore.grandfatherForward(none.ctx, null, T0);
+		expect(await forwardStore.claimGrandfatherNotice(none.ctx)).toBeNull();
+		expect(none.kv.get(forwardStore.FORWARD_GRANDFATHER_NOTICED_KEY)).toBe(true);
+	});
+});
