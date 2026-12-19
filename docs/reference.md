@@ -781,6 +781,9 @@ Rules act on mail as it arrives: where it is filed, how it is flagged, and wheth
 
 - `forward` sends it to a **confirmed** forward address of this mailbox (below). It is recorded in the same transaction as the message and retried up to three times (1, 5 and 15 minutes). It is not sent for mail whose sender authentication failed, mail forwarded once already, mail filed as spam or binned, or an address that is a mailbox here.
 - `copy_to_mailbox` delivers a copy into another mailbox here that the rule's author can read. The copy gets that mailbox's own rules and events with `via: "copy"`. It does not copy again, and it never draws a vacation reply.
+- `reply_with_template` sends a saved template (its slug) back to the sender: an acknowledgement such as "We got your message", or a canned answer. Templates can use `{{sender_name}}`, `{{sender_email}}`, `{{subject}}` and `{{mailbox}}`. It follows the vacation reply's rules below, and goes only to an authenticated sender, only for a new conversation (not a reply in a thread the mailbox already has), not for spam, binned or muted mail, not for group or rule copies (each member would answer), and at most once per sender per rule per day. Only the first matching rule's template is sent.
+
+**Vacation reply (out of office).** Mailbox settings → Auto-reply, with a start and end date. `audience` decides who gets it: `everyone`, `known` (people this mailbox has written to) or `internal` (people at the deployment's own domains). `internalMessage` replaces the message for senders at your own domains. It is sent once per sender every 4 days, and never to: automated mail (`Auto-Submitted`, `X-Auto*`, `Precedence: bulk|list|junk`), mailing lists, system senders (`MAILER-DAEMON`, `postmaster`, `owner-*`, `*-request`, no-reply addresses), unauthenticated senders, mail where this mailbox was not in To or Cc (a Bcc copy), a bounce (empty envelope sender), or a bulk sender's bounce address (an envelope sender from another organisation than the From address). It goes to the envelope sender (RFC 3834) with `Auto-Submitted: auto-replied`, `X-Auto-Response-Suppress: All`, `Precedence: auto_reply`, `In-Reply-To` and `References`.
 
 One message causes at most 5 jobs and forwards to at most 3 addresses.
 
@@ -795,6 +798,7 @@ Webhooks let a SaaS backend or an agent react to mail without polling. Add an en
 | Event | Fires when |
 | --- | --- |
 | `message.received` | Inbound mail was stored in a mailbox. Mail filed to Spam is included with `data.spam: true`; mail from blocked senders is not sent. The event is recorded in the same write as the message, so a stored message always gets its event, even if the Worker stops straight after. |
+| `message.reply_received` | A received message replies to one this mailbox sent (its `In-Reply-To` or `References` names it). Sent as well as `message.received`, with id `evt_reply_<32 hex>`. |
 | `message.sent` | Email Service accepted an outgoing message. |
 | `message.delivery_failed` | The send threw, the recipient was suppressed, or the provider reported a failure. |
 | `message.bounced` | A permanent bounce arrived, from a DSN or the delivery reconciler. |

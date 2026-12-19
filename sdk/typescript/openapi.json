@@ -19150,6 +19150,7 @@
 														"type": "string",
 														"enum": [
 															"message.received",
+															"message.reply_received",
 															"message.sent",
 															"message.delivery_failed",
 															"message.bounced",
@@ -19282,6 +19283,7 @@
 											"type": "string",
 											"enum": [
 												"message.received",
+												"message.reply_received",
 												"message.sent",
 												"message.delivery_failed",
 												"message.bounced",
@@ -19453,6 +19455,7 @@
 											"type": "string",
 											"enum": [
 												"message.received",
+												"message.reply_received",
 												"message.sent",
 												"message.delivery_failed",
 												"message.bounced",
@@ -19553,6 +19556,7 @@
 											"type": "string",
 											"enum": [
 												"message.received",
+												"message.reply_received",
 												"message.sent",
 												"message.delivery_failed",
 												"message.bounced",
@@ -20755,6 +20759,7 @@
 														"type": "string",
 														"enum": [
 															"message.received",
+															"message.reply_received",
 															"message.sent",
 															"message.delivery_failed",
 															"message.bounced",
@@ -21404,6 +21409,7 @@
 												"type": "string",
 												"enum": [
 													"message.received",
+													"message.reply_received",
 													"message.sent",
 													"message.delivery_failed",
 													"message.bounced",
@@ -21468,6 +21474,7 @@
 							"type": "string",
 							"enum": [
 								"message.received",
+								"message.reply_received",
 								"message.sent",
 								"message.delivery_failed",
 								"message.bounced",
@@ -21620,6 +21627,7 @@
 							"type": "string",
 							"enum": [
 								"message.received",
+								"message.reply_received",
 								"message.sent",
 								"message.delivery_failed",
 								"message.bounced",
@@ -21715,6 +21723,7 @@
 						"type": "string",
 						"enum": [
 							"message.received",
+							"message.reply_received",
 							"message.sent",
 							"message.delivery_failed",
 							"message.bounced",
@@ -25852,7 +25861,21 @@
 								"description": "End of the auto-reply window."
 							},
 							"knownSendersOnly": {
-								"type": "boolean"
+								"type": "boolean",
+								"description": "Older form of `audience: known`."
+							},
+							"audience": {
+								"type": "string",
+								"enum": [
+									"everyone",
+									"known",
+									"internal"
+								],
+								"description": "Who gets the away message: everyone, people this mailbox has written to, or people at its own domain."
+							},
+							"internalMessage": {
+								"type": "string",
+								"description": "A different message for senders at the mailbox's own domain; empty uses `message`."
 							}
 						},
 						"additionalProperties": false
@@ -26423,7 +26446,8 @@
 							"set_priority",
 							"skip_auto_draft",
 							"forward",
-							"copy_to_mailbox"
+							"copy_to_mailbox",
+							"reply_with_template"
 						]
 					},
 					"value": {

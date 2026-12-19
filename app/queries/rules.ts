@@ -9,6 +9,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Rule, RuleAction, RuleCondition, RuleTrigger } from "shared/rules";
+import type { RuleRun } from "~/types";
 import api from "~/services/api";
 import { queryKeys } from "./keys";
 
@@ -100,6 +101,23 @@ export function useRulePreview() {
 			mailboxId: string;
 			rule: Omit<RuleInput, "name" | "enabled" | "stop_processing">;
 		}) => api.previewRule(mailboxId, rule),
+	});
+}
+
+/** What a saved rule matched lately. Only fetched while its list is open. */
+export function useRuleRuns(mailboxId: string, ruleId: string | null) {
+	return useQuery<RuleRun[]>({
+		queryKey: ruleId ? queryKeys.rules.runs(mailboxId, ruleId) : ["rules", mailboxId, "runs", "_disabled"],
+		queryFn: ({ signal }) => api.listRuleRuns(mailboxId, ruleId!, { signal }),
+		enabled: !!ruleId,
+	});
+}
+
+/** Why a saved rule does or does not match one stored message. Changes nothing. */
+export function useTestRule() {
+	return useMutation({
+		mutationFn: ({ mailboxId, ruleId, emailId }: { mailboxId: string; ruleId: string; emailId: string }) =>
+			api.testRule(mailboxId, ruleId, emailId),
 	});
 }
 

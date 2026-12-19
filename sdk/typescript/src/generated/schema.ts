@@ -3969,7 +3969,7 @@ export interface components {
              * @description Public https:// endpoint.
              */
             url?: string;
-            events?: ("message.received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
+            events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
             /** @description null means every mailbox (administrators only). */
             mailboxes?: string[] | null;
             enabled?: boolean;
@@ -3993,7 +3993,7 @@ export interface components {
             endpointId?: string;
             eventId?: string;
             /** @enum {string} */
-            eventType?: "message.received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded";
+            eventType?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded";
             /** Format: email */
             mailbox?: string;
             /** @enum {string} */
@@ -5170,7 +5170,15 @@ export interface components {
                 startsAt?: string | null;
                 /** @description End of the auto-reply window. */
                 endsAt?: string | null;
+                /** @description Older form of `audience: known`. */
                 knownSendersOnly?: boolean;
+                /**
+                 * @description Who gets the away message: everyone, people this mailbox has written to, or people at its own domain.
+                 * @enum {string}
+                 */
+                audience?: "everyone" | "known" | "internal";
+                /** @description A different message for senders at the mailbox's own domain; empty uses `message`. */
+                internalMessage?: string;
             };
             autoDraft?: {
                 enabled?: boolean;
@@ -5320,7 +5328,7 @@ export interface components {
         };
         RuleAction: {
             /** @enum {string} */
-            type: "move_to_folder" | "archive" | "apply_label" | "mark_read" | "star" | "trash" | "mark_spam" | "mute_thread" | "set_priority" | "skip_auto_draft" | "forward" | "copy_to_mailbox";
+            type: "move_to_folder" | "archive" | "apply_label" | "mark_read" | "star" | "trash" | "mark_spam" | "mute_thread" | "set_priority" | "skip_auto_draft" | "forward" | "copy_to_mailbox" | "reply_with_template";
             /** @description Folder id, label id, `high`/`low`, or an address. `forward` needs a confirmed forward address of this mailbox; `copy_to_mailbox` another mailbox here that you can read. */
             value?: string;
         };
@@ -15082,7 +15090,7 @@ export interface operations {
                     "application/json": {
                         events?: {
                             /** @enum {string} */
-                            type?: "message.received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded";
+                            type?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded";
                             label?: string;
                             hint?: string;
                         }[];
@@ -15143,7 +15151,7 @@ export interface operations {
                      * @description https only; private and internal hosts are refused.
                      */
                     url: string;
-                    events: ("message.received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
+                    events: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
                     /** @description Omit or null for every mailbox (administrators only). */
                     mailboxes?: string[] | null;
                     enabled?: boolean;
@@ -15217,7 +15225,7 @@ export interface operations {
                     name?: string;
                     /** Format: uri */
                     url?: string;
-                    events?: ("message.received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
+                    events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
                     mailboxes?: string[] | null;
                     enabled?: boolean;
                 };
@@ -15286,7 +15294,7 @@ export interface operations {
                     name?: string;
                     /** Format: uri */
                     url?: string;
-                    events?: ("message.received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
+                    events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
                     mailboxes?: string[] | null;
                     enabled?: boolean;
                 };
@@ -15896,7 +15904,7 @@ export interface operations {
                         webhook?: {
                             id?: string;
                             url?: string;
-                            events?: ("message.received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
+                            events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
                             /** @description whsec_…, shown once. */
                             secret?: string | null;
                         } | null;
@@ -16086,7 +16094,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         error?: string;
-                        events?: ("message.received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
+                        events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded")[];
                     };
                 };
             };
@@ -16102,7 +16110,7 @@ export interface operations {
                 /** @description Repeatable. Only these mailboxes (must be readable). */
                 mailbox?: string;
                 /** @description Repeatable. Only these event types. */
-                event?: "message.received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded";
+                event?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "deliverability.warning" | "usage.budget_exceeded";
             };
             header?: never;
             path?: never;

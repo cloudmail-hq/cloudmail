@@ -508,3 +508,30 @@ export function claimAutoReply(
 
 	return true;
 }
+
+// ── Rule template replies ──────────────────────────────────────────
+
+/** One template reply per sender per rule in this window. */
+export const RULE_REPLY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Claim the right to send a rule's template reply to an address: true at
+ * most once per {@link RULE_REPLY_COOLDOWN_MS}, recorded in the same call so
+ * two messages at once cannot both win.
+ */
+export function claimRuleReply(ctx: DurableObjectState, ruleId: string, recipient: string, now: number = Date.now()): boolean {
+	const key = recipient.trim().toLowerCase();
+	if (!key || !ruleId) return false;
+	const row = ctx.storage.sql
+		.exec(`SELECT last_sent_at FROM rule_reply_log WHERE rule_id = ? AND recipient = ?`, ruleId, key)
+		.toArray()[0] as { last_sent_at: number } | undefined;
+	if (row && now - Number(row.last_sent_at) < RULE_REPLY_COOLDOWN_MS) return false;
+	ctx.storage.sql.exec(
+		`INSERT INTO rule_reply_log (rule_id, recipient, last_sent_at) VALUES (?1, ?2, ?3)
+		 ON CONFLICT(rule_id, recipient) DO UPDATE SET last_sent_at = ?3`,
+		ruleId,
+		key,
+		now,
+	);
+	return true;
+}

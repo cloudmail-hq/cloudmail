@@ -238,7 +238,10 @@ Actions are written type[:value] --
   no value        archive mark_read star trash mark_spam mute_thread skip_auto_draft
   with a value    move_to_folder:<folder-id> apply_label:<label-id> set_priority:high|low
   forward:<address>          the address must be confirmed first; see `+"`cloudmail forward-address`"+`
-  copy_to_mailbox:<address>  another mailbox on this deployment`,
+  copy_to_mailbox:<address>  another mailbox on this deployment
+  reply_with_template:<slug> answer the sender with a saved template (an
+                             acknowledgement): new conversations only, once per
+                             sender per rule per day, never to automated mail`,
 		"# Archive a vendor's mail unless it is urgent",
 		"cloudmail rule create --name 'Vendor mail' --if from_domain:equals:vendor.example \\",
 		"    --unless subject:contains:urgent --then archive",

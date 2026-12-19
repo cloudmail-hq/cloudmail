@@ -1645,4 +1645,21 @@ export const mailboxMigrations: Migration[] = [
             );
         `),
 	},
+	{
+		/**
+		 * When a rule's template reply (`reply_with_template`) last went to each
+		 * sender, so one sender gets at most one per rule per day. Beside
+		 * `auto_reply_log`, which keeps the vacation reply's own cooldown.
+		 * Append-only.
+		 */
+		name: "60_rule_reply_log",
+		sql: txn(`
+            CREATE TABLE IF NOT EXISTS rule_reply_log (
+                rule_id TEXT NOT NULL,
+                recipient TEXT NOT NULL,
+                last_sent_at INTEGER NOT NULL,
+                PRIMARY KEY (rule_id, recipient)
+            );
+        `),
+	},
 ];

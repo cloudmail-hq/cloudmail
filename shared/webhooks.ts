@@ -17,6 +17,7 @@ const SPAM_FOLDER_ID = Folders.SPAM;
 
 export const WEBHOOK_EVENT_TYPES = [
 	"message.received",
+	"message.reply_received",
 	"message.sent",
 	"message.delivery_failed",
 	"message.bounced",
@@ -30,6 +31,10 @@ export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
 
 export const WEBHOOK_EVENT_LABELS: Record<WebhookEventType, { label: string; hint: string }> = {
 	"message.received": { label: "Message received", hint: "Inbound mail was stored in a mailbox." },
+	"message.reply_received": {
+		label: "Reply received",
+		hint: "A reply to mail the mailbox sent arrived. Sent as well as Message received.",
+	},
 	"message.sent": { label: "Message sent", hint: "Email Service accepted an outgoing message." },
 	"message.delivery_failed": {
 		label: "Delivery failed",
@@ -247,6 +252,20 @@ export async function inboundEventId(
 
 /** What {@link inboundEventId} returns, for checking a value that crossed an RPC. */
 export const INBOUND_EVENT_ID_RE = /^evt_recv_[0-9a-f]{32}$/;
+
+/**
+ * The `message.reply_received` event for the same message: its received
+ * event's id with another prefix, so it is as stable across retries and
+ * group copies.
+ */
+export function replyEventId(receivedEventId: string): string {
+	return receivedEventId.replace(/^evt_recv_/, "evt_reply_");
+}
+
+/** Which inbound event an outbox row's id is. */
+export function inboundEventType(eventId: string): "message.received" | "message.reply_received" {
+	return eventId.startsWith("evt_reply_") ? "message.reply_received" : "message.received";
+}
 
 export function isInboundVia(value: unknown): value is InboundVia {
 	return typeof value === "string" && (INBOUND_VIA as readonly string[]).includes(value);

@@ -13,6 +13,8 @@ import type {
 	Mailbox,
 	ForwardAddressRequest,
 	RulePreview,
+	RuleRun,
+	RuleTest,
 	ScheduledSend,
 	SentAnalyticsResponse,
 	Signature,
@@ -1602,6 +1604,18 @@ const api = {
 			limit?: number;
 		},
 	) => post<RulePreview>(`/api/v1/mailboxes/${mailboxId}/rules/preview`, rule),
+	/** The messages a saved rule matched lately, newest first. */
+	listRuleRuns: (mailboxId: string, ruleId: string, opts?: { signal?: AbortSignal }) =>
+		get<RuleRun[]>(
+			`/api/v1/mailboxes/${mailboxId}/rules/${encodeURIComponent(ruleId)}/runs`,
+			{ signal: opts?.signal },
+		),
+	/** Why a saved rule does, or does not, match one stored message. */
+	testRule: (mailboxId: string, ruleId: string, emailId: string) =>
+		post<RuleTest>(
+			`/api/v1/mailboxes/${mailboxId}/rules/${encodeURIComponent(ruleId)}/test`,
+			{ email_id: emailId },
+		),
 
 	// Muted conversations
 	listMutedThreads: (mailboxId: string) =>

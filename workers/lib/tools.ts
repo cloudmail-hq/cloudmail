@@ -2532,6 +2532,9 @@ export async function ruleTargetError(
 		if (action.type === "forward" && !(await stub.isForwardVerified(target))) {
 			return `${target} is not a confirmed forward address of this mailbox. Add it with add_forward_address; it must confirm from its own inbox first.`;
 		}
+		if (action.type === "reply_with_template" && !(await env.BUCKET.head(`templates/${target}.json`))) {
+			return `There is no template "${target}". Create it first.`;
+		}
 		if (action.type === "copy_to_mailbox") {
 			const exists = target !== mailboxId && (await env.BUCKET.head(`mailboxes/${target}.json`)) !== null;
 			if (!exists || !canRead || !canRead(target)) return `${target} is not another mailbox here that you can read.`;

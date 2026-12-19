@@ -252,7 +252,11 @@ const MailboxSettingsPatch: SchemaObject = obj(
 				message: str(),
 				startsAt: nullable(str({ description: "Start of the auto-reply window." })),
 				endsAt: nullable(str({ description: "End of the auto-reply window." })),
-				knownSendersOnly: bool(),
+				knownSendersOnly: bool({ description: "Older form of `audience: known`." }),
+				audience: strEnum(["everyone", "known", "internal"], {
+					description: "Who gets the away message: everyone, people this mailbox has written to, or people at its own domain.",
+				}),
+				internalMessage: str({ description: "A different message for senders at the mailbox's own domain; empty uses `message`." }),
 			},
 			undefined,
 			{ additionalProperties: false },

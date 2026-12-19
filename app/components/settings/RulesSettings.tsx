@@ -56,6 +56,8 @@ import { useFolders } from "~/queries/folders";
 import { useLabels } from "~/queries/labels";
 import { useMailboxes } from "~/queries/mailboxes";
 import { useForwardAddresses } from "~/queries/forward-addresses";
+import { useTemplates } from "~/queries/templates";
+import RuleActivity from "./RuleActivity";
 import {
 	useCreateRule,
 	useDeleteRule,
@@ -158,7 +160,7 @@ function valuePlaceholder(condition: RuleCondition): string {
 	return "value";
 }
 
-type ActionNeeds = "folder" | "label" | "priority" | "forward" | "mailbox";
+type ActionNeeds = "folder" | "label" | "priority" | "forward" | "mailbox" | "template";
 
 const ACTIONS: { value: RuleActionType; label: string; needs?: ActionNeeds }[] = [
 	{ value: "move_to_folder", label: "Move to folder", needs: "folder" },
@@ -173,6 +175,7 @@ const ACTIONS: { value: RuleActionType; label: string; needs?: ActionNeeds }[] =
 	{ value: "skip_auto_draft", label: "Skip auto-draft" },
 	{ value: "forward", label: "Forward to", needs: "forward" },
 	{ value: "copy_to_mailbox", label: "Copy to mailbox", needs: "mailbox" },
+	{ value: "reply_with_template", label: "Reply with template", needs: "template" },
 ];
 
 const TRIGGERS: { value: RuleTrigger; label: string }[] = [
@@ -225,6 +228,9 @@ function toDraft(rule: Rule): Draft {
 function ruleErrorMessage(err: unknown, fallback: string): string {
 	if (err instanceof ApiError && err.body.code === "forward_unverified") {
 		return "That forward address is not confirmed yet. Confirm it under Forwarding in General settings.";
+	}
+	if (err instanceof ApiError && err.body.code === "template_not_found") {
+		return "That template no longer exists. Pick another, or create it under Templates.";
 	}
 	return errorMessage(err, fallback);
 }
@@ -358,6 +364,9 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 	const { data: labels = [] } = useLabels(mailboxId);
 	const { data: mailboxes = [] } = useMailboxes();
 	const { data: forwardAddresses = [] } = useForwardAddresses(mailboxId);
+	const { data: templates = [] } = useTemplates();
+	/** The rule whose recent matches are open, if any. */
+	const [activityFor, setActivityFor] = useState<string | null>(null);
 
 	const createRule = useCreateRule();
 	const updateRule = useUpdateRule();
@@ -401,6 +410,10 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 		if (action.type === "move_to_folder") {
 			const folder = folders.find((f) => f.id === action.value);
 			return `Move to ${folder?.name ?? getFolderDisplayName(action.value ?? "")}`;
+		}
+		if (action.type === "reply_with_template") {
+			const template = templates.find((t) => t.slug === action.value);
+			return `Reply with ${template?.name ?? action.value ?? "template"}`;
 		}
 		return describeAction(action);
 	};
@@ -535,9 +548,9 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 				{rules.map((rule, index) => (
 					<li
 						key={rule.id}
-						className={cn("py-2 first:pt-0", !rule.enabled && "opacity-60")}
+						className="py-2 first:pt-0"
 					>
-						<div className="flex items-center gap-2">
+						<div className={cn("flex items-center gap-2", !rule.enabled && "opacity-60")}>
 							<div className="flex shrink-0 flex-col">
 								<button
 									type="button"
@@ -574,6 +587,14 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 								<p className="mt-0.5 line-clamp-2 break-words text-xs text-text-secondary">
 									{describeRule(rule)}
 								</p>
+								<button
+									type="button"
+									onClick={() => setActivityFor(activityFor === rule.id ? null : rule.id)}
+									aria-expanded={activityFor === rule.id}
+									className="mt-0.5 text-[11px] font-medium text-violet hover:underline"
+								>
+									{activityFor === rule.id ? "Hide recent matches" : "Recent matches"}
+								</button>
 							</div>
 
 							<div className="flex shrink-0 items-center gap-1">
@@ -614,6 +635,13 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 								</button>
 							</div>
 						</div>
+						{activityFor === rule.id && (
+							<RuleActivity
+								mailboxId={mailboxId}
+								ruleId={rule.id}
+								describeStoredAction={(type, value) => describeStoredAction({ type, value })}
+							/>
+						)}
 					</li>
 				))}
 				{rules.length === 0 && !draft && rulesPending && (
@@ -784,6 +812,10 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 								action.value && !confirmedForwards.includes(action.value)
 									? [...confirmedForwards, action.value]
 									: confirmedForwards;
+							const templateChoices = templates.map((t) => ({ slug: t.slug, name: t.name }));
+							if (action.value && spec?.needs === "template" && !templateChoices.some((t) => t.slug === action.value)) {
+								templateChoices.push({ slug: action.value, name: `${action.value} (deleted)` });
+							}
 							const mailboxChoices = otherMailboxes.map((m) => m.id);
 							if (action.value && spec?.needs === "mailbox" && !mailboxChoices.includes(action.value)) {
 								mailboxChoices.push(action.value);
@@ -810,7 +842,9 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 																		? (confirmedForwards[0] ?? "")
 																		: nextSpec?.needs === "mailbox"
 																			? (otherMailboxes[0]?.id ?? "")
-																			: undefined,
+																			: nextSpec?.needs === "template"
+																				? (templates[0]?.slug ?? "")
+																				: undefined,
 												};
 												edit({ ...draft, actions: next });
 											}}
@@ -885,6 +919,22 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 											</select>
 										)}
 
+										{spec?.needs === "template" && templateChoices.length > 0 && (
+											<select
+												value={action.value ?? ""}
+												onChange={(e) => setValue(e.target.value)}
+												aria-label="Template"
+												className={selectClass}
+											>
+												{!action.value && <option value="">Choose a template</option>}
+												{templateChoices.map((t) => (
+													<option key={t.slug} value={t.slug}>
+														{t.name}
+													</option>
+												))}
+											</select>
+										)}
+
 										{spec?.needs === "mailbox" && mailboxChoices.length > 0 && (
 											<select
 												value={action.value ?? ""}
@@ -930,6 +980,20 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 									{spec?.needs === "mailbox" && mailboxChoices.length === 0 && (
 										<p className="mt-1 text-[11px] text-text-secondary">
 											No other mailboxes you can open.
+										</p>
+									)}
+									{spec?.needs === "template" && templateChoices.length === 0 && (
+										<p className="mt-1 text-[11px] text-text-secondary">
+											No templates yet. Create one under{" "}
+											<Link to="/templates" className="font-medium text-violet hover:underline">
+												Templates
+											</Link>
+											.
+										</p>
+									)}
+									{spec?.needs === "template" && templateChoices.length > 0 && (
+										<p className="mt-1 text-[11px] text-text-secondary">
+											New conversations only, once per sender a day.
 										</p>
 									)}
 								</div>

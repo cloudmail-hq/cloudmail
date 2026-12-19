@@ -197,6 +197,14 @@ export interface ResolvedMailboxSettings {
 		startsAt: string | null;
 		endsAt: string | null;
 		knownSendersOnly: boolean;
+		/**
+		 * Who gets the away message: everyone, only people this mailbox has
+		 * written to, or only people at its own domain. `knownSendersOnly`
+		 * (older setting) means `known`.
+		 */
+		audience: "everyone" | "known" | "internal";
+		/** A different message for senders at the mailbox's own domain; empty uses `message`. */
+		internalMessage: string;
 	};
 	autoDraft: { enabled: boolean };
 	/**
@@ -242,6 +250,8 @@ export function defaultMailboxSettings(fromName = ""): ResolvedMailboxSettings {
 			startsAt: null,
 			endsAt: null,
 			knownSendersOnly: false,
+			audience: "everyone",
+			internalMessage: "",
 		},
 		autoDraft: { enabled: true },
 		followups: { default: "off", draftNudge: false },
@@ -288,6 +298,8 @@ export const MailboxSettingsPatchSchema = z
 				startsAt: WindowBoundSchema,
 				endsAt: WindowBoundSchema,
 				knownSendersOnly: z.boolean(),
+				audience: z.enum(["everyone", "known", "internal"]),
+				internalMessage: sanitizedText(SETTINGS_BODY_MAX_LENGTH, "Auto-reply message for your own domain"),
 			})
 			.partial()
 			.strict(),
@@ -372,6 +384,8 @@ const StoredMailboxSettingsSchema = z
 				startsAt: WindowBoundSchema.catch(null),
 				endsAt: WindowBoundSchema.catch(null),
 				knownSendersOnly: z.boolean().catch(false),
+				audience: z.enum(["everyone", "known", "internal"]).catch("everyone"),
+				internalMessage: z.string().transform(stripControlCharacters).catch(""),
 			})
 			.catch(() => ({
 				enabled: false,
@@ -380,6 +394,8 @@ const StoredMailboxSettingsSchema = z
 				startsAt: null,
 				endsAt: null,
 				knownSendersOnly: false,
+				audience: "everyone" as const,
+				internalMessage: "",
 			})),
 		autoDraft: z
 			.object({ enabled: z.boolean().catch(true) })

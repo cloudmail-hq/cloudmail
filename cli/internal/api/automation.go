@@ -210,7 +210,7 @@ var (
 		"greater_than", "less_than"}
 	RuleActions = []string{"move_to_folder", "archive", "apply_label", "mark_read", "star",
 		"trash", "mark_spam", "mute_thread", "set_priority", "skip_auto_draft", "forward",
-		"copy_to_mailbox"}
+		"copy_to_mailbox", "reply_with_template"}
 	RuleMatchTypes = []string{"all", "any"}
 	RuleTriggers   = []string{"received", "reply_received"}
 
@@ -417,6 +417,9 @@ func conditionLabel(c RuleCondition) string {
 }
 
 // ValidateActions checks a rule's actions.
+// templateSlugPattern is what the server accepts as a template slug.
+var templateSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)
+
 func ValidateActions(list []RuleAction) error {
 	if len(list) > MaxRuleClauses {
 		return fail.Usagef("a rule takes at most %d actions; %d given", MaxRuleClauses, len(list))
@@ -437,6 +440,11 @@ func ValidateActions(list []RuleAction) error {
 			if v != "high" && v != "low" {
 				return fail.Usagef("set_priority takes high or low").
 					WithRemediation("write it as set_priority:high or set_priority:low")
+			}
+		case "reply_with_template":
+			if !templateSlugPattern.MatchString(strings.ToLower(v)) {
+				return fail.Usagef("reply_with_template needs a template slug").
+					WithRemediation("write it as reply_with_template:<slug>; see `cloudmail template list`")
 			}
 		case "forward", "copy_to_mailbox":
 			if !addressPattern.MatchString(v) {

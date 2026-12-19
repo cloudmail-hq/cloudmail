@@ -67,7 +67,7 @@ import {
 	mergeMailboxSettings,
 	parseStoredMailboxSettings,
 } from "../shared/mailbox-settings";
-import { automatedMailReason, decideAutoReply } from "../shared/auto-reply";
+import { automatedMailReason, autoReplySubject, decideAutoReply } from "../shared/auto-reply";
 import {
 	evaluateRules,
 	fieldsUsed,
@@ -224,6 +224,7 @@ import {
 
 // V2 Services - Templates, Sequences
 import * as templates from "./lib/templates";
+import { htmlToTextLines } from "../shared/html-text";
 import * as sequences from "./lib/sequences";
 import { bodyAsHtml } from "../shared/plain-text-html";
 import { MARKDOWN_MAX_CHARS, markdownToEmailHtml } from "../shared/markdown-email";
@@ -3978,6 +3979,10 @@ async function ruleTargetProblem(c: AppContext, actions: readonly { type: string
 					422,
 				);
 			}
+		} else if (action.type === "reply_with_template") {
+			if (!(await templates.getTemplate(c.env.BUCKET, target))) {
+				return c.json({ error: `There is no template "${target}". Create it first (POST /templates).`, code: "template_not_found" }, 422);
+			}
 		} else if (action.type === "copy_to_mailbox") {
 			const exists = target !== mailboxId && (await c.env.BUCKET.head(`mailboxes/${target}.json`)) !== null;
 			if (!exists || !canDo(c.var.principal, target, "read")) {
@@ -5232,13 +5237,22 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 				(h) => (h.key ?? "").toLowerCase() === key,
 			)?.value ?? undefined;
 
+		const replySettings = mailboxSettings.autoReply;
+		// Only asked when the audience depends on it, so the common case costs nothing.
+		const audienceKnown = replySettings.enabled && (replySettings.audience === "known" || replySettings.knownSendersOnly);
+		const senderKnown = audienceKnown && senderAddress ? await (stub as any).hasSentTo(senderAddress).catch(() => false) : false;
 		const autoReply = decideAutoReply({
-			settings: mailboxSettings.autoReply,
+			settings: replySettings,
 			mailboxId,
 			sender: senderAddress,
 			headerKeys: (parsedEmail.headers ?? []).map((h) => h.key ?? ""),
 			header: headerFor,
 			localMailboxes,
+			envelopeSender: event.from ?? null,
+			recipients: [...allRecipients, ...ccRecipients],
+			ownAddresses: [mailboxId, route.deliveredTo],
+			senderKnown,
+			ownDomains: [...new Set([...getZones(env).map((z) => z.domain), domainOfAddress(mailboxId)])],
 		});
 
 		if (autoReply.skip && autoReply.skip !== "disabled") {
@@ -5265,11 +5279,13 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 						return;
 					}
 
-					const message = settings.message.trim();
+					const message = (autoReply.message ?? settings.message).trim();
 					const autoReplyHeaders: Record<string, string> = {
 						"Auto-Submitted": "auto-replied",
 						"X-Auto-Response-Suppress": "All",
-						...(inboundMessageId ? { "In-Reply-To": `<${inboundMessageId}>` } : {}),
+						// Older mail systems read this instead of Auto-Submitted.
+						Precedence: "auto_reply",
+						...(inboundMessageId ? { "In-Reply-To": `<${inboundMessageId}>`, References: `<${inboundMessageId}>` } : {}),
 					};
 					// Automated mail: any suppression (an unsubscribe included) stops
 					// it, and it counts against the mailbox's caps.
@@ -5306,6 +5322,89 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 						`Auto-reply to ${target} failed for ${mailboxId}:`,
 						(e as Error).message,
 					),
+				),
+			);
+		}
+	}
+
+	/**
+	 * A rule's template reply (`reply_with_template`): an acknowledgement or a
+	 * canned answer. The vacation reply's rules apply (never to machines,
+	 * lists, system senders, Bcc copies or a bulk sender's bounce address), and
+	 * only to an authenticated sender, only for a new conversation, not for mail
+	 * filed as spam or binned, not for muted threads, group copies or rule
+	 * copies (every member would answer), and once per sender per rule per day.
+	 */
+	const ruleReply = ruleOutcome?.reply;
+	if (
+		ruleReply &&
+		!threadMuted &&
+		!inKnownThread &&
+		trust.authenticated &&
+		input.via !== "group" &&
+		input.via !== "copy" &&
+		targetFolder !== Folders.SPAM &&
+		targetFolder !== Folders.TRASH
+	) {
+		const gate = decideAutoReply({
+			settings: { enabled: true, message: "template" },
+			mailboxId,
+			sender: senderAddress,
+			headerKeys: (parsedEmail.headers ?? []).map((h) => h.key ?? ""),
+			header: (key) => (parsedEmail.headers ?? []).find((h) => (h.key ?? "").toLowerCase() === key)?.value ?? undefined,
+			localMailboxes,
+			envelopeSender: event.from ?? null,
+			recipients: [...allRecipients, ...ccRecipients],
+			ownAddresses: [mailboxId, route.deliveredTo],
+		});
+		if (!gate.target) {
+			console.log(`Rule ${ruleReply.ruleId} for ${mailboxId}: no template reply: ${gate.skip}`);
+		} else {
+			const target = gate.target;
+			ctx.waitUntil(
+				(async () => {
+					const template = await templates.getTemplate(env.BUCKET, ruleReply.template);
+					if (!template) {
+						console.error(`Rule ${ruleReply.ruleId} for ${mailboxId}: template "${ruleReply.template}" not found`);
+						return;
+					}
+					// Claimed before the send, so two messages at once cannot both answer.
+					if (!(await (stub as unknown as { claimRuleReply(r: string, t: string): Promise<boolean> }).claimRuleReply(ruleReply.ruleId, target))) {
+						return;
+					}
+					const rendered = templates.renderTemplate(template, {
+						sender_name: parsedEmail.from?.name || target,
+						sender_email: target,
+						subject: parsedEmail.subject || "",
+						mailbox: mailboxId,
+					});
+					const html = rendered.bodyHtml;
+					const text = htmlToTextLines(html);
+					const headers: Record<string, string> = {
+						"Auto-Submitted": "auto-replied",
+						"X-Auto-Response-Suppress": "All",
+						Precedence: "auto_reply",
+						...(inboundMessageId ? { "In-Reply-To": `<${inboundMessageId}>`, References: `<${inboundMessageId}>` } : {}),
+					};
+					const gateResult = await preSend(env, { kind: "automated", from: mailboxId, mailboxId, to: target, text, html, headers });
+					if (!gateResult.ok) {
+						console.log(`Rule ${ruleReply.ruleId} template reply to ${target} not sent: ${gateResult.error}`);
+						return;
+					}
+					await sendEmail(
+						env,
+						{
+							to: target,
+							from: mailboxSettings.fromName ? { email: mailboxId, name: mailboxSettings.fromName } : mailboxId,
+							subject: rendered.subject.trim() || autoReplySubject(undefined, parsedEmail.subject),
+							text,
+							html,
+							headers,
+						},
+						gateResult.clearance,
+					);
+				})().catch((e) =>
+					console.error(`Rule ${ruleReply.ruleId} template reply to ${target} failed for ${mailboxId}:`, (e as Error).message),
 				),
 			);
 		}

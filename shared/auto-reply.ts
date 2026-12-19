@@ -20,8 +20,12 @@ export interface AutoReplySettings {
 	startsAt?: string | null;
 	/** ISO date; after this the responder stays quiet. */
 	endsAt?: string | null;
-	/** When true, only correspondents who have written before get a reply. */
+	/** When true, only correspondents this mailbox has written to get a reply. Older form of `audience: "known"`. */
 	knownSendersOnly?: boolean;
+	/** Who gets the reply: everyone (default), people this mailbox has written to, or people at its own domain. */
+	audience?: "everyone" | "known" | "internal";
+	/** A different message for senders at the mailbox's own domain; empty uses `message`. */
+	internalMessage?: string;
 }
 
 export interface AutoReplyContext {
@@ -37,6 +41,18 @@ export interface AutoReplyContext {
 	/** Every address this deployment serves, to avoid answering ourselves. */
 	localMailboxes: string[];
 	now?: Date;
+	// The fields below are optional so older callers keep their behaviour; the
+	// inbound handler passes all of them.
+	/** The envelope sender (Return-Path), when the handler knows it. */
+	envelopeSender?: string | null;
+	/** Every To and Cc address of the message. */
+	recipients?: readonly string[];
+	/** Addresses that are this mailbox: its own, and the alias or group it arrived through. */
+	ownAddresses?: readonly string[];
+	/** Whether this mailbox has written to the sender before. */
+	senderKnown?: boolean;
+	/** The deployment's own domains, for the `internal` audience and the internal message. */
+	ownDomains?: readonly string[];
 }
 
 export type AutoReplySkipReason =
@@ -49,7 +65,11 @@ export type AutoReplySkipReason =
 	| "automated"
 	| "bulk"
 	| "mailing_list"
-	| "no_reply_address";
+	| "no_reply_address"
+	| "system_sender"
+	| "not_direct"
+	| "envelope_mismatch"
+	| "audience";
 
 export interface AutoReplyDecision {
 	/** Address to answer, when a reply should go out. */
@@ -57,6 +77,39 @@ export interface AutoReplyDecision {
 	skip?: AutoReplySkipReason;
 	/** Subject for the outgoing notice, derived from the inbound subject. */
 	subject?: string;
+	/** The message to send: the internal one for a sender at the mailbox's own domain, when set. */
+	message?: string;
+}
+
+/**
+ * Senders RFC 5230 says never to answer: mail systems and list managers.
+ * Matched on the local part.
+ */
+export function isSystemSender(address: string): boolean {
+	const local = address.split("@")[0]?.toLowerCase() ?? "";
+	return (
+		local === "mailer-daemon" ||
+		local === "postmaster" ||
+		local === "listserv" ||
+		local === "majordomo" ||
+		local.startsWith("owner-") ||
+		local.endsWith("-request") ||
+		/^(no-?reply|do-?not-?reply)([+.-]|$)/.test(local)
+	);
+}
+
+function domainOf(address: string): string {
+	const at = address.lastIndexOf("@");
+	return at === -1 ? "" : address.slice(at + 1).toLowerCase();
+}
+
+/** The registrable part of a domain, roughly: the last two labels (three for a two-letter second-level like co.uk). */
+function orgDomain(domain: string): string {
+	const labels = domain.split(".").filter(Boolean);
+	if (labels.length <= 2) return labels.join(".");
+	const sld = labels[labels.length - 2];
+	const keep = sld.length <= 3 && labels[labels.length - 1].length === 2 ? 3 : 2;
+	return labels.slice(-keep).join(".");
 }
 
 /**
@@ -204,13 +257,43 @@ export function decideAutoReply(ctx: AutoReplyContext): AutoReplyDecision {
 		return { skip: "no_reply_address" };
 	}
 
-	// `Reply-To` wins when present: it is the address the sender nominated.
-	const replyTo = ctx.header("reply-to");
-	const target = replyTo ? addressOf(replyTo) : sender;
-	if (!target || target === mailbox) return { skip: "no_reply_address" };
+	// RFC 5230: never answer mail systems or list managers.
+	if (isSystemSender(sender)) return { skip: "system_sender" };
 
+	// RFC 5230: only answer mail that was sent to this mailbox directly (To or
+	// Cc), not a Bcc copy or mail that reached it through a list.
+	if (ctx.recipients && ctx.ownAddresses && ctx.ownAddresses.length > 0) {
+		const ours = new Set(ctx.ownAddresses.map(normalise));
+		if (!ctx.recipients.some((r) => ours.has(addressOf(r)))) return { skip: "not_direct" };
+	}
+
+	/**
+	 * RFC 3834: answer the envelope sender. When it is from another
+	 * organisation than the From address, the mail came through a bulk
+	 * sender's bounce address, and nobody reads replies there.
+	 */
+	let target = sender;
+	if (ctx.envelopeSender !== undefined && ctx.envelopeSender !== null) {
+		const envelope = addressOf(ctx.envelopeSender);
+		if (!envelope) return { skip: "no_reply_address" };
+		if (orgDomain(domainOf(envelope)) !== orgDomain(domainOf(sender))) return { skip: "envelope_mismatch" };
+		target = envelope;
+	} else {
+		// No envelope known: `Reply-To` when present, as before.
+		const replyTo = ctx.header("reply-to");
+		target = replyTo ? addressOf(replyTo) : sender;
+	}
+	if (!target || target === mailbox || isSystemSender(target)) return { skip: "no_reply_address" };
+
+	const internal = (ctx.ownDomains ?? []).some((d) => orgDomain(d.toLowerCase()) === orgDomain(domainOf(sender)));
+	const audience = settings.audience === "known" || settings.knownSendersOnly ? "known" : (settings.audience ?? "everyone");
+	if (audience === "known" && !ctx.senderKnown) return { skip: "audience" };
+	if (audience === "internal" && !internal) return { skip: "audience" };
+
+	const internalMessage = (settings.internalMessage ?? "").trim();
 	return {
 		target,
 		subject: autoReplySubject(settings.subject, ctx.header("subject")),
+		message: internal && internalMessage ? internalMessage : (settings.message ?? "").trim(),
 	};
 }

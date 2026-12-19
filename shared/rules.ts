@@ -163,7 +163,8 @@ export type RuleActionType =
 	| "set_priority"
 	| "skip_auto_draft"
 	| "forward"
-	| "copy_to_mailbox";
+	| "copy_to_mailbox"
+	| "reply_with_template";
 
 export const RULE_ACTION_TYPES: readonly RuleActionType[] = [
 	"move_to_folder",
@@ -178,13 +179,27 @@ export const RULE_ACTION_TYPES: readonly RuleActionType[] = [
 	"skip_auto_draft",
 	"forward",
 	"copy_to_mailbox",
+	"reply_with_template",
 ];
 
 /** Actions that run after the message is stored, rather than shaping how it is stored. */
 export const JOB_ACTION_TYPES: readonly RuleActionType[] = ["forward", "copy_to_mailbox"];
 
 /** Actions that need a `value`. */
-const VALUE_ACTIONS: readonly RuleActionType[] = ["move_to_folder", "apply_label", "set_priority", "forward", "copy_to_mailbox"];
+const VALUE_ACTIONS: readonly RuleActionType[] = ["move_to_folder", "apply_label", "set_priority", "forward", "copy_to_mailbox", "reply_with_template"];
+
+/**
+ * `reply_with_template` sends a saved template back to the sender: an
+ * acknowledgement ("we got your message") or a canned answer. It runs after
+ * the message is stored, under the same rules as the vacation reply (never to
+ * machines, lists, unauthenticated senders or Bcc copies), only for a new
+ * conversation, and at most once per sender per rule per day.
+ */
+export interface RuleReply {
+	ruleId: string;
+	/** The template's slug. */
+	template: string;
+}
 
 export interface RuleAction {
 	type: RuleActionType;
@@ -261,6 +276,8 @@ export interface RuleOutcome {
 	matchedRuleIds: string[];
 	/** Forwards and copies, deduplicated, at most {@link MAX_RULE_JOBS}. */
 	jobs: RuleJob[];
+	/** The template reply a rule asked for: the first one only, so a sender gets one answer. */
+	reply?: RuleReply;
 }
 
 /** Longest allowed condition value, to bound the work a single rule can do. */
@@ -650,6 +667,9 @@ export function evaluateRules(rules: Rule[], input: RuleMessage | PreparedRuleMe
 				case "skip_auto_draft":
 					outcome.skipAutoDraft = true;
 					break;
+				case "reply_with_template":
+					if (!outcome.reply && action.value) outcome.reply = { ruleId: rule.id, template: action.value.trim().toLowerCase() };
+					break;
 				case "forward":
 				case "copy_to_mailbox": {
 					const target = (action.value ?? "").trim().toLowerCase();
@@ -741,6 +761,9 @@ export function validateAction(action: RuleAction): string | null {
 		return `${action.type} needs an email address`;
 	}
 	if (action.type === "set_priority" && action.value !== "high" && action.value !== "low") return "set_priority takes high or low";
+	if (action.type === "reply_with_template" && !/^[a-z0-9][a-z0-9-]{0,99}$/.test((action.value ?? "").trim().toLowerCase())) {
+		return "reply_with_template needs a template slug";
+	}
 	return null;
 }
 
@@ -845,6 +868,8 @@ export function describeAction(action: RuleAction): string {
 			return `Forward to ${action.value ?? ""}`.trim();
 		case "copy_to_mailbox":
 			return `Copy to ${action.value ?? ""}`.trim();
+		case "reply_with_template":
+			return `Reply with template ${action.value ?? ""}`.trim();
 		default:
 			return String((action as RuleAction).type);
 	}

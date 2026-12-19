@@ -24,7 +24,7 @@ import {
 } from "~/components/settings/settings-ui";
 import { cn } from "~/lib/utils";
 import { LazyEditor } from "~/components/lazy";
-import AutoReplySettingsSection from "~/components/settings/AutoReplySettings";
+import AutoReplySettingsSection, { normalizeAutoReply } from "~/components/settings/AutoReplySettings";
 import RemoteImageSettings from "~/components/settings/RemoteImageSettings";
 import RulesSettings from "~/components/settings/RulesSettings";
 import TriageSettings from "~/components/settings/TriageSettings";
@@ -195,12 +195,7 @@ export default function MailSettingsRoute() {
 		if (!mailbox) return;
 		setDisplayName(mailbox.settings?.fromName || mailbox.name || "");
 		setAutoDraft(mailbox.settings?.autoDraft?.enabled ?? true);
-		setAutoReply({
-			enabled: false,
-			subject: "",
-			message: "",
-			...(mailbox.settings?.autoReply ?? {}),
-		});
+		setAutoReply(normalizeAutoReply(mailbox.settings?.autoReply));
 		setForwardingEnabled(mailbox.settings?.forwarding?.enabled ?? false);
 		setForwardingEmail(mailbox.settings?.forwarding?.email || "");
 		setAgentPrompt(mailbox.settings?.agentSystemPrompt || "");
@@ -215,7 +210,7 @@ export default function MailSettingsRoute() {
 			JSON.stringify([
 				mailbox.settings?.fromName || mailbox.name || "",
 				mailbox.settings?.autoDraft?.enabled ?? true,
-				{ enabled: false, subject: "", message: "", ...(mailbox.settings?.autoReply ?? {}) },
+				normalizeAutoReply(mailbox.settings?.autoReply),
 				mailbox.settings?.forwarding?.enabled ?? false,
 				(mailbox.settings?.forwarding?.email || "").trim().toLowerCase(),
 				(mailbox.settings?.agentSystemPrompt || "").trim(),

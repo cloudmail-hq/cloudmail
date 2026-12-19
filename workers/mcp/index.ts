@@ -2187,7 +2187,7 @@ export class EmailMCP extends McpAgent<Env> {
 								.string()
 								.max(254)
 								.optional()
-								.describe("Folder id, label id, high/low, or an address for forward and copy_to_mailbox"),
+								.describe("Folder id, label id, high/low, an address for forward and copy_to_mailbox, or a template slug for reply_with_template (an acknowledgement: new conversations only, once per sender per rule per day)"),
 						}),
 					)
 					.min(1)

@@ -7,6 +7,7 @@ The events are the webhook events, with the same JSON payloads:
 | Type | When |
 |---|---|
 | `message.received` | Inbound mail was stored |
+| `message.reply_received` | A received message replies to one this mailbox sent |
 | `message.sent` | A message was handed to the provider |
 | `message.delivery_failed` | The provider refused or failed it |
 | `message.bounced` | A bounce came back |

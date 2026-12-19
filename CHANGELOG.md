@@ -24,6 +24,33 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.28.0 - 2026-12-19
+
+### Added
+
+- **Acknowledge new conversations with a template.** A rule can answer the
+  sender with a saved template, such as "We got your message". It only answers
+  new conversations, never automated mail, lists or senders that fail
+  authentication, and at most once per sender per rule per day.
+- **Choose who gets your out-of-office reply.** Everyone, only people you
+  have written to, or only people at your own domain. You can also set a
+  different message for people at your own domain.
+- **A webhook event for replies.** `message.reply_received` fires when a
+  reply to mail the mailbox sent arrives, as well as `message.received`.
+- `cloudmail autoreply show|on|off` switches the out-of-office reply on for a
+  period from the command line.
+
+### Fixed
+
+- **"Known senders only" now works.** The out-of-office setting was saved but
+  not applied.
+- **Out-of-office replies follow the email standards more closely.** They go
+  to the sender's envelope address, and are never sent to mail systems, list
+  managers, no-reply addresses, copies where you were only Bcc'd, or a bulk
+  sender's bounce address.
+- Webhooks for deployment-wide events (budget, deliverability) no longer make
+  every mailbox read its delivery log.
+
 ## 1.27.0 - 2026-12-19
 
 ### Added

@@ -54,19 +54,37 @@ export const GATE_SINCE_GRACE_MS = 5 * 60 * 1000;
 export const GATE_STALE_MS = 24 * HOUR;
 
 const RECEIVED: WebhookEventType = "message.received";
+const REPLY_RECEIVED: WebhookEventType = "message.reply_received";
+/** Event types read from a mailbox's delivery ledger (see webhookTypeForLedgerEvent). */
+const LEDGER_TYPES: readonly WebhookEventType[] = [
+	"message.sent",
+	"message.delivery_failed",
+	"message.bounced",
+	"message.opened",
+	"message.clicked",
+];
 
 export function streamOn(gate: AutomationGate, now: number): boolean {
 	return now < gate.streamUntil;
 }
 
-/** Some webhook endpoint wants `message.received`. */
+/** Some webhook endpoint wants an inbound event: `message.received` or `message.reply_received`. */
 export function hooksWantInbound(gate: AutomationGate): boolean {
-	return gate.webhookTypes.includes(RECEIVED);
+	return gate.webhookTypes.includes(RECEIVED) || gate.webhookTypes.includes(REPLY_RECEIVED);
 }
 
-/** Some webhook endpoint wants an event read from the delivery ledger (sent, bounced, opened...). */
+/** Some webhook endpoint wants `message.reply_received`. */
+export function hooksWantReply(gate: AutomationGate): boolean {
+	return gate.webhookTypes.includes(REPLY_RECEIVED);
+}
+
+/**
+ * Some webhook endpoint wants an event read from the delivery ledger (sent,
+ * bounced, opened...). Deployment-level types (deliverability, usage) are not
+ * mailbox events, so they do not open a mailbox's ledger.
+ */
 export function hooksWantLedger(gate: AutomationGate): boolean {
-	return gate.webhookTypes.some((type) => type !== RECEIVED);
+	return gate.webhookTypes.some((type) => LEDGER_TYPES.includes(type));
 }
 
 /** Anything wants inbound events: a webhook endpoint or the stream. */

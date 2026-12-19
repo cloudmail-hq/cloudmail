@@ -77,6 +77,7 @@ export const queryKeys = {
 	},
 	rules: {
 		list: (mailboxId: string) => ["rules", mailboxId] as const,
+		runs: (mailboxId: string, ruleId: string) => ["rules", mailboxId, "runs", ruleId] as const,
 	},
 	mutedThreads: {
 		list: (mailboxId: string) => ["muted-threads", mailboxId] as const,

@@ -375,3 +375,27 @@ export interface ForwardAddressRequest {
 	status: "pending" | "verified";
 	confirmation_error?: string;
 }
+
+/** One message a saved rule matched (`GET /rules/{id}/runs`), newest first. */
+export interface RuleRun {
+	ruleId: string;
+	emailId: string;
+	subject: string | null;
+	sender: string | null;
+	/** What the rule did: action types, `forward:<address>` / `copy_to_mailbox:<mailbox>` for jobs. */
+	actions: string[];
+	at: string;
+}
+
+/** Why a saved rule does or does not match one stored message (`POST /rules/{id}/test`). */
+export interface RuleTest {
+	rule_id: string;
+	email_id: string;
+	matched: boolean;
+	enabled: boolean;
+	trigger: import("shared/rules").RuleTrigger;
+	match_type: "all" | "any";
+	triggerMatched: boolean;
+	conditions: { condition: import("shared/rules").RuleCondition; matched: boolean }[];
+	unless: { condition: import("shared/rules").RuleCondition; matched: boolean }[];
+}

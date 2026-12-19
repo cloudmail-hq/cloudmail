@@ -16,6 +16,7 @@
 
 import {
 	INBOUND_EVENT_ID_RE,
+	inboundEventType,
 	buildEmailSummary,
 	buildWebhookPayload,
 	isInboundVia,
@@ -267,9 +268,10 @@ export async function flushOutbox(
 			const deliveredTo = String(row.delivered_to).toLowerCase();
 			const via = isInboundVia(row.via) ? row.via : "direct";
 			const createdAt = Number(row.created_at);
+			const type = inboundEventType(row.event_id);
 			const payload = buildWebhookPayload({
 				id: row.event_id,
-				type: "message.received",
+				type,
 				createdAt: new Date(Number.isFinite(createdAt) ? createdAt : Date.now()).toISOString(),
 				mailbox,
 				deliveredTo,
@@ -278,7 +280,7 @@ export async function flushOutbox(
 			});
 			const event: EnqueueInput = {
 				eventId: row.event_id,
-				type: "message.received",
+				type,
 				mailbox,
 				deliveredTo,
 				payload: JSON.stringify(payload),
