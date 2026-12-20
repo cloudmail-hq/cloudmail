@@ -3169,9 +3169,16 @@ export class MailboxDO extends DurableObject<Env> {
 	async checkSettingsForward(address: string | null, active?: string | null): Promise<{ verified: boolean; grandfathered: string | null }> {
 		const now = Date.now();
 		await forwardAddresses.grandfatherForward(this.ctx, address, now);
+		const verified = address ? forwardAddresses.isForwardVerified(this.ctx, address) : false;
 		// Named whether it was kept just now or by 1.27.0 (which told nobody).
-		const grandfathered = await forwardAddresses.claimGrandfatherNotice(this.ctx, active === undefined ? address : active, now);
-		return { verified: address ? forwardAddresses.isForwardVerified(this.ctx, address) : false, grandfathered };
+		// A failed notice claim must not stop a confirmed forward.
+		let grandfathered: string | null = null;
+		try {
+			grandfathered = await forwardAddresses.claimGrandfatherNotice(this.ctx, active === undefined ? address : active, now);
+		} catch (e) {
+			console.error("forward notice claim failed:", (e as Error).message);
+		}
+		return { verified, grandfathered };
 	}
 
 	/** Whether anyone received the kept-forward notice claimed by checkSettingsForward. */

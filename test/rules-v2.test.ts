@@ -577,6 +577,22 @@ describe("the one-time notice for a kept forward", () => {
 		expect(await forwardStore.claimGrandfatherNotice(ctx, "old@example.com", now)).toBeNull();
 	});
 
+	it("does not count the last try as done before it reports back", async () => {
+		const { ctx, kv } = kv2();
+		await forwardStore.grandfatherForward(ctx, "old@example.com", T0);
+		let now = T0;
+		for (let i = 1; i < forwardStore.GRANDFATHER_NOTICE_MAX_TRIES; i++) {
+			await forwardStore.claimGrandfatherNotice(ctx, "old@example.com", now);
+			await forwardStore.settleGrandfatherNotice(ctx, false);
+			now += forwardStore.GRANDFATHER_NOTICE_RETRY_MS;
+		}
+		expect(await forwardStore.claimGrandfatherNotice(ctx, "old@example.com", now)).toBe("old@example.com");
+		expect(kv.get(forwardStore.FORWARD_GRANDFATHER_NOTICED_KEY)).not.toBe(true);
+		// The last try never reported back (the Worker stopped): the next claim gives up.
+		expect(await forwardStore.claimGrandfatherNotice(ctx, "old@example.com", now + forwardStore.GRANDFATHER_NOTICE_RETRY_MS)).toBeNull();
+		expect(kv.get(forwardStore.FORWARD_GRANDFATHER_NOTICED_KEY)).toBe(true);
+	});
+
 	it("waits while the mailbox forwards somewhere other than the kept address", async () => {
 		const { ctx, kv } = kv2();
 		await forwardStore.grandfatherForward(ctx, "old@example.com", T0);

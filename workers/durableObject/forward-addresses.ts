@@ -72,14 +72,29 @@ export async function claimGrandfatherNotice(ctx: DurableObjectState, active: st
 		.exec(`SELECT address FROM forward_addresses WHERE source = 'grandfathered' AND address = ?`, address)
 		.toArray()[0] as { address: string } | undefined;
 	if (!kept) return null;
-	const tries = (state ? Number(state.tries) || 0 : 0) + 1;
-	await ctx.storage.put(FORWARD_GRANDFATHER_NOTICED_KEY, tries >= GRANDFATHER_NOTICE_MAX_TRIES ? true : { retryAt: now + GRANDFATHER_NOTICE_RETRY_MS, tries });
+	const previousTries = state ? Number(state.tries) || 0 : 0;
+	if (previousTries >= GRANDFATHER_NOTICE_MAX_TRIES) {
+		// The last try never reported back: give up.
+		await ctx.storage.put(FORWARD_GRANDFATHER_NOTICED_KEY, true);
+		return null;
+	}
+	await ctx.storage.put(FORWARD_GRANDFATHER_NOTICED_KEY, { retryAt: now + GRANDFATHER_NOTICE_RETRY_MS, tries: previousTries + 1 });
 	return kept.address;
 }
 
-/** Record a claimed notice's outcome: received by someone is done; otherwise it waits for its retry. */
+/**
+ * Record a claimed notice's outcome: received by someone is done; otherwise
+ * it waits for its retry, and after the last try it is given up.
+ */
 export async function settleGrandfatherNotice(ctx: DurableObjectState, delivered: boolean): Promise<void> {
-	if (delivered) await ctx.storage.put(FORWARD_GRANDFATHER_NOTICED_KEY, true);
+	if (delivered) {
+		await ctx.storage.put(FORWARD_GRANDFATHER_NOTICED_KEY, true);
+		return;
+	}
+	const state = await ctx.storage.get<NoticeState>(FORWARD_GRANDFATHER_NOTICED_KEY);
+	if (state && state !== true && Number(state.tries) >= GRANDFATHER_NOTICE_MAX_TRIES) {
+		await ctx.storage.put(FORWARD_GRANDFATHER_NOTICED_KEY, true);
+	}
 }
 
 export class ForwardAddressError extends Error {
