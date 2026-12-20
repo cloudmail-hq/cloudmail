@@ -87,7 +87,7 @@ import {
 } from "../shared/rules";
 import { FORWARDED_HEADER } from "../shared/forwarding";
 import { normalizeForwardAddress } from "../shared/forward-addresses";
-import { notifyForwardChange, requestForwardConfirmation } from "./lib/forward-notice";
+import { notifyGrandfatheredForward, requestForwardConfirmation } from "./lib/forward-notice";
 import {
 	describeDsnFailure,
 	extractOriginalMessageId,
@@ -2144,16 +2144,20 @@ app.put("/api/v1/mailboxes/:mailboxId", async (c) => {
 	const previousTarget = normalizeForwardAddress(previous.forwarding?.email);
 	const nextTarget = normalizeForwardAddress(merged.forwarding?.email);
 	const mailboxStub = c.env.MAILBOX.get(c.env.MAILBOX.idFromName(mailboxId)) as unknown as {
-		checkSettingsForward(a: string | null): Promise<{ verified: boolean; grandfathered: string | null }>;
+		checkSettingsForward(a: string | null, active?: string | null): Promise<{ verified: boolean; grandfathered: string | null }>;
+		settleGrandfatherNotice(delivered: boolean): Promise<void>;
 		isForwardVerified(a: string): Promise<boolean>;
 		requestForwardAddress(a: string, by: string | null): Promise<{ address: string; token: string | null; status: string }>;
 	};
 	let needsConfirmation = false;
 	if (nextTarget && nextTarget !== previousTarget) {
-		// Keeps the old address working, and tells the mailbox's people once.
-		const kept = await mailboxStub.checkSettingsForward(previousTarget);
+		// Keeps the old address working. The one-time notice goes out only if
+		// the address forwarding moves to is the kept one (moving back to it).
+		const kept = await mailboxStub.checkSettingsForward(previousTarget, nextTarget);
 		if (kept.grandfathered) {
-			c.executionCtx.waitUntil(notifyForwardChange(c.env, { kind: "grandfathered", mailbox: mailboxId, target: kept.grandfathered }));
+			c.executionCtx.waitUntil(
+				notifyGrandfatheredForward(c.env, { mailbox: mailboxId, target: kept.grandfathered }, (d) => mailboxStub.settleGrandfatherNotice(d)),
+			);
 		}
 		if (!(await mailboxStub.isForwardVerified(nextTarget))) {
 			if (!hasTokenScope(c.var.principal, "forwarding:manage")) return c.json(FORWARDING_SCOPE_ERROR, 403);
@@ -5191,13 +5195,17 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 	let forwardConfirmed = false;
 	if (forwardDecision.target && !trust.failed) {
 		try {
-			const check = await (stub as unknown as {
+			const forwardStub = stub as unknown as {
 				checkSettingsForward(a: string | null): Promise<{ verified: boolean; grandfathered: string | null }>;
-			}).checkSettingsForward(forwardDecision.target);
+				settleGrandfatherNotice(delivered: boolean): Promise<void>;
+			};
+			const check = await forwardStub.checkSettingsForward(forwardDecision.target);
 			forwardConfirmed = check.verified;
 			// A forward kept from before: tell the mailbox's people, once.
 			if (check.grandfathered) {
-				ctx.waitUntil(notifyForwardChange(env, { kind: "grandfathered", mailbox: mailboxId, target: check.grandfathered }));
+				ctx.waitUntil(
+					notifyGrandfatheredForward(env, { mailbox: mailboxId, target: check.grandfathered }, (d) => forwardStub.settleGrandfatherNotice(d)),
+				);
 			}
 		} catch (e) {
 			console.error(`Forward address check failed for ${mailboxId}:`, (e as Error).message);

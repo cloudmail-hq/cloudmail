@@ -3160,14 +3160,23 @@ export class MailboxDO extends DurableObject<Env> {
 
 	/**
 	 * The forward in mailbox settings, checked: keeps an address that was set
-	 * before addresses were confirmed (once; `grandfathered` names it so the
-	 * caller sends the one-time notice), then says whether it is confirmed.
+	 * before addresses were confirmed (once), then says whether it is
+	 * confirmed. `grandfathered` names the kept forward when the caller should
+	 * send the one-time notice now: only while it is the active forward
+	 * (`active`, default `address`). The caller reports the outcome with
+	 * settleGrandfatherNotice.
 	 */
-	async checkSettingsForward(address: string | null): Promise<{ verified: boolean; grandfathered: string | null }> {
-		await forwardAddresses.grandfatherForward(this.ctx, address, Date.now());
-		// Named once, whether it was kept just now or by 1.27.0 (which told nobody).
-		const grandfathered = await forwardAddresses.claimGrandfatherNotice(this.ctx);
+	async checkSettingsForward(address: string | null, active?: string | null): Promise<{ verified: boolean; grandfathered: string | null }> {
+		const now = Date.now();
+		await forwardAddresses.grandfatherForward(this.ctx, address, now);
+		// Named whether it was kept just now or by 1.27.0 (which told nobody).
+		const grandfathered = await forwardAddresses.claimGrandfatherNotice(this.ctx, active === undefined ? address : active, now);
 		return { verified: address ? forwardAddresses.isForwardVerified(this.ctx, address) : false, grandfathered };
+	}
+
+	/** Whether anyone received the kept-forward notice claimed by checkSettingsForward. */
+	async settleGrandfatherNotice(delivered: boolean): Promise<void> {
+		await forwardAddresses.settleGrandfatherNotice(this.ctx, delivered);
 	}
 
 	// ── Rule jobs (./automation-jobs.ts) ────────────────────────────

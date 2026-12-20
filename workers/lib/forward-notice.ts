@@ -175,6 +175,25 @@ export async function notifyForwardChange(
 }
 
 /**
+ * The one-time notice for a kept forward, then its outcome back to the
+ * mailbox (`settle`), so a notice nobody received is tried again later.
+ * Never throws.
+ */
+export async function notifyGrandfatheredForward(
+	env: Env,
+	input: { mailbox: string; target: string },
+	settle: (delivered: boolean) => Promise<void>,
+	deps: ForwardNoticeDeps = {},
+): Promise<void> {
+	const result = await notifyForwardChange(env, { kind: "grandfathered", ...input }, deps);
+	try {
+		await settle(result.emailed + result.pushed > 0);
+	} catch (e) {
+		console.error("forward notice: recording the outcome failed:", (e as Error).message);
+	}
+}
+
+/**
  * Email the confirmation link to a new forward address, from the mailbox
  * itself, the way a forward would arrive. Throws when it could not be sent,
  * so the caller can say so.

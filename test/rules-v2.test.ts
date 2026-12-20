@@ -29,7 +29,7 @@ import * as forwardStore from "../workers/durableObject/forward-addresses";
 import * as jobs from "../workers/durableObject/automation-jobs";
 import { isReplyToSent, previewRule, testRule } from "../workers/durableObject/rules-preview";
 import { FORWARD_CONFIRM_TTL_MS, MAX_FORWARD_ADDRESSES, forwardConfirmUrl, normalizeForwardAddress } from "../shared/forward-addresses";
-import { buildForwardConfirmation, buildForwardNotice } from "../workers/lib/forward-notice";
+import { buildForwardConfirmation, buildForwardNotice, notifyGrandfatheredForward } from "../workers/lib/forward-notice";
 import { handleForwardConfirmPage, handleForwardConfirmPost } from "../workers/lib/forward-confirm-endpoint";
 import { ruleTargetError } from "../workers/lib/tools";
 import { mailboxSqlite } from "./helpers/mailbox-sqlite";
@@ -544,11 +544,14 @@ describe("the one-time notice for a kept forward", () => {
 		return { ...s, kv };
 	}
 
-	it("names the kept forward once", async () => {
+	it("names the kept forward once someone received it", async () => {
 		const { ctx } = kv2();
 		await forwardStore.grandfatherForward(ctx, "old@example.com", T0);
-		expect(await forwardStore.claimGrandfatherNotice(ctx)).toBe("old@example.com");
-		expect(await forwardStore.claimGrandfatherNotice(ctx)).toBeNull();
+		expect(await forwardStore.claimGrandfatherNotice(ctx, "old@example.com", T0)).toBe("old@example.com");
+		// A second message while the first notice is going out claims nothing.
+		expect(await forwardStore.claimGrandfatherNotice(ctx, "old@example.com", T0 + MIN)).toBeNull();
+		await forwardStore.settleGrandfatherNotice(ctx, true);
+		expect(await forwardStore.claimGrandfatherNotice(ctx, "old@example.com", T0 + forwardStore.GRANDFATHER_NOTICE_RETRY_MS)).toBeNull();
 	});
 
 	it("still names a forward that 1.27.0 kept without telling anyone", async () => {
@@ -557,16 +560,64 @@ describe("the one-time notice for a kept forward", () => {
 		// 1.27.0 set the kept flag and sent nothing; the notice flag is unset.
 		expect(kv.has(forwardStore.FORWARD_GRANDFATHER_NOTICED_KEY)).toBe(false);
 		await forwardStore.grandfatherForward(ctx, "new@example.com", T0 + MIN);
-		expect(await forwardStore.claimGrandfatherNotice(ctx)).toBe("old@example.com");
+		expect(await forwardStore.claimGrandfatherNotice(ctx, "old@example.com", T0 + MIN)).toBe("old@example.com");
+	});
+
+	it("tries again later when nobody received it, and stops after a few tries", async () => {
+		const { ctx, kv } = kv2();
+		await forwardStore.grandfatherForward(ctx, "old@example.com", T0);
+		let now = T0;
+		for (let i = 1; i <= forwardStore.GRANDFATHER_NOTICE_MAX_TRIES; i++) {
+			expect(await forwardStore.claimGrandfatherNotice(ctx, "old@example.com", now)).toBe("old@example.com");
+			await forwardStore.settleGrandfatherNotice(ctx, false);
+			expect(await forwardStore.claimGrandfatherNotice(ctx, "old@example.com", now + forwardStore.GRANDFATHER_NOTICE_RETRY_MS - 1)).toBeNull();
+			now += forwardStore.GRANDFATHER_NOTICE_RETRY_MS;
+		}
+		expect(kv.get(forwardStore.FORWARD_GRANDFATHER_NOTICED_KEY)).toBe(true);
+		expect(await forwardStore.claimGrandfatherNotice(ctx, "old@example.com", now)).toBeNull();
+	});
+
+	it("waits while the mailbox forwards somewhere other than the kept address", async () => {
+		const { ctx, kv } = kv2();
+		await forwardStore.grandfatherForward(ctx, "old@example.com", T0);
+		// Settings moved forwarding to a new address: the notice would name one mail no longer goes to.
+		expect(await forwardStore.claimGrandfatherNotice(ctx, "new@example.com", T0)).toBeNull();
+		expect(kv.has(forwardStore.FORWARD_GRANDFATHER_NOTICED_KEY)).toBe(false);
+		// Moved back: now it is true again.
+		expect(await forwardStore.claimGrandfatherNotice(ctx, "Old@Example.com", T0 + MIN)).toBe("old@example.com");
 	});
 
 	it("sends nothing for a mailbox that had no forward, and waits for an unchecked one", async () => {
 		const unchecked = kv2();
-		expect(await forwardStore.claimGrandfatherNotice(unchecked.ctx)).toBeNull();
+		expect(await forwardStore.claimGrandfatherNotice(unchecked.ctx, "old@example.com", T0)).toBeNull();
 		expect(unchecked.kv.has(forwardStore.FORWARD_GRANDFATHER_NOTICED_KEY)).toBe(false);
 		const none = kv2();
 		await forwardStore.grandfatherForward(none.ctx, null, T0);
-		expect(await forwardStore.claimGrandfatherNotice(none.ctx)).toBeNull();
+		expect(await forwardStore.claimGrandfatherNotice(none.ctx, null, T0)).toBeNull();
 		expect(none.kv.get(forwardStore.FORWARD_GRANDFATHER_NOTICED_KEY)).toBe(true);
+	});
+
+	it("reports whether anyone received the notice", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const outcomes: boolean[] = [];
+		const settle = async (d: boolean) => void outcomes.push(d);
+		const env = {} as never;
+		await notifyGrandfatheredForward(env, { mailbox: "sales@acme.com", target: "old@example.com" }, settle, {
+			recipients: async () => [],
+			origin: null,
+		});
+		await notifyGrandfatheredForward(env, { mailbox: "sales@acme.com", target: "old@example.com" }, settle, {
+			recipients: async () => ["admin@acme.com"],
+			origin: null,
+			push: async () => {
+				throw new Error("push down");
+			},
+		});
+		await notifyGrandfatheredForward(env, { mailbox: "sales@acme.com", target: "old@example.com" }, settle, {
+			recipients: async () => ["admin@acme.com"],
+			origin: null,
+			push: (async () => ({ sent: 1 })) as never,
+		});
+		expect(outcomes).toEqual([false, false, true]);
 	});
 });

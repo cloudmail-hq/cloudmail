@@ -31,7 +31,8 @@ a change to what a licence covers.
 - **One email about forwarding that was already on.** For a mailbox that
   forwarded mail before forward addresses had to confirm, its people get one
   email naming the address, with a link to turn forwarding off. Forwarding
-  itself keeps working as before.
+  itself keeps working as before. If the email could not be sent, it is tried
+  again later, and it is not sent while forwarding points somewhere else.
 
 ## 1.29.1 - 2026-12-19
 
