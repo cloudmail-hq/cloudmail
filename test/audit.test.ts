@@ -425,7 +425,7 @@ describe("listAuditKeysForMailbox", () => {
 // -- Through real requests -----------------------------------------
 
 /** The API app behind a stand-in for the Access middleware. */
-function buildApp(options: { identity?: string; grants?: Record<string, unknown> } = {}) {
+function buildApp(options: { identity?: string; grants?: Record<string, unknown>; mailbox?: Record<string, unknown> } = {}) {
 	const bucket = fakeBucket({
 		[`mailboxes/${SUPPORT}.json`]: { fromName: "Support" },
 		[`mailboxes/${SALES}.json`]: { fromName: "Sales" },
@@ -458,6 +458,7 @@ function buildApp(options: { identity?: string; grants?: Record<string, unknown>
 				async requestForwardAddress(address: string) {
 					return { address, token: null, status: "pending" };
 				},
+				...options.mailbox,
 			}),
 		},
 	} as unknown as Env;
@@ -560,6 +561,50 @@ describe("recording through real requests", () => {
 		const entry = storedEntries(bucket).find((e) => e.action === "mailbox.settings")!;
 		expect(entry.mailboxId).toBe(SUPPORT);
 		expect(entry.detail?.forwardingEnabled).toBe(true);
+	});
+
+	it("tells the mailbox's people about a kept forward on a save that leaves it on, after the write", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const calls: { check: unknown[][]; settle: boolean[]; storedFirst: boolean[] } = { check: [], settle: [], storedFirst: [] };
+		const { request, bucket } = buildApp({
+			identity: ADMIN,
+			grants: { [`mailboxes/${SUPPORT}.json`]: { fromName: "Support", forwarding: { enabled: true, email: "old@example.com" } } },
+			mailbox: {
+				async checkSettingsForward(...args: unknown[]) {
+					calls.check.push(args);
+					return { verified: true, grandfathered: "old@example.com" };
+				},
+				async settleGrandfatherNotice(delivered: boolean) {
+					const stored = JSON.parse(bucket._store.get(`mailboxes/${SUPPORT}.json`) as string);
+					calls.storedFirst.push(stored.fromName === "Support desk");
+					calls.settle.push(delivered);
+				},
+			},
+		});
+
+		const res = await request(`/api/v1/mailboxes/${SUPPORT}`, { method: "PUT", body: JSON.stringify({ settings: { fromName: "Support desk" } }) });
+		expect(res.status).toBe(200);
+		expect(calls.check).toEqual([["old@example.com", "old@example.com"]]);
+		// Nobody could be reached in this stand-in, so the claim is left for a retry; and it ran after the save.
+		expect(calls.settle).toEqual([false]);
+		expect(calls.storedFirst).toEqual([true]);
+	});
+
+	it("does not ask about the kept forward when forwarding is off and unchanged", async () => {
+		const check: unknown[][] = [];
+		const { request } = buildApp({
+			identity: ADMIN,
+			grants: { [`mailboxes/${SUPPORT}.json`]: { fromName: "Support", forwarding: { enabled: false, email: "old@example.com" } } },
+			mailbox: {
+				async checkSettingsForward(...args: unknown[]) {
+					check.push(args);
+					return { verified: true, grandfathered: null };
+				},
+			},
+		});
+		const res = await request(`/api/v1/mailboxes/${SUPPORT}`, { method: "PUT", body: JSON.stringify({ settings: { fromName: "Support desk" } }) });
+		expect(res.status).toBe(200);
+		expect(check).toEqual([]);
 	});
 
 	it("does not put the forwarding address in the log", async () => {
