@@ -28,6 +28,24 @@ a change to what a licence covers.
 
 ## Unreleased
 
+### Security
+
+- **Updated the libraries that handle mail, requests and the editor** to
+  versions with published security fixes. Update soon.
+  - `hono` 4.13.27: the server's router and middleware.
+  - `dompurify` 3.5.2: cleans message HTML before it is shown.
+  - `markdown-it` 14.3.4 and `linkify-it` 5.0.4: render Markdown bodies.
+    Some messages could take very long to render.
+  - `react-router` 7.18.8: pages and server rendering. Some paths could take
+    very long to match.
+  - `drizzle-orm` 0.45.4: SQL identifier escaping.
+  - The editor (Tiptap 3.35.3, `prosemirror-view` 1.44.4): an XSS issue on
+    paste and slow Markdown parsing.
+  - `@dicebear` 9.4.3: sender pictures, SVG injection.
+
+  Nothing changes in how the app works, and there is nothing to do after the
+  update.
+
 ## 1.31.1 - 2026-12-21
 
 ### Fixed
