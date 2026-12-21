@@ -728,7 +728,11 @@ describe("new adapters: rendering and answers", () => {
 			{ id: "42", name: "Ann", type: "private" },
 			{ id: "-100", name: "Ops", type: "supergroup" },
 		]);
-		expect(chatsFromUpdates("nope")).toEqual([]);
+		// Not an answer at all: never read as "no chats".
+		expect(chatsFromUpdates("nope")).toBeNull();
+		expect(chatsFromUpdates("{}")).toBeNull();
+		expect(chatsFromUpdates(JSON.stringify({ ok: false, description: "Unauthorized" }))).toBeNull();
+		expect(chatsFromUpdates(JSON.stringify({ ok: true, result: [] }))).toEqual([]);
 	});
 
 	it("Teams posts an Adaptive Card with the sender's markdown escaped", async () => {

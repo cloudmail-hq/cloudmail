@@ -282,7 +282,9 @@ export class ConnectorDO extends DurableObject<Env> {
 			}
 			if (response.status === 401 || response.status === 404) return { ok: false, status: response.status, error: "Telegram refused the bot token." };
 			if (!response.ok) return { ok: false, status: response.status, error: `Telegram answered ${response.status}. Try again in a minute.` };
-			return { ok: true, chats: chatsFromUpdates(body) };
+			const chats = chatsFromUpdates(body);
+			if (!chats) return { ok: false, status: null, error: "Telegram's answer could not be read. Try again in a minute." };
+			return { ok: true, chats };
 		} catch (e) {
 			return { ok: false, status: null, error: ((e as Error).message || "request failed").split(token).join("…") };
 		}

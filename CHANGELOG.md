@@ -62,9 +62,10 @@ a change to what a licence covers.
   rules that notify through those, and the event rules, before deploying an
   older version.
 - Let the Slack, Telegram, Teams and ntfy connections send what they have
-  queued before rolling back. 1.29.x does not send to them: with Discord
-  installed it fails each queued notification at once, otherwise after 3
-  days, and it keeps only a connection's 200 most recent finished
+  queued before rolling back. 1.29.x does not send to them. With Discord
+  installed, it fails queued Slack, Teams and ntfy notifications at once;
+  Telegram ones, and all of them without Discord, are retried and fail after
+  3 days. It keeps only a connection's 200 most recent finished
   notifications. After updating again, failed ones that were kept can be sent
   with Retry: the app lists the latest 50, and
   `GET /api/v1/connections/:id/deliveries?limit=200` lists the rest.

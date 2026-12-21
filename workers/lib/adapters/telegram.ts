@@ -89,16 +89,21 @@ export function telegramUpdatesRequest(token: string): Request {
 	});
 }
 
-/** The distinct chats in a getUpdates answer, newest first. */
-export function chatsFromUpdates(body: string): TelegramChat[] {
-	let parsed: { ok?: boolean; result?: unknown[] };
+/**
+ * The distinct chats in a getUpdates answer, newest first; null when the
+ * answer is not one (not JSON, not `ok`, no `result` list), so it is never
+ * read as "no chats".
+ */
+export function chatsFromUpdates(body: string): TelegramChat[] | null {
+	let parsed: { ok?: boolean; result?: unknown[] } | null;
 	try {
 		parsed = JSON.parse(body);
 	} catch {
-		return [];
+		return null;
 	}
+	if (!parsed || parsed.ok !== true || !Array.isArray(parsed.result)) return null;
 	const seen = new Map<string, TelegramChat>();
-	for (const update of [...(Array.isArray(parsed.result) ? parsed.result : [])].reverse()) {
+	for (const update of [...parsed.result].reverse()) {
 		const u = update as Record<string, { chat?: Record<string, unknown> } | undefined>;
 		const chat = u.message?.chat ?? u.channel_post?.chat ?? u.my_chat_member?.chat;
 		if (!chat || (typeof chat.id !== "number" && typeof chat.id !== "string")) continue;
