@@ -61,6 +61,10 @@ a change to what a licence covers.
   it cannot send to Slack, Telegram, Teams or ntfy connections. Turn off the
   rules that notify through those, and the event rules, before deploying an
   older version.
+- Notifications already queued for Slack, Telegram, Teams or ntfy are kept
+  but not sent while 1.29.x runs: they are retried and, after 3 days, marked
+  failed. After updating again, send any that failed with Retry in the
+  connection's recent notifications. Nothing needs deleting.
 
 ## 1.29.2 - 2026-12-20
 
