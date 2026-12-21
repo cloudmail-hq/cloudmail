@@ -28,6 +28,8 @@ a change to what a licence covers.
 
 ## Unreleased
 
+## 1.31.2 - 2026-12-21 [security]
+
 ### Security
 
 - **Updated the libraries that handle mail, requests and the editor** to
