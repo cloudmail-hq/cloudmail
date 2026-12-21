@@ -80,11 +80,26 @@ Don't do that.
    features the release touches work against real mail. Note what you checked
    in the release pull request.
 
-5. **Promote.** If `main` moved since step 2, rebase the release branch, and
-   go back to step 3 when the code (not just the changelog) changed. Then
-   squash-merge the release pull request. `release.yml` tags `vX.Y.Z`,
-   publishes the GitHub Release and builds the CLI. Customers take it at the
-   next 06:41 UTC run.
+5. **Promote.** Whoever owns the release (the session or person that cut it)
+   promotes it, right after its own mailer live check passes. Nobody else has
+   to approve or click anything. If `main` moved since step 2, rebase the
+   release branch first, and go back to step 3 when the code (not just the
+   changelog) changed. Promotion is one command: squash-merge the release pull
+   request at the exact commit mailer ran.
+
+   ```bash
+   gh api -X PUT repos/cloudmail-hq/cloudmail/pulls/<number>/merge \
+     -f merge_method=squash -f sha=<the release branch head mailer runs>
+   ```
+
+   GitHub refuses the merge if the head moved, so a change that mailer has
+   not run can't slip in. `release.yml` then tags `vX.Y.Z`, publishes the
+   GitHub Release and builds the CLI, and customers take it at the next
+   06:41 UTC run.
+
+   **Timing:** promote before 03:00 UTC, so the tag and the GitHub Release
+   are in place well before the customer run. Between 03:00 and 06:41 UTC,
+   hold the release until that day's run has finished, then promote.
 
 6. **Confirm.** The tag's tree matches what mailer runs
    (`git diff vX.Y.Z <release branch head>` shows nothing), the GitHub
