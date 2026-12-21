@@ -61,10 +61,13 @@ a change to what a licence covers.
   it cannot send to Slack, Telegram, Teams or ntfy connections. Turn off the
   rules that notify through those, and the event rules, before deploying an
   older version.
-- Notifications already queued for Slack, Telegram, Teams or ntfy are kept
-  but not sent while 1.29.x runs: they are retried and, after 3 days, marked
-  failed. After updating again, send any that failed with Retry in the
-  connection's recent notifications. Nothing needs deleting.
+- Let the Slack, Telegram, Teams and ntfy connections send what they have
+  queued before rolling back. 1.29.x does not send to them: with Discord
+  installed it fails each queued notification at once, otherwise after 3
+  days, and it keeps only a connection's 200 most recent finished
+  notifications. After updating again, failed ones that were kept can be sent
+  with Retry: the app lists the latest 50, and
+  `GET /api/v1/connections/:id/deliveries?limit=200` lists the rest.
 
 ## 1.29.2 - 2026-12-20
 

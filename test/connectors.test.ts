@@ -785,6 +785,16 @@ describe("ConnectorDO with the new adapters", () => {
 		expect(await discord.object.pairChats()).toMatchObject({ ok: false });
 	});
 
+	it("reports a Telegram answer that breaks off as a failure, not as no chats", async () => {
+		const c = await makeConnector({ secret: BOT, conn: connection({ adapter: "telegram" }) });
+		const broken = new Response("{}", { status: 200 });
+		Object.defineProperty(broken, "text", { value: () => Promise.reject(new Error(`body read failed for /bot${BOT}/getUpdates`)) });
+		c.answers.push(broken);
+		const result = await c.object.pairChats();
+		expect(result).toMatchObject({ ok: false });
+		expect(JSON.stringify(result)).not.toContain(BOT);
+	});
+
 	it("ntfy may call only its own topic's host", async () => {
 		const c = await makeConnector({ secret: NTFY, conn: connection({ adapter: "ntfy" }) });
 		await c.object.enqueue([{ id: "msg:1", event: EVENT }]);

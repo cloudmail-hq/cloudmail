@@ -273,7 +273,8 @@ export class ConnectorDO extends DurableObject<Env> {
 		const { telegramUpdatesRequest, chatsFromUpdates } = await import("./adapters/telegram");
 		try {
 			const response = await (this.deps.fetch ?? fetch)(telegramUpdatesRequest(token), { redirect: "manual", signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
-			const body = await response.text().catch(() => "");
+			// A body that fails to read is a failure (caught below), never "no chats".
+			const body = await response.text();
 			// Never cut and parse: a cut answer would read as "no chats".
 			if (body.length > 4 * 1024 * 1024) return { ok: false, status: 413, error: "Telegram's answer was too large to read. Try again in a minute." };
 			if (response.status === 409) {

@@ -762,7 +762,7 @@ Prefer the allowlist when an integration only ever writes to a known set of reci
 
 Rules act on mail as it arrives: where it is filed, how it is flagged, and whether a copy goes elsewhere. They run top to bottom; `stop_processing` ends the pass. They apply to new mail only.
 
-**When.** `trigger` is `received` (any new mail, the default) or `reply_received` (only replies to a message this mailbox sent, found from the message's `In-Reply-To` and `References`). Four more triggers run on mail this mailbox sent: `sent`, `bounced` (once per bounced recipient), `opened` (the first open only) and `followup_due` (a follow-up reminder came due with no reply). Their conditions look at the sent message (its recipients in `to`, its subject and so on), and they can only `notify` ([Integrations](#integrations)); the card says what happened ("Bounced: …") and who it went to. A mailbox reads its delivery ledger for them only while it has such a rule, and a new rule starts from now, not from past mail.
+**When.** `trigger` is `received` (any new mail, the default) or `reply_received` (only replies to a message this mailbox sent, found from the message's `In-Reply-To` and `References`). Four more triggers run on mail this mailbox sent: `sent`, `bounced` (once per bounced recipient), `opened` (the first open only) and `followup_due` (a follow-up reminder came due with no reply; it fires for any reminder, usually one set on sent mail). Their conditions look at the sent message (its recipients in `to`, its subject and so on), and they can only `notify` ([Integrations](#integrations)); the card says what happened ("Bounced: …") and who it went to. A mailbox reads its delivery ledger for them only while it has such a rule, and a new rule starts from now, not from past mail.
 
 **If.** Conditions are `field · operator · value`, all or any of them (`match_type`). Any `unless` condition that matches skips the rule. Text compares ignore case.
 
@@ -832,7 +832,7 @@ Webhooks let a SaaS backend or an agent react to mail without polling. Add an en
 | `message.bounced` | A permanent bounce arrived, from a DSN or the delivery reconciler. |
 | `message.opened` | The tracking pixel was loaded. |
 | `message.clicked` | A tracked link was followed (`data.detail.url` names it). |
-| `followup.due` | A follow-up reminder on sent mail came due with no reply (`data` is the sent message, `data.detail.recipient` who it went to). Sent once when the reminder fires, id `evt_followup_<email id>_<due time digits>`. Unlike other events it is handed over once and not retried if that hand-off fails (the reminder itself is already back in the inbox). |
+| `followup.due` | A follow-up reminder came due with no reply (`data` is the message the reminder was on, usually sent mail; `data.detail.recipient` who it went to). Sent once when the reminder fires, id `evt_followup_<email id>_<due time digits>`. Unlike other events it is handed over once and not retried if that hand-off fails (the reminder itself is already back in the inbox). |
 | `deliverability.warning` | A sending domain's 7-day spam complaint rate crossed 0.1%, or its bulk sending was paused at 0.3%. Sent once per rise. `data` is `{domain, level, spam_rate, complaints, delivered, window_days, bulk_paused, reason, source}` instead of a message summary. |
 | `usage.budget_exceeded` | The projected monthly Workers AI or Email Service cost passed the budget set in **Analytics → Usage**. Checked hourly, sent once per month per kind. `data` is `{kind, month, projected_usd, threshold_usd, used, unit}`. |
 
