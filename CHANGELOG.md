@@ -17,12 +17,16 @@ A release heading can carry two flags:
 <!--
 Format, read by scripts/release-notes.mjs and the licence server's release
 feed. Each release is "## X.Y.Z - YYYY-MM-DD", then optional " [security]" and
-" [manual]". A release is made by bumping "version" in package.json and adding
-its entry here in the same pull request; on merge, release.yml tags the
-repository and publishes the GitHub Release. Patch: fixes only. Minor: new
+" [manual]". Changes waiting for a release go under "## Unreleased", always
+the first heading. A release pull request (branch release/X.Y.Z) bumps
+"version" in package.json and renames them to the release's entry, after the
+code ran on our own deployment; on merge, release.yml tags the repository and
+publishes the GitHub Release. See docs/releasing.md. Patch: fixes only. Minor: new
 features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
+
+## Unreleased
 
 ## 1.31.1 - 2026-12-21
 

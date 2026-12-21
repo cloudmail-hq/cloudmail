@@ -1,0 +1,59 @@
+/**
+ * The release flow (docs/releasing.md): `main` takes a version bump only from
+ * a release pull request, after mailer has run the code. Feature pull
+ * requests add their changelog lines under `## Unreleased` instead.
+ *
+ * Checked only for pull requests in cloudmail-hq/cloudmail (GITHUB_HEAD_REF is
+ * set on `pull_request` runs). A deployment's own copy runs CI through
+ * workflow_dispatch, where none of this applies.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { parseChangelog } from "../scripts/release-notes.mjs";
+import { releaseFlowProblems } from "../scripts/release-check.mjs";
+
+const changelog = readFileSync(join(__dirname, "../CHANGELOG.md"), "utf8");
+const version = JSON.parse(readFileSync(join(__dirname, "../package.json"), "utf8")).version as string;
+const head = process.env.GITHUB_HEAD_REF ?? "";
+const ours = process.env.GITHUB_REPOSITORY === "cloudmail-hq/cloudmail";
+
+describe("release flow", () => {
+	it.runIf(ours && head !== "")(`this pull request (${head}) follows it`, () => {
+		expect(releaseFlowProblems({ branch: head, changelog, version })).toEqual([]);
+	});
+
+	it("an Unreleased section, when present, is the first heading", () => {
+		const headings = changelog.split(/\r?\n/).filter((l) => l.startsWith("## "));
+		const at = headings.indexOf("## Unreleased");
+		expect(at === -1 || at === 0).toBe(true);
+		// The parser skips it; the newest release still matches package.json.
+		expect(parseChangelog(changelog)[0].version).toBe(version);
+	});
+
+	const released = "# Changelog\n\n## 1.2.0 - 2026-12-10\n\n- x\n";
+	const pending = "# Changelog\n\n## Unreleased\n\n- y\n\n## 1.2.0 - 2026-12-10\n\n- x\n";
+	const cut = "# Changelog\n\n## Unreleased\n\n## 1.3.0 - 2026-12-20\n\n- y\n\n## 1.2.0 - 2026-12-10\n\n- x\n";
+
+	it("lets a feature branch through only with Unreleased first", () => {
+		expect(releaseFlowProblems({ branch: "fix-thing", changelog: pending, version: "1.2.0" })).toEqual([]);
+		expect(releaseFlowProblems({ branch: "fix-thing", changelog: released, version: "1.2.0" })).toEqual([
+			expect.stringMatching(/Unreleased/),
+		]);
+	});
+
+	it("lets Dependabot through, which never touches the version or the changelog", () => {
+		expect(releaseFlowProblems({ branch: "dependabot/npm_and_yarn/x-1.0.1", changelog: released, version: "1.2.0" })).toEqual([]);
+	});
+
+	it("holds a release branch to its version, with nothing left unreleased", () => {
+		expect(releaseFlowProblems({ branch: "release/1.3.0", changelog: cut, version: "1.3.0" })).toEqual([]);
+		expect(releaseFlowProblems({ branch: "release/1.3.0", changelog: released, version: "1.3.0" })).not.toEqual([]);
+		expect(releaseFlowProblems({ branch: "release/1.3.1", changelog: cut, version: "1.3.0" })).toEqual(
+			expect.arrayContaining([expect.stringMatching(/package\.json says 1\.3\.0, but the branch releases 1\.3\.1/)]),
+		);
+		expect(releaseFlowProblems({ branch: "release/1.3.0", changelog: cut.replace("## Unreleased\n", "## Unreleased\n\n- z\n"), version: "1.3.0" })).toEqual([
+			expect.stringMatching(/empty/),
+		]);
+	});
+});

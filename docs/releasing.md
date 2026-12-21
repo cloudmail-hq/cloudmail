@@ -1,0 +1,105 @@
+# Releasing cloudmail
+
+This page is for maintainers of cloudmail-hq/cloudmail. If you run your own
+copy, read [upgrade.md](upgrade.md) instead.
+
+## How a release reaches deployments
+
+A release is a tag `vX.Y.Z` on `main`. `release.yml` makes that tag, and the
+GitHub Release, on the first push to `main` that changes the `version` in
+`package.json` (with its `## X.Y.Z - YYYY-MM-DD` entry in CHANGELOG.md).
+Every deployment's **cloudmail update** workflow runs daily at 06:41 UTC. It
+takes the newest tag that matches `vX.Y.Z` exactly, and copies that opted
+into automatic merging deploy it the same morning.
+
+So merging a version bump to `main` is the same as shipping to every customer
+within a day. That is why `main` only takes a version bump from a release
+pull request, and only after our own deployment (mailer) has run that exact
+code and passed a live check.
+
+## Feature pull requests
+
+- Don't change `version` in `package.json` or `package-lock.json`.
+- Add your changelog lines under `## Unreleased`, the first heading in
+  CHANGELOG.md. Write them for customers, in the same style as the released
+  entries (`### Added`, `### Changed`, `### Fixed`, `### Security`).
+- Merge as usual (squash, checks green, reviews handled). Nothing is tagged,
+  and no deployment changes.
+
+A test (`test/release-flow.test.ts`) fails a pull request in this repository
+whose CHANGELOG.md does not start with `## Unreleased`, unless its branch is
+a release branch (`release/X.Y.Z`) or a Dependabot branch. The test cannot see
+the base branch, so it can't catch a version bump hidden below `Unreleased`.
+Don't do that.
+
+## Cutting a release
+
+1. **Choose the version.** Patch: fixes only. Minor: new features, nothing a
+   deployment must do. Major: something a deployment must do, or a change to
+   what a licence covers. Add `[security]` to the heading when it fixes a
+   security problem, and `[manual]` when it has a step to do by hand.
+
+2. **Open the release pull request** from a branch named `release/X.Y.Z`,
+   one commit on top of the current `main`:
+   - set `version` in `package.json` and the two root lines of
+     `package-lock.json` to `X.Y.Z`;
+   - in CHANGELOG.md, rename `## Unreleased` to `## X.Y.Z - YYYY-MM-DD`
+     (plus any flags), and put a new, empty `## Unreleased` above it;
+   - change nothing else.
+
+   Run `node scripts/release-check.mjs` on the branch. It checks the version
+   matches the branch name and the changelog, that the branch is one commit
+   on `origin/main`, and that nothing under `.github/workflows` changed since
+   the last release tag. A workflow change makes every updater older than
+   1.26.1 stop merging automatically, so a release must not carry one.
+
+3. **Run it on mailer first.** Update mailer to the release branch's head,
+   not to a public tag. The tag must stay local: a public `vX.Y.Z` is a
+   release, and it can't be taken back.
+
+   ```bash
+   # A clone of the public repository, with the release branch and a
+   # local-only tag on its head. The updater accepts any git URL or path.
+   git clone --reference ~/path/to/cloudmail https://github.com/cloudmail-hq/cloudmail /tmp/cm-candidate
+   cd /tmp/cm-candidate
+   git checkout -B main origin/main
+   git fetch origin release/X.Y.Z && git tag -a vX.Y.Z -m "candidate X.Y.Z" FETCH_HEAD
+   # (repeat `git tag -fa ...` after any change to the release branch)
+
+   # In a checkout of mailer's repository:
+   node scripts/update.mjs --upstream /tmp/cm-candidate --to X.Y.Z --json
+   git push origin cloudmail-update/vX.Y.Z
+   ```
+
+   Open the pull request on mailer's repository, check it the way mailer's update
+   recipe says (every wrangler.jsonc value unchanged, same migration count),
+   and merge it with a **merge commit**. Workers Builds deploys it.
+
+4. **Live check on mailer.** `GET /api/v1/health` on mailer
+   shows version `X.Y.Z`, the Worker's error count stays flat, and the
+   features the release touches work against real mail. Note what you checked
+   in the release pull request.
+
+5. **Promote.** If `main` moved since step 2, rebase the release branch, and
+   go back to step 3 when the code (not just the changelog) changed. Then
+   squash-merge the release pull request. `release.yml` tags `vX.Y.Z`,
+   publishes the GitHub Release and builds the CLI. Customers take it at the
+   next 06:41 UTC run.
+
+6. **Confirm.** The tag's tree matches what mailer runs
+   (`git diff vX.Y.Z <release branch head>` shows nothing), the GitHub
+   Release has its CLI archives, and mailer's next scheduled update finds
+   nothing new.
+
+If the live check fails, fix forward on `main` with a feature pull request
+and cut the release again; the version was never published. A release whose
+Durable Object migrations already ran on mailer can't be rolled back there,
+so fix forward on mailer too.
+
+## Known gaps
+
+- The **Deploy to Cloudflare** button deploys `main`, so a fresh install gets
+  unreleased changes while reporting the previous version.
+- Promotion is a manual step. Nothing in GitHub enforces that mailer ran the
+  code before the release pull request merges; the person or session cutting
+  the release is responsible for steps 3 and 4.
