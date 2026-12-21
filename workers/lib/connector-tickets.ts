@@ -132,6 +132,8 @@ export interface StepContext {
 	secret: string;
 	options: import("../../shared/adapters").ConnectionOptions;
 	mailboxes: string[] | null;
+	/** The connection's revision (`updatedAt`): facts learned about it are kept per revision. */
+	revision: string;
 	/** One outbound request, with the drain's timeout and host check. Throws on a network failure. */
 	send(request: Request): Promise<{ status: number; headers: Headers; body: string }>;
 	/** Strip the credential out of a message before it is stored. */
@@ -272,16 +274,21 @@ export class TicketQueue {
 		this.sql.exec(`CREATE TABLE IF NOT EXISTS ticket_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
 	}
 
-	/** Whether this connection's new issues lose their marker label (GitHub, an account that cannot push). */
-	markerDropped(): boolean {
-		return (this.sql.exec(`SELECT value FROM ticket_meta WHERE key = 'marker_dropped'`).toArray()[0] as { value?: string } | undefined)?.value === "1";
+	/**
+	 * Whether this connection's new issues lose their marker label (GitHub, an
+	 * account that cannot push). Learned for one revision of the connection:
+	 * a new token or repository (a new `updatedAt`) starts from not knowing.
+	 */
+	markerDropped(revision: string): boolean {
+		const value = (this.sql.exec(`SELECT value FROM ticket_meta WHERE key = 'marker_dropped'`).toArray()[0] as { value?: string } | undefined)?.value;
+		return value === `1:${revision}`;
 	}
 
-	/** Record what an answer showed about the marker label. */
-	setMarkerDropped(dropped: boolean): void {
+	/** Record what an answer showed about the marker label, for this revision of the connection. */
+	setMarkerDropped(dropped: boolean, revision: string): void {
 		this.sql.exec(
 			`INSERT INTO ticket_meta (key, value) VALUES ('marker_dropped', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1`,
-			dropped ? "1" : "0",
+			`${dropped ? "1" : "0"}:${revision}`,
 		);
 	}
 
@@ -510,7 +517,7 @@ export class TicketQueue {
 		const now = ctx.now();
 		switch (verdict.kind) {
 			case "ok":
-				if (verdict.markerDropped !== undefined) this.setMarkerDropped(verdict.markerDropped);
+				if (verdict.markerDropped !== undefined) this.setMarkerDropped(verdict.markerDropped, ctx.revision);
 				this.linkTicket(ticket.id, verdict.ticket, now);
 				this.finish(row, "done", now, { status: 200 });
 				return { kind: "sent", calls };
@@ -557,7 +564,7 @@ export class TicketQueue {
 				this.finish(row, "done", now, { status: 200 });
 				return { kind: "sent", calls: 1 };
 			case "none": {
-				if (this.markerDropped()) {
+				if (this.markerDropped(ctx.revision)) {
 					// The issue would not carry the label, so "none" proves nothing: a person must look.
 					this.finish(row, "failed", now, { status: 200, error: MARKER_DROPPED_REASON });
 					this.failTicket(ticket.id, now, MARKER_DROPPED_REASON);

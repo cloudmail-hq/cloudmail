@@ -488,7 +488,8 @@ async function makeTickets(
 			return true;
 		},
 	};
-	const github = fakeGitHub({ dropLabels: opts.dropLabels, public: opts.public });
+	const ghOpts = { dropLabels: opts.dropLabels, public: opts.public };
+	const github = fakeGitHub(ghOpts);
 	/** Every subrequest a pass makes: registry, licence and owner reads, the key, and requests. */
 	const calls = { registry: 0, locked: 0, owner: 0, key: 0, fetch: 0 };
 	const listed = { value: true };
@@ -555,7 +556,7 @@ async function makeTickets(
 	const resetCalls = () => {
 		for (const k of Object.keys(calls) as (keyof typeof calls)[]) calls[k] = 0;
 	};
-	return { object, make, db, state, pauses, github, linear, script, sent, tickets, jobs, dueNow, creates, searches, alarm: () => alarm, calls, subrequests, resetCalls, listed };
+	return { object, make, db, state, ghOpts, pauses, github, linear, script, sent, tickets, jobs, dueNow, creates, searches, alarm: () => alarm, calls, subrequests, resetCalls, listed };
 }
 
 describe("one conversation, one ticket", () => {
@@ -771,6 +772,30 @@ describe("review fixes", () => {
 		expect(c.github.issues).toHaveLength(3);
 	});
 
+	it("forgets that labels were dropped once the connection gets a new token or repository", async () => {
+		const c = await makeTickets({ dropLabels: true });
+		await c.object.enqueueTicket([ev()]);
+		await c.object.alarm();
+		expect(c.tickets()[0]!.state).toBe("linked");
+		// Repaired: a token that keeps labels, saved as a new revision of the connection.
+		c.ghOpts.dropLabels = false;
+		c.state.conn = { ...c.state.conn, updatedAt: "2026-12-21T01:00:00.000Z" };
+		// A timeout that never reached GitHub: the search will be empty.
+		c.script.push(async () => {
+			throw new Error("timeout");
+		});
+		await c.object.enqueueTicket([ev({ emailId: "e2", messageId: "b1@x" })]);
+		await c.object.alarm();
+		c.db.exec(`UPDATE tickets SET create_sent_at = 0`);
+		c.dueNow();
+		await c.object.alarm();
+		c.dueNow();
+		await c.object.alarm();
+		// Labels work for this revision, so an empty search means "not created": it creates once.
+		expect(c.tickets()[1]).toMatchObject({ state: "linked" });
+		expect(c.github.issues).toHaveLength(2);
+	});
+
 	it("says in the test when labels would be dropped, or the repository is public", async () => {
 		const dropped = await makeTickets({ dropLabels: true });
 		const r = await dropped.object.checkTickets();
@@ -778,7 +803,7 @@ describe("review fixes", () => {
 		expect(r.detail).toMatch(/cannot set labels/);
 		expect(r.detail).not.toMatch(/public/);
 		// Remembered: an unclear create on this connection stops instead of guessing.
-		expect(dropped.db.prepare("SELECT value FROM ticket_meta WHERE key = 'marker_dropped'").get()).toEqual({ value: "1" });
+		expect(dropped.db.prepare("SELECT value FROM ticket_meta WHERE key = 'marker_dropped'").get()).toEqual({ value: expect.stringMatching(/^1:/) });
 		const open = await makeTickets({ public: true });
 		const p = await open.object.checkTickets();
 		expect(p.detail).toMatch(/public/);

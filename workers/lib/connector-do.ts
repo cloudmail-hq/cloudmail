@@ -318,7 +318,7 @@ export class ConnectorDO extends DurableObject<Env> {
 			const answer = await this.sendTicketRequest(found.connection.adapter, secret, adapter.check(secret, found.connection.options ?? {}));
 			const result = adapter.parseCheck(answer.status, answer.headers, answer.body);
 			// The test can tell that new issues will lose their marker label: remember it, so an unclear create is never guessed.
-			if (result.ok && result.markerDropped) this.tickets.setMarkerDropped(true);
+			if (result.ok && result.markerDropped) this.tickets.setMarkerDropped(true, found.connection.updatedAt);
 			return result.ok
 				? { ok: true, status: answer.status, error: null, detail: result.detail }
 				: { ok: false, status: result.status, error: result.error.split(secret).join("…") };
@@ -747,7 +747,8 @@ export class ConnectorDO extends DurableObject<Env> {
 			// Last, right before the call: the connection may have changed (see the notify loop).
 			const fresh = await registry.getConnectionForDelivery(id);
 			budget -= 1;
-			if (!fresh || fresh.connection.updatedAt !== found.connection.updatedAt || fresh.connection.status !== "active" || !fresh.installed) {
+			// Also the preview switch (read from the environment, fixed per deployed version; checked again all the same).
+			if (!fresh || fresh.connection.updatedAt !== found.connection.updatedAt || fresh.connection.status !== "active" || !fresh.installed || !this.listed(fresh.connection.adapter)) {
 				this.tickets.release(row.id, Date.now());
 				return;
 			}
@@ -756,6 +757,7 @@ export class ConnectorDO extends DurableObject<Env> {
 				secret,
 				options: found.connection.options ?? {},
 				mailboxes: found.connection.mailboxes,
+				revision: found.connection.updatedAt,
 				send: (request) => this.sendTicketRequest(type, secret, request),
 				scrub,
 				now: () => Date.now(),
