@@ -135,8 +135,6 @@ export class WebhookDO extends DurableObject<Env> {
 	private lockedUntil = 0;
 	/** Test seam: whether background work is locked. */
 	lockedFn: (() => Promise<boolean>) | null = null;
-	/** The kind of alarm work done last, so due kinds take turns. */
-	private lastWork: AlarmWork | "" = "";
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -771,10 +769,11 @@ export class WebhookDO extends DurableObject<Env> {
 			await this.rearm();
 			return;
 		}
+		// The starting kind rotates with the clock (not with state held in this
+		// instance, which an eviction would reset), so each due kind gets turns.
 		const order = ALARM_WORK_ORDER;
-		const start = (order.indexOf(this.lastWork as AlarmWork) + 1) % order.length;
+		const start = Math.floor(now / SWITCH_EVERY_MS) % order.length;
 		const work = [...order.slice(start), ...order.slice(0, start)].find((w) => due.includes(w))!;
-		this.lastWork = work;
 		if (work === "drain") {
 			await this.drain();
 			return;

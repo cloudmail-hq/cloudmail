@@ -73,6 +73,8 @@ export class WebhookShard {
 	private engineInstance: WebhookDeliveryEngine | null = null;
 	private running: Promise<void> | null = null;
 	private again = false;
+	/** An unreported revision, also kept here in case storing it failed. */
+	private unreportedRev: number | null = null;
 
 	constructor(private readonly host: ShardHost) {}
 
@@ -212,8 +214,8 @@ export class WebhookShard {
 		if (!registry) return "unknown";
 		// A report that did not get through goes first: reading the registry's row
 		// now would overwrite what it says (a switch-off, a pause, the streak).
-		const unreported = await this.host.ctx.storage.get<number>(UNREPORTED_KEY);
-		if (unreported !== undefined && !(await this.report(endpointId, unreported))) return "unknown";
+		const unreported = this.unreportedRev ?? (await this.host.ctx.storage.get<number>(UNREPORTED_KEY));
+		if (unreported !== undefined && unreported !== null && !(await this.report(endpointId, unreported))) return "unknown";
 		let read: Awaited<ReturnType<ShardRegistry["webhookShardRow"]>>;
 		try {
 			read = await registry.webhookShardRow(endpointId);
@@ -241,11 +243,17 @@ export class WebhookShard {
 			const registry = this.host.registry();
 			if (!registry) throw new Error("no registry");
 			await registry.applyShardStatus(endpointId, rev, status);
+			this.unreportedRev = null;
 			await this.host.ctx.storage.delete(UNREPORTED_KEY);
 			return true;
 		} catch (e) {
 			console.error(`webhook shard ${endpointId}: reporting failed:`, (e as Error).message);
-			await this.host.ctx.storage.put(UNREPORTED_KEY, rev).catch(() => {});
+			// Kept in memory as well: if storing it fails too, this instance still
+			// reports before its next read (and the pass stops here either way).
+			this.unreportedRev = rev;
+			await this.host.ctx.storage.put(UNREPORTED_KEY, rev).catch((err) =>
+				console.error(`webhook shard ${endpointId}: keeping the unreported revision failed:`, (err as Error).message),
+			);
 			return false;
 		}
 	}

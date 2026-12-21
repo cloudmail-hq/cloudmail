@@ -757,12 +757,50 @@ describe("webhook delivery shards", () => {
 		for (let i = 0; i < 60; i++) await w.event(`evt_${i}`);
 		const waiting = w.endpoint("Waiting", "https://hooks.example.com/waiting");
 		advance(10 * 60_000);
-		// Drain takes one alarm; with deliveries still due, the next one moves the waiting endpoint.
-		await w.registry.alarm();
-		await w.settle();
-		expect(w.store.listDeliveries(busy.id, 100).filter((d) => d.status !== "delivered" && (d.nextAttemptAt ?? Infinity) <= Date.now()).length).toBeGreaterThan(0);
-		await w.registry.alarm();
-		await w.settle();
+		// Deliveries stay due for several alarms (60 > one drain's 50); within a few
+		// alarms, 15 s apart, the waiting endpoint still gets its turn.
+		const stillDue = () => w.store.listDeliveries(busy.id, 100).filter((d) => d.status !== "delivered" && (d.nextAttemptAt ?? Infinity) <= Date.now()).length;
+		let movedWhileDue = false;
+		for (let i = 0; i < 4 && w.store.getEndpoint(waiting.id)!.engine !== "shard"; i++) {
+			const due = stillDue() > 0;
+			await w.registry.alarm();
+			await w.settle();
+			if (w.store.getEndpoint(waiting.id)!.engine === "shard") movedWhileDue = due;
+			advance(15_000);
+		}
 		expect(w.store.getEndpoint(waiting.id)!.engine).toBe("shard");
+		expect(movedWhileDue).toBe(true);
+	});
+
+	it("still reports first when storing the unreported revision fails too", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		const s = w.shard(ep.id);
+		const storage = (s.object as unknown as { ctx: { storage: { put: (k: string, v: unknown) => Promise<void> } } }).ctx.storage;
+		const put = storage.put.bind(storage);
+		storage.put = async (k: string, v: unknown) => {
+			if (k === "webhook:unreported-rev") throw new Error("storage full");
+			return put(k, v);
+		};
+		const fail = { on: true };
+		s.object.deps = {
+			...s.object.deps,
+			shardRegistry: () => ({
+				webhookShardRow: (id: string) => w.registry.webhookShardRow(id),
+				applyShardStatus: async (id: string, rev: number, st: never) => {
+					if (fail.on) throw new Error("registry busy");
+					return w.registry.applyShardStatus(id, rev, st);
+				},
+				noteShardPending: (id: string, n: number) => w.registry.noteShardPending(id, n),
+			}),
+		};
+		w.answers.set(URL_A, 410);
+		await w.event("evt_1");
+		fail.on = false;
+		await w.event("evt_2");
+		await w.runShards();
+		expect(w.store.getEndpoint(ep.id)!.enabled).toBe(false);
+		expect(w.sent.map((r) => JSON.parse(r.body).id)).toEqual(["evt_1"]);
 	});
 });
