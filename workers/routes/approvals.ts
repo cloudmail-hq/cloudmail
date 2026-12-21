@@ -399,12 +399,14 @@ export async function serveHeldPart(
 	}
 	const headers = new Headers();
 	headers.set("Content-Type", part.type || "application/octet-stream");
-	const sanitized = part.filename.replace(/[\x00-\x1f"\\]/g, "_");
+	// `filename` must be ASCII or some browsers drop the whole header and
+	// fall back to the URL; `filename*` carries the real name.
+	const ascii = part.filename.replace(/[^\x20-\x7e]|["\\]/g, "_");
 	headers.set(
 		"Content-Disposition",
 		canServeInline(part.type, disposition)
 			? "inline"
-			: `attachment; filename="${sanitized}"; filename*=UTF-8''${encodeURIComponent(part.filename)}`,
+			: `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(part.filename)}`,
 	);
 	// Never reused from the browser cache: every read passes the route's check.
 	headers.set("Cache-Control", "no-store");
