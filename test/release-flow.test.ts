@@ -56,4 +56,13 @@ describe("release flow", () => {
 			expect.stringMatching(/empty/),
 		]);
 	});
+
+	it("refuses a release entry release.yml could not publish, or one not right below Unreleased", () => {
+		const problems = (changelog: string) => releaseFlowProblems({ branch: "release/1.3.0", changelog, version: "1.3.0" });
+		expect(problems(cut.replace("2026-12-20", "not-a-date"))).toEqual(expect.arrayContaining([expect.stringMatching(/bad release heading/)]));
+		expect(problems(cut.replace("2026-12-20", "2026-12-20 [urgent]"))).toEqual(expect.arrayContaining([expect.stringMatching(/bad release heading/)]));
+		expect(problems(cut.replace("## Unreleased\n\n", ""))).toEqual([expect.stringMatching(/start with an empty `## Unreleased`/)]);
+		const buried = "# C\n\n## Unreleased\n\n## 1.2.0 - 2026-12-10\n\n- x\n\n## 1.3.0 - 2026-12-20\n\n- y\n";
+		expect(problems(buried)).not.toEqual([]);
+	});
 });

@@ -64,16 +64,22 @@ Don't do that.
    cd /tmp/cm-candidate
    git checkout -B main origin/main
    git fetch origin release/X.Y.Z && git tag -a vX.Y.Z -m "candidate X.Y.Z" FETCH_HEAD
-   # (repeat `git tag -fa ...` after any change to the release branch)
 
    # In a checkout of mailer's repository:
    node scripts/update.mjs --upstream /tmp/cm-candidate --to X.Y.Z --json
    git push origin cloudmail-update/vX.Y.Z
    ```
 
-   Open the pull request on mailer's repository, check it the way mailer's update
-   recipe says (every wrangler.jsonc value unchanged, same migration count),
-   and merge it with a **merge commit**. Workers Builds deploys it.
+   Open the pull request on mailer's repository, check it the way mailer's
+   update recipe says (every existing wrangler.jsonc value and Durable Object
+   migration unchanged; the only new migrations are the ones this release
+   adds), and merge it with a **merge commit**. Workers Builds deploys it.
+
+   **If the candidate changes after mailer ran it** (a review fix, a rebase
+   that pulled in other code), don't reuse the version: mailer already runs
+   `X.Y.Z` and its updater would report it up to date. Nothing was published,
+   so move the release branch to the next patch version (`release/X.Y.Z+1`,
+   same steps) and run that on mailer.
 
 4. **Live check on mailer.** `GET /api/v1/health` on mailer
    shows version `X.Y.Z`, the Worker's error count stays flat, and the
@@ -84,7 +90,7 @@ Don't do that.
    promotes it, right after its own mailer live check passes. Nobody else has
    to approve or click anything. If `main` moved since step 2, rebase the
    release branch first, and go back to step 3 when the code (not just the
-   changelog) changed. Promotion is one command: squash-merge the release pull
+   changelog) changed, under the next patch version. Promotion is one command: squash-merge the release pull
    request at the exact commit mailer ran.
 
    ```bash
@@ -101,10 +107,16 @@ Don't do that.
    are in place well before the customer run. Between 03:00 and 06:41 UTC,
    hold the release until that day's run has finished, then promote.
 
-6. **Confirm.** The tag's tree matches what mailer runs
-   (`git diff vX.Y.Z <release branch head>` shows nothing), the GitHub
-   Release has its CLI archives, and mailer's next scheduled update finds
-   nothing new.
+6. **Confirm.** The published tag's tree matches what mailer runs. In a
+   fresh clone (the candidate clone has a local tag of the same name):
+
+   ```bash
+   git fetch origin refs/tags/vX.Y.Z:refs/published/vX.Y.Z
+   git diff --stat refs/published/vX.Y.Z <the release branch head mailer runs>   # nothing
+   ```
+
+   Also check that the GitHub Release has its CLI archives, and that mailer's
+   next scheduled update finds nothing new.
 
 If the live check fails, fix forward on `main` with a feature pull request
 and cut the release again; the version was never published. A release whose
