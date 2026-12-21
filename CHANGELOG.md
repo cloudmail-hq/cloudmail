@@ -28,8 +28,6 @@ a change to what a licence covers.
 
 ## Unreleased
 
-## 1.31.3 - 2026-12-21
-
 ### Fixed
 
 - **A message can no longer grow without end in the reader.** A message
