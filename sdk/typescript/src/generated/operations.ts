@@ -193,6 +193,7 @@ export const OPERATIONS = {
 	countSendApprovals: { method: "GET", path: "/api/v1/mailboxes/{mailboxId}/approvals/count" },
 	getSendApproval: { method: "GET", path: "/api/v1/mailboxes/{mailboxId}/approvals/{id}" },
 	editSendApproval: { method: "PATCH", path: "/api/v1/mailboxes/{mailboxId}/approvals/{id}" },
+	getHeldAttachment: { method: "GET", path: "/api/v1/mailboxes/{mailboxId}/approvals/{id}/messages/{m}/attachments/{a}" },
 	approveSendApproval: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/approvals/{id}/approve" },
 	reviseSendApproval: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/approvals/{id}/revise" },
 	rejectSendApproval: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/approvals/{id}/reject" },

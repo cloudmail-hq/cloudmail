@@ -183,12 +183,14 @@ describe("isHtmlResponse", () => {
 });
 
 describe("isAttachmentPath", () => {
-	it("matches the attachment download route", () => {
-		expect(
-			isAttachmentPath(
-				"/api/v1/mailboxes/a@b.com/emails/msg-1/attachments/att-1",
-			),
-		).toBe(true);
+	it("matches the attachment download routes", () => {
+		for (const path of [
+			"/api/v1/mailboxes/a@b.com/emails/msg-1/attachments/att-1",
+			"/api/v1/mailboxes/a@b.com/approvals/apr-1/messages/0/attachments/1",
+			"/held/a%40b.com/apr_1/0/1",
+		]) {
+			expect(isAttachmentPath(path), path).toBe(true);
+		}
 	});
 
 	it("does not match neighbouring routes", () => {

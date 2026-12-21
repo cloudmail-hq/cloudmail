@@ -128,6 +128,7 @@ cloudmail ai provider test corp-gw --model example/chat-small
 # Review held sends; approve sends exactly the revision you saw
 cloudmail approval list
 cloudmail approval show <approval-id>
+cloudmail approval attachment <approval-id> 0 0 --output-file ./quote.pdf   # a held attachment, by position
 cloudmail approval approve <approval-id>                 # pins the revision it fetched
 cloudmail approval approve <approval-id> --revision 2    # or the one you reviewed
 cloudmail approval revise <approval-id> --body-file fixed.html   # the asking token only

@@ -85,7 +85,7 @@ function buildCidMap(
 		// preview gathers parts from the draft and the original.
 		if (cid) {
 			const owner = (att as { email_id?: string }).email_id || emailId;
-			map.set(cid, getAttachmentUrl(mailboxId, owner, att.id, { inline: true }));
+			map.set(cid, att.url ?? getAttachmentUrl(mailboxId, owner, att.id, { inline: true }));
 		}
 	}
 	return map;

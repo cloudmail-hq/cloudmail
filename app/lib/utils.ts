@@ -3,6 +3,7 @@ import { twMerge } from "tailwind-merge";
 import type { Attachment, MailboxSettings } from "~/types";
 import { MAX_ATTACHMENT_TOTAL_RAW_BYTES } from "../../shared/limits";
 import { splitQuotedBody } from "../../shared/quoted-text";
+import { heldImagePath } from "../../shared/held-attachment";
 import { buildReplyQuote } from "../../shared/compose-quote";
 import { htmlToTextLines } from "../../shared/html-text";
 import { formatListDate as formatSharedListDate } from "../../shared/dates";
@@ -45,6 +46,27 @@ export function getAttachmentUrl(
   // Public demo: the file is made in the page, so there is no server URL.
   if (DEMO && demoHooks.attachmentUrl) return demoHooks.attachmentUrl(mailboxId, emailId, attachmentId);
   const base = `/api/v1/mailboxes/${encodeURIComponent(mailboxId)}/emails/${encodeURIComponent(emailId)}/attachments/${encodeURIComponent(attachmentId)}`;
+  return options.inline ? `${base}?disposition=inline` : base;
+}
+
+/**
+ * A held (not yet sent) message's attachment, by its position in the approval:
+ * message `messageIndex`, attachment `attachmentIndex`.
+ */
+export function getHeldAttachmentUrl(
+  mailboxId: string,
+  approvalId: string,
+  messageIndex: number,
+  attachmentIndex: number,
+  options: { inline?: boolean; sig?: string | null } = {},
+): string {
+  if (DEMO && demoHooks.heldAttachmentUrl) return demoHooks.heldAttachmentUrl(mailboxId, approvalId, messageIndex, attachmentIndex);
+  // A frame image load sends no session cookie, so a signed part loads from
+  // the signed route instead (shared/held-attachment.ts).
+  if (options.sig) {
+    return heldImagePath({ mailbox: mailboxId, approvalId, messageIndex, attachmentIndex }, options.sig);
+  }
+  const base = `/api/v1/mailboxes/${encodeURIComponent(mailboxId)}/approvals/${encodeURIComponent(approvalId)}/messages/${messageIndex}/attachments/${attachmentIndex}`;
   return options.inline ? `${base}?disposition=inline` : base;
 }
 

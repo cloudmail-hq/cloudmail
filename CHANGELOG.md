@@ -48,6 +48,22 @@ a change to what a licence covers.
   Nothing changes in how the app works, and there is nothing to do after the
   update.
 
+### Fixed
+
+- **Images in a held message show on the Approvals page.** When an agent's
+  message draws an image it attached (a `cid:` image), the approval page now
+  shows that image instead of a broken one. Images from other sites stay
+  blocked. Pictures in the message no longer appear in the list of attached
+  files.
+
+### Added
+
+- The API returns each held attachment's `disposition` and `content_id`, and
+  `GET /api/v1/mailboxes/:mailbox/approvals/:id/messages/:m/attachments/:a`
+  downloads one while the approval is pending or failed.
+  `cloudmail approval attachment`, `client.approvals.attachment()` in the
+  TypeScript SDK and `approvals.attachment()` in the Python SDK do the same.
+
 ## 1.31.1 - 2026-12-21
 
 ### Fixed

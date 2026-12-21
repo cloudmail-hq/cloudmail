@@ -82,6 +82,7 @@ var operationCommands = map[string]string{
 	"approveSendApproval":  "approval approve",
 	"rejectSendApproval":   "approval reject",
 	"retrySendApproval":    "approval retry",
+	"getHeldAttachment":    "approval attachment",
 
 	// Branding
 	"getBranding":        "branding show",

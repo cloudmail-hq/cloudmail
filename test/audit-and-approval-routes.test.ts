@@ -27,6 +27,7 @@ import { sqliteAuthStore } from "./helpers/suppression-store";
 import { prepareOutgoingHtml } from "../shared/outgoing-html";
 import { APP_VERSION } from "../shared/app-version";
 import { minorRelease } from "../shared/cli-version";
+import { handleHeldImage } from "../workers/routes/held-image";
 
 const ORIGIN = "https://mail.example.com";
 const SETUP_TOKEN = "correct-horse-battery-staple";
@@ -35,20 +36,29 @@ const SUPPORT = "support@example.com";
 
 function fakeBucket() {
 	const store = new Map<string, string>([[`mailboxes/${SUPPORT}.json`, JSON.stringify({ fromName: "Support" })]]);
+	// Binary objects (held attachments), readable as a body like R2 returns them.
+	const blobs = new Map<string, Uint8Array>();
 	return {
 		store,
+		blobs,
 		async head(key: string) {
-			return store.has(key) ? { key } : null;
+			return store.has(key) || blobs.has(key) ? { key } : null;
 		},
 		async get(key: string) {
+			const bytes = blobs.get(key);
+			if (bytes) return { body: new Response(bytes).body, size: bytes.byteLength, httpEtag: '"e"' };
 			const raw = store.get(key);
 			return raw === undefined ? null : { json: async () => JSON.parse(raw) };
 		},
-		async put(key: string, value: string) {
-			store.set(key, value);
+		async put(key: string, value: string | ArrayBuffer | Uint8Array) {
+			if (typeof value === "string") store.set(key, value);
+			else blobs.set(key, value instanceof Uint8Array ? value : new Uint8Array(value));
 		},
 		async delete(key: string | string[]) {
-			for (const k of Array.isArray(key) ? key : [key]) store.delete(k);
+			for (const k of Array.isArray(key) ? key : [key]) {
+				store.delete(k);
+				blobs.delete(k);
+			}
 		},
 		async list({ prefix = "", limit = 1000 }: { prefix?: string; limit?: number } = {}) {
 			const keys = [...store.keys()].filter((k) => k.startsWith(prefix)).sort();
@@ -116,6 +126,7 @@ function build(opts: { tracking?: boolean } = {}) {
 		DOMAINS: "example.com",
 		SETUP_TOKEN,
 		AUTH_SECRET: "test-auth-secret",
+		IMAGE_PROXY_SECRET: "test-image-proxy-secret",
 		BUCKET: bucket,
 		MAILBOX: { idFromName: (name: string) => ({ name }), get: () => stub },
 		AUTH_STORE: { idFromName: (n: string) => n, get: () => store },
@@ -124,6 +135,8 @@ function build(opts: { tracking?: boolean } = {}) {
 	const deps: AuthDeps = { getStore: () => store, isDev: false, now: () => clock.now };
 	const app = new Hono<MailboxContext>();
 	app.use("*", csrfGuard);
+	// As in workers/app.ts: the signed frame route, ahead of the session sign-in.
+	app.get("/held/:mailbox/:approval/:m/:a", (c) => handleHeldImage(c as never));
 	app.use("*", createAuthenticate(deps));
 	app.route("/api/auth", createAuthRoutes(deps));
 	app.use("*", createAuthGate(deps));
@@ -355,6 +368,48 @@ describe("approvals routes", () => {
 		// The list resolves the same way.
 		const list = (await (await h.request(BASE, { cookie })).json()) as { approvals: { id: string; thread_id: string | null }[] };
 		expect(Object.fromEntries(list.approvals.map((a) => [a.id, a.thread_id]))).toMatchObject({ [byMessageId]: "thread-1", [unknown]: null });
+	});
+
+	it("a held message's inline image loads in the cookieless frame only with its signature", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		const hermes = await token(h, cookie, "hermes-img", ["mail:read", "mail:send"]);
+		const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+		const res = await h.request(EMAILS, post({
+			...message,
+			html: '<p>Chart:</p><img src="cid:chart@x">',
+			attachments: [{ filename: "chart.png", type: "image/png", disposition: "inline", contentId: "chart@x", content: png.toString("base64") }],
+		}, { bearer: hermes.secret }));
+		expect(res.status).toBe(202);
+		const { approval_id: id } = (await res.json()) as { approval_id: string };
+
+		// Both the list the page loads and the single read carry a signature.
+		const list = (await (await h.request(`${BASE}?status=pending`, { cookie })).json()) as { approvals: { id: string; messages: { attachments: { sig?: string }[] }[] }[] };
+		const listed = list.approvals.find((a) => a.id === id)!;
+		const sig = listed.messages[0]!.attachments[0]!.sig!;
+		expect(sig).toMatch(/^\d+\.[A-Za-z0-9_-]{43}$/);
+		const one = (await (await h.request(`${BASE}/${id}`, { cookie })).json()) as { approval: { messages: { attachments: { sig?: string }[] }[] } };
+		expect(one.approval.messages[0]!.attachments[0]!.sig).toMatch(/^\d+\./);
+
+		// No cookie, as from the sandboxed frame.
+		const mb = encodeURIComponent(SUPPORT.toLowerCase());
+		const signed = await h.request(`/held/${mb}/${id}/0/0?sig=${encodeURIComponent(sig)}`);
+		expect(signed.status).toBe(200);
+		expect(signed.headers.get("content-type")).toBe("image/png");
+		expect(signed.headers.get("content-disposition")).toBe("inline");
+		expect(signed.headers.get("cache-control")).toBe("no-store");
+		expect(Buffer.from(await signed.arrayBuffer()).equals(png)).toBe(true);
+
+		// Without a signature, with another part's, or another mailbox's: nothing.
+		expect((await h.request(`/held/${mb}/${id}/0/0`)).status).toBe(404);
+		expect((await h.request(`/held/${mb}/${id}/0/1?sig=${encodeURIComponent(sig)}`)).status).toBe(404);
+		expect((await h.request(`/held/${encodeURIComponent("other@example.com")}/${id}/0/0?sig=${encodeURIComponent(sig)}`)).status).toBe(404);
+		// The API route still wants a session or token.
+		expect((await h.request(`${BASE}/${id}/messages/0/attachments/0`)).status).toBe(401);
+
+		// Once rejected, the signed URL stops working too.
+		expect((await h.request(`${BASE}/${id}/reject`, post({}, { cookie }))).status).toBe(200);
+		expect((await h.request(`/held/${mb}/${id}/0/0?sig=${encodeURIComponent(sig)}`)).status).toBe(404);
 	});
 
 	it("lists, counts, previews the stored message, approves exactly once and rejects", async () => {

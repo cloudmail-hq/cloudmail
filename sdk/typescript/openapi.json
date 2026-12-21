@@ -13849,6 +13849,93 @@
 				]
 			}
 		},
+		"/api/v1/mailboxes/{mailboxId}/approvals/{id}/messages/{m}/attachments/{a}": {
+			"get": {
+				"operationId": "getHeldAttachment",
+				"tags": [
+					"Approvals"
+				],
+				"summary": "Download an attachment of a held message",
+				"description": "`m` and `a` are positions in the approval's `messages` and that message's `attachments`, from 0. Available while the approval is pending or failed; once it is sent or rejected the stored copy is removed and this returns 404.",
+				"parameters": [
+					{
+						"name": "mailboxId",
+						"in": "path",
+						"required": true,
+						"description": "Mailbox address, e.g. support@example.com (URL-encoded).",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "m",
+						"in": "path",
+						"required": true,
+						"description": "m",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "a",
+						"in": "path",
+						"required": true,
+						"description": "a",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "disposition",
+						"in": "query",
+						"required": false,
+						"description": "Ask for inline display (honoured for safe types only).",
+						"schema": {
+							"type": "string",
+							"enum": [
+								"inline",
+								"attachment"
+							]
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Attachment bytes",
+						"content": {
+							"application/octet-stream": {
+								"schema": {
+									"type": "string",
+									"contentMediaType": "application/octet-stream"
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "mail:read",
+				"x-mailbox-capability": [
+					"read"
+				]
+			}
+		},
 		"/api/v1/mailboxes/{mailboxId}/approvals/{id}/approve": {
 			"post": {
 				"operationId": "approveSendApproval",
@@ -28315,10 +28402,29 @@
 											},
 											"type": {
 												"type": "string"
+											},
+											"disposition": {
+												"type": "string",
+												"enum": [
+													"attachment",
+													"inline"
+												]
+											},
+											"content_id": {
+												"type": [
+													"string",
+													"null"
+												],
+												"description": "For an inline part, the Content-ID the HTML shows as `cid:`."
+											},
+											"sig": {
+												"type": "string",
+												"description": "While the send can still go out: a signature that lets `GET /held/:mailbox/:id/:m/:a?sig=…` serve this part without a session, for the web app's sandboxed message frame. Expires within two days."
 											}
 										},
 										"additionalProperties": true
-									}
+									},
+									"description": "In order: the bytes of attachment `a` of message `m` are at `GET …/approvals/:id/messages/:m/attachments/:a`."
 								},
 								"send_at": {
 									"type": [

@@ -2554,6 +2554,26 @@ export interface paths {
         patch: operations["editSendApproval"];
         trace?: never;
     };
+    "/api/v1/mailboxes/{mailboxId}/approvals/{id}/messages/{m}/attachments/{a}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download an attachment of a held message
+         * @description `m` and `a` are positions in the approval's `messages` and that message's `attachments`, from 0. Available while the approval is pending or failed; once it is sent or rejected the stored copy is removed and this returns 404.
+         */
+        get: operations["getHeldAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mailboxes/{mailboxId}/approvals/{id}/approve": {
         parameters: {
             query?: never;
@@ -5810,9 +5830,16 @@ export interface components {
                 subject?: string;
                 html?: string | null;
                 text?: string | null;
+                /** @description In order: the bytes of attachment `a` of message `m` are at `GET …/approvals/:id/messages/:m/attachments/:a`. */
                 attachments?: ({
                     filename?: string;
                     type?: string;
+                    /** @enum {string} */
+                    disposition?: "attachment" | "inline";
+                    /** @description For an inline part, the Content-ID the HTML shows as `cid:`. */
+                    content_id?: string | null;
+                    /** @description While the send can still go out: a signature that lets `GET /held/:mailbox/:id/:m/:a?sig=…` serve this part without a session, for the web app's sandboxed message frame. Expires within two days. */
+                    sig?: string;
                 } & {
                     [key: string]: unknown;
                 })[];
@@ -12833,6 +12860,41 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
+        };
+    };
+    getHeldAttachment: {
+        parameters: {
+            query?: {
+                /** @description Ask for inline display (honoured for safe types only). */
+                disposition?: "inline" | "attachment";
+            };
+            header?: never;
+            path: {
+                /** @description Mailbox address, e.g. support@example.com (URL-encoded). */
+                mailboxId: string;
+                /** @description Resource id. */
+                id: string;
+                /** @description m */
+                m: string;
+                /** @description a */
+                a: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Attachment bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     approveSendApproval: {

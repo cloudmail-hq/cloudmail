@@ -1,9 +1,10 @@
 package api
 
 import (
-	"io"
 	"context"
 	"fmt"
+	"io"
+	"strconv"
 	"strings"
 
 	"github.com/cloudmail-hq/cloudmail/cli/internal/fail"
@@ -565,4 +566,25 @@ func (c *Client) DownloadAttachment(
 		return nil, "", err
 	}
 	return resp.Bytes, resp.Header.Get("Content-Type"), nil
+}
+
+// DownloadHeldAttachment streams attachment `attachment` of held message
+// `message` in approval approvalID into w: positions from 0, as `approval show`
+// lists them. Streamed, like DownloadOriginal: a held part can be larger than
+// the ceiling on ordinary responses. The server answers 404 once the approval
+// is sent or rejected.
+func (c *Client) DownloadHeldAttachment(
+	ctx context.Context, mailbox, approvalID string, message, attachment int, w io.Writer,
+) (int64, string, error) {
+	if err := requireMailbox(mailbox); err != nil {
+		return 0, "", err
+	}
+	if err := requireID("approval", approvalID); err != nil {
+		return 0, "", err
+	}
+	if message < 0 || attachment < 0 {
+		return 0, "", fail.Usagef("message and attachment positions start at 0")
+	}
+	return c.Download(ctx, mailboxPath(mailbox, "approvals", approvalID, "messages",
+		strconv.Itoa(message), "attachments", strconv.Itoa(attachment)), nil, w)
 }

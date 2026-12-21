@@ -159,8 +159,9 @@ export function securityHeadersFor(options: {
 
 /** Path pattern for the attachment download route. */
 export function isAttachmentPath(pathname: string): boolean {
-	return /^\/api\/v1\/mailboxes\/[^/]+\/emails\/[^/]+\/attachments\/[^/]+$/.test(
-		pathname,
+	return (
+		/^\/api\/v1\/mailboxes\/[^/]+\/(?:emails\/[^/]+\/attachments\/[^/]+|approvals\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+)$/.test(pathname) ||
+		/^\/held\/[^/]+\/[^/]+\/[^/]+\/[^/]+$/.test(pathname)
 	);
 }
 

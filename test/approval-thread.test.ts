@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { conversationLayout, heldAsEmail, searchWithoutApproval } from "../app/lib/approval-thread";
+import { conversationLayout, heldAsEmail, isDrawnImage, searchWithoutApproval } from "../app/lib/approval-thread";
 import { resolveHeldConversation } from "../workers/durableObject/references";
-import { present, withConversations } from "../workers/routes/approvals";
+import { heldAttachmentAt, present, withConversations } from "../workers/routes/approvals";
+import { prepareEmailHtml } from "../app/lib/email-html";
 import type { ApprovalRecord } from "../workers/durableObject/approvals";
 import type { Email } from "../app/types";
 
@@ -70,7 +71,7 @@ describe("heldAsEmail", () => {
 	};
 
 	it("builds a draft-folder Email from the held message", () => {
-		const out = heldAsEmail(approval, held, 2);
+		const out = heldAsEmail(approval, held, 2, "sales@example.com");
 		expect(out.id).toBe("held:apr_1:2");
 		expect(out.folder_id).toBe("draft");
 		expect(out.sender).toBe("sales@example.com");
@@ -82,22 +83,67 @@ describe("heldAsEmail", () => {
 		expect(out.date).toBe(approval.created_at);
 		expect(out.body).toBe("<p>Hi</p>");
 		expect(out.thread_id).toBe("t1");
-		// Held attachments carry only a name and a type, so none are passed on.
+		// A file is listed by name under the card, not passed on.
 		expect(out.attachments).toEqual([]);
 	});
 
+	it("resolves a cid: image through the approval's attachment route and keeps remote images blocked", () => {
+		const out = heldAsEmail(
+			approval,
+			{
+				...held,
+				html: '<p>Chart:</p><img src="cid:chart@x"><img src="https://images.example/a.png" width="300" height="200">',
+				attachments: [
+					{ filename: "a.pdf", type: "application/pdf", disposition: "attachment", content_id: null },
+					{ filename: "chart.png", type: "image/png", disposition: "inline", content_id: "<chart@x>" },
+				],
+			},
+			1,
+			"sales@example.com",
+		);
+		expect(out.attachments).toHaveLength(1);
+		const url = "/api/v1/mailboxes/sales%40example.com/approvals/apr_1/messages/1/attachments/1?disposition=inline";
+		expect(out.attachments![0]).toMatchObject({ content_id: "chart@x", disposition: "inline", url });
+		const prepared = prepareEmailHtml(out.body, { mailboxId: "sales@example.com", emailId: out.id, attachments: out.attachments, allowRemoteImages: false });
+		expect(prepared.html).toContain(`src="${url}"`);
+		expect(prepared.html).not.toContain("cid:chart@x");
+		// Withheld: the address is kept only as `data-blocked-src`, never as `src`.
+		expect(prepared.html).not.toMatch(/(?<!-)src="https:\/\/images\.example/);
+		expect(prepared.html).toContain('data-blocked-src="https://images.example/a.png"');
+		expect(prepared.blockedRemoteCount).toBe(1);
+	});
+
+	it("passes on only the inline images the body draws", () => {
+		const out = heldAsEmail(
+			approval,
+			{
+				...held,
+				html: '<img src="cid:chart@x">',
+				attachments: [
+					{ filename: "unused.png", type: "image/png", disposition: "inline", content_id: "unused@x" },
+					{ filename: "list.csv", type: "text/csv", disposition: "inline", content_id: "chart@x" },
+					{ filename: "chart.png", type: "image/png", disposition: "inline", content_id: "chart@x" },
+				],
+			},
+			0,
+			"sales@example.com",
+		);
+		expect(out.attachments!.map((a) => a.filename)).toEqual(["chart.png"]);
+		expect(out.attachments![0]!.url).toContain("/messages/0/attachments/2?");
+	});
+
 	it("dates a revised message by its revision and takes a bare from address", () => {
-		const out = heldAsEmail({ ...approval, revised_at: "2026-12-02T10:00:00.000Z" }, { ...held, from: "x@example.com" }, 0);
+		const out = heldAsEmail({ ...approval, revised_at: "2026-12-02T10:00:00.000Z" }, { ...held, from: "x@example.com" }, 0, "sales@example.com");
 		expect(out.date).toBe("2026-12-02T10:00:00.000Z");
 		expect(out.sender).toBe("x@example.com");
 		expect(out.sender_name).toBeNull();
 	});
 
 	it("escapes a plain-text body and keeps its lines", () => {
-		const out = heldAsEmail(approval, { ...held, html: null, text: "Hi <Bob>,\n\nSee you & bye" }, 0);
+		const out = heldAsEmail(approval, { ...held, html: null, text: "Hi <Bob>,\n\nSee you & bye" }, 0, "sales@example.com");
 		expect(out.body).toContain("Hi &lt;Bob&gt;,\n\nSee you &amp; bye");
 		expect(out.body).toMatch(/^<pre /);
-		expect(heldAsEmail(approval, { ...held, html: null, text: null }, 0).body).toContain("(empty body)");
+		expect(heldAsEmail(approval, { ...held, html: null, text: null }, 0, "sales@example.com").body).toContain("(empty body)");
 	});
 });
 
@@ -144,6 +190,39 @@ describe("present: thread context", () => {
 		const batch = present(record([message({ threadId: "t1", inReplyTo: "o" }), message({ threadId: "t1", inReplyTo: "o" })]), at);
 		expect(batch.thread_id).toBeNull();
 		expect(batch.in_reply_to).toBeNull();
+	});
+});
+
+describe("isDrawnImage", () => {
+	const drawn = new Set(["chart@x"]);
+	it("is true only for an inline image the body refers to", () => {
+		expect(isDrawnImage({ filename: "c.png", type: "image/png", disposition: "inline", content_id: "<Chart@X>" }, drawn)).toBe(true);
+		// Inline but never drawn: the reviewer must still see it listed.
+		expect(isDrawnImage({ filename: "d.png", type: "image/png", disposition: "inline", content_id: "other@x" }, drawn)).toBe(false);
+		// Drawn id, but not an image.
+		expect(isDrawnImage({ filename: "c.csv", type: "text/csv", disposition: "inline", content_id: "chart@x" }, drawn)).toBe(false);
+		expect(isDrawnImage({ filename: "c.png", type: "image/png", disposition: "attachment", content_id: "chart@x" }, drawn)).toBe(false);
+		expect(isDrawnImage({ filename: "c.png", type: "image/png", disposition: "inline", content_id: "  " }, drawn)).toBe(false);
+	});
+});
+
+describe("heldAttachmentAt", () => {
+	const part = { key: "held/apr_1/0/1", filename: "chart.png", type: "image/png", disposition: "inline" as const, contentId: "chart@x" };
+	const row = { payload: { type: "batch", batch: { messages: [{ attachments: [{ ...part, key: "held/apr_1/0/0" }, part] }] } } };
+
+	it("finds a stored part by position", () => {
+		expect(heldAttachmentAt(row, "0", "1")).toEqual(part);
+	});
+
+	it("refuses positions that are not plain numbers, out of range, or keys outside the stash", () => {
+		expect(heldAttachmentAt(row, "0", "2")).toBeNull();
+		expect(heldAttachmentAt(row, "1", "0")).toBeNull();
+		expect(heldAttachmentAt(row, "0", "-1")).toBeNull();
+		expect(heldAttachmentAt(row, "0", "1e0")).toBeNull();
+		expect(heldAttachmentAt(row, "__proto__", "0")).toBeNull();
+		const outside = { payload: { batch: { messages: [{ attachments: [{ ...part, key: "attachments/e1/a1/x.png" }] }] } } };
+		expect(heldAttachmentAt(outside, "0", "0")).toBeNull();
+		expect(heldAttachmentAt({ payload: { type: "enrollment" } }, "0", "0")).toBeNull();
 	});
 });
 

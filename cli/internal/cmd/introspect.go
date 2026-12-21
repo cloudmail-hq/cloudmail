@@ -290,6 +290,7 @@ var readCommands = map[string]bool{
 	"analytics engagement":    true,
 	"analytics inbound":       true,
 	"analytics overview":      true,
+	"approval attachment":     true,
 	"approval count":          true,
 	"ask":                     true,
 	"auth deployment":         true,

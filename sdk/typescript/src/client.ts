@@ -570,6 +570,18 @@ class ApprovalsResource extends Resource {
 	}
 
 	/**
+	 * Download attachment `attachment` of held message `message` (positions from
+	 * 0, in `messages` and its `attachments`): an unread `Response`. 404 once
+	 * the approval is sent or rejected.
+	 */
+	attachment(mailbox: string, id: string, message: number, attachment: number, opts: { disposition?: "inline" | "attachment" } = {}) {
+		return this.download("getHeldAttachment", {
+			params: { mailboxId: mailbox, id, m: String(message), a: String(attachment) },
+			query: { disposition: opts.disposition },
+		});
+	}
+
+	/**
 	 * Held sends across every mailbox the caller can read (up to 50), newest
 	 * first. Each item names its `mailbox` and `approval_url`.
 	 */

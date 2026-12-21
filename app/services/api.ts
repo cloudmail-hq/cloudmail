@@ -612,7 +612,9 @@ export interface HeldMessage {
 	subject: string;
 	html: string | null;
 	text: string | null;
-	attachments: { filename: string; type: string }[];
+	/** `disposition` and `content_id` come from newer Workers: an inline part is a `cid:` image in the body. */
+	/** `sig`: lets the sandboxed message frame load the part from `/held/…` without a session. */
+	attachments: { filename: string; type: string; disposition?: "attachment" | "inline"; content_id?: string | null; sig?: string }[];
 	send_at: string | null;
 	bulk: boolean;
 }

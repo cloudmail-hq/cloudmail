@@ -43,6 +43,7 @@ import { recordDeploymentOrigin } from "./lib/deployment-origin";
 import { licenceGate } from "./lib/licence-gate";
 import { maybePingDeployment, maybeRefreshLicence } from "./lib/licence";
 import { handleImageProxy } from "./lib/image-proxy";
+import { handleHeldImage } from "./routes/held-image";
 import { rateLimitGuard } from "./lib/rate-limit";
 import { resolvePrincipal } from "./lib/mailbox";
 import { serverTiming, timedMiddleware } from "./lib/server-timing";
@@ -291,6 +292,13 @@ app.get("/img/:sig", (c) => {
 		ownDomains: getZones(c.env).map((z) => z.domain.toLowerCase()),
 	});
 });
+
+/**
+ * A held message's attachment, for the sandboxed frame on the Approvals page.
+ * Signed like `/img/`, for the same reason: the frame sends no session cookie.
+ * See ./routes/held-image.ts.
+ */
+app.get("/held/:mailbox/:approval/:m/:a", (c) => handleHeldImage(c as never));
 
 /**
  * Authentication: establish who is calling.
