@@ -81,6 +81,8 @@ export const SHARD_FALLBACK_MS = 15 * 60_000;
 export const SHARD_HOLD_MS = 60 * 60_000;
 /** Shard clean-ups (a deleted endpoint, a deleted mailbox) per invocation. */
 const CLEANUP_BATCH = 10;
+/** With no shard binding, a clean-up waits this long before the next try. */
+const CLEANUP_NO_BINDING_RETRY_MS = 60 * 60_000;
 /** Paused shards looked at per cron tick, each at most once a day, so their held deliveries expire. */
 const KICK_PAUSED_SHARDS = 5;
 const KICK_PAUSED_EVERY_MS = 24 * 60 * 60_000;
@@ -549,8 +551,9 @@ export class WebhookDO extends DurableObject<Env> {
 
 	/**
 	 * Set where endpoints should run. `legacy` moves them all back at once:
-	 * new events queue here, events not yet handed over too, and each shard
-	 * still sends what it already has.
+	 * new events queue here, events never offered to a shard too, and each
+	 * shard still sends what it already has. An event offered to a shard whose
+	 * answer was lost keeps being offered to it (it may hold it already).
 	 */
 	async setEngineTarget(target: WebhookEngineTarget): Promise<WebhookEngineState> {
 		await this.ctx.storage.put(ENGINE_TARGET_KEY, target);
@@ -603,13 +606,18 @@ export class WebhookDO extends DurableObject<Env> {
 		// this one, which decides when the shard answers.
 		const due = this.store.outboxDue(now, HANDOVER_ENDPOINTS, HANDOVER_PER_ENDPOINT, HANDOVER_LEASE_MS);
 		await Promise.all(
-			[...due].map(async ([endpointId, rows]) => {
-				const ids = rows.map((r) => r.id);
-				// Moved back to legacy (a roll back, a fall back) since these were queued.
+			[...due].map(async ([endpointId, claimed]) => {
+				let rows = claimed;
+				// Moved back to legacy (a roll back) since these were queued: those
+				// never offered to the shard go home; any offered before keep going to
+				// the shard, which may already hold them and sends what it has.
 				if (this.store.getEndpoint(endpointId)?.engine !== "shard") {
-					this.store.outboxToLegacy(endpointId, now, ids);
-					return;
+					const fresh = rows.filter((r) => r.attempts === 0).map((r) => r.id);
+					if (fresh.length > 0) this.store.outboxToLegacy(endpointId, now, fresh);
+					rows = rows.filter((r) => r.attempts > 0);
+					if (rows.length === 0) return;
 				}
+				const ids = rows.map((r) => r.id);
 				try {
 					const shard = this.shard(endpointId);
 					if (!shard) throw new Error("no shard binding");
@@ -620,15 +628,19 @@ export class WebhookDO extends DurableObject<Env> {
 					// The shard has them, whatever happened here meanwhile.
 					this.store.outboxAck(ids);
 				} catch (e) {
+					// Ambiguous: the shard may have taken them before the answer was
+					// lost. So they are offered again (the shard drops repeats), and
+					// only a shard unreachable for the whole fall-back window loses them
+					// to this object's queue.
 					const at = Date.now();
 					const oldest = this.store.outboxOldest(endpointId) ?? at;
-					if (this.store.getEndpoint(endpointId)?.engine !== "shard") {
-						this.store.outboxToLegacy(endpointId, at, ids);
-					} else if (at - oldest >= SHARD_FALLBACK_MS) {
-						this.store.setEngine(endpointId, "legacy", {
-							holdUntil: at + SHARD_HOLD_MS,
-							note: `Its shard did not take events for ${Math.round(SHARD_FALLBACK_MS / 60_000)} minutes: ${(e as Error).message}`.slice(0, 300),
-						});
+					if (at - oldest >= SHARD_FALLBACK_MS) {
+						if (this.store.getEndpoint(endpointId)?.engine === "shard") {
+							this.store.setEngine(endpointId, "legacy", {
+								holdUntil: at + SHARD_HOLD_MS,
+								note: `Its shard did not take events for ${Math.round(SHARD_FALLBACK_MS / 60_000)} minutes: ${(e as Error).message}`.slice(0, 300),
+							});
+						}
 						const moved = this.store.outboxToLegacy(endpointId, at, ids) + this.store.outboxToLegacy(endpointId, at);
 						console.error(`webhook ${endpointId}: shard unreachable, ${moved} events queued here instead`);
 					} else {
@@ -654,11 +666,15 @@ export class WebhookDO extends DurableObject<Env> {
 		for (const task of this.store.shardCleanupDue(now, CLEANUP_BATCH)) {
 			try {
 				const shard = this.shard(task.endpointId);
-				if (shard) {
-					if (task.action === "purge") await shard.whPurge();
-					else if (task.action === "kick") await shard.whKick(task.endpointId);
-					else await shard.whForgetMailbox(task.endpointId, task.arg ?? "");
+				// No binding (removed, or not exposed yet): kept, and tried again
+				// hourly, so the shard is cleaned when it can be reached again.
+				if (!shard) {
+					this.store.shardCleanupDefer(task.id, now + CLEANUP_NO_BINDING_RETRY_MS);
+					continue;
 				}
+				if (task.action === "purge") await shard.whPurge();
+				else if (task.action === "kick") await shard.whKick(task.endpointId);
+				else await shard.whForgetMailbox(task.endpointId, task.arg ?? "");
 				this.store.shardCleanupDone(task.id);
 			} catch (e) {
 				const wait = HANDOVER_RETRY_MS[Math.min(task.attempts, HANDOVER_RETRY_MS.length - 1)];

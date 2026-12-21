@@ -114,6 +114,8 @@ function world() {
 	const unreachable = new Set<string>();
 	/** A shard method held open until its gate resolves (to make calls overlap). */
 	const gates = new Map<string, Promise<void>>();
+	/** Methods that do their work, then fail as if the answer were lost. */
+	const answerLost = new Set<string>();
 	const shard = (endpointId: string) => {
 		let s = shards.get(endpointId);
 		if (!s) {
@@ -140,7 +142,9 @@ function world() {
 					if (unreachable.has(endpointId)) throw new Error("shard unreachable");
 					const gate = gates.get(prop);
 					if (gate) await gate;
-					return (value as (...a: unknown[]) => unknown).apply(target, args);
+					const result = await (value as (...a: unknown[]) => unknown).apply(target, args);
+					if (answerLost.has(prop)) throw new Error("connection reset after the call");
+					return result;
 				};
 			},
 		});
@@ -203,7 +207,7 @@ function world() {
 		await settle();
 	}
 
-	return { registry, store, shards, shard, unreachable, gates, onRequest, sent, answers, settle, runRegistry, runShards, endpoint, event, reg };
+	return { registry, store, shards, shard, unreachable, gates, answerLost, onRequest, sent, answers, settle, runRegistry, runShards, endpoint, event, reg };
 }
 
 describe("webhook delivery shards", () => {
@@ -339,17 +343,20 @@ describe("webhook delivery shards", () => {
 		await w.event("evt_1");
 		await w.runRegistry();
 		await w.runShards();
-		// An event accepted but not handed over yet.
+		// An event whose hand-over failed: it may have reached the shard, so it stays the shard's.
 		w.unreachable.add(ep.id);
 		await w.event("evt_2");
 		w.unreachable.delete(ep.id);
 
 		const state = await w.registry.setEngineTarget("legacy");
-		expect(state).toMatchObject({ target: "legacy", endpoints: { legacy: 1, shard: 0 }, handingOver: 0 });
+		expect(state).toMatchObject({ target: "legacy", endpoints: { legacy: 1, shard: 0 }, handingOver: 1 });
 		w.answers.set(URL_A, 200);
+		advance(20_000);
 		await w.runRegistry();
-		// evt_2 went out from the registry.
-		expect(w.store.listDeliveries(ep.id).find((d) => d.eventId === "evt_2")?.status).toBe("delivered");
+		await w.runShards();
+		// evt_2 went out once, from the shard, not from the registry.
+		expect((await w.registry.listDeliveries(ep.id)).find((d) => d.eventId === "evt_2")?.status).toBe("delivered");
+		expect(w.store.listDeliveries(ep.id).find((d) => d.eventId === "evt_2")).toBeUndefined();
 		// evt_1 retries from the shard on its own alarm.
 		advance(10 * 60_000);
 		await w.runShards();
@@ -551,5 +558,43 @@ describe("webhook delivery shards", () => {
 		expect((await w.registry.getEngine()).handingOver).toBe(1);
 		await w.registry.forgetMailbox("gone@x.com");
 		expect((await w.registry.getEngine()).handingOver).toBe(0);
+	});
+
+	it("sends once when a shard took a hand-over but its answer was lost, and a roll back came", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		w.answerLost.add("whEnqueue");
+		await w.event("evt_1");
+		// The shard has it (and sends it); the registry heard a failure and keeps it to offer again.
+		expect((await w.registry.getEngine()).handingOver).toBe(1);
+		w.answerLost.delete("whEnqueue");
+		await w.registry.setEngineTarget("legacy");
+		// Offered before, so not moved home: it may already be in the shard.
+		expect((await w.registry.getEngine()).handingOver).toBe(1);
+		advance(60_000);
+		await w.runRegistry();
+		await w.runShards();
+		expect((await w.registry.getEngine()).handingOver).toBe(0);
+		expect(w.sent.filter((r) => JSON.parse(r.body).id === "evt_1")).toHaveLength(1);
+		expect(w.store.listDeliveries(ep.id).filter((d) => d.eventId === "evt_1")).toHaveLength(0);
+	});
+
+	it("keeps a shard clean-up while the shard binding is missing, and runs it when it is back", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		await w.event("evt_1");
+		await w.runShards();
+		const binding = w.registry.shardFor;
+		w.registry.shardFor = () => null;
+		await w.registry.deleteEndpoint(ep.id);
+		await w.settle();
+		const tables = () => w.shards.get(ep.id)!.db.prepare(`SELECT name FROM sqlite_master WHERE name = 'webhook_deliveries'`).all();
+		expect(tables()).toHaveLength(1);
+		w.registry.shardFor = binding;
+		advance(61 * 60_000);
+		await w.runRegistry();
+		expect(tables()).toHaveLength(0);
 	});
 });

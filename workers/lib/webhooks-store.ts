@@ -1179,9 +1179,11 @@ export class WebhookStore {
 
 	/**
 	 * A shard's report of what its sends did to the endpoint (failure streak,
-	 * switched off, paused). Applied only when the row has not changed since
-	 * the shard read it (`rev`): a person's change made meanwhile wins, and the
-	 * shard reads it before its next send. Returns whether it was applied.
+	 * switched off, paused). Taken whole when the row has not changed since the
+	 * shard read it (`rev`). Otherwise only a switch-off or pause it made is
+	 * taken, and only if nobody changed the endpoint's settings after it made
+	 * it (`updated_at`): a person's later change, such as turning it back on or
+	 * adopting it, wins, and the shard reads it before its next send.
 	 */
 	applyShardStatus(id: string, rev: number, status: ShardStatus): ShardStatusResult {
 		return this.transaction(() => {
@@ -1378,8 +1380,9 @@ export class WebhookStore {
 
 	/**
 	 * Queue an endpoint's waiting hand-overs here instead, as ordinary
-	 * deliveries (a shard that cannot be reached, or a switch back to legacy).
-	 * Returns how many were queued.
+	 * deliveries. With `ids`, exactly those (the caller holds their lease: a
+	 * shard that cannot be reached). Without, only rows never offered to a
+	 * shard and not leased (a switch back to legacy). Returns how many were queued.
 	 */
 	outboxToLegacy(endpointId: string, now: number, ids?: number[]): number {
 		return this.transaction(() => {
@@ -1391,8 +1394,12 @@ export class WebhookStore {
 							endpointId,
 							JSON.stringify(ids),
 						)
-					: this.sql.exec(
-							`SELECT * FROM webhook_shard_outbox WHERE endpoint_id = ? AND (lease_until IS NULL OR lease_until <= ?) ORDER BY id ASC`,
+					: // Only rows never offered to a shard: an offer that failed may still
+						// have reached it (its answer lost), and the shard sends what it has,
+						// so those keep going to the shard until the fall back takes them.
+						this.sql.exec(
+							`SELECT * FROM webhook_shard_outbox
+							  WHERE endpoint_id = ? AND attempts = 0 AND (lease_until IS NULL OR lease_until <= ?) ORDER BY id ASC`,
 							endpointId,
 							now,
 						)
@@ -1427,6 +1434,16 @@ export class WebhookStore {
 	/** Switched off: events not yet handed over are dropped, as queued ones are failed. */
 	outboxDiscard(endpointId: string): void {
 		this.sql.exec(`DELETE FROM webhook_shard_outbox WHERE endpoint_id = ?`, endpointId);
+	}
+
+	/** How many hand-overs wait for this endpoint, offered to its shard before or not. */
+	outboxCounts(endpointId: string): { offered: number; fresh: number } {
+		const row = this.one(
+			`SELECT SUM(CASE WHEN attempts > 0 THEN 1 ELSE 0 END) AS offered, SUM(CASE WHEN attempts = 0 THEN 1 ELSE 0 END) AS fresh
+			   FROM webhook_shard_outbox WHERE endpoint_id = ?`,
+			endpointId,
+		);
+		return { offered: Number(row?.offered ?? 0), fresh: Number(row?.fresh ?? 0) };
 	}
 
 	/** When the oldest hand-over for this endpoint was queued, or null. */
