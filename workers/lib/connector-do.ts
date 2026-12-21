@@ -22,6 +22,9 @@ import { OWNER_CHECK_RETRY_MS, OwnerCheckCache, checkEndpointOwner } from "./web
 import { backgroundLocked } from "./licence";
 import { webhookStub } from "./webhooks";
 import type { ConnectionForDelivery } from "./connections-store";
+import type { EnqueueInput, ForwardedEvent, WebhookDelivery } from "./webhooks-store";
+import { WebhookShard, type ShardHost, type ShardRegistry } from "./webhook-shard";
+import type { RetryResult } from "./webhook-engine";
 
 /** Requests per alarm. */
 export const SEND_BATCH = 20;
@@ -107,6 +110,9 @@ export interface ConnectorDeps {
 	keyMaterial?: () => Promise<string>;
 	locked?: () => Promise<boolean>;
 	ownerVerdict?: (owner: ConnectionForDelivery["owner"], mailboxes: string[] | null) => Promise<"ok" | "lost" | "unknown">;
+	/** A webhook shard's registry and engine seams (./webhook-shard.ts). */
+	shardRegistry?: () => ShardRegistry | null;
+	shardEngine?: ShardHost["engine"];
 }
 
 export class ConnectorDO extends DurableObject<Env> {
@@ -114,9 +120,65 @@ export class ConnectorDO extends DurableObject<Env> {
 	/** Test seams; production uses the defaults. */
 	deps: ConnectorDeps = {};
 	private readonly owners = new OwnerCheckCache((owner, mailboxes) => checkEndpointOwner(this.env, owner, mailboxes));
+	/**
+	 * When this object is a webhook endpoint's delivery shard
+	 * (`idFromName("webhook:<endpoint id>")`), its work. A connection's object
+	 * never becomes one.
+	 */
+	private readonly shard: WebhookShard;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
+		this.ensureSchema();
+		this.shard = new WebhookShard({
+			ctx,
+			env,
+			registry: () =>
+				this.deps.shardRegistry ? this.deps.shardRegistry() : ((webhookStub(env) as unknown as ShardRegistry | null) ?? null),
+			engine: () => this.deps.shardEngine?.(),
+		});
+	}
+
+	// ── Webhook shard (./webhook-shard.ts) ──────────────────────────
+
+	private shardHost(): WebhookShard {
+		return this.shard;
+	}
+
+	async whPing(endpointId: string): Promise<{ ok: true; pending: number }> {
+		return this.shardHost().ping(endpointId);
+	}
+
+	async whEnqueue(endpointId: string, items: ForwardedEvent[]): Promise<{ queued: number }> {
+		return this.shardHost().enqueue(endpointId, items);
+	}
+
+	async whGetDelivery(endpointId: string, deliveryId: string): Promise<WebhookDelivery | null> {
+		return this.shardHost().getDelivery(endpointId, deliveryId);
+	}
+
+	async whListDeliveries(endpointId: string, limit?: number): Promise<WebhookDelivery[]> {
+		return this.shardHost().listDeliveries(endpointId, limit);
+	}
+
+	async whRetry(endpointId: string, deliveryId: string): Promise<RetryResult | null> {
+		return this.shardHost().retry(endpointId, deliveryId);
+	}
+
+	async whSendTest(endpointId: string, event: EnqueueInput): Promise<WebhookDelivery | null> {
+		return this.shardHost().sendTest(endpointId, event);
+	}
+
+	async whKick(endpointId: string): Promise<void> {
+		return this.shardHost().kick(endpointId);
+	}
+
+	async whForgetMailbox(endpointId: string, mailbox: string): Promise<void> {
+		return this.shardHost().forgetMailbox(endpointId, mailbox);
+	}
+
+	async whPurge(): Promise<void> {
+		await this.shardHost().purge();
 		this.ensureSchema();
 	}
 
@@ -335,6 +397,10 @@ export class ConnectorDO extends DurableObject<Env> {
 	}
 
 	async alarm(): Promise<void> {
+		if (await this.shardHost().isShard()) {
+			await this.shardHost().alarm();
+			return;
+		}
 		await this.drain();
 	}
 

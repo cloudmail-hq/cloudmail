@@ -800,6 +800,20 @@ class WebhooksResource(_Resource):
         body = self._client._json("POST", f"/api/v1/webhooks/{_seg(webhook_id)}/adopt", json={})
         return Webhook.model_validate(body["webhook"])
 
+    def engine(self) -> Dict[str, Any]:
+        """getWebhookEngine (administrators): how webhooks are sent.
+
+        `target` is "shard" (each endpoint its own queue, the default) or
+        "legacy" (the shared queue); `pending` and `handingOver` show what is
+        still on its way.
+        """
+        return (self._client._json("GET", "/api/v1/webhooks/engine") or {}).get("engine", {})
+
+    def set_engine(self, target: str) -> Dict[str, Any]:
+        """setWebhookEngine (administrators): "legacy" moves every endpoint back at once (the roll back)."""
+        body = self._client._json("PUT", "/api/v1/webhooks/engine", json={"target": target})
+        return (body or {}).get("engine", {})
+
 
 class ApprovalsResource(_Resource):
     def list(self, mailbox: str, *, status: Optional[str] = None, limit: Optional[int] = None) -> List[SendApproval]:

@@ -291,6 +291,8 @@ describe("MCP tool gating", () => {
 			"bulk_update",
 			"list_webhooks",
 			"test_webhook",
+			// Administrators only (isAdminFor webhooks:manage, no mailbox-limited token).
+			"get_webhook_engine",
 			"list_sequences",
 			"create_template",
 			"update_template",

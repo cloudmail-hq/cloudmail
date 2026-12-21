@@ -14,28 +14,18 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../types";
 import {
-	OWNER_LOST_ACCESS_REASON,
 	WebhookStore,
 	type CreateEndpointInput,
-	type DueDelivery,
 	type UpdateEndpointInput,
 	type EnqueueInput,
+	type ShardStatus,
 	type WebhookDelivery,
 	type WebhookEndpoint,
-	type WebhookNotice,
+	type WebhookEngine,
 } from "./webhooks-store";
-import { attemptDelivery } from "./webhooks-deliver";
 import { backgroundLocked } from "./licence";
-import { OWNER_CHECK_RETRY_MS, OwnerCheckCache, checkEndpointOwner, type OwnerVerdict } from "./webhooks-access";
-import {
-	noticeReached,
-	noticeWorthRetrying,
-	notifyWebhookTrouble,
-	webhookHost,
-	type WebhookNoticeResult,
-	type WebhookTrouble,
-} from "./webhooks-notice";
-import { recordAudit } from "./audit";
+import { WebhookDeliveryEngine, type RetryResult } from "./webhook-engine";
+import { endpointOfShardDelivery, shardName } from "./webhook-shard";
 import type { WebhookEventType } from "../../shared/webhooks";
 import {
 	STREAM_GATE_REFRESH_MS,
@@ -61,25 +51,62 @@ import { ADAPTER_TYPES, type AdapterType, type Connection } from "../../shared/a
 const GATE_KEY = "automation:gate";
 const GATE_PUSH_KEY = "automation:gate-push";
 
-/** Deliveries sent per drain pass. Sends run in parallel within a batch. */
-const DRAIN_BATCH = 10;
-/** Passes per alarm, so a large backlog yields rather than running unbounded. */
-const DRAIN_PASSES = 5;
 /** While the licence is locked, how often to look again. */
 const LICENCE_PAUSE_MS = 10 * 60 * 1000;
 
-/**
- * What a manual retry did. `sent`: one attempt was made, or one already under
- * way is reported. Otherwise nothing went out: `paused`, the owner lost access
- * and an administrator must adopt the endpoint; `owner_check_failed`, the
- * owner's access could not be read, so try again shortly; `locked`, the
- * licence is locked or its state could not be read.
- */
-export type RetryOutcome = "sent" | "paused" | "owner_check_failed" | "locked";
+export { noticeOutcome, type RetryOutcome, type RetryResult } from "./webhook-engine";
 
-export interface RetryResult {
-	outcome: RetryOutcome;
-	delivery: WebhookDelivery | null;
+/**
+ * Which engine endpoints should run on (design §7). `shard`, the default:
+ * the registry's alarm moves endpoints to their own shards one at a time.
+ * `legacy`: every endpoint goes back to this object's queue at once (the
+ * rollback); deliveries already in a shard still go out from there.
+ */
+export type WebhookEngineTarget = WebhookEngine;
+export const ENGINE_TARGET_KEY = "webhooks:engine-target";
+
+/** Endpoints moved to a shard per alarm, and the pause between moves. */
+const SWITCH_EVERY_MS = 15_000;
+/** Events handed to shards per invocation (one request per endpoint). */
+const HANDOVER_ENDPOINTS = 20;
+const HANDOVER_PER_ENDPOINT = 100;
+/** A failed hand-over is tried again after this long, growing to 10 minutes. */
+const HANDOVER_RETRY_MS = [15_000, 60_000, 5 * 60_000, 10 * 60_000];
+/**
+ * A shard that has not taken an endpoint's events for this long: they are
+ * queued here instead, and the endpoint goes back to `legacy` for a while.
+ */
+export const SHARD_FALLBACK_MS = 15 * 60_000;
+/** After a fall back, the endpoint is not moved to a shard again for this long. */
+export const SHARD_HOLD_MS = 60 * 60_000;
+/** Shard clean-ups (a deleted endpoint, a deleted mailbox) per invocation. */
+const CLEANUP_BATCH = 10;
+/** Paused shards looked at per cron tick, so their held deliveries expire. */
+const KICK_PAUSED_SHARDS = 10;
+
+/** What the operator sees of the move to shards. */
+export interface WebhookEngineState {
+	target: WebhookEngineTarget;
+	/** Whether shards can be used here (the CONNECTORS binding exists). */
+	available: boolean;
+	endpoints: { legacy: number; shard: number };
+	/** Deliveries waiting in this object's queue, and in shards (as they last reported). */
+	pending: { legacy: number; shard: number };
+	/** Events accepted but not yet handed to a shard. */
+	handingOver: number;
+}
+
+/** What the registry asks of a shard (ConnectorDO's `wh*` methods). */
+interface ShardStub {
+	whPing(endpointId: string): Promise<{ ok: true; pending: number }>;
+	whEnqueue(endpointId: string, items: { eventId: string; type: WebhookEventType; mailbox: string; payload: string; createdAt: number }[]): Promise<{ queued: number }>;
+	whGetDelivery(endpointId: string, deliveryId: string): Promise<WebhookDelivery | null>;
+	whListDeliveries(endpointId: string, limit?: number): Promise<WebhookDelivery[]>;
+	whRetry(endpointId: string, deliveryId: string): Promise<RetryResult | null>;
+	whSendTest(endpointId: string, event: EnqueueInput): Promise<WebhookDelivery | null>;
+	whKick(endpointId: string): Promise<void>;
+	whForgetMailbox(endpointId: string, mailbox: string): Promise<void>;
+	whPurge(): Promise<void>;
 }
 
 export class WebhookDO extends DurableObject<Env> {
@@ -90,8 +117,10 @@ export class WebhookDO extends DurableObject<Env> {
 	/** The automation gate and its push progress; undefined until first read from storage. */
 	private gate: AutomationGate | null | undefined = undefined;
 	private gatePush: GatePushState | null = null;
-	/** Owner authority verdicts, reused for a minute. See ./webhooks-access.ts. */
-	private readonly owners = new OwnerCheckCache((owner, mailboxes) => checkEndpointOwner(this.env, owner, mailboxes));
+	/** Sends this object's own (`legacy`) deliveries. See ./webhook-engine.ts. */
+	private readonly engine: WebhookDeliveryEngine;
+	/** Test seam: the shard for an endpoint. */
+	shardFor: ((endpointId: string) => ShardStub | null) | null = null;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -99,6 +128,7 @@ export class WebhookDO extends DurableObject<Env> {
 			this.store = new WebhookStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
 			this.connections = new ConnectionStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
 		});
+		this.engine = new WebhookDeliveryEngine({ env, store: () => this.store, waitUntil: (p) => ctx.waitUntil(p) });
 	}
 
 	// ── Endpoints ──────────────────────────────────────────────────
@@ -119,6 +149,9 @@ export class WebhookDO extends DurableObject<Env> {
 
 	async updateEndpoint(id: string, patch: UpdateEndpointInput): Promise<WebhookEndpoint | null> {
 		const updated = this.store.updateEndpoint(id, patch);
+		// Switched off: what waits to be handed to its shard goes too (its shard
+		// fails its own queue when it next reads the endpoint).
+		if (updated && !updated.enabled) this.store.outboxDiscard(id);
 		await this.gateChanged();
 		await this.rearm();
 		return updated;
@@ -129,9 +162,13 @@ export class WebhookDO extends DurableObject<Env> {
 	}
 
 	async deleteEndpoint(id: string): Promise<boolean> {
+		const shardUsed = this.store.shardUsed(id);
 		const deleted = this.store.deleteEndpoint(id);
+		// Its shard empties itself at its next pass; told now too, and retried.
+		if (deleted && shardUsed) this.store.addShardCleanup(id, "purge", null, Date.now());
 		await this.gateChanged();
 		await this.rearm();
+		if (deleted && shardUsed) this.ctx.waitUntil(this.runShardCleanups());
 		return deleted;
 	}
 
@@ -148,9 +185,18 @@ export class WebhookDO extends DurableObject<Env> {
 
 	/** A mailbox was deleted. See `WebhookStore.forgetMailbox`. */
 	async forgetMailbox(mailbox: string): Promise<{ deleted: string[]; updated: string[] }> {
-		const result = this.store.forgetMailbox(mailbox, Date.now());
+		const now = Date.now();
+		// Shards that may hold this mailbox's deliveries, read before the rows go.
+		const shards = this.store.shardEndpointIds();
+		const result = this.store.forgetMailbox(mailbox, now);
+		const deleted = new Set(result.deleted);
+		for (const id of shards) {
+			if (deleted.has(id)) this.store.addShardCleanup(id, "purge", null, now);
+			else this.store.addShardCleanup(id, "forget", mailbox.toLowerCase(), now);
+		}
 		await this.gateChanged();
 		await this.rearm();
+		if (shards.length > 0) this.ctx.waitUntil(this.runShardCleanups());
 		return result;
 	}
 
@@ -342,16 +388,18 @@ export class WebhookDO extends DurableObject<Env> {
 
 	/**
 	 * Queue events and start sending in the background. Returns as soon as the
-	 * rows are written, before any HTTP happens.
+	 * rows are written, before any HTTP happens. An endpoint on a shard gets
+	 * its events handed over from the outbox, in the background as well.
 	 */
 	async enqueue(events: EnqueueInput[]): Promise<{ queued: number }> {
 		let queued = 0;
 		for (const event of events) queued += this.store.enqueue(event);
 		if (queued > 0) {
 			// Alarm first, so the rows are covered even if this object is evicted
-			// before the background drain gets to them.
+			// before the background work gets to them.
 			await this.rearm();
 			this.ctx.waitUntil(this.drain());
+			if (this.store.outboxNextAt() !== null) this.ctx.waitUntil(this.handOver());
 		}
 		return { queued };
 	}
@@ -359,123 +407,67 @@ export class WebhookDO extends DurableObject<Env> {
 	/**
 	 * Send a test payload to one endpoint now and report what happened. Sample
 	 * data only, so the owner check does not apply: whoever presses the button
-	 * may manage the endpoint, which the route checked.
+	 * may manage the endpoint, which the route checked. An endpoint on a shard
+	 * is tested through its shard, the path its real deliveries take.
 	 */
 	async sendTest(endpointId: string, event: EnqueueInput): Promise<WebhookDelivery | null> {
+		const endpoint = this.store.getEndpoint(endpointId);
+		if (!endpoint) return null;
+		if (endpoint.engine === "shard") {
+			const shard = this.shard(endpointId);
+			if (shard) return shard.whSendTest(endpointId, event);
+		}
 		const id = this.store.createTestDelivery(endpointId, event);
 		if (!id) return null;
-		return (await this.sendNow(id, false))?.delivery ?? null;
+		try {
+			return (await this.engine.sendNow(id, false))?.delivery ?? null;
+		} finally {
+			await this.rearm();
+		}
 	}
 
 	/**
 	 * Re-send one delivery now, whatever its state. Real mail, so the owner
 	 * must still hold the endpoint's authority; if not, it is paused and
-	 * nothing is sent. The outcome says whether anything went out.
+	 * nothing is sent. The outcome says whether anything went out. A shard's
+	 * delivery (its id names the endpoint) is retried by that shard.
 	 */
 	async retryDelivery(deliveryId: string): Promise<RetryResult | null> {
-		return this.sendNow(deliveryId, true);
-	}
-
-	async getDelivery(id: string): Promise<WebhookDelivery | null> {
-		return this.store.getDelivery(id);
-	}
-
-	async listDeliveries(endpointId: string, limit?: number): Promise<WebhookDelivery[]> {
-		return this.store.listDeliveries(endpointId, limit);
-	}
-
-	/** Null when there is no such delivery. */
-	private async sendNow(deliveryId: string, checkOwner: boolean): Promise<RetryResult | null> {
-		const current = this.store.getDelivery(deliveryId);
-		if (!current) return null;
-		const now = () => ({ delivery: this.store.getDelivery(deliveryId) });
-		// Locked: report the delivery as it stands, send nothing.
-		if (await backgroundLocked(this.env)) return { outcome: "locked", ...now() };
-		if (checkOwner) {
-			const verdict = await this.ownerVerdict(current.endpointId, Date.now());
-			// Paused, or the grant could not be read: send nothing now, and say which.
-			if (verdict === "lost") return { outcome: "paused", ...now() };
-			if (verdict === "unknown") return { outcome: "owner_check_failed", ...now() };
-		}
-		const due = this.store.claimOne(deliveryId, Date.now());
-		// Already being sent by the scheduler; report its current state.
-		if (!due) return { outcome: "sent", ...now() };
+		const sharded = endpointOfShardDelivery(deliveryId);
+		if (sharded) return (await this.shard(sharded)?.whRetry(sharded, deliveryId)) ?? null;
 		try {
-			await this.attempt(due);
+			return await this.engine.sendNow(deliveryId, true);
 		} finally {
 			await this.rearm();
 		}
-		return { outcome: "sent", ...now() };
 	}
 
-	/** One attempt, filed, with the owner and admins told if the endpoint is in trouble. */
-	private async attempt(due: DueDelivery): Promise<void> {
-		const outcome = await attemptDelivery(due);
-		const at = Date.now();
-		const result = this.store.recordAttempt(due.id, outcome, at);
-		if (result?.notice) this.tell(due.endpointId, result.notice, result.delivery.lastError, at);
+	async getDelivery(id: string): Promise<WebhookDelivery | null> {
+		const sharded = endpointOfShardDelivery(id);
+		if (sharded) {
+			if (!this.store.getEndpoint(sharded)) return null;
+			return (await this.shard(sharded)?.whGetDelivery(sharded, id)) ?? null;
+		}
+		return this.store.getDelivery(id);
 	}
 
 	/**
-	 * Whether the endpoint's owner still holds its authority. `lost` pauses it
-	 * (once) and tells the administrators.
+	 * The endpoint's newest deliveries: this object's log and, once it has
+	 * used a shard, the shard's, merged newest first.
 	 */
-	private async ownerVerdict(endpointId: string, now: number): Promise<OwnerVerdict> {
-		const endpoint = this.store.getEndpoint(endpointId);
-		const owner = this.store.getEndpointOwner(endpointId);
-		if (!endpoint || !owner) return "lost";
-		// Already paused: held until adopted, no need to ask again.
-		if (endpoint.pausedAt !== null) return "lost";
-		const verdict = await this.owners.verdict(owner, endpoint.mailboxes, now);
-		if (verdict === "lost" && this.store.pauseEndpoint(endpointId, OWNER_LOST_ACCESS_REASON, now)) {
-			this.tell(endpointId, "paused", null, now);
+	async listDeliveries(endpointId: string, limit?: number): Promise<WebhookDelivery[]> {
+		const own = this.store.listDeliveries(endpointId, limit);
+		if (!this.store.shardUsed(endpointId)) return own;
+		let theirs: WebhookDelivery[] = [];
+		try {
+			theirs = (await this.shard(endpointId)?.whListDeliveries(endpointId, limit)) ?? [];
+		} catch (e) {
+			console.error(`webhook ${endpointId}: reading its shard's log failed:`, (e as Error).message);
 		}
-		return verdict;
-	}
-
-	/**
-	 * Background notice and audit entry; never throws, never delays a send.
-	 * `at` is when the store decided to tell (it set `failing_notice_at` to it).
-	 */
-	private tell(endpointId: string, trouble: WebhookNotice | WebhookTrouble, lastError: string | null, at: number): void {
-		const endpoint = this.store.getEndpoint(endpointId);
-		if (!endpoint) return;
-		const notice = notifyWebhookTrouble(this.env, { endpoint, trouble, lastError }).catch(
-			(): WebhookNoticeResult => ({ emailed: 0, pushed: 0, failed: true }),
-		);
-		if (trouble === "failing") {
-			this.ctx.waitUntil(
-				notice.then((result) => {
-					// Reached nobody because a send failed: forget it was sent, so
-					// the next failed attempt tries again.
-					if (noticeWorthRetrying(result)) this.store.clearFailingNotice(endpointId, at);
-				}),
-			);
-			return;
-		}
-		// A pause or switch-off happens once, so there is no next time to try
-		// again; the audit entry says whether anyone was told.
-		this.ctx.waitUntil(
-			notice
-				.then((result) =>
-					recordAudit(this.env.BUCKET, {
-						action: trouble === "disabled" ? "webhook.disable" : "webhook.pause",
-						actor: null,
-						actorRole: "system",
-						mailboxId: null,
-						target: endpoint.id,
-						detail: {
-							webhook: endpoint.id,
-							name: endpoint.name,
-							host: webhookHost(endpoint.url),
-							mailboxes: endpoint.mailboxes === null ? "all" : endpoint.mailboxes.join(","),
-							reason: trouble === "disabled" ? endpoint.disabledReason : endpoint.pausedReason,
-							notice: noticeOutcome(result),
-						},
-					}),
-				)
-				.catch(() => {}),
-		);
+		const cap = Math.max(1, Math.min(limit ?? 50, 100));
+		return [...own, ...theirs]
+			.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1))
+			.slice(0, cap);
 	}
 
 	/** Send everything that is due, then arm the alarm for the next one. */
@@ -489,44 +481,7 @@ export class WebhookDO extends DurableObject<Env> {
 			return;
 		}
 		try {
-			try {
-				const failed = this.store.failHeldDeliveries(Date.now());
-				if (failed > 0) console.error(`webhook: ${failed} deliveries held by a paused endpoint expired unsent`);
-			} catch (e) {
-				console.error("webhook: expiring held deliveries failed:", (e as Error).message);
-			}
-			for (let pass = 0; pass < DRAIN_PASSES; pass++) {
-				const now = Date.now();
-				const batch = this.store.claimDue(now, DRAIN_BATCH);
-				if (batch.length === 0) break;
-				// One owner check per endpoint per batch.
-				const verdicts = new Map<string, Promise<OwnerVerdict>>();
-				const verdictFor = (endpointId: string) => {
-					let v = verdicts.get(endpointId);
-					if (!v) {
-						v = this.ownerVerdict(endpointId, now);
-						verdicts.set(endpointId, v);
-					}
-					return v;
-				};
-				await Promise.all(
-					batch.map(async (due) => {
-						try {
-							const verdict = await verdictFor(due.endpointId);
-							if (verdict === "unknown") {
-								// Could not tell: ask again in a few minutes, count nothing.
-								this.store.deferDeliveries([due.id], Date.now() + OWNER_CHECK_RETRY_MS);
-								return;
-							}
-							// Paused: `pauseEndpoint` gave the claim back; it waits for adoption.
-							if (verdict === "lost") return;
-							await this.attempt(due);
-						} catch (e) {
-							console.error(`webhook: attempt for ${due.id} failed:`, (e as Error).message);
-						}
-					}),
-				);
-			}
+			await this.engine.drainDue();
 		} catch (e) {
 			console.error("webhook: drain failed:", (e as Error).message);
 		} finally {
@@ -534,14 +489,164 @@ export class WebhookDO extends DurableObject<Env> {
 		}
 	}
 
+	// ── Delivery shards (./webhook-shard.ts) ───────────────────────
+
+	private shard(endpointId: string): ShardStub | null {
+		if (this.shardFor) return this.shardFor(endpointId);
+		const ns = (this.env as unknown as { CONNECTORS?: DurableObjectNamespace }).CONNECTORS;
+		if (!ns) return null;
+		return ns.get(ns.idFromName(shardName(endpointId))) as unknown as ShardStub;
+	}
+
+	private shardsAvailable(): boolean {
+		return this.shardFor !== null || Boolean((this.env as unknown as { CONNECTORS?: unknown }).CONNECTORS);
+	}
+
+	/** A shard reads its endpoint before every pass: the whole row and its revision. */
+	async webhookShardRow(endpointId: string): Promise<{ row: Record<string, unknown>; rev: number } | null> {
+		const row = this.store.exportEndpointRow(endpointId);
+		if (!row) return null;
+		return { row, rev: Number(row.rev ?? 0) };
+	}
+
+	/** A shard reports what its sends did. Ignored when the endpoint changed since it read it. */
+	async applyShardStatus(endpointId: string, rev: number, status: ShardStatus): Promise<boolean> {
+		const before = this.store.getEndpoint(endpointId);
+		const applied = this.store.applyShardStatus(endpointId, rev, status);
+		// Switched off or paused by its shard: the gate may change.
+		if (applied && before && (before.enabled !== status.enabled || (before.pausedAt === null) !== (status.pausedAt === null))) {
+			await this.gateChanged();
+		}
+		return applied;
+	}
+
+	async getEngine(): Promise<WebhookEngineState> {
+		const summary = this.store.engineSummary();
+		return {
+			target: await this.engineTarget(),
+			available: this.shardsAvailable(),
+			endpoints: { legacy: summary.legacy, shard: summary.shard },
+			pending: { legacy: summary.legacyPending, shard: summary.shardPending },
+			handingOver: summary.handingOver,
+		};
+	}
+
+	/**
+	 * Set where endpoints should run. `legacy` moves them all back at once:
+	 * new events queue here, events not yet handed over too, and each shard
+	 * still sends what it already has.
+	 */
+	async setEngineTarget(target: WebhookEngineTarget): Promise<WebhookEngineState> {
+		await this.ctx.storage.put(ENGINE_TARGET_KEY, target);
+		if (target === "legacy") {
+			const now = Date.now();
+			for (const endpoint of this.store.listEndpoints()) {
+				if (endpoint.engine !== "shard") continue;
+				this.store.setEngine(endpoint.id, "legacy", { note: "Moved back by an administrator" });
+				this.store.outboxToLegacy(endpoint.id, now);
+			}
+		}
+		await this.rearm();
+		return this.getEngine();
+	}
+
+	private async engineTarget(): Promise<WebhookEngineTarget> {
+		return (await this.ctx.storage.get<string>(ENGINE_TARGET_KEY)) === "legacy" ? "legacy" : "shard";
+	}
+
+	/**
+	 * Move one endpoint to its shard, when the target says so. The shard is
+	 * reached first; only then does the switch happen, atomically, here.
+	 * Events queued before stay in this object's queue and drain from here.
+	 */
+	private async switchOne(now: number): Promise<boolean> {
+		if (!this.shardsAvailable() || (await this.engineTarget()) !== "shard") return false;
+		const id = this.store.nextEndpointToShard(now);
+		if (!id) return false;
+		try {
+			await this.shard(id)!.whPing(id);
+			this.store.setEngine(id, "shard");
+			console.log(`webhook ${id}: now sent from its own shard`);
+		} catch (e) {
+			this.store.setEngine(id, "legacy", { holdUntil: now + SHARD_HOLD_MS, note: `Its shard could not be reached: ${(e as Error).message}`.slice(0, 300) });
+			console.error(`webhook ${id}: its shard could not be reached; staying here for now:`, (e as Error).message);
+		}
+		return true;
+	}
+
+	/**
+	 * Hand waiting events to their shards: one request per endpoint. An
+	 * endpoint whose shard has not taken them for {@link SHARD_FALLBACK_MS}
+	 * falls back: its events are queued here and it stays here for a while.
+	 */
+	private async handOver(): Promise<void> {
+		const now = Date.now();
+		const due = this.store.outboxDue(now, HANDOVER_ENDPOINTS, HANDOVER_PER_ENDPOINT);
+		await Promise.all(
+			[...due].map(async ([endpointId, rows]) => {
+				const ids = rows.map((r) => r.id);
+				try {
+					const shard = this.shard(endpointId);
+					if (!shard) throw new Error("no shard binding");
+					await shard.whEnqueue(
+						endpointId,
+						rows.map((r) => ({ eventId: r.eventId, type: r.type, mailbox: r.mailbox, payload: r.payload, createdAt: r.createdAt })),
+					);
+					this.store.outboxAck(ids);
+				} catch (e) {
+					const oldest = this.store.outboxOldest(endpointId) ?? now;
+					if (now - oldest >= SHARD_FALLBACK_MS) {
+						const moved = this.store.outboxToLegacy(endpointId, now);
+						this.store.setEngine(endpointId, "legacy", {
+							holdUntil: now + SHARD_HOLD_MS,
+							note: `Its shard did not take events for ${Math.round(SHARD_FALLBACK_MS / 60_000)} minutes: ${(e as Error).message}`.slice(0, 300),
+						});
+						console.error(`webhook ${endpointId}: shard unreachable, ${moved} events queued here instead`);
+					} else {
+						const attempts = Math.max(...rows.map((r) => r.attempts));
+						this.store.outboxDefer(ids, now + HANDOVER_RETRY_MS[Math.min(attempts, HANDOVER_RETRY_MS.length - 1)]);
+					}
+				}
+			}),
+		);
+		// Queued here by a fall back: send them.
+		if (this.store.nextWakeAt() !== null && this.store.nextWakeAt()! <= Date.now()) this.ctx.waitUntil(this.drain());
+		await this.rearm();
+	}
+
+	/** Purge deleted endpoints' shards and forget deleted mailboxes in them. Never throws. */
+	private async runShardCleanups(): Promise<void> {
+		const now = Date.now();
+		for (const task of this.store.shardCleanupDue(now, CLEANUP_BATCH)) {
+			try {
+				const shard = this.shard(task.endpointId);
+				if (shard) {
+					if (task.action === "purge") await shard.whPurge();
+					else await shard.whForgetMailbox(task.endpointId, task.arg ?? "");
+				}
+				this.store.shardCleanupDone(task.id);
+			} catch (e) {
+				const wait = HANDOVER_RETRY_MS[Math.min(task.attempts, HANDOVER_RETRY_MS.length - 1)];
+				this.store.shardCleanupDefer(task.id, now + wait);
+				console.error(`webhook ${task.endpointId}: shard ${task.action} failed:`, (e as Error).message);
+			}
+		}
+		await this.rearm().catch(() => {});
+	}
+
 	private async rearm(): Promise<void> {
-		const deliveries = this.store.nextWakeAt();
-		const push = this.gatePush && !this.gatePush.done ? this.gatePush.nextAt : null;
-		const next = deliveries === null ? push : push === null ? deliveries : Math.min(deliveries, push);
-		if (next === null) {
+		const times = [
+			this.store.nextWakeAt(),
+			this.gatePush && !this.gatePush.done ? this.gatePush.nextAt : null,
+			this.store.outboxNextAt(),
+			this.store.shardCleanupNextAt(),
+			await this.switchWakeAt(),
+		].filter((t): t is number => t !== null);
+		if (times.length === 0) {
 			await this.ctx.storage.deleteAlarm();
 			return;
 		}
+		const next = Math.min(...times);
 		const now = Date.now();
 		const current = await this.ctx.storage.getAlarm();
 		// Keep an earlier alarm that is still in the future; replace a missing,
@@ -552,16 +657,50 @@ export class WebhookDO extends DurableObject<Env> {
 		}
 	}
 
+	/** When the next endpoint may move to a shard, or null when none will. */
+	private async switchWakeAt(): Promise<number | null> {
+		if (!this.shardsAvailable() || (await this.engineTarget()) !== "shard") return null;
+		const now = Date.now();
+		if (this.store.nextEndpointToShard(now)) {
+			const last = (await this.ctx.storage.get<number>("webhooks:last-switch")) ?? 0;
+			return Math.max(now, last + SWITCH_EVERY_MS);
+		}
+		return this.store.nextEngineHoldAt();
+	}
+
+	/**
+	 * One kind of work per invocation, so each gets the whole subrequest
+	 * budget: a gate push, then due deliveries, then hand-overs, clean-ups,
+	 * and moving the next endpoint to its shard. The alarm comes back for the rest.
+	 */
 	async alarm(): Promise<void> {
-		// A gate push due now runs alone, so this invocation's subrequests go to
-		// it; deliveries due as well get the alarm that `rearm` sets next.
 		await this.loadGate();
-		if (gatePushDue(this.gatePush, Date.now())) {
+		const now = Date.now();
+		if (gatePushDue(this.gatePush, now)) {
 			await this.continueGatePush();
 			await this.rearm();
 			return;
 		}
-		await this.drain();
+		const due = this.store.nextWakeAt();
+		if (due !== null && due <= now) {
+			await this.drain();
+			return;
+		}
+		const handover = this.store.outboxNextAt();
+		if (handover !== null && handover <= now) {
+			await this.handOver();
+			return;
+		}
+		const cleanup = this.store.shardCleanupNextAt();
+		if (cleanup !== null && cleanup <= now) {
+			await this.runShardCleanups();
+			return;
+		}
+		const switchAt = await this.switchWakeAt();
+		if (switchAt !== null && switchAt <= now && (await this.switchOne(now))) {
+			await this.ctx.storage.put("webhooks:last-switch", now);
+		}
+		await this.rearm();
 	}
 
 	/**
@@ -584,18 +723,17 @@ export class WebhookDO extends DurableObject<Env> {
 		} catch (e) {
 			console.error("webhook: expiring held deliveries failed:", (e as Error).message);
 		}
+		// The same for paused endpoints' shards, a few per tick.
+		const paused = this.store.listEndpoints().filter((e) => e.pausedAt !== null && this.store.shardUsed(e.id));
+		for (const endpoint of paused.slice(0, KICK_PAUSED_SHARDS)) {
+			try {
+				await this.shard(endpoint.id)?.whKick(endpoint.id);
+			} catch (e) {
+				console.error(`webhook ${endpoint.id}: kicking its shard failed:`, (e as Error).message);
+			}
+		}
 		const next = this.store.nextWakeAt();
 		if (next !== null && next <= Date.now()) await this.drain();
 		else await this.rearm();
 	}
-}
-
-/**
- * The `notice` field of a `webhook.disable` or `webhook.pause` audit entry:
- * `sent`, `nobody to tell` (no recipient, sender or push subscription), or
- * `failed` (every channel that was tried failed).
- */
-export function noticeOutcome(result: WebhookNoticeResult): "sent" | "nobody to tell" | "failed" {
-	if (noticeReached(result)) return "sent";
-	return result.failed ? "failed" : "nobody to tell";
 }

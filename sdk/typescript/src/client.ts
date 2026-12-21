@@ -447,6 +447,23 @@ class WebhooksResource extends Resource {
 	adopt(id: string) {
 		return this.call("adoptWebhook", { params: { id } });
 	}
+
+	/**
+	 * Administrators: how webhooks are sent. `target` is `shard` (each
+	 * endpoint its own queue, the default) or `legacy` (the shared queue);
+	 * `pending` and `handingOver` show what is still on its way.
+	 */
+	engine() {
+		return this.call("getWebhookEngine");
+	}
+
+	/**
+	 * Administrators: `legacy` moves every endpoint back to the shared queue
+	 * at once (the roll back); `shard` lets them move to their own queues again.
+	 */
+	setEngine(target: "shard" | "legacy") {
+		return this.call("setWebhookEngine", { body: { target } });
+	}
 }
 
 export type ApprovalStatus = "pending" | "sending" | "sent" | "sent_unconfirmed" | "rejected" | "failed" | "all";

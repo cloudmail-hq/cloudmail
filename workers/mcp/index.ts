@@ -2917,6 +2917,24 @@ export class EmailMCP extends McpAgent<Env> {
 			},
 		);
 
+		this.server.tool(
+			"get_webhook_engine",
+			"Administrators: how webhooks are sent. target is shard (each endpoint its own queue, the default since 1.31.0) or legacy (the shared queue); pending and handingOver show deliveries still on their way. Changing it is in the app's API and CLI (cloudmail webhook engine --set).",
+			{},
+			ANNOTATIONS.readOnly,
+			async (_args, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				const stub = webhookStub(env);
+				if (!stub) return mcpError("Webhooks are not configured on this deployment.");
+				if (!canManageWebhooks(who.principal)) return mcpError("Not permitted: you cannot manage webhooks.");
+				if (!isAdminFor(who.principal, "webhooks:manage") || who.principal.token?.mailboxes) {
+					return mcpError("Only an administrator can see how webhooks are sent (not with a mailbox-limited token).");
+				}
+				return mcpText({ engine: await stub.getEngine() });
+			},
+		);
+
 		// ── Integrations (adapters and connections) ────────────────
 		// Same authority as webhooks: canManageWebhooks for the whole area,
 		// canManageEndpoint for the mailboxes a connection covers, and an

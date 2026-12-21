@@ -156,6 +156,46 @@ webhooks.post("/", async (c) => {
 	return c.json({ webhook: endpoint, secret }, 201);
 });
 
+/**
+ * Which engine sends webhooks (design §7): `shard` (each endpoint has its own
+ * queue, the default) or `legacy` (one shared queue, the way to roll back).
+ * Administrators only, and not with a token limited to some mailboxes: it
+ * changes every endpoint. Registered before `/:id` so "engine" is not an id.
+ */
+function engineAdmin(c: AppContext): Response | null {
+	const principal = c.var.principal;
+	if (!isAdminFor(principal, "webhooks:manage") || principal.token?.mailboxes) {
+		return c.json({ error: "Only an administrator can see or change how webhooks are sent (not with a mailbox-limited token)", code: "admin_required" }, 403);
+	}
+	return null;
+}
+
+webhooks.get("/engine", async (c) => {
+	const denied = engineAdmin(c);
+	if (denied) return denied;
+	return c.json({ engine: await webhookStub(c.env)!.getEngine() });
+});
+
+webhooks.put("/engine", async (c) => {
+	const denied = engineAdmin(c);
+	if (denied) return denied;
+	const body = (await readJson(c)) as { target?: unknown } | null;
+	const target = body?.target;
+	if (target !== "shard" && target !== "legacy") {
+		return c.json({ error: 'target: must be "shard" or "legacy"', code: "invalid_target" }, 400);
+	}
+	const engine = await webhookStub(c.env)!.setEngineTarget(target);
+	const principal = c.var.principal;
+	await recordAuditDeferred(c, {
+		action: "webhook.engine",
+		actor: principal.identity?.id ?? null,
+		actorRole: auditActorRole(principal, null),
+		mailboxId: null,
+		detail: { target, ...credentialDetail(principal) },
+	});
+	return c.json({ engine });
+});
+
 /** Retry one delivery. Registered before `/:id` so "deliveries" is not an id. */
 webhooks.post("/deliveries/:deliveryId/retry", async (c) => {
 	const stub = webhookStub(c.env)!;

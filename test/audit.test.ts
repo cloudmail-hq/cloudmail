@@ -644,6 +644,21 @@ describe("recording through real requests", () => {
 		expect(res.status).toBe(422);
 	});
 
+	it("gives a trigger-only rule update refused in storage the event_rule_actions code", async () => {
+		const { request } = buildApp({
+			identity: ADMIN,
+			mailbox: {
+				async updateRule() {
+					// The stored rule archives; a new "sent" trigger with it is refused in storage (over RPC: message only).
+					throw new Error('A rule that runs when mail is sent, bounces, is opened or a follow-up comes due can only notify; "archive" is not allowed');
+				},
+			},
+		});
+		const res = await request(`/api/v1/mailboxes/${SUPPORT}/rules/r1`, { method: "PUT", body: JSON.stringify({ trigger: "sent" }) });
+		expect(res.status).toBe(422);
+		expect(((await res.json()) as { code?: string }).code).toBe("event_rule_actions");
+	});
+
 	it("does not put the forwarding address in the log", async () => {
 		// The log is readable by whoever can read the mailbox's history, so it must
 		// not become a second copy of its configuration.

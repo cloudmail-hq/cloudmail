@@ -3780,6 +3780,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/webhooks/engine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How webhooks are sent: each endpoint's own queue or the shared one (administrators)
+         * @description Since 1.31.0 each endpoint moves to its own queue (a Durable Object), one at a time, with the same ids, payloads, signatures and event ids. Events queued before an endpoint moved are still sent from the shared queue, and its delivery log merges both.
+         */
+        get: operations["getWebhookEngine"];
+        /**
+         * Choose where endpoints run; `legacy` moves them all back at once (administrators)
+         * @description `legacy` is the roll back: new events and events not yet handed over queue in the shared queue at once, and each endpoint's own queue still sends what it already has. Set it, and wait until `pending.shard` is 0, before deploying a version older than 1.31.0.
+         */
+        put: operations["setWebhookEngine"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/webhooks/{id}": {
         parameters: {
             query?: never;
@@ -4169,6 +4193,32 @@ export interface components {
             consecutiveFailures?: number;
             lastSuccessAt?: number | null;
             lastFailureAt?: number | null;
+            /**
+             * @description Which engine sends its deliveries: `shard`, its own queue (Durable Object), or `legacy`, the deployment's shared queue. See GET /api/v1/webhooks/engine.
+             * @enum {string}
+             */
+            engine?: "legacy" | "shard";
+        };
+        WebhookEngine: {
+            /**
+             * @description Where endpoints should run. `shard` (default): moved one at a time to their own queues. `legacy`: all back to the shared queue at once.
+             * @enum {string}
+             */
+            target: "shard" | "legacy";
+            /** @description Whether shards can be used here (the CONNECTORS Durable Object binding exists). */
+            available: boolean;
+            endpoints: {
+                legacy: number;
+                shard: number;
+            };
+            pending: {
+                /** @description Deliveries waiting in the shared queue. */
+                legacy: number;
+                /** @description Deliveries waiting in endpoints' own queues, as they last reported. */
+                shard: number;
+            };
+            /** @description Events accepted but not yet handed to an endpoint's own queue. */
+            handingOver: number;
         };
         WebhookDelivery: {
             id?: string;
@@ -15795,6 +15845,64 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["IdempotencyConflict"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getWebhookEngine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        engine: components["schemas"]["WebhookEngine"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    setWebhookEngine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    target: "shard" | "legacy";
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        engine: components["schemas"]["WebhookEngine"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };

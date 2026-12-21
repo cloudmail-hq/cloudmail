@@ -288,6 +288,8 @@ func TestNewCommandsReachTheirRoutes(t *testing.T) {
 		{[]string{"mail", "search", "--all", "--mode", "hybrid", "invoice"}, "GET /api/v1/search"},
 		{[]string{"suppression", "check", "a@x.com"}, "POST /api/v1/suppressions/check"},
 		{[]string{"webhook", "events"}, "GET /api/v1/webhooks/events"},
+		{[]string{"webhook", "engine"}, "GET /api/v1/webhooks/engine"},
+		{[]string{"webhook", "engine", "--set", "legacy", "--yes"}, "PUT /api/v1/webhooks/engine"},
 		{[]string{"auth", "deployment"}, "GET /api/v1/config"},
 	} {
 		srv, hits := fakeDeployment(t, nil)

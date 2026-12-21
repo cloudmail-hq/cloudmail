@@ -1087,13 +1087,22 @@ describe("background work while locked", () => {
 
 	it("webhook drain claims nothing and parks the alarm (no busy loop)", () => {
 		const src = readFileSync(join(ROOT, "workers/lib/webhooks-do.ts"), "utf8");
-		const drain = src.slice(src.indexOf("private async drain()"), src.indexOf("private async rearm()"));
+		const drain = src.slice(src.indexOf("private async drain()"), src.indexOf("// ── Delivery shards"));
 		const guard = drain.indexOf("backgroundLocked(this.env)");
 		expect(guard).toBeGreaterThan(-1);
-		expect(guard).toBeLessThan(drain.indexOf("claimDue"));
+		// Claims happen in the engine's drainDue, after the guard.
+		expect(guard).toBeLessThan(drain.indexOf("drainDue"));
 		expect(drain.slice(guard, drain.indexOf("try {"))).toMatch(/setAlarm\(Date\.now\(\) \+ LICENCE_PAUSE_MS\)[\s\S]*return;/);
-		const sendNow = src.slice(src.indexOf("private async sendNow("), src.indexOf("private async drain()"));
-		expect(sendNow.indexOf("backgroundLocked")).toBeLessThan(sendNow.indexOf("claimOne"));
+		// A manual send checks the lock before it claims (./webhook-engine.ts).
+		const engine = readFileSync(join(ROOT, "workers/lib/webhook-engine.ts"), "utf8");
+		const sendNow = engine.slice(engine.indexOf("async sendNow("), engine.indexOf("async attempt("));
+		expect(sendNow.indexOf("this.locked()")).toBeGreaterThan(-1);
+		expect(sendNow.indexOf("this.locked()")).toBeLessThan(sendNow.indexOf("claimOne"));
+		// An endpoint's own queue parks too, before it reads or sends anything.
+		const shard = readFileSync(join(ROOT, "workers/lib/webhook-shard.ts"), "utf8");
+		const pass = shard.slice(shard.indexOf("private async passOnce()"), shard.indexOf("private async armAt("));
+		expect(pass.indexOf("locked()")).toBeLessThan(pass.indexOf("drainDue"));
+		expect(pass.slice(pass.indexOf("locked()"), pass.indexOf("refresh("))).toMatch(/setAlarm\(Date\.now\(\) \+ SHARD_LOCKED_RETRY_MS\)[\s\S]*return;/);
 	});
 
 	it("an agent socket opened before the lock refuses the next turn; auto-draft and follow-ups idle", () => {

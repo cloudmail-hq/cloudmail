@@ -72,6 +72,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 	"webhook.rotate_secret": "rotated a webhook secret",
 	"webhook.test": "sent a webhook test",
 	"webhook.replay": "re-sent a webhook delivery",
+	"webhook.engine": "changed how webhooks are sent",
 	"webhook.adopt": "adopted a paused webhook",
 	"webhook.disable": "webhook switched off",
 	"webhook.pause": "webhook paused: its owner lost access",

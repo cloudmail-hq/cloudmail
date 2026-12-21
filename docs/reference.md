@@ -873,6 +873,8 @@ const ok = crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
 
 Settings → Webhooks shows the same check in Node and Go.
 
+**Each endpoint's own queue.** Since 1.31.0 every endpoint is sent from its own queue (a Durable Object), so a slow or failing receiver delays only itself. After an update, endpoints move one at a time, about every 15 seconds. Ids, URLs, secrets, payloads, signatures, event ids and the retry schedule are the same. Deliveries queued before an endpoint moved still go out from the shared queue, and its delivery log shows both. A delivery from an endpoint's own queue has a longer id (`whd_<endpoint>_<uuid>`). If an endpoint's queue cannot be reached for 15 minutes, its waiting events are sent from the shared queue instead and it stays there for an hour. In that rare case an event can arrive twice under two delivery ids, so drop repeats by the event `id`. Administrators see the state with `GET /api/v1/webhooks/engine` (or `cloudmail webhook engine`): the target, how many endpoints are on each engine, and deliveries still waiting on each. `PUT /api/v1/webhooks/engine` with `{"target": "legacy"}` (`cloudmail webhook engine --set legacy`) moves every endpoint back to the shared queue at once; their own queues still send what they already have. Do that, and wait until `pending.shard` is 0, before deploying a version older than 1.31.0, which cannot read the endpoints' own queues.
+
 **Delivery and retries.** Answer with any 2xx within 10 seconds. Delivery is at least once: a receiver that handled a request but answered late gets it again, so drop repeats by `X-Cloudmail-Delivery` or the event `id`.
 
 | Answer | What happens |

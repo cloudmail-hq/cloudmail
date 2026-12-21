@@ -40,6 +40,8 @@ type Webhook struct {
 	ConsecutiveFailures int      `json:"consecutiveFailures"`
 	LastSuccessAt       *int64   `json:"lastSuccessAt"`
 	LastFailureAt       *int64   `json:"lastFailureAt"`
+	// Engine is "shard" (its own queue) or "legacy" (the shared queue); empty before 1.31.0.
+	Engine string `json:"engine,omitempty"`
 }
 
 // WebhookWithSecret is the response to create and rotate-secret.

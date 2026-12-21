@@ -136,6 +136,8 @@ class Webhook(_Model):
     createdAt: Optional[int] = None
     updatedAt: Optional[int] = None
     consecutiveFailures: Optional[int] = None
+    #: "shard" (its own queue) or "legacy" (the deployment's shared queue).
+    engine: Optional[str] = None
 
 
 class WebhookWithSecret(_Model):

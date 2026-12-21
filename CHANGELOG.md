@@ -24,6 +24,49 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.31.0 - 2026-12-21
+
+### Changed
+
+- **Each webhook endpoint is sent from its own queue.** Until now every
+  endpoint shared one queue, so one slow or failing receiver held up the
+  others. Each endpoint now gets its own queue (a Durable Object of the
+  kind integrations already use, so there is no new Cloudflare resource and
+  nothing to set up). Endpoint ids, URLs, secrets, payloads, signatures, event
+  ids and the retry schedule are unchanged. After the update, endpoints move
+  one at a time, about every 15 seconds. Deliveries queued before an endpoint
+  moved still go out from the shared queue, and its delivery log shows both.
+  Deliveries from an endpoint's own queue have longer ids
+  (`whd_<endpoint>_<uuid>`). If an endpoint's queue cannot be reached for 15
+  minutes, its waiting events go out from the shared queue instead and it
+  stays there for an hour. In that rare case an event can arrive twice under
+  two delivery ids: receivers should drop repeats by the event `id`.
+- New for administrators: `GET /api/v1/webhooks/engine` (also
+  `cloudmail webhook engine` and the MCP tool `get_webhook_engine`) shows the
+  move. `PUT /api/v1/webhooks/engine` with `{"target": "legacy"}`
+  (`cloudmail webhook engine --set legacy`) moves every endpoint back at once.
+  Each webhook in the API now has an `engine` field: `shard` or `legacy`.
+
+### What to check after updating
+
+- `cloudmail webhook engine` (or the API): `endpoints.shard` reaches the
+  number of endpoints within a few minutes, and `handingOver` stays near 0.
+- Each endpoint's delivery log (Settings → Webhooks) keeps showing new
+  deliveries as before, and **Send test** still succeeds.
+
+### Before rolling back
+
+- 1.30.x cannot read the endpoints' own queues. Run
+  `cloudmail webhook engine --set legacy` first, and wait until
+  `pending.shard` is 0, before deploying an older version.
+
+### Fixed
+
+- Changing only a rule's trigger to `sent`, `bounced`, `opened` or
+  `followup_due`, when the rule had actions other than Notify, answered 422
+  without a code. It now carries `code: "event_rule_actions"`, like creating
+  such a rule.
+
 ## 1.30.1 - 2026-12-21
 
 ### Fixed

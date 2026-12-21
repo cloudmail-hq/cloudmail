@@ -4040,7 +4040,8 @@ app.post("/api/v1/mailboxes/:mailboxId/rules", async (c: AppContext) => {
 		return c.json(await c.var.mailboxStub.createRule(body as never), 201);
 	} catch (e) {
 		if (isRuleLimitError(e)) {
-			return c.json({ error: (e as Error).message }, 422);
+			const pairing = /can only notify/i.test((e as Error).message ?? "");
+			return c.json({ error: (e as Error).message, ...(pairing ? { code: "event_rule_actions" } : {}) }, 422);
 		}
 		throw e;
 	}
@@ -4061,7 +4062,9 @@ app.put("/api/v1/mailboxes/:mailboxId/rules/:ruleId", async (c: AppContext) => {
 		return rule ? c.json(rule) : c.json({ error: "Rule not found" }, 404);
 	} catch (e) {
 		if (isRuleLimitError(e)) {
-			return c.json({ error: (e as Error).message }, 422);
+			// A new trigger with the rule's old actions is refused in storage: same code as here.
+			const pairing = /can only notify/i.test((e as Error).message ?? "");
+			return c.json({ error: (e as Error).message, ...(pairing ? { code: "event_rule_actions" } : {}) }, 422);
 		}
 		throw e;
 	}

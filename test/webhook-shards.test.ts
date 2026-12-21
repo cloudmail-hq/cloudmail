@@ -1,0 +1,452 @@
+/**
+ * Webhook delivery shards (design §7, phase 2c): the registry (WebhookDO)
+ * hands an endpoint's events to its own ConnectorDO, which sends them with the
+ * registry's own code. Real objects on node:sqlite, wired to each other; a
+ * fetch spy stands in for the receivers.
+ */
+
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("cloudflare:workers", () => ({
+	DurableObject: class {
+		constructor(
+			protected ctx: unknown,
+			protected env: unknown,
+		) {}
+	},
+}));
+
+import { WebhookStore, type WebhookSql } from "../workers/lib/webhooks-store";
+import { WebhookDO, SHARD_FALLBACK_MS } from "../workers/lib/webhooks-do";
+import { ConnectorDO } from "../workers/lib/connector-do";
+import { endpointOfShardDelivery, shardDeliveryPrefix } from "../workers/lib/webhook-shard";
+import { signWebhook } from "../shared/webhooks";
+
+const ADMIN = "admin@x.com";
+const URL_A = "https://hooks.example.com/a";
+
+function sqlOn(db: DatabaseSync): { sql: WebhookSql & { exec(q: string, ...b: unknown[]): { toArray(): any[]; rowsWritten: number } }; tx: <T>(fn: () => T) => T } {
+	return {
+		sql: {
+			exec(query: string, ...bindings: unknown[]) {
+				const stmt = db.prepare(query.trim());
+				const returns = stmt.columns().length > 0;
+				if (returns) {
+					const rows = stmt.all(...(bindings as never[])) as any[];
+					return { toArray: () => rows, rowsWritten: 0 };
+				}
+				const changes = Number(stmt.run(...(bindings as never[])).changes);
+				return { toArray: () => [], rowsWritten: changes };
+			},
+		} as never,
+		tx<T>(fn: () => T): T {
+			db.exec("SAVEPOINT tx");
+			try {
+				const out = fn();
+				db.exec("RELEASE tx");
+				return out;
+			} catch (e) {
+				db.exec("ROLLBACK TO tx");
+				db.exec("RELEASE tx");
+				throw e;
+			}
+		},
+	};
+}
+
+interface Sent {
+	url: string;
+	headers: Record<string, string>;
+	body: string;
+}
+
+function world() {
+	const pending: Promise<unknown>[] = [];
+	const waitUntil = (p: Promise<unknown>) => void pending.push(p.catch(() => {}));
+	const env = {
+		AUTH_MODE: "access",
+		ADMIN_EMAILS: ADMIN,
+		BUCKET: {
+			get: async () => null,
+			list: async () => ({ objects: [], truncated: false }),
+			put: async () => {},
+		},
+	};
+
+	function storage(db: DatabaseSync) {
+		const { sql, tx } = sqlOn(db);
+		const kv = new Map<string, unknown>();
+		const state = { alarm: null as number | null };
+		return {
+			state,
+			storage: {
+				sql,
+				transactionSync: tx,
+				get: async (k: string | string[]) => (Array.isArray(k) ? new Map(k.map((x) => [x, kv.get(x)])) : kv.get(k)),
+				put: async (k: string | Record<string, unknown>, v?: unknown) => {
+					if (typeof k === "string") kv.set(k, v);
+					else for (const [key, val] of Object.entries(k)) kv.set(key, val);
+				},
+				getAlarm: async () => state.alarm,
+				setAlarm: async (at: number) => void (state.alarm = at),
+				deleteAlarm: async () => void (state.alarm = null),
+				deleteAll: async () => {
+					kv.clear();
+					const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).all() as { name: string }[];
+					for (const t of tables) db.exec(`DROP TABLE IF EXISTS "${t.name}"`);
+				},
+			},
+		};
+	}
+
+	// The registry.
+	const regDb = new DatabaseSync(":memory:");
+	const reg = storage(regDb);
+	const registry = new WebhookDO(
+		{ storage: reg.storage, blockConcurrencyWhile: (fn: () => Promise<void>) => void fn(), waitUntil } as never,
+		env as never,
+	);
+	const store = (registry as unknown as { store: WebhookStore }).store;
+
+	// Shards, made on demand, as the CONNECTORS namespace would.
+	const shards = new Map<string, { object: ConnectorDO; db: DatabaseSync; state: { alarm: number | null } }>();
+	const unreachable = new Set<string>();
+	const shard = (endpointId: string) => {
+		let s = shards.get(endpointId);
+		if (!s) {
+			const db = new DatabaseSync(":memory:");
+			const st = storage(db);
+			const object = new ConnectorDO({ id: { name: `webhook:${endpointId}` }, storage: st.storage, waitUntil } as never, env as never);
+			object.deps = {
+				shardRegistry: () => registry as never,
+				shardEngine: () => ({ locked: async () => false, ownerVerdict: async () => "ok" }),
+			};
+			s = { object, db, state: st.state };
+			shards.set(endpointId, s);
+		}
+		return s;
+	};
+	registry.shardFor = (endpointId: string) => {
+		const s = shard(endpointId);
+		// Every call fails while the endpoint's shard is "unreachable".
+		return new Proxy(s.object as never, {
+			get(target: Record<string, unknown>, prop: string) {
+				const value = target[prop];
+				if (typeof value !== "function") return value;
+				return (...args: unknown[]) => {
+					if (unreachable.has(endpointId)) return Promise.reject(new Error("shard unreachable"));
+					return (value as (...a: unknown[]) => unknown).apply(target, args);
+				};
+			},
+		});
+	};
+
+	// Receivers.
+	const sent: Sent[] = [];
+	const answers = new Map<string, number>();
+	vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = String(input instanceof Request ? input.url : input);
+		const headers = Object.fromEntries(new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).entries());
+		const body = typeof init?.body === "string" ? init.body : input instanceof Request ? await input.text() : "";
+		sent.push({ url, headers, body });
+		return new Response("ok", { status: answers.get(url) ?? 200 });
+	});
+
+	async function settle() {
+		for (let i = 0; i < 50 && pending.length > 0; i++) await Promise.all(pending.splice(0));
+	}
+
+	/** Fire the registry's alarm (and anything it started) until it has nothing due now. */
+	async function runRegistry(times = 10) {
+		// The cron's kick first: it arms the alarm for work found without one.
+		await registry.kick();
+		await settle();
+		for (let i = 0; i < times; i++) {
+			if (reg.state.alarm === null || reg.state.alarm > Date.now()) break;
+			await registry.alarm();
+			await settle();
+		}
+	}
+
+	async function runShards() {
+		for (const s of shards.values()) {
+			if (s.state.alarm !== null && s.state.alarm <= Date.now()) {
+				await s.object.alarm();
+				await settle();
+			}
+		}
+	}
+
+	function endpoint(name = "A", url = URL_A) {
+		return store.createEndpoint({
+			name,
+			url,
+			secret: "whsec_first",
+			events: ["message.received"],
+			mailboxes: null,
+			enabled: true,
+			createdBy: ADMIN,
+			createdByKind: "user",
+			now: Date.now(),
+		});
+	}
+
+	async function event(eventId: string, mailbox = "a@x.com") {
+		await registry.enqueue([{ eventId, type: "message.received", mailbox, payload: JSON.stringify({ id: eventId }), now: Date.now() }]);
+		await settle();
+	}
+
+	return { registry, store, shards, shard, unreachable, sent, answers, settle, runRegistry, runShards, endpoint, event, reg };
+}
+
+describe("webhook delivery shards", () => {
+	let t: number;
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		t = Date.UTC(2026, 11, 21, 8);
+		vi.setSystemTime(t);
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+	const advance = (ms: number) => {
+		t += ms;
+		vi.setSystemTime(t);
+	};
+
+	it("names the endpoint in a shard's delivery ids", () => {
+		const ep = "wh_" + "a".repeat(32);
+		const id = `${shardDeliveryPrefix(ep)}_${"b".repeat(32)}`;
+		expect(endpointOfShardDelivery(id)).toBe(ep);
+		expect(endpointOfShardDelivery("whd_" + "b".repeat(32))).toBeNull();
+	});
+
+	it("moves an endpoint to its shard, sends there exactly as before, and never twice", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		// Before the move: a legacy delivery.
+		await w.event("evt_1");
+		expect(w.sent).toHaveLength(1);
+		const legacy = w.sent[0];
+		advance(1000);
+
+		// The alarm moves it (the default target is shard).
+		await w.runRegistry();
+		expect(w.store.getEndpoint(ep.id)!.engine).toBe("shard");
+
+		// After: the next event goes through the shard.
+		await w.event("evt_2");
+		await w.runRegistry();
+		await w.runShards();
+		expect(w.sent).toHaveLength(2);
+		const sharded = w.sent[1];
+		expect(sharded.url).toBe(URL_A);
+		// Same headers, same signature scheme: verifiable with the same secret.
+		expect(Object.keys(sharded.headers).sort()).toEqual(Object.keys(legacy.headers).sort());
+		const ts = Number(sharded.headers["x-cloudmail-timestamp"]);
+		expect(sharded.headers["x-cloudmail-signature"]).toBe(await signWebhook("whsec_first", ts, sharded.body));
+		expect(endpointOfShardDelivery(sharded.headers["x-cloudmail-delivery"])).toBe(ep.id);
+
+		// The same events again (an outbox retry, a replay): nothing more is sent.
+		await w.event("evt_1");
+		await w.event("evt_2");
+		await w.runRegistry();
+		await w.runShards();
+		expect(w.sent).toHaveLength(2);
+
+		// Both logs, merged, newest first.
+		const log = await w.registry.listDeliveries(ep.id);
+		expect(log.map((d) => d.eventId)).toEqual(["evt_2", "evt_1"]);
+		expect(await w.registry.getDelivery(log[0].id)).toMatchObject({ eventId: "evt_2", status: "delivered" });
+	});
+
+	it("keeps a delivery queued before the move in the registry, and sends it from there", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		w.answers.set(URL_A, 500);
+		await w.event("evt_1");
+		expect(w.store.listDeliveries(ep.id)[0].status).toBe("retrying");
+		await w.runRegistry();
+		expect(w.store.getEndpoint(ep.id)!.engine).toBe("shard");
+		w.answers.set(URL_A, 200);
+		advance(10 * 60_000);
+		await w.runRegistry();
+		expect(w.store.listDeliveries(ep.id)[0]).toMatchObject({ eventId: "evt_1", status: "delivered" });
+		// Never handed to the shard.
+		expect(w.shards.get(ep.id)?.db.prepare("SELECT COUNT(*) AS n FROM webhook_deliveries").get()).toMatchObject({ n: 0 });
+	});
+
+	it("signs with a rotated secret from the very next send", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		await w.registry.rotateSecret(ep.id, "whsec_second", Date.now());
+		await w.event("evt_1");
+		await w.runRegistry();
+		await w.runShards();
+		const req = w.sent.at(-1)!;
+		expect(req.headers["x-cloudmail-signature"]).toBe(await signWebhook("whsec_second", Number(req.headers["x-cloudmail-timestamp"]), req.body));
+	});
+
+	it("reports the failure streak to the registry, unless the endpoint changed meanwhile", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		w.answers.set(URL_A, 500);
+		await w.event("evt_1");
+		await w.runRegistry();
+		await w.runShards();
+		expect(w.store.getEndpoint(ep.id)).toMatchObject({ consecutiveFailures: 1 });
+		expect((await w.registry.getEngine()).pending.shard).toBe(1);
+
+		// A report carrying an old revision is ignored: a person's change wins.
+		const row = (await w.registry.webhookShardRow(ep.id))!;
+		await w.registry.updateEndpoint(ep.id, { name: "Renamed", now: Date.now() });
+		const applied = await w.registry.applyShardStatus(ep.id, row.rev, {
+			enabled: false,
+			disabledReason: "stale",
+			pausedAt: null,
+			pausedReason: null,
+			consecutiveFailures: 99,
+			failingSince: null,
+			lastSuccessAt: null,
+			lastFailureAt: null,
+			failingNoticeAt: null,
+			pending: 0,
+		});
+		expect(applied).toBe(false);
+		expect(w.store.getEndpoint(ep.id)).toMatchObject({ enabled: true, name: "Renamed", consecutiveFailures: 1 });
+	});
+
+	it("rolls back: target legacy moves every endpoint home at once, and the shard still sends what it has", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		w.answers.set(URL_A, 500);
+		await w.event("evt_1");
+		await w.runRegistry();
+		await w.runShards();
+		// An event accepted but not handed over yet.
+		w.unreachable.add(ep.id);
+		await w.event("evt_2");
+		w.unreachable.delete(ep.id);
+
+		const state = await w.registry.setEngineTarget("legacy");
+		expect(state).toMatchObject({ target: "legacy", endpoints: { legacy: 1, shard: 0 }, handingOver: 0 });
+		w.answers.set(URL_A, 200);
+		await w.runRegistry();
+		// evt_2 went out from the registry.
+		expect(w.store.listDeliveries(ep.id).find((d) => d.eventId === "evt_2")?.status).toBe("delivered");
+		// evt_1 retries from the shard on its own alarm.
+		advance(10 * 60_000);
+		await w.runShards();
+		const log = await w.registry.listDeliveries(ep.id);
+		expect(log.find((d) => d.eventId === "evt_1")?.status).toBe("delivered");
+		// New events stay home, and the alarm does not move it back.
+		await w.event("evt_3");
+		await w.runRegistry();
+		expect(w.store.getEndpoint(ep.id)!.engine).toBe("legacy");
+		expect(w.store.listDeliveries(ep.id).find((d) => d.eventId === "evt_3")?.status).toBe("delivered");
+		expect(w.sent.filter((r) => JSON.parse(r.body).id === "evt_2")).toHaveLength(1);
+		// An event the shard already sent, replayed after the move home: not sent again.
+		const before = w.sent.length;
+		await w.event("evt_1");
+		await w.runRegistry();
+		expect(w.sent).toHaveLength(before);
+	});
+
+	it("falls back to the registry when a shard cannot be reached for 15 minutes, and loses nothing", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		w.unreachable.add(ep.id);
+		await w.event("evt_1");
+		await w.runRegistry();
+		expect(w.sent).toHaveLength(0);
+		expect((await w.registry.getEngine()).handingOver).toBe(1);
+		for (let i = 0; i < 20; i++) {
+			advance(60_000);
+			await w.runRegistry();
+		}
+		expect(SHARD_FALLBACK_MS).toBeLessThanOrEqual(20 * 60_000);
+		const now = w.store.getEndpoint(ep.id)!;
+		expect(now.engine).toBe("legacy");
+		expect(w.sent.map((r) => JSON.parse(r.body).id)).toEqual(["evt_1"]);
+		expect((await w.registry.getEngine()).handingOver).toBe(0);
+	});
+
+	it("empties a deleted endpoint's shard, and forgets a deleted mailbox in it", async () => {
+		const w = world();
+		const a = w.endpoint("A");
+		const b = w.endpoint("B", "https://hooks.example.com/b");
+		await w.runRegistry();
+		advance(20_000);
+		await w.runRegistry();
+		expect(w.store.getEndpoint(b.id)!.engine).toBe("shard");
+		await w.event("evt_1", "gone@x.com");
+		await w.event("evt_2", "kept@x.com");
+		await w.runRegistry();
+		await w.runShards();
+		const count = (id: string) => (w.shards.get(id)!.db.prepare("SELECT COUNT(*) AS n FROM webhook_deliveries").get() as { n: number }).n;
+		expect(count(a.id)).toBe(2);
+
+		await w.registry.forgetMailbox("gone@x.com");
+		await w.settle();
+		expect(count(a.id)).toBe(1);
+
+		await w.registry.deleteEndpoint(b.id);
+		await w.settle();
+		const tables = w.shards.get(b.id)!.db.prepare(`SELECT name FROM sqlite_master WHERE name = 'webhook_deliveries'`).all();
+		expect(tables).toHaveLength(0);
+	});
+
+	it("drops what waits for a switched-off endpoint on both sides", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		w.answers.set(URL_A, 500);
+		await w.event("evt_1");
+		await w.runRegistry();
+		await w.runShards();
+		w.unreachable.add(ep.id);
+		await w.event("evt_2");
+		w.unreachable.delete(ep.id);
+		await w.registry.updateEndpoint(ep.id, { enabled: false, now: Date.now() });
+		expect((await w.registry.getEngine()).handingOver).toBe(0);
+		advance(10 * 60_000);
+		await w.runShards();
+		const log = await w.registry.listDeliveries(ep.id);
+		expect(log.find((d) => d.eventId === "evt_1")).toMatchObject({ status: "failed" });
+		expect(w.sent.filter((r) => JSON.parse(r.body).id === "evt_2")).toHaveLength(0);
+	});
+
+	it("retries and tests through the shard", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		w.answers.set(URL_A, 500);
+		await w.event("evt_1");
+		await w.runRegistry();
+		await w.runShards();
+		const [delivery] = await w.registry.listDeliveries(ep.id);
+		w.answers.set(URL_A, 200);
+		const result = await w.registry.retryDelivery(delivery.id);
+		expect(result).toMatchObject({ outcome: "sent", delivery: { status: "delivered" } });
+		const test = await w.registry.sendTest(ep.id, { eventId: "evt_test", type: "message.received", mailbox: "a@x.com", payload: "{}", now: Date.now() });
+		expect(test).toMatchObject({ test: true, status: "delivered" });
+		expect(endpointOfShardDelivery(test!.id)).toBe(ep.id);
+	});
+
+	it("does not move endpoints when shards are unavailable", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		w.registry.shardFor = null;
+		await w.runRegistry();
+		expect(w.store.getEndpoint(ep.id)!.engine).toBe("legacy");
+		expect(await w.registry.getEngine()).toMatchObject({ available: false });
+	});
+});

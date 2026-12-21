@@ -813,6 +813,25 @@ func (c *Client) AdoptWebhook(ctx context.Context, id string) (*Webhook, error) 
 	return &out.Webhook, nil
 }
 
+// WebhookEngine is how webhooks are sent (administrators): each endpoint's own
+// queue (`shard`) or the deployment's shared one (`legacy`).
+func (c *Client) WebhookEngine(ctx context.Context) (json.RawMessage, error) {
+	return c.getRaw(ctx, path("webhooks", "engine"), nil)
+}
+
+// SetWebhookEngine sets where endpoints run. "legacy" moves every endpoint
+// back to the shared queue at once: the roll back.
+func (c *Client) SetWebhookEngine(ctx context.Context, target string) (json.RawMessage, error) {
+	if target != "shard" && target != "legacy" {
+		return nil, fail.Usagef("unknown engine %q", target).WithRemediation("use shard or legacy")
+	}
+	note := "endpoints move to their own queues, one at a time"
+	if target == "legacy" {
+		note = "every endpoint goes back to the shared queue at once; their own queues still send what they have"
+	}
+	return c.mutateRaw(ctx, Request{Method: "PUT", Path: path("webhooks", "engine"), Body: map[string]any{"target": target}, Note: note})
+}
+
 // ListWebhookEvents returns the event types and the retry policy.
 func (c *Client) ListWebhookEvents(ctx context.Context) (json.RawMessage, error) {
 	return c.getRaw(ctx, path("webhooks", "events"), nil)

@@ -239,6 +239,8 @@ export const AUDIT_ACTIONS = [
 	"webhook.disable",
 	/** The system paused an endpoint because its owner lost access. */
 	"webhook.pause",
+	/** An administrator set which engine sends webhooks (own shards, or the shared queue). */
+	"webhook.engine",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -452,6 +454,7 @@ export const AUDIT_CATEGORIES = {
 		"webhook.adopt",
 		"webhook.disable",
 		"webhook.pause",
+		"webhook.engine",
 	],
 	access: ["access.grant", "access.revoke", "user.invite", "user.invite_revoke", "user.reset_link", "user.reset_2fa", "user.disable", "user.delete"],
 	security: AUDIT_ACTIONS.filter((a) => a.startsWith("auth.")),

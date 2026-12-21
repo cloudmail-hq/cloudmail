@@ -282,6 +282,8 @@ export const OPERATIONS = {
 	adoptConnection: { method: "POST", path: "/api/v1/connections/{id}/adopt" },
 	listWebhooks: { method: "GET", path: "/api/v1/webhooks" },
 	createWebhook: { method: "POST", path: "/api/v1/webhooks" },
+	getWebhookEngine: { method: "GET", path: "/api/v1/webhooks/engine" },
+	setWebhookEngine: { method: "PUT", path: "/api/v1/webhooks/engine" },
 	getWebhook: { method: "GET", path: "/api/v1/webhooks/{id}" },
 	replaceWebhookFields: { method: "PUT", path: "/api/v1/webhooks/{id}" },
 	updateWebhook: { method: "PATCH", path: "/api/v1/webhooks/{id}" },

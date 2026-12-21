@@ -32,7 +32,7 @@ func attachExtras(root *cobra.Command, a *App) {
 	add("ai provider", aiProviderUpdate(a), aiProviderDelete(a))
 	add("thread", threadSummary(a))
 	add("domain", domainUpdate(a))
-	add("webhook", webhookGet(a), webhookUpdate(a), webhookRotate(a), webhookEvents(a), webhookAdopt(a))
+	add("webhook", webhookGet(a), webhookUpdate(a), webhookRotate(a), webhookEvents(a), webhookAdopt(a), webhookEngine(a))
 	add("suppression", suppressionCheck(a))
 	add("template", templateSend(a))
 	add("product", productCreate(a), productDelete(a), productLogo(a), productRefresh(a), productResolve(a))
@@ -540,6 +540,43 @@ held while it was paused go out. Administrators only.`),
 			return a.emitMutation(output.Result{Data: res, Columns: webhookColumns()})
 		},
 	}
+}
+
+func webhookEngine(a *App) *cobra.Command {
+	var set string
+	cmd := &cobra.Command{
+		Use:   "engine",
+		Short: "Show or set how webhooks are sent (admins)",
+		Long: strings.TrimSpace(`
+Since 1.31.0 each endpoint is sent from its own queue (shard), moved one at a
+time, with the same ids, payloads and signatures. Events queued before an
+endpoint moved still go out from the shared queue.
+
+  --set legacy   move every endpoint back to the shared queue at once (the roll
+                 back); their own queues still send what they already have
+  --set shard    let them move to their own queues again
+
+Before deploying a version older than 1.31.0, set legacy and wait until
+pending.shard is 0. Administrators only.`),
+		Example: "cloudmail webhook engine\ncloudmail webhook engine --set legacy",
+		Args:    cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			if set != "" {
+				raw, err := a.Client.SetWebhookEngine(a.Ctx(c), set)
+				if err != nil {
+					return err
+				}
+				return a.emitMutation(output.Result{Data: raw})
+			}
+			raw, err := a.Client.WebhookEngine(a.Ctx(c))
+			if err != nil {
+				return err
+			}
+			return a.emit(output.Result{Data: raw})
+		},
+	}
+	cmd.Flags().StringVar(&set, "set", "", "shard or legacy")
+	return cmd
 }
 
 func webhookEvents(a *App) *cobra.Command {
