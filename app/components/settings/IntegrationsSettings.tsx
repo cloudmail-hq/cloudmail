@@ -1,6 +1,7 @@
 /**
  * Integrations: chat apps that rules can notify (Discord, Slack, Telegram,
- * Microsoft Teams, ntfy).
+ * Microsoft Teams, ntfy), and ticket systems a rule opens tickets in (GitHub
+ * Issues): one ticket per conversation, replies added as comments.
  *
  * An administrator installs an adapter; then anyone who can manage webhooks
  * adds connections to it, each one a destination (a Discord channel, a
@@ -12,14 +13,16 @@
  *
  * Telegram (`needsPairing`) needs one more step after the bot token: pairing
  * a chat that wrote to the bot. Until then the row shows "Pair a chat" where
- * Test would be.
+ * Test would be. A ticket adapter asks for its settings (`optionFields`, such
+ * as GitHub's repository) beside the credential; its Test only checks access
+ * and opens nothing, and its row lists recent tickets instead of notifications.
  */
 
 import { useId, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
-import type { Connection } from "shared/adapters";
+import type { AdapterOptionField, Connection, ConnectionOptions } from "shared/adapters";
 import { ApiError } from "~/services/api";
-import type { Adapter, NotifyDelivery, TelegramChat } from "~/services/integrations-api";
+import type { Adapter, NotifyDelivery, TelegramChat, Ticket } from "~/services/integrations-api";
 import { confirmAction } from "~/lib/confirm";
 import { errorMessage, toast } from "~/lib/toast";
 import { cn, formatListDate } from "~/lib/utils";
@@ -29,12 +32,14 @@ import {
 	useAdapters,
 	useAdoptConnection,
 	useConnectionDeliveries,
+	useConnectionTickets,
 	useConnections,
 	useCreateConnection,
 	useDeleteConnection,
 	useInstallAdapter,
 	usePairConnection,
 	useRetryConnectionDelivery,
+	useRetryConnectionTicket,
 	useTestConnection,
 	useUpdateConnection,
 } from "~/queries/integrations";
@@ -120,7 +125,7 @@ export default function IntegrationsSettings({ isAdmin }: { isAdmin: boolean }) 
 		<div className="space-y-6">
 			<SettingsPageHeader
 				title="Integrations"
-				description="Chat apps your rules can notify."
+				description="Chat apps your rules can notify, and issue trackers your rules can open tickets in."
 				status={
 					adapters.isFetching && !adapters.isLoading ? (
 						<Loader2 size={14} className="animate-spin text-text-tertiary" aria-label="Working" />
@@ -253,8 +258,10 @@ function ConnectionForm({ adapter, isAdmin, onDone }: { adapter: Adapter; isAdmi
 	const [everyMailbox, setEveryMailbox] = useState(false);
 	const [selected, setSelected] = useState<string[]>([]);
 	const [secret, setSecret] = useState("");
+	const [options, setOptions] = useState<ConnectionOptions>({});
 	const [error, setError] = useState<string | null>(null);
 	const mailboxesId = useId();
+	const fields = adapter.optionFields ?? [];
 
 	const toggle = (address: string) =>
 		setSelected((current) => (current.includes(address) ? current.filter((m) => m !== address) : [...current, address]));
@@ -265,8 +272,16 @@ function ConnectionForm({ adapter, isAdmin, onDone }: { adapter: Adapter; isAdmi
 		if (!name.trim()) return setError("Give it a name.");
 		if (!everyMailbox && selected.length === 0) return setError("Pick at least one mailbox.");
 		if (!secret.trim()) return setError(`Paste the ${adapter.secretLabel.toLowerCase()}.`);
+		const missing = fields.find((f) => f.required && !(options[f.key] ?? "").trim());
+		if (missing) return setError(`Fill in the ${missing.label.toLowerCase()}.`);
 		create.mutate(
-			{ adapter: adapter.type, name: name.trim(), mailboxes: everyMailbox ? null : selected, secret: secret.trim() },
+			{
+				adapter: adapter.type,
+				name: name.trim(),
+				mailboxes: everyMailbox ? null : selected,
+				secret: secret.trim(),
+				...(fields.length > 0 ? { options: trimmedOptions(options) } : {}),
+			},
 			{
 				onSuccess: () => {
 					toast.success("Connection added");
@@ -283,7 +298,7 @@ function ConnectionForm({ adapter, isAdmin, onDone }: { adapter: Adapter; isAdmi
 				label="Name"
 				value={name}
 				onChange={(e) => setName(e.target.value)}
-				placeholder="#support alerts"
+				placeholder={adapter.kind === "ticket" ? "Support issues" : "#support alerts"}
 				maxLength={100}
 				autoFocus
 			/>
@@ -337,6 +352,8 @@ function ConnectionForm({ adapter, isAdmin, onDone }: { adapter: Adapter; isAdmi
 				hint={<span className="block break-words">{adapter.secretHelp}</span>}
 			/>
 
+			<OptionFields fields={fields} value={options} onChange={setOptions} />
+
 			<InlineError message={error} />
 
 			<div className="flex flex-wrap justify-end gap-2">
@@ -367,6 +384,10 @@ function ConnectionRow({ connection, adapter, isAdmin }: { connection: Connectio
 	/** "Change chat" on a paired Telegram connection. */
 	const [changingChat, setChangingChat] = useState(false);
 	const [pairedNotice, setPairedNotice] = useState<string | null>(null);
+	/** "Change repository" on a ticket connection. */
+	const [changingOptions, setChangingOptions] = useState(false);
+	const fields = adapter.optionFields ?? [];
+	const tickets = adapter.kind === "ticket";
 	const paused = connection.status === "paused";
 	const pairable = !!adapter.needsPairing;
 	const unpaired = needsChat(adapter, connection);
@@ -383,7 +404,7 @@ function ConnectionRow({ connection, adapter, isAdmin }: { connection: Connectio
 			onSuccess: (r) =>
 				setTestResult(
 					r.ok
-						? { ok: true, text: "Test sent." }
+						? { ok: true, text: r.detail ?? "Test sent." }
 						: { ok: false, text: r.error ?? (r.status ? `Failed with HTTP ${r.status}.` : "Failed.") },
 				),
 			onError: (e) => setTestResult({ ok: false, text: errorMessage(e, "Couldn't send the test.") }),
@@ -417,6 +438,13 @@ function ConnectionRow({ connection, adapter, isAdmin }: { connection: Connectio
 			{pairable && !unpaired && chatName ? (
 				<p className="mt-0.5 break-words text-xs text-text-secondary">Chat: {chatName}</p>
 			) : null}
+			{fields
+				.filter((f) => connection.options?.[f.key])
+				.map((f) => (
+					<p key={f.key} className="mt-0.5 break-words text-xs text-text-secondary">
+						{f.label}: <span className="font-mono">{connection.options?.[f.key]}</span>
+					</p>
+				))}
 			<p className="mt-0.5 break-words text-xs text-text-secondary">
 				{connection.mailboxes === null ? "All mailboxes" : connection.mailboxes.join(", ")}
 				<span aria-hidden> · </span>
@@ -443,13 +471,18 @@ function ConnectionRow({ connection, adapter, isAdmin }: { connection: Connectio
 						Change chat
 					</button>
 				)}
+				{fields.length > 0 && (
+					<button type="button" onClick={() => setChangingOptions((v) => !v)} aria-expanded={changingOptions} className={ROW_ACTION_CLASS}>
+						Change {fields[0]!.label.toLowerCase()}
+					</button>
+				)}
 				<button
 					type="button"
 					onClick={() => setShowDeliveries((v) => !v)}
 					aria-expanded={showDeliveries}
 					className={ROW_ACTION_CLASS}
 				>
-					Recent notifications
+					{tickets ? "Recent tickets" : "Recent notifications"}
 				</button>
 				{/* Unpaired too: a wrong bot token is why Find chats fails. */}
 				{(paused || unpaired) && (
@@ -477,7 +510,7 @@ function ConnectionRow({ connection, adapter, isAdmin }: { connection: Connectio
 					onClick={async () => {
 						const ok = await confirmAction({
 							title: `Delete ${connection.name}?`,
-							description: "Rules that notify through it stop doing so.",
+							description: tickets ? "Rules that open tickets through it stop doing so." : "Rules that notify through it stop doing so.",
 							confirmLabel: "Delete",
 						});
 						if (!ok) return;
@@ -541,8 +574,153 @@ function ConnectionRow({ connection, adapter, isAdmin }: { connection: Connectio
 				</form>
 			)}
 
-			{showDeliveries && <Deliveries connectionId={connection.id} />}
+			{changingOptions && <OptionsEditor connection={connection} fields={fields} onDone={() => setChangingOptions(false)} />}
+
+			{showDeliveries && (tickets ? <Tickets connectionId={connection.id} /> : <Deliveries connectionId={connection.id} />)}
 		</li>
+	);
+}
+
+/** The options with surrounding spaces removed and empty ones left out. */
+function trimmedOptions(options: ConnectionOptions): ConnectionOptions {
+	const out: ConnectionOptions = {};
+	for (const [key, value] of Object.entries(options) as [keyof ConnectionOptions, string | undefined][]) {
+		if (value?.trim()) out[key] = value.trim();
+	}
+	return out;
+}
+
+/** The settings a ticket adapter needs beside its credential (GitHub's repository). */
+function OptionFields({
+	fields,
+	value,
+	onChange,
+	error,
+}: {
+	fields: AdapterOptionField[];
+	value: ConnectionOptions;
+	onChange: (next: ConnectionOptions) => void;
+	error?: string | null;
+}) {
+	return (
+		<>
+			{fields.map((field) => (
+				<SettingsField
+					key={field.key}
+					label={field.label}
+					autoComplete="off"
+					spellCheck={false}
+					value={value[field.key] ?? ""}
+					onChange={(e) => onChange({ ...value, [field.key]: e.target.value })}
+					placeholder={field.placeholder}
+					hint={<span className="block break-words">{field.help}</span>}
+					error={error}
+				/>
+			))}
+		</>
+	);
+}
+
+/** Change a ticket connection's settings (another repository). Lifts a pause the old one caused. */
+function OptionsEditor({ connection, fields, onDone }: { connection: Connection; fields: AdapterOptionField[]; onDone: () => void }) {
+	const update = useUpdateConnection();
+	const [options, setOptions] = useState<ConnectionOptions>(() => ({ ...connection.options }));
+	const [error, setError] = useState<string | null>(null);
+	const save = (e: React.FormEvent) => {
+		e.preventDefault();
+		setError(null);
+		const missing = fields.find((f) => f.required && !(options[f.key] ?? "").trim());
+		if (missing) return setError(`Fill in the ${missing.label.toLowerCase()}.`);
+		update.mutate(
+			{ id: connection.id, patch: { options: trimmedOptions(options) } },
+			{
+				onSuccess: () => {
+					toast.success("Saved");
+					onDone();
+				},
+				onError: (err) => setError(errorMessage(err, "Couldn't save it.")),
+			},
+		);
+	};
+	return (
+		<form onSubmit={save} className="mt-2 space-y-2" noValidate>
+			<OptionFields fields={fields} value={options} onChange={setOptions} error={error} />
+			<div className="flex justify-end gap-2">
+				<button type="button" onClick={onDone} className={SECONDARY_BUTTON_CLASS}>
+					Cancel
+				</button>
+				<button type="submit" disabled={update.isPending} className={PRIMARY_BUTTON_CLASS}>
+					Save
+				</button>
+			</div>
+		</form>
+	);
+}
+
+/** A ticket's state, in plain words. */
+const TICKET_STATE: Record<Ticket["state"], string> = {
+	pending: "Waiting",
+	creating: "Opening",
+	searching: "Checking",
+	linked: "Open",
+	failed: "Failed",
+};
+
+/** A ticket connection's recent tickets: one row per conversation, with a Retry for a failed one. */
+function Tickets({ connectionId }: { connectionId: string }) {
+	const tickets = useConnectionTickets(connectionId);
+	const retry = useRetryConnectionTicket();
+	const list = tickets.data ?? [];
+
+	return (
+		<ul className="mt-2 divide-y divide-border border-t border-border">
+			{list.map((t) => {
+				const replies = t.comments.sent + t.comments.pending + t.comments.failed;
+				return (
+					<li key={t.id} className="flex items-start gap-2 py-1.5">
+						<div className="min-w-0 flex-1">
+							<p className="truncate text-sm text-text-primary">
+								{t.url && t.remoteKey ? (
+									<a href={t.url} target="_blank" rel="noreferrer noopener" className="text-accent hover:underline">
+										{t.remoteKey}
+									</a>
+								) : null}
+								{t.url && t.remoteKey ? " " : null}
+								{t.subject || "(no subject)"}
+							</p>
+							<p className="break-words text-xs text-text-secondary">
+								{[
+									t.mailbox,
+									TICKET_STATE[t.state] ?? t.state,
+									replies > 0 ? `${replies} ${replies === 1 ? "reply" : "replies"}` : null,
+									formatListDate(t.createdAt),
+								]
+									.filter(Boolean)
+									.join(" · ")}
+							</p>
+							{(t.state === "failed" || t.comments.failed > 0) && t.lastError ? (
+								<p className="break-words text-xs text-destructive">{t.lastError}</p>
+							) : null}
+						</div>
+						{(t.state === "failed" || (t.state === "linked" && t.comments.failed > 0)) && (
+							<button
+								type="button"
+								onClick={() =>
+									retry.mutate({ connectionId, ticketId: t.id }, { onError: (e) => toast.error(errorMessage(e, "Couldn't retry it.")) })
+								}
+								disabled={retry.isPending}
+								className={cn(ROW_ACTION_CLASS, "shrink-0")}
+							>
+								Retry
+							</button>
+						)}
+					</li>
+				);
+			})}
+			{list.length === 0 && tickets.isLoading && <li aria-busy="true" className="my-1.5 h-8 animate-pulse rounded-[6px] bg-bg-muted" />}
+			{list.length === 0 && !tickets.isLoading && !tickets.isError && <li className="py-1.5 text-xs text-text-tertiary">No tickets yet.</li>}
+			{tickets.isError && <li className="py-1.5 text-xs text-destructive">{errorMessage(tickets.error, "Couldn't load recent tickets.")}</li>}
+		</ul>
 	);
 }
 

@@ -165,7 +165,7 @@ The Capability column names what the session needs. A plain word such as `read` 
 | `list_people` | Correspondents merged across readable mailboxes | read |
 | `get_person_history` | Everything exchanged with one address | read |
 | `list_rules` | Inbound filter rules, in run order | read |
-| `create_rule` | New inbound filter rule: `trigger` (`received` or `reply_received`), conditions, `unless` conditions and actions, including `forward` to a confirmed forward address, `copy_to_mailbox` and `notify` through a connection | manageRules |
+| `create_rule` | New inbound filter rule: `trigger` (`received` or `reply_received`), conditions, `unless` conditions and actions, including `forward` to a confirmed forward address, `copy_to_mailbox`, `notify` through a connection and `create_ticket` through a ticket connection | manageRules |
 | `preview_rule` | Try a rule on the newest stored mail without saving it: which messages match and what it would do | manageRules |
 | `test_rule` | Why a saved rule does or does not match one message, condition by condition | manageRules |
 | `list_rule_runs` | Messages a rule matched lately | manageRules |
@@ -190,18 +190,20 @@ The Capability column names what the session needs. A plain word such as `read` 
 | `list_webhooks` | Outbound webhook endpoints the session can manage, each with its last 10 deliveries; never a secret | `webhooks:manage`; see below |
 | `test_webhook` | Send a sample signed event to one endpoint now and report the delivery | `webhooks:manage`; see below |
 | `get_webhook_engine` | How webhooks are sent: each endpoint's own queue (`shard`) or the shared one (`legacy`), and what is still waiting on each | `webhooks:manage`, administrators only, not with a mailbox-limited token |
-| `list_adapters` | Integrations the deployment offers (Discord so far) and which are installed | `webhooks:manage`; see below |
+| `list_adapters` | Integrations the deployment offers (Discord, Slack, Telegram, Teams, ntfy, GitHub Issues) and which are installed | `webhooks:manage`; see below |
 | `install_adapter` | Install an integration so connections can be made with it | admin + `webhooks:manage` |
 | `list_connections` | Connections the session can manage (a Discord channel, say); never a credential | `webhooks:manage`; see below |
-| `create_connection` | Make a connection from an adapter's credential (Discord or Slack webhook URL, Telegram bot token, Teams Workflows URL, ntfy topic URL), for some mailboxes or all | `webhooks:manage`; see below |
-| `test_connection` | Send a sample notification through a connection now and report what the service answered | `webhooks:manage`; see below |
+| `create_connection` | Make a connection from an adapter's credential (Discord or Slack webhook URL, Telegram bot token, Teams Workflows URL, ntfy topic URL, GitHub token with `options.repo`), for some mailboxes or all | `webhooks:manage`; see below |
+| `test_connection` | Send a sample notification through a connection now and report what the service answered; for GitHub Issues, only check the token and repository | `webhooks:manage`; see below |
 | `pair_connection` | Telegram: list the chats that messaged the bot, or pair one; nothing is sent until a chat is paired | `webhooks:manage`; see below |
-| `delete_connection` | Delete a connection; rules that notify it stop | `webhooks:manage`; see below |
+| `list_connection_tickets` | Recent tickets a GitHub Issues connection opened: state, issue key and link, last error, replies added | `webhooks:manage`; see below |
+| `retry_ticket` | Try a failed ticket again (it looks for the issue first, so it never opens a second one) | `webhooks:manage`; see below |
+| `delete_connection` | Delete a connection; rules that use it stop | `webhooks:manage`; see below |
 | `create_agent_inbox` | New mailbox for an agent, with a token confined to it (secret shown once) | admin + `mailboxes:manage` |
 | `list_agent_inboxes` | Agent inboxes with send mode, allowed recipients and time left | admin + `mailboxes:manage` |
 | `delete_agent_inbox` | Revoke, archive to R2 as mbox, delete | admin + `mailboxes:manage` |
 
-The webhook tools need a token with `webhooks:manage` or `admin`. An endpoint limited to some mailboxes is visible to an administrator, or to a user with `manageSettings` on every mailbox it names, and a mailbox-limited token must reach each of them. An endpoint for all mailboxes is visible only to an administrator whose token is not limited to particular mailboxes. `test_webhook` calls the endpoint's URL; it sends no mail. Connections follow the same rules for the mailboxes they cover. A connection's credential goes in through `create_connection` and is never returned. Rules use one with the action `notify` and the connection's `con_` id.
+The webhook tools need a token with `webhooks:manage` or `admin`. An endpoint limited to some mailboxes is visible to an administrator, or to a user with `manageSettings` on every mailbox it names, and a mailbox-limited token must reach each of them. An endpoint for all mailboxes is visible only to an administrator whose token is not limited to particular mailboxes. `test_webhook` calls the endpoint's URL; it sends no mail. Connections follow the same rules for the mailboxes they cover. A connection's credential goes in through `create_connection` and is never returned. Rules use one with the action `notify` (chat connections) or `create_ticket` (ticket connections) and the connection's `con_` id.
 
 Every send passes the pre-send gate, which also applies the sending mailbox's agent inbox policy, if it has one: `allowed_recipients`, and the send mode when the call uses the agent's own token. See [Agent inboxes](reference.md#agent-inboxes).
 

@@ -279,6 +279,8 @@ export const OPERATIONS = {
 	testConnection: { method: "POST", path: "/api/v1/connections/{id}/test" },
 	listConnectionDeliveries: { method: "GET", path: "/api/v1/connections/{id}/deliveries" },
 	retryConnectionDelivery: { method: "POST", path: "/api/v1/connections/{id}/deliveries/{deliveryId}/retry" },
+	listConnectionTickets: { method: "GET", path: "/api/v1/connections/{id}/tickets" },
+	retryConnectionTicket: { method: "POST", path: "/api/v1/connections/{id}/tickets/{ticketId}/retry" },
 	adoptConnection: { method: "POST", path: "/api/v1/connections/{id}/adopt" },
 	listWebhooks: { method: "GET", path: "/api/v1/webhooks" },
 	createWebhook: { method: "POST", path: "/api/v1/webhooks" },

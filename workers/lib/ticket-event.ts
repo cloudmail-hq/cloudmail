@@ -1,0 +1,75 @@
+/**
+ * The `TicketEvent` a mailbox hands a ticket connection for one stored
+ * message (see shared/adapters.ts): pure, so it is tested without a mailbox.
+ */
+
+import { TICKET_TEXT_LIMIT, type TicketEvent } from "../../shared/adapters";
+import { htmlToTextLines } from "../../shared/html-text";
+import { looksLikeHtml, splitQuotedBody } from "../../shared/quoted-text";
+
+/** A Message-ID as tickets key it: no angle brackets, no spaces, lowercase. Null when empty or absurd. */
+export function normalizeMessageId(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	const bare = value.trim().replace(/^<+/, "").replace(/>+$/, "").trim().toLowerCase();
+	if (!bare || bare.length > 500 || /\s/.test(bare)) return null;
+	return bare;
+}
+
+/** Every id in a References value: a JSON list (as stored), or a header string with `<…>` ids. */
+export function parseReferences(raw: unknown): string[] {
+	let items: unknown[] = [];
+	if (Array.isArray(raw)) items = raw;
+	else if (typeof raw === "string" && raw.trim()) {
+		try {
+			const parsed = JSON.parse(raw);
+			items = Array.isArray(parsed) ? parsed : [raw];
+		} catch {
+			items = raw.match(/<[^<>\s]+>/g) ?? raw.split(/\s+/);
+		}
+	}
+	const out: string[] = [];
+	for (const item of items) {
+		const id = normalizeMessageId(item);
+		if (id && !out.includes(id)) out.push(id);
+	}
+	// The newest ancestors are at the end; keep those when there are too many.
+	return out.slice(-50);
+}
+
+/** What the sender wrote, as plain text: the quoted history left out, cut to {@link TICKET_TEXT_LIMIT}. */
+export function ticketText(body: string | null | undefined): string {
+	const visible = splitQuotedBody(body ?? "").visible;
+	const text = looksLikeHtml(visible) ? htmlToTextLines(visible) : visible.replace(/\r\n/g, "\n").trim();
+	return text.length <= TICKET_TEXT_LIMIT ? text : `${text.slice(0, TICKET_TEXT_LIMIT - 1)}…`;
+}
+
+export function ticketEventFromRow(
+	row: {
+		id: string;
+		subject: string | null;
+		sender: string | null;
+		sender_name: string | null;
+		body: string | null;
+		date: string | null;
+		message_id: string | null;
+		in_reply_to: string | null;
+		email_references: string | null;
+	},
+	ctx: { mailbox: string; deliveredTo: string; rule: string | null; link: string | null },
+): TicketEvent {
+	return {
+		mailbox: ctx.mailbox,
+		emailId: row.id,
+		deliveredTo: ctx.deliveredTo.trim().toLowerCase(),
+		messageId: normalizeMessageId(row.message_id),
+		inReplyTo: normalizeMessageId(row.in_reply_to),
+		references: parseReferences(row.email_references),
+		rule: ctx.rule,
+		subject: (row.subject ?? "").slice(0, 500),
+		from: row.sender ?? "",
+		fromName: row.sender_name,
+		text: ticketText(row.body),
+		receivedAt: row.date ?? new Date().toISOString(),
+		link: ctx.link,
+	};
+}

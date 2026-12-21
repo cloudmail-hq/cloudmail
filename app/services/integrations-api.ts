@@ -1,6 +1,6 @@
 /** Client for `/api/v1/adapters` and `/api/v1/connections`. See workers/routes/connections.ts. */
 
-import type { AdapterInfo, Connection } from "shared/adapters";
+import type { AdapterInfo, Connection, ConnectionOptions } from "shared/adapters";
 import { request } from "./api";
 
 /** One adapter of the catalogue, and whether an administrator installed it. */
@@ -28,6 +28,24 @@ export interface ConnectionInput {
 	mailboxes: string[] | null;
 	/** The adapter's credential. Write-only: never returned. */
 	secret: string;
+	/** Settings beside the credential (GitHub Issues: the repository). */
+	options?: ConnectionOptions;
+}
+
+/** A ticket a ticket connection (GitHub Issues) opened for one conversation. */
+export interface Ticket {
+	id: string;
+	state: "pending" | "searching" | "creating" | "linked" | "failed";
+	/** `#12`; null until the issue exists. */
+	remoteKey: string | null;
+	url: string | null;
+	subject: string;
+	mailbox: string;
+	deliveredTo: string;
+	lastError: string | null;
+	comments: { sent: number; pending: number; failed: number };
+	createdAt: string;
+	updatedAt: string;
 }
 
 /** Telegram: a chat that wrote to the bot lately, which a connection can pair with. */
@@ -48,6 +66,8 @@ export interface ConnectionTestResult {
 	ok: boolean;
 	status: number | null;
 	error: string | null;
+	/** Ticket connections: what the check found (nothing is created). */
+	detail?: string;
 }
 
 const json = (method: string, body?: unknown): RequestInit => ({
@@ -76,6 +96,9 @@ export const integrationsApi = {
 			`/api/v1/connections/${id(connectionId)}/deliveries/${id(deliveryId)}/retry`,
 			json("POST"),
 		),
+	tickets: (connectionId: string) => request<Ticket[]>(`/api/v1/connections/${id(connectionId)}/tickets?limit=50`),
+	retryTicket: (connectionId: string, ticketId: string) =>
+		request<Ticket>(`/api/v1/connections/${id(connectionId)}/tickets/${id(ticketId)}/retry`, json("POST")),
 	/** Without `chatId`, lists the chats that wrote to the bot; with it, pairs that chat. */
 	pair: (connectionId: string, chatId?: string) =>
 		request<PairResult>(`/api/v1/connections/${id(connectionId)}/pair`, json("POST", chatId ? { chatId } : {})),

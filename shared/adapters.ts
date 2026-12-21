@@ -2,24 +2,43 @@
  * Installable integrations ("adapters") and their connections.
  *
  * An adapter is code that ships with the app (Discord, Slack, Telegram,
- * Microsoft Teams and ntfy) and costs nothing until an administrator installs it.
- * A connection is one configured destination of an installed adapter: one
- * Discord channel's webhook, say, covering some mailboxes. A rule's `notify`
- * action sends a message through a connection. Each connection has its own
- * Durable Object (ConnectorDO) holding its queue, retries and history, so
- * connections never slow each other or the mailbox down.
+ * Microsoft Teams, ntfy, GitHub Issues, Linear) and costs nothing until an
+ * administrator installs it. A connection is one configured destination of an
+ * installed adapter: one Discord channel's webhook, say, covering some
+ * mailboxes. Adapters are of two kinds: `notify` ones post a message (a rule's
+ * `notify` action), `ticket` ones open an issue per conversation and add each
+ * reply as a comment (a rule's `create_ticket` action). Each connection has
+ * its own Durable Object (ConnectorDO) holding its queue, retries and history,
+ * so connections never slow each other or the mailbox down.
+ *
+ * A `preview` adapter ships in the code but is not offered: it is left out of
+ * the catalogue and cannot be installed unless the deployment names it in the
+ * `CLOUDMAIL_PREVIEW_ADAPTERS` variable (see {@link adapterListed}).
  *
  * Pure: shared by the Worker, the UI, the CLI's docs and tests.
  */
 
 import { validatePublicHttpsUrl } from "./outbound-url";
 
-export type AdapterType = "discord" | "slack" | "telegram" | "teams" | "ntfy";
+export type AdapterType = "discord" | "slack" | "telegram" | "teams" | "ntfy" | "github" | "linear";
 
-export const ADAPTER_TYPES: readonly AdapterType[] = ["discord", "slack", "telegram", "teams", "ntfy"];
+export const ADAPTER_TYPES: readonly AdapterType[] = ["discord", "slack", "telegram", "teams", "ntfy", "github", "linear"];
+
+/** `notify`: posts a message. `ticket`: one issue per conversation, replies as comments. */
+export type AdapterKind = "notify" | "ticket";
+
+/** A plain setting a connection of this adapter needs, for the form and the CLI. */
+export interface AdapterOptionField {
+	key: "repo" | "teamId";
+	label: string;
+	help: string;
+	placeholder: string;
+	required: boolean;
+}
 
 export interface AdapterInfo {
 	type: AdapterType;
+	kind: AdapterKind;
 	label: string;
 	/** One line, for the catalogue. */
 	description: string;
@@ -32,11 +51,19 @@ export interface AdapterInfo {
 	 * bot, then `POST /connections/:id/pair` lists the chats that wrote to it.
 	 */
 	needsPairing?: boolean;
+	/** Settings beside the credential (GitHub's repository, Linear's team). */
+	optionFields?: AdapterOptionField[];
+	/**
+	 * Built but not offered yet: hidden from the catalogue and not installable
+	 * unless named in `CLOUDMAIL_PREVIEW_ADAPTERS`. See {@link adapterListed}.
+	 */
+	preview?: boolean;
 }
 
 export const ADAPTERS: Record<AdapterType, AdapterInfo> = {
 	discord: {
 		type: "discord",
+		kind: "notify",
 		label: "Discord",
 		description: "Post a message to a Discord channel when a rule matches.",
 		secretLabel: "Channel webhook URL",
@@ -45,6 +72,7 @@ export const ADAPTERS: Record<AdapterType, AdapterInfo> = {
 	},
 	slack: {
 		type: "slack",
+		kind: "notify",
 		label: "Slack",
 		description: "Post a message to a Slack channel when a rule matches.",
 		secretLabel: "Incoming webhook URL",
@@ -53,6 +81,7 @@ export const ADAPTERS: Record<AdapterType, AdapterInfo> = {
 	},
 	telegram: {
 		type: "telegram",
+		kind: "notify",
 		label: "Telegram",
 		description: "Send a message to a Telegram chat, group or channel when a rule matches.",
 		secretLabel: "Bot token",
@@ -62,6 +91,7 @@ export const ADAPTERS: Record<AdapterType, AdapterInfo> = {
 	},
 	teams: {
 		type: "teams",
+		kind: "notify",
 		label: "Microsoft Teams",
 		description: "Post a card to a Teams channel or chat when a rule matches.",
 		secretLabel: "Workflow URL",
@@ -70,13 +100,93 @@ export const ADAPTERS: Record<AdapterType, AdapterInfo> = {
 	},
 	ntfy: {
 		type: "ntfy",
+		kind: "notify",
 		label: "ntfy",
 		description: "Push a notification to your phone through ntfy (ntfy.sh or your own server).",
 		secretLabel: "Topic URL",
 		secretHelp:
 			"The topic's address, such as https://ntfy.sh/a-long-random-name. Anyone who knows a public topic can read it, so pick a long random name, or use a protected topic: add ?auth=… to the URL (ntfy's query-parameter login).",
 	},
+	github: {
+		type: "github",
+		kind: "ticket",
+		label: "GitHub Issues",
+		description: "Open a GitHub issue for each new conversation, and add replies as comments.",
+		secretLabel: "Access token",
+		secretHelp:
+			"On GitHub: Settings → Developer settings → Fine-grained tokens → Generate new token. Pick only the one repository, and give it Issues: Read and write. Copy the token (github_pat_…).",
+		optionFields: [
+			{ key: "repo", label: "Repository", help: "The repository issues go to, as owner/name.", placeholder: "acme/support", required: true },
+		],
+	},
+	linear: {
+		type: "linear",
+		kind: "ticket",
+		label: "Linear",
+		description: "Open a Linear issue for each new conversation, and add replies as comments.",
+		secretLabel: "API key",
+		secretHelp: "In Linear: Settings → Security & access → Personal API keys → New key. Copy the key (lin_api_…).",
+		optionFields: [
+			{
+				key: "teamId",
+				label: "Team id",
+				help: "The id of the team issues go to (a UUID). In Linear, open the team's settings, or ask the API for teams { nodes { id name } }.",
+				placeholder: "9cfb482a-81e3-4154-b5b9-2c805e70a02d",
+				required: true,
+			},
+		],
+		preview: true,
+	},
 };
+
+/** The environment variable that turns preview adapters on: a comma list of types, such as "linear". */
+export const PREVIEW_ADAPTERS_ENV = "CLOUDMAIL_PREVIEW_ADAPTERS";
+
+/** The preview adapters a deployment turned on, from its `CLOUDMAIL_PREVIEW_ADAPTERS` value. */
+export function enabledPreviewAdapters(value: unknown): Set<AdapterType> {
+	if (typeof value !== "string") return new Set();
+	return new Set(
+		value
+			.split(/[\s,]+/)
+			.map((x) => x.trim().toLowerCase())
+			.filter((x): x is AdapterType => isAdapterType(x) && ADAPTERS[x].preview === true),
+	);
+}
+
+/**
+ * Whether an adapter is offered on this deployment: every adapter that is
+ * not a preview, and a preview one only when the deployment turned it on.
+ * `env` is anything with the variable (the Worker's env); absent means off.
+ */
+export function adapterListed(type: AdapterType, env: unknown): boolean {
+	if (!ADAPTERS[type]?.preview) return true;
+	const value = env && typeof env === "object" ? (env as Record<string, unknown>)[PREVIEW_ADAPTERS_ENV] : undefined;
+	return enabledPreviewAdapters(value).has(type);
+}
+
+/** The adapter types offered on this deployment, in catalogue order. */
+export function listedAdapterTypes(env: unknown): AdapterType[] {
+	return ADAPTER_TYPES.filter((type) => adapterListed(type, env));
+}
+
+/** Adapters that are never previews: what tool schemas and help text may name. */
+export const STABLE_ADAPTER_TYPES: readonly AdapterType[] = ADAPTER_TYPES.filter((type) => !ADAPTERS[type].preview);
+
+export function adapterKind(type: AdapterType): AdapterKind {
+	return ADAPTERS[type]?.kind ?? "notify";
+}
+
+/**
+ * Why a rule action cannot use a connection of this adapter, or null: `notify`
+ * posts through a chat or push connection, `create_ticket` opens tickets
+ * through a ticket connection.
+ */
+export function connectionActionKindProblem(action: string, type: AdapterType): string | null {
+	const kind = adapterKind(type);
+	if (action === "notify" && kind !== "notify") return `${ADAPTERS[type].label} opens tickets; use create_ticket with it, not notify.`;
+	if (action === "create_ticket" && kind !== "ticket") return `${ADAPTERS[type].label} posts messages; use notify with it. create_ticket needs a ticket connection, such as GitHub Issues.`;
+	return null;
+}
 
 export function isAdapterType(value: unknown): value is AdapterType {
 	return typeof value === "string" && (ADAPTER_TYPES as readonly string[]).includes(value);
@@ -108,11 +218,39 @@ export interface ConnectionOptions {
 	chatId?: string;
 	/** Telegram: the chat's name when it was paired, for people to recognise. */
 	chatName?: string;
+	/** GitHub Issues: the repository, `owner/name`. */
+	repo?: string;
+	/** Linear: the team's id (a UUID). */
+	teamId?: string;
+}
+
+/** GitHub's own rules for an owner (39 characters) and a repository name (100). */
+const GITHUB_REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Whether a change to these options is one a pause asks a person to make (a
+ * newly paired chat, another repository or team), so it lifts the pause.
+ */
+export function optionsLiftPause(options: ConnectionOptions | undefined): boolean {
+	return !!options && (options.chatId !== undefined || options.repo !== undefined || options.teamId !== undefined);
 }
 
 /** Keep only the options an adapter uses, checked; anything else is dropped. */
 export function cleanConnectionOptions(type: AdapterType, raw: unknown): { ok: true; options: ConnectionOptions } | { ok: false; error: string } {
 	const input = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+	if (type === "github") {
+		const repo = typeof input.repo === "string" ? input.repo.trim().replace(/^https:\/\/github\.com\//i, "").replace(/(\.git)?\/?$/, "") : "";
+		if (!repo) return { ok: false, error: "GitHub Issues needs the repository, as owner/name" };
+		if (!GITHUB_REPO_RE.test(repo) || repo.endsWith("/.") || repo.endsWith("/..")) return { ok: false, error: "That is not a GitHub repository (owner/name)" };
+		return { ok: true, options: { repo } };
+	}
+	if (type === "linear") {
+		const teamId = typeof input.teamId === "string" ? input.teamId.trim().toLowerCase() : "";
+		if (!teamId) return { ok: false, error: "Linear needs the team id" };
+		if (!UUID_RE.test(teamId)) return { ok: false, error: "A Linear team id is a UUID, such as 9cfb482a-81e3-4154-b5b9-2c805e70a02d" };
+		return { ok: true, options: { teamId } };
+	}
 	if (type !== "telegram") return { ok: true, options: {} };
 	const options: ConnectionOptions = {};
 	if (input.chatId !== undefined && input.chatId !== null && input.chatId !== "") {
@@ -165,9 +303,48 @@ export const NOTIFY_TRIGGER_LABELS: Readonly<Record<NonNullable<NotifyEvent["tri
 	followup_due: "No reply yet",
 };
 
+/** Most characters of a message's text a ticket or comment carries. */
+export const TICKET_TEXT_LIMIT = 20_000;
+
+/**
+ * What a `create_ticket` action hands to a ticket connection: one received
+ * message, with what threading needs. The connection opens a ticket for a new
+ * conversation and adds a reply (In-Reply-To or References naming a message
+ * it already has, for the same `deliveredTo`) as a comment.
+ */
+export interface TicketEvent {
+	mailbox: string;
+	emailId: string;
+	/** The address that routed it here (a group, an alias, or the mailbox). Conversations are kept apart per address. */
+	deliveredTo: string;
+	/** The message's Message-ID, without angle brackets; null when it had none. */
+	messageId: string | null;
+	inReplyTo: string | null;
+	references: string[];
+	/** The name of the rule that asked for it. */
+	rule: string | null;
+	subject: string;
+	from: string;
+	fromName: string | null;
+	/** Plain text of what the sender wrote (quoted history left out), at most {@link TICKET_TEXT_LIMIT} characters. */
+	text: string;
+	receivedAt: string;
+	/** A link to open the message in the app, when the app's address is known. */
+	link: string | null;
+}
+
+/**
+ * Where a ticket system sends its own mail from. A ticket rule skips mail from
+ * these by default, or a ticket system's "new comment" email would open a
+ * ticket of its own.
+ */
+export const TICKET_NOTIFICATION_DOMAINS: readonly string[] = ["github.com", "linear.app", "atlassian.net", "zendesk.com"];
+
 const DISCORD_HOSTS = ["discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"];
 const SLACK_HOSTS = ["hooks.slack.com"];
 const TELEGRAM_HOSTS = ["api.telegram.org"];
+const GITHUB_HOSTS = ["api.github.com"];
+const LINEAR_HOSTS = ["api.linear.app"];
 /** Power Automate (Workflows) hosts, by suffix: regional logic.azure.com, and the newer per-environment powerplatform.com. */
 const TEAMS_HOST_SUFFIXES = [".logic.azure.com", ".powerplatform.com"];
 
@@ -244,6 +421,17 @@ export function checkAdapterSecret(type: AdapterType, raw: unknown): SecretCheck
 			url.pathname = url.pathname.replace(/\/$/, "");
 			return { ok: true, secret: url.toString() };
 		}
+		case "github": {
+			// Fine-grained tokens (github_pat_…) are what the help asks for; classic ones (ghp_…) work too.
+			if (!/^(github_pat_[A-Za-z0-9_]{22,255}|ghp_[A-Za-z0-9]{36,255})$/.test(value)) {
+				return { ok: false, error: "That is not a GitHub access token (it starts with github_pat_)" };
+			}
+			return { ok: true, secret: value };
+		}
+		case "linear": {
+			if (!/^lin_api_[A-Za-z0-9]{20,100}$/.test(value)) return { ok: false, error: "That is not a Linear API key (it starts with lin_api_)" };
+			return { ok: true, secret: value };
+		}
 	}
 }
 
@@ -268,6 +456,10 @@ export function adapterHostAllowed(type: AdapterType, hostname: string, secret: 
 			} catch {
 				return false;
 			}
+		case "github":
+			return GITHUB_HOSTS.includes(hostname);
+		case "linear":
+			return LINEAR_HOSTS.includes(hostname);
 	}
 }
 
@@ -280,6 +472,10 @@ export function adapterHosts(type: AdapterType): readonly string[] {
 			return SLACK_HOSTS;
 		case "telegram":
 			return TELEGRAM_HOSTS;
+		case "github":
+			return GITHUB_HOSTS;
+		case "linear":
+			return LINEAR_HOSTS;
 		case "teams":
 		case "ntfy":
 			return [];

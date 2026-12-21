@@ -8,15 +8,21 @@
  * is active, and whose authority it runs on, and re-checks that owner, as
  * webhooks do. A connection that was deleted empties its object.
  *
- * At most {@link SEND_BATCH} requests per invocation, under the Workers Free
- * plan's 50 subrequests with room for the registry and owner checks.
+ * A ticket connection (GitHub Issues, Linear) keeps tickets here too: one per
+ * conversation, replies as comments, no duplicates (./connector-tickets.ts).
+ *
+ * At most {@link SEND_BATCH} requests per invocation, notifications and ticket
+ * steps together, under the Workers Free plan's 50 subrequests with room for
+ * the registry and owner checks.
  */
 
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../types";
-import { ADAPTERS, adapterHostAllowed, isConnectionId, type AdapterType, type ConnectionOptions, type NotifyEvent } from "../../shared/adapters";
+import { ADAPTERS, adapterHostAllowed, adapterKind, adapterListed, isConnectionId, type AdapterType, type ConnectionOptions, type NotifyEvent } from "../../shared/adapters";
 import { webhookRetryDelayMs, WEBHOOK_MAX_ATTEMPTS, WEBHOOK_RETRY_AFTER_MAX_MS } from "../../shared/webhooks";
 import { loadAdapter, type DeliveryVerdict } from "./adapters";
+import { loadTicketAdapter } from "./adapters/ticket";
+import { HostNotAllowedError, TicketQueue, type TicketJobRow, type TicketSummary } from "./connector-tickets";
 import { connectionKeyMaterial, openConnectionSecret } from "./connection-secrets";
 import { OWNER_CHECK_RETRY_MS, OwnerCheckCache, checkEndpointOwner } from "./webhooks-access";
 import { backgroundLocked } from "./licence";
@@ -59,12 +65,25 @@ export const ERROR_RETRY_MS = 5 * 60_000;
 
 export const PAIR_FIRST_REASON = "No chat is paired yet. Message the bot, then pair the chat.";
 
+export const NOT_TICKETS_REASON = "This connection posts notifications; it does not open tickets.";
+export const NOT_NOTIFY_REASON = "This connection opens tickets; it does not post notifications.";
+
+/** Held: a preview adapter the deployment turned off again (CLOUDMAIL_PREVIEW_ADAPTERS). */
+export const NOT_LISTED_REASON = (type: AdapterType) =>
+	`${ADAPTERS[type]?.label ?? type} is not turned on for this deployment, so nothing is sent through it. Held until it is turned on again.`;
+
 export const UNREADABLE_SECRET_REASON =
 	"The saved credential could not be opened (the deployment's encryption key changed). Enter it again.";
 /** A request that has not answered in this long counts as failed. */
 export const SEND_TIMEOUT_MS = 10_000;
 /** Bytes of an answer read, for an error message or a remote id. */
 const BODY_LIMIT = 16 * 1024;
+/**
+ * Bytes of a ticket service's answer kept. Not 16 KB: GitHub's issue JSON
+ * repeats the issue's body (up to 20,000 characters, more once escaped), and a
+ * cut answer would read as "unknown", making a created issue look ambiguous.
+ */
+export const TICKET_BODY_LIMIT = 1024 * 1024;
 
 export const AUTH_PAUSE_REASON = (status: number) =>
 	`The service refused the credential (HTTP ${status}). Reconnect it with a new one.`;
@@ -110,6 +129,8 @@ export interface ConnectorDeps {
 	keyMaterial?: () => Promise<string>;
 	locked?: () => Promise<boolean>;
 	ownerVerdict?: (owner: ConnectionForDelivery["owner"], mailboxes: string[] | null) => Promise<"ok" | "lost" | "unknown">;
+	/** Whether an adapter is offered on this deployment (see adapterListed). */
+	listed?: (type: AdapterType) => boolean;
 	/** A webhook shard's registry and engine seams (./webhook-shard.ts). */
 	shardRegistry?: () => ShardRegistry | null;
 	shardEngine?: ShardHost["engine"];
@@ -126,9 +147,12 @@ export class ConnectorDO extends DurableObject<Env> {
 	 * never becomes one.
 	 */
 	private readonly shard: WebhookShard;
+	/** A ticket connection's tickets (./connector-tickets.ts). */
+	private readonly tickets: TicketQueue;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
+		this.tickets = new TicketQueue(ctx.storage.sql);
 		this.ensureSchema();
 		this.shard = new WebhookShard({
 			ctx,
@@ -201,11 +225,16 @@ export class ConnectorDO extends DurableObject<Env> {
 		// Keys of messages already queued, kept apart from the 200-row history so
 		// a late group copy of an old message is still recognised.
 		this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS notify_seen (id TEXT PRIMARY KEY, at INTEGER NOT NULL)`);
+		this.tickets.ensureSchema();
 	}
 
 	private connectionId(): string | null {
 		const name = (this.ctx.id as { name?: string }).name;
 		return name && isConnectionId(name) ? name : null;
+	}
+
+	private listed(type: AdapterType): boolean {
+		return this.deps.listed ? this.deps.listed(type) : adapterListed(type, this.env);
 	}
 
 	private registry(): ConnectionRegistry | null {
@@ -239,6 +268,71 @@ export class ConnectorDO extends DurableObject<Env> {
 		// alarm call failed must not leave the first copy stranded.
 		await this.rearm();
 		return { queued };
+	}
+
+	/**
+	 * Take received messages for a ticket connection: a new conversation opens
+	 * a ticket, a reply becomes a comment on its ticket, a message already
+	 * known (a group copy, a repeated hand-off) is ignored.
+	 */
+	async enqueueTicket(events: unknown[]): Promise<{ queued: number }> {
+		const result = await this.tickets.enqueue(Array.isArray(events) ? events : [], Date.now(), this.connectionId() ?? "");
+		await this.rearm();
+		return result;
+	}
+
+	/** Recent tickets, newest first; only those for `covered` mailboxes when given. */
+	async listTickets(limit = 50, covered: string[] | null = null): Promise<TicketSummary[]> {
+		return this.tickets.list(limit, covered);
+	}
+
+	/** Try a failed ticket again now (or a linked one's failed replies). */
+	async retryTicket(id: string, covered: string[] | null = null): Promise<TicketSummary | { refused: string; ticket: TicketSummary } | null> {
+		const retried = this.tickets.retry(String(id), Date.now(), covered);
+		if (!retried || "refused" in retried) return retried;
+		await this.drain();
+		const after = this.tickets.ticket(retried.id);
+		return after ? this.tickets.summary(after) : retried;
+	}
+
+	/**
+	 * A ticket connection's test: a read-only call that proves the credential
+	 * and the repository or team. Creates nothing.
+	 */
+	async checkTickets(): Promise<{ ok: boolean; status: number | null; error: string | null; detail?: string }> {
+		const id = this.connectionId();
+		const registry = this.registry();
+		if (!id || !registry) return { ok: false, status: null, error: "Integrations are not set up on this deployment." };
+		const found = await registry.getConnectionForDelivery(id);
+		if (!found) return { ok: false, status: null, error: "Connection not found" };
+		const adapter = await loadTicketAdapter(found.connection.adapter);
+		if (!adapter) return { ok: false, status: null, error: NOT_TICKETS_REASON };
+		if (!this.listed(found.connection.adapter)) return { ok: false, status: null, error: NOT_LISTED_REASON(found.connection.adapter) };
+		let secret: string;
+		try {
+			secret = await openConnectionSecret(found.secretCt, await (this.deps.keyMaterial ?? (() => connectionKeyMaterial(this.env)))(), id);
+		} catch {
+			return { ok: false, status: null, error: UNREADABLE_SECRET_REASON };
+		}
+		try {
+			const answer = await this.sendTicketRequest(found.connection.adapter, secret, adapter.check(secret, found.connection.options ?? {}));
+			const result = adapter.parseCheck(answer.status, answer.headers, answer.body);
+			// The test can tell that new issues will lose their marker label: remember it, so an unclear create is never guessed.
+			if (result.ok && result.markerDropped) this.tickets.setMarkerDropped(true);
+			return result.ok
+				? { ok: true, status: answer.status, error: null, detail: result.detail }
+				: { ok: false, status: result.status, error: result.error.split(secret).join("…") };
+		} catch (e) {
+			return { ok: false, status: null, error: ((e as Error).message || "request failed").split(secret).join("…") };
+		}
+	}
+
+	/** One ticket request: only to the adapter's own hosts, no redirects, with the send timeout. */
+	private async sendTicketRequest(type: AdapterType, secret: string, request: Request): Promise<{ status: number; headers: Headers; body: string }> {
+		if (!adapterHostAllowed(type, new URL(request.url).hostname, secret)) throw new HostNotAllowedError();
+		const response = await (this.deps.fetch ?? fetch)(request, { redirect: "manual", signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
+		const body = (await response.text().catch(() => "")).slice(0, TICKET_BODY_LIMIT);
+		return { status: response.status, headers: response.headers, body };
 	}
 
 	/** Send one test notification now and say what happened. Sample data only. */
@@ -305,12 +399,15 @@ export class ConnectorDO extends DurableObject<Env> {
 	 */
 	async resume(): Promise<{ resumed: number }> {
 		const now = Date.now();
-		const resumed = this.ctx.storage.sql.exec(
-			// Held jobs only: a job a running drain has claimed (next_at within CLAIM_MS) keeps its claim.
-			`UPDATE notify_jobs SET next_at = ? WHERE status = 'pending' AND next_at > ? AND id NOT LIKE 'test:%'`,
-			now,
-			now + CLAIM_MS,
-		).rowsWritten;
+		let resumed = 0;
+		for (const table of JOB_TABLES) {
+			resumed += this.ctx.storage.sql.exec(
+				// Held jobs only: a job a running drain has claimed (next_at within CLAIM_MS) keeps its claim.
+				`UPDATE ${table} SET next_at = ? WHERE status = 'pending' AND next_at > ? AND id NOT LIKE 'test:%'`,
+				now,
+				now + CLAIM_MS,
+			).rowsWritten;
+		}
 		await this.rearm();
 		return { resumed };
 	}
@@ -359,11 +456,13 @@ export class ConnectorDO extends DurableObject<Env> {
 	 */
 	private park(): void {
 		const until = Date.now() + PARK_RECHECK_MS;
-		this.ctx.storage.sql.exec(
-			`UPDATE notify_jobs SET next_at = ? WHERE status = 'pending' AND id NOT LIKE 'test:%' AND next_at < ?`,
-			until,
-			until,
-		);
+		for (const table of JOB_TABLES) {
+			this.ctx.storage.sql.exec(
+				`UPDATE ${table} SET next_at = ? WHERE status = 'pending' AND id NOT LIKE 'test:%' AND next_at < ?`,
+				until,
+				until,
+			);
+		}
 	}
 
 	/**
@@ -389,11 +488,16 @@ export class ConnectorDO extends DurableObject<Env> {
 
 	/** Push every due job out by `ms`, so a failing drain is not re-run at once by {@link rearm}. */
 	private defer(now: number, ms: number): void {
-		this.ctx.storage.sql.exec(
-			`UPDATE notify_jobs SET next_at = ? WHERE status = 'pending' AND next_at < ?`,
-			now + ms,
-			now + ms,
-		);
+		for (const table of JOB_TABLES) {
+			this.ctx.storage.sql.exec(`UPDATE ${table} SET next_at = ? WHERE status = 'pending' AND next_at < ?`, now + ms, now + ms);
+		}
+	}
+
+	/** Every job due by `now` waits until `until` (the deployment is locked, the owner check is unsure). */
+	private holdDue(now: number, until: number): void {
+		for (const table of JOB_TABLES) {
+			this.ctx.storage.sql.exec(`UPDATE ${table} SET next_at = ? WHERE status = 'pending' AND next_at <= ?`, until, now);
+		}
 	}
 
 	async alarm(): Promise<void> {
@@ -415,7 +519,14 @@ export class ConnectorDO extends DurableObject<Env> {
 
 	private async rearm(): Promise<void> {
 		const next = this.ctx.storage.sql
-			.exec(`SELECT MIN(next_at) AS at FROM notify_jobs WHERE status = 'pending' AND next_at < ?`, PARKED_AT)
+			.exec(
+				`SELECT MIN(at) AS at FROM (
+				   SELECT MIN(next_at) AS at FROM notify_jobs WHERE status = 'pending' AND next_at < ?1
+				   UNION ALL
+				   SELECT MIN(next_at) AS at FROM ticket_jobs WHERE status = 'pending' AND next_at < ?1
+				 )`,
+				PARKED_AT,
+			)
 			.toArray()[0] as { at: number | null } | undefined;
 		// Exactly the next due time (not merely earlier): a claim's alarm must not outlive the claim.
 		if (next?.at == null) await this.ctx.storage.deleteAlarm();
@@ -423,6 +534,7 @@ export class ConnectorDO extends DurableObject<Env> {
 	}
 
 	private prune(now: number): void {
+		this.tickets.prune(now, JOB_MAX_AGE_MS);
 		this.ctx.storage.sql.exec(`DELETE FROM notify_seen WHERE at < ?`, now - SEEN_KEPT_MS);
 		this.ctx.storage.sql.exec(
 			`UPDATE notify_jobs SET status = 'failed', last_error = 'Not sent within 3 days', updated_at = ?
@@ -452,11 +564,7 @@ export class ConnectorDO extends DurableObject<Env> {
 				return;
 			}
 			if (await (this.deps.locked ?? (() => backgroundLocked(this.env)))()) {
-				this.ctx.storage.sql.exec(
-					`UPDATE notify_jobs SET next_at = ? WHERE status = 'pending' AND next_at <= ?`,
-					now + LOCKED_RETRY_MS,
-					now,
-				);
+				this.holdDue(now, now + LOCKED_RETRY_MS);
 				return;
 			}
 
@@ -478,6 +586,15 @@ export class ConnectorDO extends DurableObject<Env> {
 				this.park();
 				return;
 			}
+			// A preview adapter turned off again: send nothing, hold its work with the reason, look again later.
+			if (!this.listed(found.connection.adapter)) {
+				const reason = NOT_LISTED_REASON(found.connection.adapter);
+				for (const table of JOB_TABLES) {
+					this.ctx.storage.sql.exec(`UPDATE ${table} SET last_error = ? WHERE status = 'pending' AND id NOT LIKE 'test:%'`, reason);
+				}
+				this.park();
+				return;
+			}
 			// Telegram: nothing can be sent until a chat is paired; hold until then.
 			if (ADAPTERS[found.connection.adapter].needsPairing && !found.connection.options?.chatId) {
 				await this.pauseAndHold(registry, id, PAIR_FIRST_REASON, found.connection.updatedAt);
@@ -490,15 +607,11 @@ export class ConnectorDO extends DurableObject<Env> {
 				return;
 			}
 			if (verdict === "unknown") {
-				this.ctx.storage.sql.exec(
-					`UPDATE notify_jobs SET next_at = ? WHERE status = 'pending' AND next_at <= ?`,
-					now + OWNER_CHECK_RETRY_MS,
-					now,
-				);
+				this.holdDue(now, now + OWNER_CHECK_RETRY_MS);
 				return;
 			}
 
-			const rows = (
+			let rows = (
 				only
 					? only.map((jobId) => this.row(jobId)).filter((r): r is JobRow => !!r && r.status === "pending")
 					: (this.ctx.storage.sql
@@ -509,7 +622,26 @@ export class ConnectorDO extends DurableObject<Env> {
 								)
 							.toArray() as unknown as JobRow[])
 			).slice(0, SEND_BATCH);
-			if (rows.length === 0) return;
+			// A test or a retry of one notification runs only that one.
+			let ticketRows = only ? [] : this.tickets.due(now, SEND_BATCH);
+			// Work this connection cannot do (a rule pointed the wrong kind of action at it): fail it, never loop.
+			const kind = adapterKind(found.connection.adapter);
+			if (kind === "ticket" && rows.length > 0) {
+				for (const row of rows) {
+					this.ctx.storage.sql.exec(
+						`UPDATE notify_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ? AND status = 'pending'`,
+						NOT_NOTIFY_REASON,
+						now,
+						row.id,
+					);
+				}
+				rows = [];
+			}
+			if (kind === "notify" && ticketRows.length > 0) {
+				this.tickets.failAll(now, NOT_TICKETS_REASON);
+				ticketRows = [];
+			}
+			if (rows.length === 0 && ticketRows.length === 0) return;
 
 			let secret: string;
 			try {
@@ -519,8 +651,10 @@ export class ConnectorDO extends DurableObject<Env> {
 				await this.pauseAndHold(registry, id, UNREADABLE_SECRET_REASON, found.connection.updatedAt);
 				return;
 			}
-			const adapter = await loadAdapter(found.connection.adapter);
-			for (const row of rows) {
+			// Subrequests left for this pass: each send is two (the registry read before it, and the request).
+			let budget = SEND_BATCH * 2;
+			const adapter = rows.length > 0 ? await loadAdapter(found.connection.adapter) : null;
+			for (const row of adapter ? rows : []) {
 				// Claim it, so an overlapping drain (a manual retry during the alarm's) cannot send it too.
 				// A sample keeps PARKED_AT, so a crash mid-send can never turn it into a real notification later.
 				const claimed = this.ctx.storage.sql.exec(
@@ -532,6 +666,7 @@ export class ConnectorDO extends DurableObject<Env> {
 					PARKED_AT,
 				).rowsWritten;
 				if (!claimed) continue;
+				budget -= 2;
 				// If the object dies during the send, the alarm picks the job up when the claim ends.
 				await this.armAt(Date.now() + CLAIM_MS);
 				// Last, right before the request (nothing awaited in between), read the
@@ -546,21 +681,20 @@ export class ConnectorDO extends DurableObject<Env> {
 						Date.now(),
 						row.id,
 					);
-					break;
+					return;
 				}
-				const verdict = await this.sendOne(found.connection.adapter, adapter, secret, found.connection.options ?? {}, row, found.connection.mailboxes);
+				const verdict = await this.sendOne(found.connection.adapter, adapter!, secret, found.connection.options ?? {}, row, found.connection.mailboxes);
 				if (verdict.kind === "auth") {
 					await this.pauseAndHold(registry, id, AUTH_PAUSE_REASON(verdict.status), found.connection.updatedAt);
-					break;
+					return;
 				}
 				// Rate limited: everything due, and anything queued meanwhile, waits for the time the service asked for.
 				if (verdict.kind === "retry" && verdict.retryAfterMs !== null) {
-					const wait = Math.min(Math.max(verdict.retryAfterMs, 1000), WEBHOOK_RETRY_AFTER_MAX_MS);
-					await this.ctx.storage.put(COOLDOWN_KEY, Date.now() + wait);
-					this.defer(Date.now(), wait);
-					break;
+					await this.coolDown(verdict.retryAfterMs);
+					return;
 				}
 			}
+			if (ticketRows.length > 0) await this.drainTickets(ticketRows, found, registry, id, secret, budget);
 		} catch (e) {
 			console.error("connector: drain failed:", (e as Error).message);
 			try {
@@ -570,6 +704,71 @@ export class ConnectorDO extends DurableObject<Env> {
 			}
 		} finally {
 			await this.rearm().catch(() => {});
+		}
+	}
+
+	/** The service asked us to wait: everything due, and anything queued meanwhile, waits that long. */
+	private async coolDown(ms: number): Promise<void> {
+		const wait = Math.min(Math.max(ms, 1000), WEBHOOK_RETRY_AFTER_MAX_MS);
+		await this.ctx.storage.put(COOLDOWN_KEY, Date.now() + wait);
+		this.defer(Date.now(), wait);
+	}
+
+	/**
+	 * One step for each due ticket job (./connector-tickets.ts), within what is
+	 * left of the batch. Each step that calls out re-reads the connection first,
+	 * as a notification does, and stops the pass when it changed.
+	 */
+	private async drainTickets(
+		listed: TicketJobRow[],
+		found: ConnectionForDelivery,
+		registry: ConnectionRegistry,
+		id: string,
+		secret: string,
+		budget: number,
+	): Promise<void> {
+		const type = found.connection.adapter;
+		const adapter = await loadTicketAdapter(type);
+		if (!adapter) {
+			this.tickets.failAll(Date.now(), NOT_TICKETS_REASON);
+			return;
+		}
+		const scrub = (text: string) => (secret ? String(text).split(secret).join("…") : String(text));
+		for (const item of listed) {
+			// Room for the registry read and a step's calls (Linear's "already exists" reads the issue back: two).
+			if (budget < 3) break;
+			const row = this.tickets.job(item.id);
+			if (!row || row.status !== "pending" || Number(row.next_at) > Date.now()) continue;
+			// A reply waiting for its ticket, or a job that can only fail: no call.
+			if (this.tickets.settleWithoutCall(row, Date.now())) continue;
+			if (!this.tickets.claim(row.id, Date.now(), CLAIM_MS)) continue;
+			// If the object dies during the step, the alarm picks the job up when the claim ends.
+			await this.armAt(Date.now() + CLAIM_MS);
+			// Last, right before the call: the connection may have changed (see the notify loop).
+			const fresh = await registry.getConnectionForDelivery(id);
+			budget -= 1;
+			if (!fresh || fresh.connection.updatedAt !== found.connection.updatedAt || fresh.connection.status !== "active" || !fresh.installed) {
+				this.tickets.release(row.id, Date.now());
+				return;
+			}
+			const outcome = await this.tickets.step(row, {
+				adapter,
+				secret,
+				options: found.connection.options ?? {},
+				mailboxes: found.connection.mailboxes,
+				send: (request) => this.sendTicketRequest(type, secret, request),
+				scrub,
+				now: () => Date.now(),
+			});
+			budget -= outcome.kind === "idle" ? 0 : outcome.calls;
+			if (outcome.kind === "auth") {
+				await this.pauseAndHold(registry, id, AUTH_PAUSE_REASON(outcome.status), found.connection.updatedAt);
+				return;
+			}
+			if (outcome.kind === "rate") {
+				await this.coolDown(outcome.ms);
+				return;
+			}
 		}
 	}
 
@@ -650,6 +849,9 @@ export class ConnectorDO extends DurableObject<Env> {
 		return verdict;
 	}
 }
+
+/** Tables of jobs the alarm sends from. */
+const JOB_TABLES = ["notify_jobs", "ticket_jobs"] as const;
 
 function toDelivery(row: JobRow): NotifyDelivery {
 	let subject = "";

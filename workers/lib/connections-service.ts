@@ -14,6 +14,8 @@ import { canManageEndpoint, webhookStub } from "./webhooks";
 import { connectionKeyMaterial, sealConnectionSecret } from "./connection-secrets";
 import {
 	ADAPTERS,
+	adapterKind,
+	adapterListed,
 	checkAdapterSecret,
 	cleanConnectionOptions,
 	connectionSecretHint,
@@ -22,11 +24,15 @@ import {
 	type Connection,
 	type NotifyEvent,
 } from "../../shared/adapters";
+import type { TicketSummary } from "./connector-tickets";
 
 export type ServiceError = { ok: false; status: 403 | 404 | 409 | 422 | 502 | 503; error: string; code?: string };
 
 export interface ConnectorClient {
 	sendTest(e: NotifyEvent): Promise<{ ok: boolean; status: number | null; error: string | null }>;
+	checkTickets(): Promise<{ ok: boolean; status: number | null; error: string | null; detail?: string }>;
+	listTickets(limit?: number, covered?: string[] | null): Promise<TicketSummary[]>;
+	retryTicket(id: string, covered?: string[] | null): Promise<TicketSummary | { refused: string; ticket: TicketSummary } | null>;
 	listDeliveries(limit?: number): Promise<unknown[]>;
 	retry(id: string, covered?: string[] | null): Promise<unknown | null>;
 	pairChats(): Promise<{ ok: true; chats: { id: string; name: string; type: string }[] } | { ok: false; status: number | null; error: string }>;
@@ -102,6 +108,8 @@ export async function createConnectionFor(
 	if (!canManageEndpoint(principal, mailboxes)) {
 		return { ok: false, status: 403, error: "You cannot make a connection for these mailboxes", code: "forbidden" };
 	}
+	// A preview adapter this deployment has not turned on is not offered at all.
+	if (!adapterListed(input.adapter, env)) return { ok: false, status: 404, error: "Unknown adapter", code: "unknown_adapter" };
 	const stub = webhookStub(env)!;
 	const installed = (await stub.listAdapters()).find((a) => a.type === input.adapter)?.installed;
 	if (!installed) {
@@ -150,13 +158,20 @@ export async function createConnectionFor(
 	}
 }
 
-/** Send a sample notification now and say what the service answered. */
+/**
+ * Send a sample notification now and say what the service answered. A ticket
+ * connection is checked instead (its credential and repository or team, with
+ * a read-only call): a test never opens a ticket.
+ */
 export async function testConnection(
 	env: Env,
 	connection: Connection,
-): Promise<{ ok: true; result: { ok: boolean; status: number | null; error: string | null } } | ServiceError> {
+): Promise<{ ok: true; result: { ok: boolean; status: number | null; error: string | null; detail?: string } } | ServiceError> {
 	if (connection.status !== "active") {
 		return { ok: false, status: 409, error: `This connection is paused: ${connection.pausedReason ?? "fix it first"}`, code: "paused" };
+	}
+	if (adapterKind(connection.adapter) === "ticket") {
+		return { ok: true, result: await connectorClient(env, connection.id)!.checkTickets() };
 	}
 	if (ADAPTERS[connection.adapter].needsPairing && !connection.options?.chatId) {
 		return { ok: false, status: 409, error: "No chat is paired yet. Message the bot, then pair the chat.", code: "not_paired" };
@@ -230,4 +245,28 @@ export async function pairConnection(
 	if (!updated) return { ok: false, status: 404, error: "Connection not found" };
 	await auditConnection(env, waitUntil, principal, "connection.update", connection.id, { adapter: connection.adapter, paired: true }, connection.mailboxes);
 	return { ok: true, chats: listed.chats, connection: updated };
+}
+
+/** Recent tickets a ticket connection opened, for the mailboxes it covers now. */
+export async function listConnectionTickets(env: Env, connection: Connection, limit = 50): Promise<TicketSummary[] | ServiceError> {
+	if (adapterKind(connection.adapter) !== "ticket") {
+		return { ok: false, status: 422, error: `${ADAPTERS[connection.adapter].label} connections do not open tickets`, code: "not_tickets" };
+	}
+	// Only mailboxes it covers now: one removed from it may be one the caller cannot manage.
+	return connectorClient(env, connection.id)!.listTickets(Math.min(Math.max(Math.floor(limit) || 50, 1), 200), connection.mailboxes);
+}
+
+/** Try a failed ticket again now (a linked one: its failed replies). Null when there is no such ticket. */
+export async function retryConnectionTicket(env: Env, connection: Connection, ticketId: string): Promise<TicketSummary | null | ServiceError> {
+	if (adapterKind(connection.adapter) !== "ticket") {
+		return { ok: false, status: 422, error: `${ADAPTERS[connection.adapter].label} connections do not open tickets`, code: "not_tickets" };
+	}
+	if (!/^tkt_[0-9a-f]{20}$/.test(ticketId)) return null;
+	const retried = await connectorClient(env, connection.id)!.retryTicket(ticketId, connection.mailboxes);
+	if (retried && "refused" in retried) return { ok: false, status: 409, error: retried.refused, code: "ticket_too_old" };
+	return retried;
+}
+
+export function isServiceError(value: unknown): value is ServiceError {
+	return !!value && typeof value === "object" && (value as { ok?: unknown }).ok === false && typeof (value as { status?: unknown }).status === "number";
 }

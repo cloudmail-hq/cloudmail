@@ -210,7 +210,7 @@ var (
 		"greater_than", "less_than"}
 	RuleActions = []string{"move_to_folder", "archive", "apply_label", "mark_read", "star",
 		"trash", "mark_spam", "mute_thread", "set_priority", "skip_auto_draft", "forward",
-		"copy_to_mailbox", "reply_with_template", "notify"}
+		"copy_to_mailbox", "reply_with_template", "notify", "create_ticket"}
 	RuleMatchTypes = []string{"all", "any"}
 	RuleTriggers   = []string{"received", "reply_received", "sent", "bounced", "opened", "followup_due"}
 	// EventRuleTriggers run on mail this mailbox sent, not on mail arriving; their rules can only notify.
@@ -469,10 +469,10 @@ func ValidateActions(list []RuleAction) error {
 				return fail.Usagef("reply_with_template needs a template slug").
 					WithRemediation("write it as reply_with_template:<slug>; see `cloudmail template list`")
 			}
-		case "notify":
+		case "notify", "create_ticket":
 			if !ConnectionIDPattern.MatchString(v) {
-				return fail.Usagef("notify needs a connection id (con_ and 24 hex characters)").
-					WithRemediation("write it as notify:<connection-id>; see `cloudmail connection list`")
+				return fail.Usagef("%s needs a connection id (con_ and 24 hex characters)", a.Type).
+					WithRemediation("write it as %s:<connection-id>; see `cloudmail connection list`", a.Type)
 			}
 		case "forward", "copy_to_mailbox":
 			if !addressPattern.MatchString(v) {

@@ -15,14 +15,28 @@ import type { MailboxContext } from "../lib/mailbox";
 import { canManageEndpoint, canManageWebhooks, webhookStub } from "../lib/webhooks";
 import type { AuditAction } from "../lib/audit";
 import { isAdminFor } from "../lib/authz";
-import { checkAdapterSecret, cleanConnectionOptions, connectionSecretHint, isAdapterType, ADAPTERS, ADAPTER_TYPES, type AdapterType, type Connection, type ConnectionOptions } from "../../shared/adapters";
+import {
+	adapterListed,
+	checkAdapterSecret,
+	cleanConnectionOptions,
+	connectionSecretHint,
+	isAdapterType,
+	ADAPTERS,
+	ADAPTER_TYPES,
+	type AdapterType,
+	type Connection,
+	type ConnectionOptions,
+} from "../../shared/adapters";
 import {
 	auditConnection,
 	connectorClient,
 	createConnectionFor,
 	pairConnection,
 	integrationsReady,
+	isServiceError,
+	listConnectionTickets,
 	listManagedConnections,
+	retryConnectionTicket,
 	loadManagedConnection,
 	normalizeMailboxes,
 	testConnection,
@@ -36,7 +50,14 @@ export const connectionRoutes = new Hono<MailboxContext>();
 const MailboxList = z.array(z.string().min(3).max(320)).min(1).max(100).nullable();
 
 /** Plain per-adapter settings; checked per adapter by cleanConnectionOptions. */
-const OptionsBody = z.object({ chatId: z.string().max(40).optional(), chatName: z.string().max(100).optional() }).optional();
+const OptionsBody = z
+	.object({
+		chatId: z.string().max(40).optional(),
+		chatName: z.string().max(100).optional(),
+		repo: z.string().max(200).optional(),
+		teamId: z.string().max(60).optional(),
+	})
+	.optional();
 
 const CreateConnectionBody = z.object({
 	adapter: z.enum(ADAPTER_TYPES as unknown as [string, ...string[]]),
@@ -86,15 +107,15 @@ for (const path of ["/adapters", "/adapters/*", "/connections", "/connections/*"
 
 // ── Adapters ───────────────────────────────────────────────────────
 
-/** The catalogue, with what is installed. */
+/** The catalogue, with what is installed. Preview adapters only when the deployment turned them on. */
 connectionRoutes.get("/adapters", async (c) => {
 	const state = await webhookStub(c.env)!.listAdapters();
-	return c.json(state.map(({ type, installed }) => ({ ...ADAPTERS[type], installed })));
+	return c.json(state.filter(({ type }) => adapterListed(type, c.env)).map(({ type, installed }) => ({ ...ADAPTERS[type], installed })));
 });
 
 connectionRoutes.post("/adapters/:type/install", async (c) => {
 	const type = c.req.param("type");
-	if (!isAdapterType(type)) return c.json({ error: "Unknown adapter", code: "unknown_adapter" }, 404);
+	if (!isAdapterType(type) || !adapterListed(type, c.env)) return c.json({ error: "Unknown adapter", code: "unknown_adapter" }, 404);
 	if (!isAdminFor(c.var.principal, "webhooks:manage") || c.var.principal.token?.mailboxes) {
 		return c.json({ error: "Only an administrator can install an adapter (not with a mailbox-limited token)", code: "admin_required" }, 403);
 	}
@@ -251,6 +272,25 @@ connectionRoutes.post("/connections/:id/deliveries/:deliveryId/retry", async (c)
 	// Only for a mailbox it covers now (null: all mailboxes).
 	const delivery = await connectorClient(c.env, found.id)!.retry(c.req.param("deliveryId"), found.mailboxes);
 	return delivery ? c.json(delivery) : c.json({ error: "Delivery not found" }, 404);
+});
+
+/** Ticket connections: recent tickets, newest first (only for mailboxes the connection covers now). */
+connectionRoutes.get("/connections/:id/tickets", async (c) => {
+	const found = await loadConnection(c, c.req.param("id"));
+	if (found instanceof Response) return found;
+	const limit = Number(c.req.query("limit") ?? 50);
+	const tickets = await listConnectionTickets(c.env, found, Number.isFinite(limit) ? limit : 50);
+	if (isServiceError(tickets)) return c.json({ error: tickets.error, code: tickets.code }, tickets.status);
+	return c.json(tickets);
+});
+
+/** Try a failed ticket again now; for a linked one, send its failed replies again. */
+connectionRoutes.post("/connections/:id/tickets/:ticketId/retry", async (c) => {
+	const found = await loadConnection(c, c.req.param("id"));
+	if (found instanceof Response) return found;
+	const ticket = await retryConnectionTicket(c.env, found, c.req.param("ticketId"));
+	if (isServiceError(ticket)) return c.json({ error: ticket.error, code: ticket.code }, ticket.status);
+	return ticket ? c.json(ticket) : c.json({ error: "Ticket not found" }, 404);
 });
 
 /**

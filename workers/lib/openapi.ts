@@ -16,7 +16,7 @@ import type { MailboxCapability } from "./capabilities";
 import { requiredTokenScope } from "./token-scope-guard";
 import { TOKEN_SCOPES, type TokenScope } from "../../shared/token-scopes";
 import { RULE_ACTION_TYPES, RULE_FIELDS, RULE_OPERATORS, RULE_TRIGGERS } from "../../shared/rules";
-import { ADAPTER_TYPES } from "../../shared/adapters";
+import { STABLE_ADAPTER_TYPES } from "../../shared/adapters";
 import { WEBHOOK_EVENT_TYPES } from "../../shared/webhooks";
 import { SENDER_KINDS, TRIAGE_PRESET_KEYS } from "../../shared/ai-triage";
 import { AGENT_SEND_MODES } from "../../shared/agent-inboxes";
@@ -218,13 +218,23 @@ const RuleCondition = obj(
 	["field", "operator"],
 );
 
+/**
+ * An adapter type. A plain string, not a list: a deployment may turn on
+ * adapters that are not offered to everyone yet (preview ones), and the
+ * document must not name those.
+ */
+const ADAPTER_TYPE = str({
+	maxLength: 40,
+	description: `The adapter, from GET /api/v1/adapters: ${STABLE_ADAPTER_TYPES.map((t) => `\`${t}\``).join(", ")}, or another this deployment offers.`,
+});
+
 const RuleAction = obj(
 	{
 		type: strEnum([...RULE_ACTION_TYPES]),
 		value: str({
 			maxLength: 254,
 			description:
-				"Folder id, label id, `high`/`low`, or an address. `forward` needs a confirmed forward address of this mailbox; `copy_to_mailbox` another mailbox here that you can read.",
+				"Folder id, label id, `high`/`low`, or an address. `forward` needs a confirmed forward address of this mailbox; `copy_to_mailbox` another mailbox here that you can read. `notify` and `create_ticket` take a connection id (`con_…`) that covers this mailbox: a chat connection for `notify`, a ticket connection (GitHub Issues) for `create_ticket`. `create_ticket` opens one ticket per conversation and adds replies as comments; it is for `received` and `reply_received` rules only, and it never acts on automated mail, list mail or mail from ticket systems (github.com, linear.app, atlassian.net, zendesk.com), whatever the rule's `unless` conditions say.",
 		}),
 	},
 	["type"],
@@ -1498,20 +1508,35 @@ const schemas: Record<string, SchemaObject> = {
 	),
 	Adapter: obj(
 		{
-			type: strEnum([...ADAPTER_TYPES]),
+			type: ADAPTER_TYPE,
+			kind: strEnum(["notify", "ticket"], { description: "`notify` posts a message (rule action `notify`); `ticket` opens a ticket per conversation (rule action `create_ticket`)." }),
 			label: str(),
 			description: str(),
 			secretLabel: str({ description: "What the credential is." }),
 			secretHelp: str({ description: "Where to get it." }),
 			needsPairing: bool({ description: "Telegram: a chat must be paired (POST /connections/{id}/pair) before anything is sent." }),
+			optionFields: arr(
+				obj(
+					{
+						key: strEnum(["repo", "teamId"]),
+						label: str(),
+						help: str(),
+						placeholder: str(),
+						required: bool(),
+					},
+					["key", "label", "help", "placeholder", "required"],
+				),
+				{ description: "Settings a connection needs beside the credential, sent in `options` (GitHub Issues: `repo`)." },
+			),
+			preview: bool({ description: "Built but not offered yet; listed only when the deployment turns it on." }),
 			installed: bool(),
 		},
-		["type", "label", "description", "secretLabel", "secretHelp", "installed"],
+		["type", "kind", "label", "description", "secretLabel", "secretHelp", "installed"],
 	),
 	Connection: obj(
 		{
 			id: str({ description: "`con_` and 24 hex characters." }),
-			adapter: strEnum([...ADAPTER_TYPES]),
+			adapter: ADAPTER_TYPE,
 			name: str(),
 			mailboxes: nullable(arr(str({ description: "Mailboxes whose rules may use it; null for every mailbox." }))),
 			status: strEnum(["active", "paused"]),
@@ -1527,7 +1552,28 @@ const schemas: Record<string, SchemaObject> = {
 	ConnectionOptions: obj({
 		chatId: str({ description: "Telegram: the paired chat (a user or group id, or a channel's @name)." }),
 		chatName: str({ description: "Telegram: the chat's name when it was paired." }),
+		repo: str({ description: "GitHub Issues: the repository issues go to, `owner/name`. Required for GitHub Issues." }),
+		teamId: str({ description: "A team's id (a UUID), for adapters that need one." }),
 	}),
+	Ticket: obj(
+		{
+			id: str({ description: "`tkt_` and 20 hex characters." }),
+			state: strEnum(["pending", "searching", "creating", "linked", "failed"], {
+				description:
+					"`pending`: waiting to be created; `creating`: a create was sent; `searching`: looking for an issue a create may have made, before creating again; `linked`: the issue exists; `failed`: given up (retry it).",
+			}),
+			remoteKey: nullable(str({ description: "The issue's key, such as `#12`." })),
+			url: nullable(str()),
+			subject: str(),
+			mailbox: str(),
+			deliveredTo: str({ description: "The address the conversation was delivered to. Replies to it are kept apart per address." }),
+			lastError: nullable(str()),
+			comments: obj({ sent: int(), pending: int(), failed: int() }, ["sent", "pending", "failed"]),
+			createdAt: str(),
+			updatedAt: str(),
+		},
+		["id", "state", "remoteKey", "url", "subject", "mailbox", "deliveredTo", "lastError", "comments", "createdAt", "updatedAt"],
+	),
 	TelegramChat: obj({ id: str(), name: str(), type: str({ description: "private, group, supergroup or channel." }) }, ["id", "name", "type"]),
 	NotifyDelivery: obj(
 		{
@@ -6143,7 +6189,7 @@ const routes: RouteDef[] = [
 		operationId: "listConnections",
 		tag: "Integrations",
 		summary: "Connections you can manage",
-		query: [q("adapter", strEnum([...ADAPTER_TYPES])), q("mailbox", str(), "Only connections that cover this mailbox.")],
+		query: [q("adapter", ADAPTER_TYPE), q("mailbox", str(), "Only connections that cover this mailbox.")],
 		responses: { 200: json(arr(ref("Connection"))) },
 	},
 	{
@@ -6151,12 +6197,12 @@ const routes: RouteDef[] = [
 		path: "/api/v1/connections",
 		operationId: "createConnection",
 		tag: "Integrations",
-		summary: "Connect a destination (a Discord or Slack channel, a Telegram chat, a Teams channel, an ntfy topic) for some mailboxes",
+		summary: "Connect a destination (a Discord or Slack channel, a Telegram chat, a Teams channel, an ntfy topic, a GitHub repository's issues) for some mailboxes",
 		description:
-			"`secret` is the adapter's credential: Discord, the channel webhook URL; Slack, the incoming webhook URL; Telegram, the bot token (then pair a chat); Teams, the Workflows URL; ntfy, the topic URL (`?auth=` for a protected topic). It is stored encrypted and never returned. A rule's `notify` action then names the connection's id. `mailboxes: null` (every mailbox) needs an administrator.",
+			"`secret` is the adapter's credential: Discord, the channel webhook URL; Slack, the incoming webhook URL; Telegram, the bot token (then pair a chat); Teams, the Workflows URL; ntfy, the topic URL (`?auth=` for a protected topic); GitHub Issues, a fine-grained access token with Issues read and write on one repository, with `options.repo`. It is stored encrypted and never returned. A rule's `notify` action (or `create_ticket`, for a ticket connection) then names the connection's id. `mailboxes: null` (every mailbox) needs an administrator.",
 		body: obj(
 			{
-				adapter: strEnum([...ADAPTER_TYPES]),
+				adapter: ADAPTER_TYPE,
 				name: str({ minLength: 1, maxLength: 100 }),
 				mailboxes: nullable(arr(str(), { minItems: 1, maxItems: 100 })),
 				secret: str({ minLength: 1, maxLength: 2000 }),
@@ -6218,7 +6264,15 @@ const routes: RouteDef[] = [
 		operationId: "testConnection",
 		tag: "Integrations",
 		summary: "Send a sample notification now",
-		responses: { 200: json(obj({ ok: bool(), status: nullable(int()), error: nullable(str()) }, ["ok", "status", "error"])) },
+		description: "For a ticket connection, a read-only check of the credential and the repository or team instead: no ticket is opened.",
+		responses: {
+			200: json(
+				obj(
+					{ ok: bool(), status: nullable(int()), error: nullable(str()), detail: str({ description: "Ticket connections: what the check found." }) },
+					["ok", "status", "error"],
+				),
+			),
+		},
 		errors: [404, 409],
 	},
 	{
@@ -6239,6 +6293,28 @@ const routes: RouteDef[] = [
 		summary: "Send one notification again now",
 		responses: { 200: json(ref("NotifyDelivery")) },
 		errors: [404],
+	},
+	{
+		method: "GET",
+		path: "/api/v1/connections/:id/tickets",
+		operationId: "listConnectionTickets",
+		tag: "Integrations",
+		summary: "Recent tickets a ticket connection opened, newest first",
+		description: "One ticket per conversation; replies to it are added as comments. Only tickets for mailboxes the connection covers now.",
+		query: [q("limit", int({ minimum: 1, maximum: 200 }), "Default 50.")],
+		responses: { 200: json(arr(ref("Ticket"))) },
+		errors: [404, 422],
+	},
+	{
+		method: "POST",
+		path: "/api/v1/connections/:id/tickets/:ticketId/retry",
+		operationId: "retryConnectionTicket",
+		tag: "Integrations",
+		summary: "Try a failed ticket again now",
+		description:
+			"A ticket whose create may have reached the service is looked for first, so a retry never opens a second one. For a linked ticket, its failed replies are sent again.",
+		responses: { 200: json(ref("Ticket")) },
+		errors: [404, 409, 422],
 	},
 	{
 		method: "POST",

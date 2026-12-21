@@ -11,12 +11,27 @@ import (
 )
 
 // Integrations: adapters (kinds of destination, such as Discord) and
-// connections (one configured destination, used by a rule's notify action).
+// connections (one configured destination, used by a rule's notify action, or
+// by create_ticket for a ticket connection such as GitHub Issues).
 
 // AdapterTypes are the adapters this CLI knows, in the server's order. The
 // server is the authority: a newer deployment may offer more, so the CLI never
-// refuses a type that is not listed here.
-var AdapterTypes = []string{"discord", "slack", "telegram", "teams", "ntfy"}
+// refuses a type that is not listed here. Adapters the server offers only as a
+// preview are left out, so help never names them.
+var AdapterTypes = []string{"discord", "slack", "telegram", "teams", "ntfy", "github"}
+
+// TicketAdapterTypes open a ticket per conversation (rule action
+// create_ticket) instead of posting a message (notify). Exhaustive, previews
+// included, so the CLI suggests the right action for any of them.
+var TicketAdapterTypes = []string{"github", "linear"}
+
+// IsTicketAdapter says whether an adapter opens tickets.
+func IsTicketAdapter(adapterType string) bool {
+	return contains(TicketAdapterTypes, strings.TrimSpace(adapterType))
+}
+
+// GitHubRepoPattern is a repository as the server accepts it: owner/name.
+var GitHubRepoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
 
 // AdapterCredentials says, in one line each, what credential an adapter takes.
 var AdapterCredentials = map[string]string{
@@ -25,6 +40,7 @@ var AdapterCredentials = map[string]string{
 	"telegram": "the bot token from @BotFather (123456789:AA…); then pair a chat",
 	"teams":    "the channel's Workflows URL (…logic.azure.com or …powerplatform.com)",
 	"ntfy":     "the topic URL (https://ntfy.sh/a-long-random-name), with ?auth=… for a protected topic",
+	"github":   "a fine-grained access token (github_pat_…) with Issues: read and write on one repository; pass the repository with --repo owner/name",
 }
 
 // TelegramChatIDPattern is a Telegram user or group id (negative for groups),
@@ -33,7 +49,9 @@ var TelegramChatIDPattern = regexp.MustCompile(`^(-?\d{1,20}|@[A-Za-z][A-Za-z0-9
 
 // Adapter is one integration the deployment offers.
 type Adapter struct {
-	Type        string `json:"type"`
+	Type string `json:"type"`
+	// Kind is notify (posts a message) or ticket (opens a ticket per conversation).
+	Kind        string `json:"kind,omitempty"`
 	Label       string `json:"label"`
 	Description string `json:"description"`
 	SecretLabel string `json:"secretLabel"`
@@ -42,13 +60,30 @@ type Adapter struct {
 	// NeedsPairing is set for Telegram: a connection sends nothing until a
 	// chat is paired with `connection pair`.
 	NeedsPairing bool `json:"needsPairing,omitempty"`
+	// OptionFields are settings a connection needs beside the credential, such
+	// as GitHub's repository.
+	OptionFields []AdapterOptionField `json:"optionFields,omitempty"`
+	// Preview is set for an adapter the deployment turned on before it is
+	// generally offered.
+	Preview bool `json:"preview,omitempty"`
+}
+
+// AdapterOptionField is one setting a connection of an adapter needs.
+type AdapterOptionField struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Help        string `json:"help"`
+	Placeholder string `json:"placeholder"`
+	Required    bool   `json:"required"`
 }
 
 // ConnectionOptions are a connection's settings that are not secret. Telegram
-// keeps the paired chat here; other adapters have none.
+// keeps the paired chat here, GitHub Issues the repository, Linear the team.
 type ConnectionOptions struct {
 	ChatID   string `json:"chatId,omitempty"`
 	ChatName string `json:"chatName,omitempty"`
+	Repo     string `json:"repo,omitempty"`
+	TeamID   string `json:"teamId,omitempty"`
 }
 
 // TelegramChat is a chat that wrote to a Telegram bot lately. Name comes from
@@ -121,11 +156,38 @@ type NotifyDelivery struct {
 	UpdatedAt  string  `json:"updatedAt"`
 }
 
-// ConnectionTestResult is the answer to sending a sample notification.
+// ConnectionTestResult is the answer to sending a sample notification. For a
+// ticket connection it is a read-only check instead, and Detail says what it
+// found.
 type ConnectionTestResult struct {
 	OK     bool    `json:"ok"`
 	Status *int    `json:"status"`
 	Error  *string `json:"error"`
+	Detail string  `json:"detail,omitempty"`
+}
+
+// TicketComments counts the replies added, or waiting to be added, as comments.
+type TicketComments struct {
+	Sent    int `json:"sent"`
+	Pending int `json:"pending"`
+	Failed  int `json:"failed"`
+}
+
+// Ticket is one conversation a ticket connection opened an issue for.
+// Subject and mailbox come from the message: untrusted.
+type Ticket struct {
+	ID string `json:"id"`
+	// State is pending, searching, creating, linked or failed.
+	State       string         `json:"state"`
+	RemoteKey   *string        `json:"remoteKey"`
+	URL         *string        `json:"url"`
+	Subject     string         `json:"subject"`
+	Mailbox     string         `json:"mailbox"`
+	DeliveredTo string         `json:"deliveredTo"`
+	LastError   *string        `json:"lastError"`
+	Comments    TicketComments `json:"comments"`
+	CreatedAt   string         `json:"createdAt"`
+	UpdatedAt   string         `json:"updatedAt"`
 }
 
 // ConnectionInput creates or changes a connection. For a change, empty fields
@@ -140,6 +202,10 @@ type ConnectionInput struct {
 	// ChatID sets options.chatId on create: a Telegram chat whose id is known
 	// already, instead of pairing.
 	ChatID string
+	// Repo sets options.repo: GitHub Issues' repository, owner/name.
+	Repo string
+	// TeamID sets options.teamId: Linear's team.
+	TeamID string
 }
 
 func (in ConnectionInput) body(create bool) map[string]any {
@@ -159,8 +225,18 @@ func (in ConnectionInput) body(create bool) map[string]any {
 	if in.Secret != "" {
 		b["secret"] = in.Secret
 	}
+	opts := map[string]any{}
 	if in.ChatID != "" {
-		b["options"] = map[string]any{"chatId": in.ChatID}
+		opts["chatId"] = in.ChatID
+	}
+	if in.Repo != "" {
+		opts["repo"] = in.Repo
+	}
+	if in.TeamID != "" {
+		opts["teamId"] = in.TeamID
+	}
+	if len(opts) > 0 {
+		b["options"] = opts
 	}
 	return b
 }
@@ -180,10 +256,17 @@ func (in ConnectionInput) validate(create bool) error {
 	if len(in.Secret) > 2000 {
 		return fail.Usagef("the credential is longer than 2000 characters")
 	}
+	if in.Repo != "" && !GitHubRepoPattern.MatchString(in.Repo) {
+		return fail.Usagef("%q is not a GitHub repository", in.Repo).
+			WithRemediation("write it as owner/name, such as acme/support")
+	}
+	if in.Repo != "" && in.TeamID != "" {
+		return fail.Usagef("--repo and --team conflict").WithRemediation("--repo is for GitHub Issues, --team for a team id")
+	}
 	if !create {
-		if in.Name == "" && !in.AllMailboxes && len(in.Mailboxes) == 0 && in.Secret == "" {
+		if in.Name == "" && !in.AllMailboxes && len(in.Mailboxes) == 0 && in.Secret == "" && in.Repo == "" && in.TeamID == "" {
 			return fail.Usagef("nothing to change").
-				WithRemediation("pass --name, --mailbox, --all-mailboxes or a new credential")
+				WithRemediation("pass --name, --mailbox, --all-mailboxes, --repo or a new credential")
 		}
 		return nil
 	}
@@ -208,6 +291,17 @@ func (in ConnectionInput) validate(create bool) error {
 		if err := checkChatID(in.ChatID); err != nil {
 			return err
 		}
+	}
+	adapter := strings.TrimSpace(in.Adapter)
+	if adapter == "github" && in.Repo == "" {
+		return fail.Usagef("a GitHub Issues connection needs the repository").
+			WithRemediation("pass --repo owner/name")
+	}
+	if in.Repo != "" && adapter != "github" {
+		return fail.Usagef("--repo is for github connections only")
+	}
+	if in.TeamID != "" && adapter != "linear" {
+		return fail.Usagef("--team is not for %s connections", adapter)
 	}
 	return nil
 }
@@ -451,6 +545,47 @@ func (c *Client) RetryConnectionDelivery(ctx context.Context, id, deliveryID str
 		Path:       path("connections", id, "deliveries", d, "retry"),
 		Reversible: false,
 		Note:       "posts the notification to the destination again",
+	}, &out)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListConnectionTickets returns the tickets a ticket connection opened, newest
+// first. limit 0 means the server's default of 50.
+func (c *Client) ListConnectionTickets(ctx context.Context, id string, limit int) ([]Ticket, error) {
+	if err := requireID("connection", id); err != nil {
+		return nil, err
+	}
+	if limit < 0 || limit > 200 {
+		return nil, fail.Usagef("--limit must be between 1 and 200")
+	}
+	var out []Ticket
+	if err := c.get(ctx, path("connections", id, "tickets"), NewQuery().Int("limit", limit), &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// RetryConnectionTicket tries a failed ticket again now; for a linked one, it
+// sends the replies that failed again. The server looks for an issue a
+// failed attempt may have made first, so it never opens a second one.
+func (c *Client) RetryConnectionTicket(ctx context.Context, id, ticketID string) (*Ticket, error) {
+	if err := requireID("connection", id); err != nil {
+		return nil, err
+	}
+	t, err := pathSegment("ticket id", ticketID)
+	if err != nil {
+		return nil, err
+	}
+	var out Ticket
+	_, err = c.mutate(ctx, Request{
+		Method:     "POST",
+		Path:       path("connections", id, "tickets", t, "retry"),
+		Idempotent: true,
+		Reversible: false,
+		Note:       "tries to open the ticket (or add its failed replies) again",
 	}, &out)
 	if err != nil {
 		return nil, err

@@ -277,6 +277,8 @@ var operationCommands = map[string]string{
 	"retryConnectionDelivery":  "connection retry",
 	"adoptConnection":          "connection adopt",
 	"pairConnection":           "connection pair",
+	"listConnectionTickets":    "connection tickets",
+	"retryConnectionTicket":    "connection retry-ticket",
 
 	// Forward addresses
 	"listForwardAddresses": "forward-address list",

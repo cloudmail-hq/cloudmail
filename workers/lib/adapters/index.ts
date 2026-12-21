@@ -45,6 +45,10 @@ export async function loadAdapter(type: AdapterType): Promise<Adapter> {
 			return (await import("./teams")).teamsAdapter;
 		case "ntfy":
 			return (await import("./ntfy")).ntfyAdapter;
+		case "github":
+		case "linear":
+			// Ticket adapters have their own contract (./ticket.ts) and never post a notification.
+			throw new Error(`${type} opens tickets; it does not send notifications`);
 	}
 }
 

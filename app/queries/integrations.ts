@@ -1,5 +1,5 @@
 /**
- * Integrations: installable adapters (Discord, Slack, Telegram, …) and their connections.
+ * Integrations: installable adapters (Discord, Slack, Telegram, GitHub Issues, …) and their connections.
  *
  * Same permission as webhooks: a person who cannot manage integrations gets a
  * 403, so these queries do not retry.
@@ -14,6 +14,7 @@ const keys = {
 	connections: ["integrations", "connections"] as const,
 	forMailbox: (mailboxId: string) => ["integrations", "connections", "mailbox", mailboxId] as const,
 	deliveries: (connectionId: string) => ["integrations", "deliveries", connectionId] as const,
+	tickets: (connectionId: string) => ["integrations", "tickets", connectionId] as const,
 };
 
 export function useAdapters() {
@@ -37,6 +38,16 @@ export function useConnectionDeliveries(connectionId: string | null) {
 		queryFn: () => integrationsApi.deliveries(connectionId!),
 		enabled: !!connectionId,
 		// Retries land in the background; keep the open list roughly current.
+		refetchInterval: 15_000,
+	});
+}
+
+/** A ticket connection's recent tickets. */
+export function useConnectionTickets(connectionId: string | null) {
+	return useQuery({
+		queryKey: connectionId ? keys.tickets(connectionId) : ["integrations", "tickets", "_none"],
+		queryFn: () => integrationsApi.tickets(connectionId!),
+		enabled: !!connectionId,
 		refetchInterval: 15_000,
 	});
 }
@@ -111,6 +122,14 @@ export function useRetryConnectionDelivery() {
 	return useMutation({
 		mutationFn: ({ connectionId, deliveryId }: { connectionId: string; deliveryId: string }) =>
 			integrationsApi.retry(connectionId, deliveryId),
+		onSuccess: invalidate,
+	});
+}
+
+export function useRetryConnectionTicket() {
+	const invalidate = useInvalidate();
+	return useMutation({
+		mutationFn: ({ connectionId, ticketId }: { connectionId: string; ticketId: string }) => integrationsApi.retryTicket(connectionId, ticketId),
 		onSuccess: invalidate,
 	});
 }

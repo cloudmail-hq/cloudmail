@@ -131,12 +131,15 @@ import {
 	auditConnection,
 	createConnectionFor,
 	integrationsReady,
+	isServiceError,
+	listConnectionTickets,
 	listManagedConnections,
 	loadManagedConnection,
 	pairConnection,
+	retryConnectionTicket,
 	testConnection,
 } from "../lib/connections-service";
-import { ADAPTERS, ADAPTER_TYPES, type AdapterType } from "../../shared/adapters";
+import { ADAPTERS, adapterListed, listedAdapterTypes, type AdapterType } from "../../shared/adapters";
 import { buildWebhookPayload, sampleEmailSummary } from "../../shared/webhooks";
 import { endAgentInbox, getAgentInbox, listAgentInboxes, viewsOf } from "../lib/agent-inboxes";
 import { createAgentInbox } from "../lib/agent-inbox-create";
@@ -2180,7 +2183,7 @@ export class EmailMCP extends McpAgent<Env> {
 		});
 		this.server.tool(
 			"create_rule",
-			"Create an inbound filter rule, appended after existing rules. It applies to mail that arrives from now on, not to mail already stored. Try it first with preview_rule. A forward action needs a confirmed forward address (add_forward_address); copy_to_mailbox needs another mailbox you can read; notify needs a connection that covers this mailbox (list_connections).",
+			"Create an inbound filter rule, appended after existing rules. It applies to mail that arrives from now on, not to mail already stored. Try it first with preview_rule. A forward action needs a confirmed forward address (add_forward_address); copy_to_mailbox needs another mailbox you can read; notify needs a chat connection, and create_ticket a ticket connection (GitHub Issues), that covers this mailbox (list_connections). create_ticket opens one ticket per conversation and adds replies as comments; it works on received and reply_received rules only, and it never acts on automated mail, list mail or mail from ticket systems, whatever the rule's unless conditions say.",
 			{
 				mailboxId: mailboxParam,
 				name: z.string().min(1).max(120).describe("Rule name"),
@@ -2201,7 +2204,7 @@ export class EmailMCP extends McpAgent<Env> {
 								.string()
 								.max(254)
 								.optional()
-								.describe("Folder id, label id, high/low, an address for forward and copy_to_mailbox, or a template slug for reply_with_template (an acknowledgement: new conversations only, once per sender per rule per day), or a connection id (con_...) for notify"),
+								.describe("Folder id, label id, high/low, an address for forward and copy_to_mailbox, or a template slug for reply_with_template (an acknowledgement: new conversations only, once per sender per rule per day), or a connection id (con_...) for notify and create_ticket"),
 						}),
 					)
 					.min(1)
@@ -2942,7 +2945,7 @@ export class EmailMCP extends McpAgent<Env> {
 		// and is never returned.
 		this.server.tool(
 			"list_adapters",
-			"List the integrations this deployment offers (Discord, Slack, Telegram, Microsoft Teams, ntfy) and which are installed. A rule notifies through a connection made with an installed adapter.",
+			"List the integrations this deployment offers (Discord, Slack, Telegram, Microsoft Teams, ntfy, GitHub Issues) and which are installed. kind notify posts a message (rule action notify); kind ticket opens a ticket per conversation (rule action create_ticket).",
 			{},
 			ANNOTATIONS.readOnly,
 			async (_args, extra) => {
@@ -2952,14 +2955,14 @@ export class EmailMCP extends McpAgent<Env> {
 				if (!stub || !integrationsReady(env)) return mcpError("Integrations are not set up on this deployment.");
 				if (!canManageWebhooks(who.principal)) return mcpError("Not permitted: you cannot manage integrations.");
 				const state = await stub.listAdapters();
-				return mcpText({ adapters: state.map(({ type, installed }) => ({ ...ADAPTERS[type], installed })) });
+				return mcpText({ adapters: state.filter(({ type }) => adapterListed(type, env)).map(({ type, installed }) => ({ ...ADAPTERS[type], installed })) });
 			},
 		);
 
 		this.server.tool(
 			"install_adapter",
 			"Install an integration so connections can be made with it. Administrators only. Installing costs nothing until a rule uses it.",
-			{ type: z.enum(ADAPTER_TYPES as unknown as [string, ...string[]]).describe("Adapter type, from list_adapters") },
+			{ type: z.enum(listedAdapterTypes(env) as unknown as [string, ...string[]]).describe("Adapter type, from list_adapters") },
 			ANNOTATIONS.idempotentWrite,
 			async ({ type }, extra) => {
 				const who = this.caller(extra);
@@ -2967,6 +2970,7 @@ export class EmailMCP extends McpAgent<Env> {
 				const stub = webhookStub(env);
 				if (!stub || !integrationsReady(env)) return mcpError("Integrations are not set up on this deployment.");
 				if (!canManageWebhooks(who.principal)) return mcpError("Not permitted: you cannot manage integrations.");
+				if (!adapterListed(type as AdapterType, env)) return mcpError(`Unknown adapter "${type}". Use list_adapters.`);
 				if (!isAdminFor(who.principal, "webhooks:manage") || who.principal.token?.mailboxes) return mcpError("Only an administrator can install an adapter.");
 				await stub.installAdapter(type as AdapterType, who.principal.identity?.id ?? null);
 				await auditConnection(env, (p) => this.ctx.waitUntil(p), who.principal, "adapter.install", type, { adapter: type }, null);
@@ -2993,15 +2997,22 @@ export class EmailMCP extends McpAgent<Env> {
 
 		this.server.tool(
 			"create_connection",
-			"Make a connection with an installed adapter. The secret is the adapter's credential: Discord, the channel webhook URL; Slack, the incoming webhook URL; Telegram, the bot token (then pair a chat with pair_connection); Teams, the Workflows URL; ntfy, the topic URL. It is sealed and never shown again. mailboxes lists the mailboxes whose rules may use it; null means every mailbox (administrators only). Confirm with the user before creating one.",
+			"Make a connection with an installed adapter. The secret is the adapter's credential: Discord, the channel webhook URL; Slack, the incoming webhook URL; Telegram, the bot token (then pair a chat with pair_connection); Teams, the Workflows URL; ntfy, the topic URL; GitHub Issues, a fine-grained access token with Issues read and write on one repository, plus options.repo (owner/name). It is sealed and never shown again. mailboxes lists the mailboxes whose rules may use it; null means every mailbox (administrators only). Confirm with the user before creating one.",
 			{
-				adapter: z.enum(ADAPTER_TYPES as unknown as [string, ...string[]]).describe("Adapter type, from list_adapters"),
+				adapter: z.enum(listedAdapterTypes(env) as unknown as [string, ...string[]]).describe("Adapter type, from list_adapters"),
 				name: z.string().trim().min(1).max(100).describe("A name people will recognise, such as #support-alerts"),
-				mailboxes: z.array(z.string().min(3).max(320)).min(1).max(100).nullable().describe("Mailboxes whose rules may notify it, or null for all"),
+				mailboxes: z.array(z.string().min(3).max(320)).min(1).max(100).nullable().describe("Mailboxes whose rules may use it, or null for all"),
 				secret: z.string().min(1).max(2000).describe("The adapter's credential (see the tool description)"),
+				options: z
+					.object({
+						repo: z.string().max(200).optional().describe("GitHub Issues: the repository, owner/name"),
+						teamId: z.string().max(60).optional().describe("A team id, for adapters that need one (see optionFields)"),
+					})
+					.optional()
+					.describe("Settings a ticket adapter needs (see optionFields in list_adapters)"),
 			},
 			ANNOTATIONS.write,
-			async ({ adapter, name, mailboxes, secret }, extra) => {
+			async ({ adapter, name, mailboxes, secret, options }, extra) => {
 				const who = this.caller(extra);
 				if (!who.ok) return who.refusal;
 				if (!integrationsReady(env)) return mcpError("Integrations are not set up on this deployment.");
@@ -3009,7 +3020,7 @@ export class EmailMCP extends McpAgent<Env> {
 				const created = await createConnectionFor(
 					env,
 					who.principal,
-					{ adapter: adapter as AdapterType, name, mailboxes, secret },
+					{ adapter: adapter as AdapterType, name, mailboxes, secret, options },
 					(p) => this.ctx.waitUntil(p),
 				);
 				return created.ok ? mcpText({ connection: created.connection }) : mcpError(created.error);
@@ -3038,7 +3049,7 @@ export class EmailMCP extends McpAgent<Env> {
 
 		this.server.tool(
 			"test_connection",
-			"Send a sample notification through a connection now and report what the service answered.",
+			"Send a sample notification through a connection now and report what the service answered. For a ticket connection (GitHub Issues), only checks the token and repository; no ticket is opened.",
 			{ connectionId: z.string().max(40).describe("Connection id (con_...), from list_connections") },
 			ANNOTATIONS.outboundCall,
 			async ({ connectionId }, extra) => {
@@ -3054,8 +3065,49 @@ export class EmailMCP extends McpAgent<Env> {
 		);
 
 		this.server.tool(
+			"list_connection_tickets",
+			"List recent tickets a ticket connection (GitHub Issues) opened, newest first: state (pending, searching, creating, linked, failed), the issue key and URL, the last error, and how many replies were added as comments.",
+			{
+				connectionId: z.string().max(40).describe("Connection id (con_...), from list_connections"),
+				limit: z.number().int().min(1).max(200).default(50).describe("How many"),
+			},
+			ANNOTATIONS.readOnly,
+			async ({ connectionId, limit }, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				if (!integrationsReady(env)) return mcpError("Integrations are not set up on this deployment.");
+				if (!canManageWebhooks(who.principal)) return mcpError("Not permitted: you cannot manage integrations.");
+				const connection = await loadManagedConnection(env, who.principal, connectionId);
+				if (!connection) return mcpError(`Connection "${connectionId}" not found. Use list_connections to see yours.`);
+				const tickets = await listConnectionTickets(env, connection, limit);
+				return isServiceError(tickets) ? mcpError(tickets.error) : mcpText({ tickets });
+			},
+		);
+
+		this.server.tool(
+			"retry_ticket",
+			"Try a failed ticket again now (for a linked ticket, send its failed replies again). A ticket that may already exist is looked for first, so this never opens a second one.",
+			{
+				connectionId: z.string().max(40).describe("Connection id (con_...), from list_connections"),
+				ticketId: z.string().max(40).describe("Ticket id (tkt_...), from list_connection_tickets"),
+			},
+			ANNOTATIONS.outboundCall,
+			async ({ connectionId, ticketId }, extra) => {
+				const who = this.caller(extra);
+				if (!who.ok) return who.refusal;
+				if (!integrationsReady(env)) return mcpError("Integrations are not set up on this deployment.");
+				if (!canManageWebhooks(who.principal)) return mcpError("Not permitted: you cannot manage integrations.");
+				const connection = await loadManagedConnection(env, who.principal, connectionId);
+				if (!connection) return mcpError(`Connection "${connectionId}" not found. Use list_connections to see yours.`);
+				const ticket = await retryConnectionTicket(env, connection, ticketId);
+				if (isServiceError(ticket)) return mcpError(ticket.error);
+				return ticket ? mcpText({ ticket }) : mcpError(`Ticket "${ticketId}" not found. Use list_connection_tickets.`);
+			},
+		);
+
+		this.server.tool(
 			"delete_connection",
-			"Delete a connection. Rules that notify it stop notifying. Confirm with the user first.",
+			"Delete a connection. Rules that use it stop notifying or opening tickets. Confirm with the user first.",
 			{ connectionId: z.string().max(40).describe("Connection id (con_...), from list_connections") },
 			ANNOTATIONS.permanentDelete,
 			async ({ connectionId }, extra) => {

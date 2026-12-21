@@ -245,7 +245,13 @@ Actions are written type[:value] --
                              acknowledgement): new conversations only, once per
                              sender per rule per day, never to automated mail
   notify:<connection-id>     post to an integration, e.g. a Discord channel; see
-                             `+"`cloudmail connection list`"+``,
+                             `+"`cloudmail connection list`"+`
+  create_ticket:<connection-id>
+                             open a ticket (GitHub Issues) for a new conversation
+                             and add each reply as a comment; received and
+                             reply_received rules only. It never acts on
+                             automated mail, list mail or mail from ticket
+                             systems`,
 		"# Archive a vendor's mail unless it is urgent",
 		"cloudmail rule create --name 'Vendor mail' --if from_domain:equals:vendor.example \\",
 		"    --unless subject:contains:urgent --then archive",
@@ -886,6 +892,8 @@ func outcomeText(o *api.RuleOutcome) string {
 			parts = append(parts, "forward to "+j.Target)
 		case "notify":
 			parts = append(parts, "notify "+j.Target)
+		case "create_ticket":
+			parts = append(parts, "open a ticket in "+j.Target)
 		default:
 			parts = append(parts, "copy to "+j.Target)
 		}

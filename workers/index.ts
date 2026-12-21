@@ -90,6 +90,7 @@ import {
 import { FORWARDED_HEADER } from "../shared/forwarding";
 import { normalizeForwardAddress } from "../shared/forward-addresses";
 import { notifyGrandfatheredForward, requestForwardConfirmation } from "./lib/forward-notice";
+import { connectionActionKindProblem } from "../shared/adapters";
 import {
 	describeDsnFailure,
 	extractOriginalMessageId,
@@ -4006,11 +4007,13 @@ async function ruleTargetProblem(c: AppContext, actions: readonly { type: string
 			if (!(await templates.getTemplate(c.env.BUCKET, target))) {
 				return c.json({ error: `There is no template "${target}". Create it first (POST /templates).`, code: "template_not_found" }, 422);
 			}
-		} else if (action.type === "notify") {
+		} else if (action.type === "notify" || action.type === "create_ticket") {
 			const connection = await webhookStub(c.env)?.getConnection(target).catch(() => null);
 			if (!connection || (connection.mailboxes !== null && !connection.mailboxes.includes(mailboxId))) {
 				return c.json({ error: `${target} is not a connection that covers this mailbox.`, code: "connection_invalid" }, 422);
 			}
+			const kindProblem = connectionActionKindProblem(action.type, connection.adapter);
+			if (kindProblem) return c.json({ error: kindProblem, code: "connection_kind" }, 422);
 		} else if (action.type === "copy_to_mailbox") {
 			const exists = target !== mailboxId && (await c.env.BUCKET.head(`mailboxes/${target}.json`)) !== null;
 			if (!exists || !canDo(c.var.principal, target, "read")) {
@@ -4908,6 +4911,11 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 	const notifyJobs = (ruleOutcome?.jobs ?? [])
 		.filter((job) => job.type === "notify" && !trust.failed && targetFolder !== Folders.SPAM && targetFolder !== Folders.TRASH)
 		.map((job) => ({ kind: "notify" as const, target: job.target, ruleId: job.ruleId }));
+	// Tickets: the same refusals as notifications. The address that routed the
+	// message here goes with it, so a group's copies make one ticket.
+	const ticketJobs = (ruleOutcome?.jobs ?? [])
+		.filter((job) => job.type === "create_ticket" && !trust.failed && targetFolder !== Folders.SPAM && targetFolder !== Folders.TRASH)
+		.map((job) => ({ kind: "ticket" as const, target: job.target, ruleId: job.ruleId, deliveredTo: route.deliveredTo }));
 	const ruleJobs = [...(ruleOutcome?.jobs ?? [])
 		.filter((job) => job.type === "forward")
 		.filter((job) => {
@@ -4923,7 +4931,7 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 			if (refusal) console.log(`Rule ${job.ruleId} for ${mailboxId}: not forwarding to ${job.target}: ${refusal}`);
 			return refusal === null;
 		})
-		.map((job) => ({ kind: "forward" as "forward" | "notify", target: job.target, ruleId: job.ruleId })), ...notifyJobs];
+		.map((job) => ({ kind: "forward" as const, target: job.target, ruleId: job.ruleId })), ...notifyJobs, ...ticketJobs];
 
 	// Whether the `message.received` event needs sending now; see below.
 	let eventPending = true;

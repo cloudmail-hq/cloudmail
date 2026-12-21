@@ -174,7 +174,7 @@ function connectionLabel(connection: Connection): string {
 	return `${connection.name} (${app}${connectionUnpaired(connection) ? ", not paired" : ""})`;
 }
 
-type ActionNeeds = "folder" | "label" | "priority" | "forward" | "mailbox" | "template" | "connection";
+type ActionNeeds = "folder" | "label" | "priority" | "forward" | "mailbox" | "template" | "connection" | "ticket_connection";
 
 const ACTIONS: { value: RuleActionType; label: string; needs?: ActionNeeds }[] = [
 	{ value: "move_to_folder", label: "Move to folder", needs: "folder" },
@@ -191,7 +191,13 @@ const ACTIONS: { value: RuleActionType; label: string; needs?: ActionNeeds }[] =
 	{ value: "copy_to_mailbox", label: "Copy to mailbox", needs: "mailbox" },
 	{ value: "reply_with_template", label: "Reply with template", needs: "template" },
 	{ value: "notify", label: "Notify", needs: "connection" },
+	{ value: "create_ticket", label: "Create ticket", needs: "ticket_connection" },
 ];
+
+/** Whether a connection opens tickets (GitHub Issues) rather than posting messages. */
+function isTicketConnection(connection: Connection): boolean {
+	return ADAPTERS[connection.adapter]?.kind === "ticket";
+}
 
 const TRIGGERS: { value: RuleTrigger; label: string; short?: string }[] = [
 	{ value: "received", label: "A message arrives" },
@@ -254,6 +260,9 @@ function ruleErrorMessage(err: unknown, fallback: string): string {
 	}
 	if (err instanceof ApiError && err.body.code === "connection_invalid") {
 		return "That integration does not cover this mailbox any more. Pick another.";
+	}
+	if (err instanceof ApiError && err.body.code === "connection_kind") {
+		return "That integration cannot do this. Notify needs a chat app; Create ticket needs an issue tracker.";
 	}
 	return errorMessage(err, fallback);
 }
@@ -410,7 +419,10 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 	// Connections that cover this mailbox. A 403 means the viewer cannot
 	// manage integrations, so the "add one" link is not offered.
 	const connectionsQuery = useConnections(mailboxId);
-	const connections = connectionsQuery.data ?? [];
+	const allConnections = connectionsQuery.data ?? [];
+	// Notify posts through chat apps; Create ticket opens tickets in issue trackers.
+	const connections = allConnections.filter((c) => !isTicketConnection(c));
+	const ticketConnections = allConnections.filter(isTicketConnection);
 	const canManageIntegrations = !(connectionsQuery.error instanceof ApiError && connectionsQuery.error.status === 403);
 	/** A failure other than "not allowed": not the same as having none. */
 	const connectionsFailed = connectionsQuery.isError && canManageIntegrations;
@@ -463,6 +475,10 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 		if (action.type === "notify") {
 			const connection = connections.find((c) => c.id === action.value);
 			return `Notify ${connection ? connectionLabel(connection) : "an integration"}`;
+		}
+		if (action.type === "create_ticket") {
+			const connection = ticketConnections.find((c) => c.id === action.value);
+			return `Create a ticket in ${connection ? connectionLabel(connection) : "an issue tracker"}`;
 		}
 		if (action.type === "reply_with_template") {
 			const template = templates.find((t) => t.slug === action.value);
@@ -880,12 +896,15 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 							if (action.value && spec?.needs === "template" && !templateChoices.some((t) => t.slug === action.value)) {
 								templateChoices.push({ slug: action.value, name: `${action.value} (deleted)` });
 							}
-							const connectionChoices = connections.map((c) => ({
+							const ticketAction = spec?.needs === "ticket_connection";
+							const needsConnection = spec?.needs === "connection" || ticketAction;
+							const pool = ticketAction ? ticketConnections : connections;
+							const connectionChoices = pool.map((c) => ({
 								id: c.id,
 								name: connectionLabel(c),
 								disabled: connectionUnpaired(c),
 							}));
-							if (action.value && spec?.needs === "connection" && !connectionChoices.some((c) => c.id === action.value)) {
+							if (action.value && needsConnection && !connectionChoices.some((c) => c.id === action.value)) {
 								connectionChoices.push({ id: action.value, name: "(no longer available)", disabled: false });
 							}
 							const mailboxChoices = otherMailboxes.map((m) => m.id);
@@ -918,7 +937,9 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 																				? (templates[0]?.slug ?? "")
 																				: nextSpec?.needs === "connection"
 																					? (connections.find((c) => !connectionUnpaired(c))?.id ?? "")
-																					: undefined,
+																					: nextSpec?.needs === "ticket_connection"
+																						? (ticketConnections[0]?.id ?? "")
+																						: undefined,
 												};
 												edit({ ...draft, actions: next });
 											}}
@@ -1009,14 +1030,14 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 											</select>
 										)}
 
-										{spec?.needs === "connection" && connectionChoices.length > 0 && (
+										{needsConnection && connectionChoices.length > 0 && (
 											<select
 												value={action.value ?? ""}
 												onChange={(e) => setValue(e.target.value)}
 												aria-label="Integration"
 												className={selectClass}
 											>
-												{!action.value && <option value="">Choose an integration</option>}
+												{!action.value && <option value="">{ticketAction ? "Choose an issue tracker" : "Choose an integration"}</option>}
 												{connectionChoices.map((c) => (
 													<option key={c.id} value={c.id} disabled={c.disabled}>
 														{c.name}
@@ -1081,15 +1102,15 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 											.
 										</p>
 									)}
-									{spec?.needs === "connection" && connectionsQuery.isLoading && (
+									{needsConnection && connectionsQuery.isLoading && (
 										<p className="mt-1 text-[11px] text-text-tertiary">Loading integrations…</p>
 									)}
-									{spec?.needs === "connection" && !canManageIntegrations && (
+									{needsConnection && !canManageIntegrations && (
 										<p className="mt-1 text-[11px] text-text-secondary">
 											Only someone who manages integrations can see the connections. Ask an admin.
 										</p>
 									)}
-									{spec?.needs === "connection" && connectionsFailed && (
+									{needsConnection && connectionsFailed && (
 										<p className="mt-1 text-[11px] text-text-secondary">
 											Couldn't load integrations.{" "}
 											<button type="button" onClick={() => connectionsQuery.refetch()} className="font-medium text-violet hover:underline">
@@ -1108,11 +1129,11 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 												first.
 											</p>
 										)}
-									{spec?.needs === "connection" &&
-										connections.length === 0 &&
+									{needsConnection &&
+										pool.length === 0 &&
 										connectionsQuery.isSuccess && (
 											<p className="mt-1 text-[11px] text-text-secondary">
-												No integrations yet. Add one in{" "}
+												{ticketAction ? "No issue trackers yet. Add one, such as GitHub Issues, in" : "No integrations yet. Add one in"}{" "}
 												<Link to="/settings/integrations" className="font-medium text-violet hover:underline">
 													Integrations
 												</Link>
@@ -1122,6 +1143,11 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 									{spec?.needs === "template" && templateChoices.length > 0 && (
 										<p className="mt-1 text-[11px] text-text-secondary">
 											New conversations only, once per sender a day.
+										</p>
+									)}
+									{ticketAction && pool.length > 0 && (
+										<p className="mt-1 text-[11px] text-text-secondary">
+											One ticket per conversation; replies are added to it as comments. Automated mail, mailing lists and mail from ticket systems never open one.
 										</p>
 									)}
 								</div>

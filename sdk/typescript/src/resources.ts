@@ -648,7 +648,11 @@ export class AdaptersResource extends Resource {
 	}
 }
 
-/** Connections: configured destinations (a Discord channel, say) that rules notify with `notify:<id>`. */
+/**
+ * Connections: configured destinations (a Discord channel, say) that rules
+ * notify with `notify:<id>`, and ticket connections (a GitHub repository's
+ * issues) that rules open tickets in with `create_ticket:<id>`.
+ */
 export class ConnectionsResource extends Resource {
 	list(opts: { adapter?: string; mailbox?: string } = {}) {
 		return this.call("listConnections", { query: { adapter: opts.adapter, mailbox: opts.mailbox } });
@@ -666,7 +670,7 @@ export class ConnectionsResource extends Resource {
 	delete(id: string) {
 		return this.call("deleteConnection", { params: { id } });
 	}
-	/** Send a sample notification now. */
+	/** Send a sample notification now (a ticket connection: check the token and repository, opening nothing). */
 	test(id: string) {
 		return this.call("testConnection", { params: { id } });
 	}
@@ -678,6 +682,17 @@ export class ConnectionsResource extends Resource {
 	}
 	retry(id: string, deliveryId: string) {
 		return this.call("retryConnectionDelivery", { params: { id, deliveryId } });
+	}
+	/** Ticket connections (GitHub Issues): recent tickets, newest first. */
+	tickets(id: string, opts: { limit?: number } = {}) {
+		return this.call("listConnectionTickets", {
+			params: { id },
+			query: { limit: opts.limit === undefined ? undefined : String(opts.limit) },
+		});
+	}
+	/** Try a failed ticket again now; it looks for the issue first, so it never opens a second one. */
+	retryTicket(id: string, ticketId: string) {
+		return this.call("retryConnectionTicket", { params: { id, ticketId } });
 	}
 	adopt(id: string) {
 		return this.call("adoptConnection", { params: { id } });

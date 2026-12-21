@@ -20,6 +20,7 @@ vi.mock("cloudflare:email", () => ({ EmailMessage: class {} }));
 
 const forwarded: { target: string; to: readonly string[] }[] = [];
 const notified: { connection: string; jobs: { id: string; event: Record<string, unknown> }[] }[] = [];
+const ticketed: { connection: string; events: Record<string, unknown>[] }[] = [];
 let forwardFails = false;
 vi.mock("../workers/lib/forwarding", () => ({
 	forwardInboundMessage: async (opts: { target: string; to: readonly string[] }) => {
@@ -38,6 +39,7 @@ import { FORWARDED_HEADER } from "../shared/forwarding";
 afterEach(() => {
 	forwarded.length = 0;
 	notified.length = 0;
+	ticketed.length = 0;
 	forwardFails = false;
 	vi.restoreAllMocks();
 });
@@ -103,6 +105,10 @@ function makeMailbox(raw = RAW()) {
 				enqueue: async (jobs: { id: string; event: Record<string, unknown> }[]) => {
 					notified.push({ connection: name, jobs });
 					return { queued: jobs.length };
+				},
+				enqueueTicket: async (events: Record<string, unknown>[]) => {
+					ticketed.push({ connection: name, events });
+					return { queued: events.length };
 				},
 			}),
 		},
@@ -314,3 +320,75 @@ describe("event rules on a real mailbox (sent, bounced, opened, follow-up due)",
 	});
 });
 
+
+describe("rule tickets on a real mailbox", () => {
+	const CON = `con_${"c".repeat(24)}`;
+
+	it("hands the message to the ticket connection with its threading and the address it came to", async () => {
+		const box = makeMailbox();
+		await box.mailbox.createEmail(
+			"inbox",
+			{
+				...email("t1"),
+				message_id: "o8@shop.example.com",
+				in_reply_to: "o7@shop.example.com",
+				email_references: JSON.stringify(["o6@shop.example.com", "o7@shop.example.com"]),
+				body: "<p>Still broken</p><div class=\"gmail_quote\">On Mon, 1 Dec 2026 at 10:00, Support &lt;support@acme.com&gt; wrote:<blockquote>old</blockquote></div>",
+			} as never,
+			[],
+			{ ...INBOUND, deliveredTo: "help@acme.com", via: "group" },
+			{ jobs: [{ kind: "ticket", target: CON, ruleId: null, deliveredTo: "Help@Acme.com" }], runs: [] },
+		);
+		await box.settle();
+		expect(ticketed).toHaveLength(1);
+		expect(ticketed[0]!.connection).toBe(CON);
+		expect(ticketed[0]!.events[0]).toMatchObject({
+			mailbox: "support@acme.com",
+			emailId: "t1",
+			deliveredTo: "help@acme.com",
+			messageId: "o8@shop.example.com",
+			inReplyTo: "o7@shop.example.com",
+			references: ["o6@shop.example.com", "o7@shop.example.com"],
+			subject: "Order 7",
+			text: "Still broken",
+			link: "https://mail.acme.com/mail/support%40acme.com/inbox?m=t1",
+		});
+		expect(box.db.prepare("SELECT id, kind, status FROM automation_jobs").all()).toEqual([
+			{ id: `t1:ticket:${CON}:to=help@acme.com`, kind: "ticket", status: "done" },
+		]);
+	});
+
+	it("does not open a ticket for mail filed as spam", async () => {
+		const box = makeMailbox();
+		await box.mailbox.createEmail("spam", email("t2") as never, [], INBOUND, {
+			jobs: [{ kind: "ticket", target: CON, ruleId: null, deliveredTo: "support@acme.com" }],
+			runs: [],
+		});
+		await box.settle();
+		expect(ticketed).toEqual([]);
+	});
+
+	it("stores a ticket rule's unless list as given (the loop guard applies when rules run), and refuses it on event rules", async () => {
+		const box = makeMailbox();
+		const rule = (await box.mailbox.createRule({
+			name: "Support tickets",
+			conditions: [{ field: "always", operator: "is_true" }],
+			actions: [{ type: "create_ticket", value: CON }],
+		} as never)) as { id: string; unless: unknown[] };
+		expect(rule.unless).toEqual([]);
+		const changed = (await box.mailbox.updateRule(rule.id, { unless: [{ field: "subject", operator: "contains", value: "test" }] } as never)) as {
+			unless: unknown[];
+		};
+		expect(changed.unless).toEqual([{ field: "subject", operator: "contains", value: "test" }]);
+		for (const trigger of ["sent", "bounced", "opened", "followup_due"]) {
+			await expect(
+				box.mailbox.createRule({
+					name: "Bad",
+					conditions: [{ field: "always", operator: "is_true" }],
+					actions: [{ type: "create_ticket", value: CON }],
+					trigger,
+				} as never),
+			).rejects.toThrow(/can only notify/);
+		}
+	});
+});

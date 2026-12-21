@@ -734,7 +734,7 @@ class ConnectionsResource(_Base):
         return self._get("/api/v1/connections", **params)
 
     def create(self, *, adapter: str, name: str, mailboxes: Optional[Sequence[str]], secret: str, options: Optional[Mapping[str, Any]] = None) -> Json:
-        """createConnection: secret is the adapter's credential (Discord/Slack: webhook URL; Telegram: bot token; Teams: workflow URL; ntfy: topic URL)."""
+        """createConnection: secret is the adapter's credential (Discord/Slack: webhook URL; Telegram: bot token; Teams: workflow URL; ntfy: topic URL; GitHub Issues: access token, with options={"repo": "owner/name"})."""
         body: Dict[str, Any] = {"adapter": adapter, "name": name, "mailboxes": list(mailboxes) if mailboxes is not None else None, "secret": secret}
         if options:
             body["options"] = dict(options)
@@ -745,7 +745,7 @@ class ConnectionsResource(_Base):
         return self._get(f"/api/v1/connections/{_seg(connection_id)}")
 
     def update(self, connection_id: str, **fields: Any) -> Json:
-        """updateConnection: name, mailboxes (None for all), secret."""
+        """updateConnection: name, mailboxes (None for all), secret, options (GitHub Issues: {"repo": "owner/name"})."""
         return self._send("PATCH", f"/api/v1/connections/{_seg(connection_id)}", {k: v for k, v in fields.items()})
 
     def delete(self, connection_id: str) -> None:
@@ -753,7 +753,7 @@ class ConnectionsResource(_Base):
         self._send("DELETE", f"/api/v1/connections/{_seg(connection_id)}")
 
     def test(self, connection_id: str) -> Json:
-        """testConnection: send a sample notification now."""
+        """testConnection: send a sample notification now (a ticket connection: check the token and repository; no ticket is opened)."""
         return self._send("POST", f"/api/v1/connections/{_seg(connection_id)}/test", None)
 
     def deliveries(self, connection_id: str, *, limit: Optional[int] = None) -> Json:
@@ -763,6 +763,14 @@ class ConnectionsResource(_Base):
     def retry(self, connection_id: str, delivery_id: str) -> Json:
         """retryConnectionDelivery."""
         return self._send("POST", f"/api/v1/connections/{_seg(connection_id)}/deliveries/{_seg(delivery_id)}/retry", None)
+
+    def tickets(self, connection_id: str, *, limit: Optional[int] = None) -> Json:
+        """listConnectionTickets: a ticket connection's recent tickets, newest first."""
+        return self._get(f"/api/v1/connections/{_seg(connection_id)}/tickets", **({"limit": limit} if limit is not None else {}))
+
+    def retry_ticket(self, connection_id: str, ticket_id: str) -> Json:
+        """retryConnectionTicket: try a failed ticket again; it looks for the issue first, so it never opens a second one."""
+        return self._send("POST", f"/api/v1/connections/{_seg(connection_id)}/tickets/{_seg(ticket_id)}/retry", None)
 
     def adopt(self, connection_id: str) -> Json:
         """adoptConnection."""

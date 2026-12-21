@@ -19362,13 +19362,8 @@
 						"required": false,
 						"schema": {
 							"type": "string",
-							"enum": [
-								"discord",
-								"slack",
-								"telegram",
-								"teams",
-								"ntfy"
-							]
+							"maxLength": 40,
+							"description": "The adapter, from GET /api/v1/adapters: `discord`, `slack`, `telegram`, `teams`, `ntfy`, `github`, or another this deployment offers."
 						}
 					},
 					{
@@ -19409,8 +19404,8 @@
 				"tags": [
 					"Integrations"
 				],
-				"summary": "Connect a destination (a Discord or Slack channel, a Telegram chat, a Teams channel, an ntfy topic) for some mailboxes",
-				"description": "`secret` is the adapter's credential: Discord, the channel webhook URL; Slack, the incoming webhook URL; Telegram, the bot token (then pair a chat); Teams, the Workflows URL; ntfy, the topic URL (`?auth=` for a protected topic). It is stored encrypted and never returned. A rule's `notify` action then names the connection's id. `mailboxes: null` (every mailbox) needs an administrator.",
+				"summary": "Connect a destination (a Discord or Slack channel, a Telegram chat, a Teams channel, an ntfy topic, a GitHub repository's issues) for some mailboxes",
+				"description": "`secret` is the adapter's credential: Discord, the channel webhook URL; Slack, the incoming webhook URL; Telegram, the bot token (then pair a chat); Teams, the Workflows URL; ntfy, the topic URL (`?auth=` for a protected topic); GitHub Issues, a fine-grained access token with Issues read and write on one repository, with `options.repo`. It is stored encrypted and never returned. A rule's `notify` action (or `create_ticket`, for a ticket connection) then names the connection's id. `mailboxes: null` (every mailbox) needs an administrator.",
 				"requestBody": {
 					"required": true,
 					"content": {
@@ -19420,13 +19415,8 @@
 								"properties": {
 									"adapter": {
 										"type": "string",
-										"enum": [
-											"discord",
-											"slack",
-											"telegram",
-											"teams",
-											"ntfy"
-										]
+										"maxLength": 40,
+										"description": "The adapter, from GET /api/v1/adapters: `discord`, `slack`, `telegram`, `teams`, `ntfy`, `github`, or another this deployment offers."
 									},
 									"name": {
 										"type": "string",
@@ -19749,6 +19739,7 @@
 					"Integrations"
 				],
 				"summary": "Send a sample notification now",
+				"description": "For a ticket connection, a read-only check of the credential and the repository or team instead: no ticket is opened.",
 				"parameters": [
 					{
 						"name": "id",
@@ -19782,6 +19773,10 @@
 												"string",
 												"null"
 											]
+										},
+										"detail": {
+											"type": "string",
+											"description": "Ticket connections: what the check found."
 										}
 									},
 									"required": [
@@ -19911,6 +19906,124 @@
 					},
 					"404": {
 						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			}
+		},
+		"/api/v1/connections/{id}/tickets": {
+			"get": {
+				"operationId": "listConnectionTickets",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "Recent tickets a ticket connection opened, newest first",
+				"description": "One ticket per conversation; replies to it are added as comments. Only tickets for mailboxes the connection covers now.",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "limit",
+						"in": "query",
+						"required": false,
+						"description": "Default 50.",
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 200
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/Ticket"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"422": {
+						"$ref": "#/components/responses/Unprocessable"
+					}
+				},
+				"x-token-scope": "webhooks:manage"
+			}
+		},
+		"/api/v1/connections/{id}/tickets/{ticketId}/retry": {
+			"post": {
+				"operationId": "retryConnectionTicket",
+				"tags": [
+					"Integrations"
+				],
+				"summary": "Try a failed ticket again now",
+				"description": "A ticket whose create may have reached the service is looked for first, so a retry never opens a second one. For a linked ticket, its failed replies are sent again.",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "ticketId",
+						"in": "path",
+						"required": true,
+						"description": "ticketId",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Ticket"
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"422": {
+						"$ref": "#/components/responses/Unprocessable"
 					}
 				},
 				"x-token-scope": "webhooks:manage"
@@ -27383,13 +27496,14 @@
 							"forward",
 							"copy_to_mailbox",
 							"reply_with_template",
-							"notify"
+							"notify",
+							"create_ticket"
 						]
 					},
 					"value": {
 						"type": "string",
 						"maxLength": 254,
-						"description": "Folder id, label id, `high`/`low`, or an address. `forward` needs a confirmed forward address of this mailbox; `copy_to_mailbox` another mailbox here that you can read."
+						"description": "Folder id, label id, `high`/`low`, or an address. `forward` needs a confirmed forward address of this mailbox; `copy_to_mailbox` another mailbox here that you can read. `notify` and `create_ticket` take a connection id (`con_…`) that covers this mailbox: a chat connection for `notify`, a ticket connection (GitHub Issues) for `create_ticket`. `create_ticket` opens one ticket per conversation and adds replies as comments; it is for `received` and `reply_received` rules only, and it never acts on automated mail, list mail or mail from ticket systems (github.com, linear.app, atlassian.net, zendesk.com), whatever the rule's `unless` conditions say."
 					}
 				},
 				"required": [
@@ -27708,13 +27822,16 @@
 				"properties": {
 					"type": {
 						"type": "string",
+						"maxLength": 40,
+						"description": "The adapter, from GET /api/v1/adapters: `discord`, `slack`, `telegram`, `teams`, `ntfy`, `github`, or another this deployment offers."
+					},
+					"kind": {
+						"type": "string",
 						"enum": [
-							"discord",
-							"slack",
-							"telegram",
-							"teams",
-							"ntfy"
-						]
+							"notify",
+							"ticket"
+						],
+						"description": "`notify` posts a message (rule action `notify`); `ticket` opens a ticket per conversation (rule action `create_ticket`)."
 					},
 					"label": {
 						"type": "string"
@@ -27734,12 +27851,52 @@
 						"type": "boolean",
 						"description": "Telegram: a chat must be paired (POST /connections/{id}/pair) before anything is sent."
 					},
+					"optionFields": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"key": {
+									"type": "string",
+									"enum": [
+										"repo",
+										"teamId"
+									]
+								},
+								"label": {
+									"type": "string"
+								},
+								"help": {
+									"type": "string"
+								},
+								"placeholder": {
+									"type": "string"
+								},
+								"required": {
+									"type": "boolean"
+								}
+							},
+							"required": [
+								"key",
+								"label",
+								"help",
+								"placeholder",
+								"required"
+							]
+						},
+						"description": "Settings a connection needs beside the credential, sent in `options` (GitHub Issues: `repo`)."
+					},
+					"preview": {
+						"type": "boolean",
+						"description": "Built but not offered yet; listed only when the deployment turns it on."
+					},
 					"installed": {
 						"type": "boolean"
 					}
 				},
 				"required": [
 					"type",
+					"kind",
 					"label",
 					"description",
 					"secretLabel",
@@ -27756,13 +27913,8 @@
 					},
 					"adapter": {
 						"type": "string",
-						"enum": [
-							"discord",
-							"slack",
-							"telegram",
-							"teams",
-							"ntfy"
-						]
+						"maxLength": 40,
+						"description": "The adapter, from GET /api/v1/adapters: `discord`, `slack`, `telegram`, `teams`, `ntfy`, `github`, or another this deployment offers."
 					},
 					"name": {
 						"type": "string"
@@ -27832,8 +27984,103 @@
 					"chatName": {
 						"type": "string",
 						"description": "Telegram: the chat's name when it was paired."
+					},
+					"repo": {
+						"type": "string",
+						"description": "GitHub Issues: the repository issues go to, `owner/name`. Required for GitHub Issues."
+					},
+					"teamId": {
+						"type": "string",
+						"description": "A team's id (a UUID), for adapters that need one."
 					}
 				}
+			},
+			"Ticket": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"description": "`tkt_` and 20 hex characters."
+					},
+					"state": {
+						"type": "string",
+						"enum": [
+							"pending",
+							"searching",
+							"creating",
+							"linked",
+							"failed"
+						],
+						"description": "`pending`: waiting to be created; `creating`: a create was sent; `searching`: looking for an issue a create may have made, before creating again; `linked`: the issue exists; `failed`: given up (retry it)."
+					},
+					"remoteKey": {
+						"type": [
+							"string",
+							"null"
+						],
+						"description": "The issue's key, such as `#12`."
+					},
+					"url": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"subject": {
+						"type": "string"
+					},
+					"mailbox": {
+						"type": "string"
+					},
+					"deliveredTo": {
+						"type": "string",
+						"description": "The address the conversation was delivered to. Replies to it are kept apart per address."
+					},
+					"lastError": {
+						"type": [
+							"string",
+							"null"
+						]
+					},
+					"comments": {
+						"type": "object",
+						"properties": {
+							"sent": {
+								"type": "integer"
+							},
+							"pending": {
+								"type": "integer"
+							},
+							"failed": {
+								"type": "integer"
+							}
+						},
+						"required": [
+							"sent",
+							"pending",
+							"failed"
+						]
+					},
+					"createdAt": {
+						"type": "string"
+					},
+					"updatedAt": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"id",
+					"state",
+					"remoteKey",
+					"url",
+					"subject",
+					"mailbox",
+					"deliveredTo",
+					"lastError",
+					"comments",
+					"createdAt",
+					"updatedAt"
+				]
 			},
 			"TelegramChat": {
 				"type": "object",

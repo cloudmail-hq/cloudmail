@@ -117,6 +117,7 @@ The tools fall into these groups:
 | Rules, signatures, templates | `list_rules`, `create_rule`, `list_signatures`, `create_signature`, `list_templates`, `create_template`, `update_template`, `list_sequences` |
 | Suppressions and reporting | `check_suppressions`, `list_suppressions`, `get_analytics`, `get_usage`, `list_imports`, `get_daily_brief` |
 | Administration | `list_domains`, `get_domain_status`, `list_webhooks`, `test_webhook`, `get_webhook_engine`, `create_agent_inbox`, `list_agent_inboxes`, `delete_agent_inbox`, `list_products`, `list_label_prompts`, `set_label_prompt` |
+| Integrations | `list_adapters`, `install_adapter`, `list_connections`, `create_connection`, `test_connection`, `pair_connection`, `list_connection_tickets`, `retry_ticket`, `delete_connection` |
 
 There are two prompts: `triage_inbox`, which summarises the inbox, archives noise and leaves reply drafts without sending, and `catch_up_with_person`, which summarises the history with one address.
 

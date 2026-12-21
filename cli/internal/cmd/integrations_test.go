@@ -252,7 +252,7 @@ func TestNewAdapterTypesAreAccepted(t *testing.T) {
 			}
 		}
 	}
-	if got := schemaEnums()["adapter_types"]; strings.Join(got, ",") != "discord,slack,telegram,teams,ntfy" {
+	if got := schemaEnums()["adapter_types"]; strings.Join(got, ",") != "discord,slack,telegram,teams,ntfy,github" {
 		t.Errorf("schema adapter_types = %v", got)
 	}
 }
@@ -523,9 +523,10 @@ func TestConnectionShowAndListRenderTheChat(t *testing.T) {
 		{map[string]any{"adapter": "telegram", "options": map[string]any{}}, "not paired"},
 		{map[string]any{"adapter": "telegram", "options": map[string]any{"chatId": "1", "chatName": "a\x1b[31mb"}}, "a[31mb (1)"},
 		{map[string]any{"adapter": "discord", "options": map[string]any{}}, ""},
+		{map[string]any{"adapter": "github", "options": map[string]any{"repo": "acme/support"}}, "acme/support"},
 	} {
-		if got := connectionChat(tc.row); got != tc.want {
-			t.Errorf("connectionChat(%v) = %q, want %q", tc.row, got, tc.want)
+		if got := connectionTarget(tc.row); got != tc.want {
+			t.Errorf("connectionTarget(%v) = %q, want %q", tc.row, got, tc.want)
 		}
 	}
 
@@ -609,4 +610,164 @@ func runCapture(t *testing.T, srv *httptest.Server, format string, args ...strin
 		return out, errOut, nil
 	}
 	return out, errOut, classifyTopLevel(runErr)
+}
+
+// ── ticket connections (GitHub Issues) ─────────────────────────────
+
+const githubToken = "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz"
+
+func TestGitHubConnectionSendsTheRepository(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", githubToken)
+	run, hits := connectionServer(t)
+	if e := run("connection", "create", "github", "--name", "Support", "--repo", "acme/support",
+		"--mailbox", "help@x.com", "--secret-env", "GITHUB_TOKEN"); e != nil {
+		t.Fatal(e)
+	}
+	h := hits()
+	if len(h) != 1 || h[0].method != "POST" || h[0].path != "/api/v1/connections" {
+		t.Fatalf("requests = %+v", h)
+	}
+	opts, _ := h[0].body["options"].(map[string]any)
+	if h[0].body["adapter"] != "github" || h[0].body["secret"] != githubToken || opts["repo"] != "acme/support" || len(opts) != 1 {
+		t.Errorf("body = %v", h[0].body)
+	}
+
+	// Another repository on update; only it is sent.
+	run, hits = connectionServer(t)
+	if e := run("connection", "update", conID, "--repo", "acme/helpdesk"); e != nil {
+		t.Fatal(e)
+	}
+	h = hits()
+	if len(h) != 1 || h[0].method != "PATCH" || len(h[0].body) != 1 {
+		t.Fatalf("requests = %+v", h)
+	}
+	if opts, _ := h[0].body["options"].(map[string]any); opts["repo"] != "acme/helpdesk" {
+		t.Errorf("update body = %v", h[0].body)
+	}
+}
+
+func TestGitHubConnectionRefusesBadOptionsBeforeSending(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", githubToken)
+	t.Setenv("DISCORD_HOOK", discordURL)
+	for _, args := range [][]string{
+		{"github", "--name", "x", "--mailbox", "s@x.com", "--secret-env", "GITHUB_TOKEN"},                        // no repository
+		{"github", "--name", "x", "--mailbox", "s@x.com", "--secret-env", "GITHUB_TOKEN", "--repo", "acme"},      // not owner/name
+		{"github", "--name", "x", "--mailbox", "s@x.com", "--secret-env", "GITHUB_TOKEN", "--repo", "a/b/c"},     // not owner/name
+		{"discord", "--name", "x", "--mailbox", "s@x.com", "--secret-env", "DISCORD_HOOK", "--repo", "acme/sup"}, // not a GitHub connection
+		{"discord", "--name", "x", "--mailbox", "s@x.com", "--secret-env", "DISCORD_HOOK", "--team", "t"},        // not a team connection
+	} {
+		run, hits := connectionServer(t)
+		if e := run(append([]string{"connection", "create"}, args...)...); exitOf(e) != fail.Usage {
+			t.Errorf("%v: exit = %d, want usage (%v)", args, exitOf(e), e)
+		}
+		if h := hits(); len(h) != 0 {
+			t.Errorf("%v: sent %+v", args, h)
+		}
+	}
+}
+
+func TestCreateTicketActionNeedsAConnectionID(t *testing.T) {
+	cond := []api.RuleCondition{{Field: "always", Operator: "is_true"}}
+	for _, when := range []string{"", "received", "reply_received"} {
+		good := api.RuleInput{Name: "Tickets", Trigger: when, Conditions: cond, Actions: []api.RuleAction{{Type: "create_ticket", Value: conID}}}
+		if err := good.Validate(true); err != nil {
+			t.Errorf("%q: create_ticket:%s refused: %v", when, conID, err)
+		}
+	}
+	for _, v := range []string{"", "con_123", "acme/support", "con_0123456789ABCDEF01234567"} {
+		in := api.RuleInput{Conditions: cond, Actions: []api.RuleAction{{Type: "create_ticket", Value: v}}}
+		if err := in.Validate(true); err == nil {
+			t.Errorf("create_ticket:%q accepted", v)
+		}
+	}
+	// Rules on mail this mailbox sent can only notify.
+	for _, when := range []string{"sent", "bounced", "opened", "followup_due"} {
+		in := api.RuleInput{Name: "x", Trigger: when, Conditions: cond, Actions: []api.RuleAction{{Type: "create_ticket", Value: conID}}}
+		if err := in.Validate(true); err == nil || !strings.Contains(err.Error(), "can only notify") {
+			t.Errorf("%s rule with create_ticket: want a can-only-notify error, got %v", when, err)
+		}
+	}
+	act, err := parseAction("create_ticket:" + conID)
+	if err != nil || act.Type != "create_ticket" || act.Value != conID {
+		t.Errorf("parseAction = %+v, %v", act, err)
+	}
+}
+
+func TestTicketCommandsReachTheirRoutes(t *testing.T) {
+	const ticket = `{"id":"tkt_0123456789abcdef0123","state":"linked","remoteKey":"#12","url":"https://github.com/acme/support/issues/12","subject":"Help","mailbox":"help@x.com","deliveredTo":"help@x.com","lastError":null,"comments":{"sent":2,"pending":1,"failed":0},"createdAt":"x","updatedAt":"x"}`
+	srv, hits := fakeDeployment(t, func(r *http.Request, w http.ResponseWriter) bool {
+		if strings.HasSuffix(r.URL.Path, "/tickets") {
+			_, _ = w.Write([]byte(`[` + ticket + `]`))
+		} else {
+			_, _ = w.Write([]byte(ticket))
+		}
+		return true
+	})
+	out, _, e := runCapture(t, srv, "plain", "connection", "tickets", conID, "--limit", "5")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, want := range []string{"tkt_0123456789abcdef0123", "linked", "#12", "2 +1 waiting"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("tickets output lacks %q:\n%s", want, out)
+		}
+	}
+	if e := run(t, srv, "connection", "retry-ticket", conID, "tkt_0123456789abcdef0123"); e != nil {
+		t.Fatal(e)
+	}
+	var got []string
+	for _, h := range hits() {
+		line := h.method + " " + h.path
+		if h.query != "" {
+			line += "?" + h.query
+		}
+		got = append(got, line)
+	}
+	want := []string{
+		"GET /api/v1/connections/" + conID + "/tickets?limit=5",
+		"POST /api/v1/connections/" + conID + "/tickets/tkt_0123456789abcdef0123/retry",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("requests = %q, want %q", got, want)
+	}
+	if e := run(t, srv, "connection", "tickets", conID, "--limit", "500"); exitOf(e) != fail.Usage {
+		t.Errorf("--limit 500: exit = %d", exitOf(e))
+	}
+}
+
+func TestTicketReadsAreNotMutations(t *testing.T) {
+	root, _ := NewRootCommand()
+	for path, mutates := range map[string]bool{"connection tickets": false, "connection retry-ticket": true} {
+		c, _, err := root.Find(strings.Fields(path))
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if got := commandMutates(c); got != mutates {
+			t.Errorf("%s: mutates = %v, want %v", path, got, mutates)
+		}
+	}
+}
+
+func TestHelpDoesNotNamePreviewAdapters(t *testing.T) {
+	root, _ := NewRootCommand()
+	for _, path := range []string{"adapter", "connection", "connection create", "rule"} {
+		c, _, err := root.Find(strings.Fields(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(c.Long+c.Example+c.Flags().FlagUsages()), "linear") {
+			t.Errorf("%s --help names a preview adapter", path)
+		}
+	}
+	// --team is only for preview adapters: hidden from help, still accepted.
+	create, _, _ := root.Find([]string{"connection", "create"})
+	if f := create.Flags().Lookup("team"); f == nil || !f.Hidden {
+		t.Error("connection create --team should exist and be hidden")
+	}
+	if strings.Contains(create.Flags().FlagUsages(), "--team") {
+		t.Error("connection create --help shows --team")
+	}
+	if !api.IsTicketAdapter("github") || !api.IsTicketAdapter("linear") || api.IsTicketAdapter("discord") {
+		t.Error("IsTicketAdapter is wrong")
+	}
 }

@@ -9,6 +9,7 @@
 import {
 	MAX_CONNECTIONS,
 	isAdapterType,
+	optionsLiftPause,
 	type AdapterType,
 	type Connection,
 	type ConnectionOptions,
@@ -213,7 +214,7 @@ export class ConnectionStore {
 			mailboxes?: string[] | null;
 			secretCt?: string;
 			secretHint?: string;
-			/** Replaces the options (Telegram's paired chat). */
+			/** Replaces the options (Telegram's paired chat, GitHub's repository, Linear's team). */
 			options?: ConnectionOptions;
 			now: number;
 			ifUpdatedAt?: string;
@@ -223,8 +224,8 @@ export class ConnectionStore {
 		if (!current) return null;
 		// The caller was authorized against the connection as it read it; if it changed since, refuse.
 		if (patch.ifUpdatedAt !== undefined && current.updatedAt !== patch.ifUpdatedAt) throw new ConnectionChangedError("The connection changed meanwhile. Load it again.");
-		// A new credential, new mailboxes, or a newly paired chat: the things a pause asks a person to fix.
-		const resume = patch.secretCt !== undefined || patch.mailboxes !== undefined || patch.options?.chatId !== undefined;
+		// A new credential, new mailboxes, a newly paired chat, another repository or team: the things a pause asks a person to fix.
+		const resume = patch.secretCt !== undefined || patch.mailboxes !== undefined || optionsLiftPause(patch.options);
 		this.sql.exec(
 			`UPDATE connections
 			    SET name = ?, mailboxes = ?, secret_ct = COALESCE(?, secret_ct), secret_hint = COALESCE(?, secret_hint),

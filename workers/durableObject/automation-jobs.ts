@@ -1,5 +1,6 @@
 /**
- * Jobs a rule decided on for a stored message (migration 59): forwards.
+ * Jobs a rule decided on for a stored message (migration 59): forwards,
+ * notifications and tickets.
  *
  * A job row is written in the same transaction as the message, so a message
  * stored is a forward recorded, however the handler ends. The mailbox runs due
@@ -19,7 +20,7 @@ export const JOB_STALE_RUNNING_MS = 10 * 60_000;
 /** Jobs run per pass. Each is one send, so this stays well under the subrequest limit. */
 export const JOB_BATCH = 10;
 
-export type JobKind = "forward" | "notify";
+export type JobKind = "forward" | "notify" | "ticket";
 export type JobStatus = "pending" | "running" | "done" | "failed" | "skipped";
 
 export interface AutomationJob {
@@ -51,7 +52,7 @@ function toJob(row: Row): AutomationJob {
 		id: row.id,
 		emailId: row.email_id,
 		ruleId: row.rule_id,
-		kind: row.kind === "notify" ? "notify" : "forward",
+		kind: row.kind === "notify" || row.kind === "ticket" ? row.kind : "forward",
 		target: row.target,
 		status: row.status as JobStatus,
 		attempts: Number(row.attempts),
@@ -69,11 +70,27 @@ export function jobId(emailId: string, kind: JobKind, target: string, scope?: st
 	return scope ? `${emailId}:${kind}:${target}:${scope}` : `${emailId}:${kind}:${target}`;
 }
 
+/**
+ * A ticket job's scope: the address that routed the message here, which keeps
+ * conversations apart in the ticket connection (a group's copies share one).
+ * Carried in the job's id, like an event job's event, so no column is needed.
+ */
+export function ticketJobScope(deliveredTo: string): string {
+	return `to=${deliveredTo.trim().toLowerCase()}`;
+}
+
+/** The delivered-to address a ticket job was queued with, or null for another kind of job. */
+export function ticketDeliveredTo(jobIdValue: string, target: string): string | null {
+	const marker = `:ticket:${target}:to=`;
+	const at = jobIdValue.indexOf(marker);
+	return at === -1 ? null : jobIdValue.slice(at + marker.length) || null;
+}
+
 /** Record jobs for a stored message. Call inside the insert's transaction. */
 export function writeJobs(
 	ctx: DurableObjectState,
 	emailId: string,
-	jobs: readonly { kind: JobKind; target: string; ruleId: string | null }[],
+	jobs: readonly { kind: JobKind; target: string; ruleId: string | null; scope?: string }[],
 	now: number,
 	scope?: string,
 ): number {
@@ -82,7 +99,7 @@ export function writeJobs(
 		written += ctx.storage.sql.exec(
 			`INSERT OR IGNORE INTO automation_jobs (id, email_id, rule_id, kind, target, status, attempts, next_at, created_at, updated_at)
 			 VALUES (?1, ?2, ?3, ?4, ?5, 'pending', 0, ?6, ?6, ?6)`,
-			jobId(emailId, job.kind, job.target, scope),
+			jobId(emailId, job.kind, job.target, job.scope ?? scope),
 			emailId,
 			job.ruleId,
 			job.kind,

@@ -64,7 +64,8 @@ import * as rulesPreview from "./rules-preview";
 import { forwardInboundMessage } from "../lib/forwarding";
 import { FORWARDED_HEADER } from "../../shared/forwarding";
 import { isEventTrigger, type Rule } from "../../shared/rules";
-import type { NotifyEvent } from "../../shared/adapters";
+import type { NotifyEvent, TicketEvent } from "../../shared/adapters";
+import { ticketEventFromRow } from "../lib/ticket-event";
 import * as ruleEvents from "./rule-events";
 import PostalMime from "postal-mime";
 import { deploymentOrigin } from "../lib/deployment-origin";
@@ -273,19 +274,27 @@ const RETENTION_CONTINUE_MS = 5_000;
  * The rule outcome the inbound handler passes to `createEmail`, validated: it
  * crosses an RPC boundary, so its shape is checked rather than trusted.
  */
-function parseRuleWork(raw: unknown): { jobs: { kind: "forward" | "notify"; target: string; ruleId: string | null }[]; runs: { ruleId: string; actions: string[] }[] } | null {
+function parseRuleWork(raw: unknown): {
+	jobs: { kind: "forward" | "notify" | "ticket"; target: string; ruleId: string | null; scope?: string }[];
+	runs: { ruleId: string; actions: string[] }[];
+} | null {
 	if (!raw || typeof raw !== "object") return null;
 	const r = raw as { jobs?: unknown; runs?: unknown };
 	const jobs = (Array.isArray(r.jobs) ? r.jobs : [])
 		.filter(
-			(j): j is { kind: "forward" | "notify"; target: string; ruleId?: unknown } =>
+			(j): j is { kind: "forward" | "notify" | "ticket"; target: string; ruleId?: unknown; deliveredTo?: unknown } =>
 				!!j &&
 				typeof j === "object" &&
-				((j as { kind?: unknown }).kind === "forward" || (j as { kind?: unknown }).kind === "notify") &&
+				["forward", "notify", "ticket"].includes(String((j as { kind?: unknown }).kind)) &&
 				typeof (j as { target?: unknown }).target === "string",
 		)
 		.slice(0, 5)
-		.map((j) => ({ kind: j.kind, target: j.target.trim().toLowerCase().slice(0, 254), ruleId: typeof j.ruleId === "string" ? j.ruleId : null }));
+		.map((j) => {
+			// A ticket job keeps the address that routed the message here (see automationJobs.ticketJobScope).
+			const deliveredTo = typeof j.deliveredTo === "string" ? j.deliveredTo.trim().toLowerCase() : "";
+			const scope = j.kind === "ticket" && /^[^\s@:]+@[^\s@:]+$/.test(deliveredTo) && deliveredTo.length <= 320 ? automationJobs.ticketJobScope(deliveredTo) : undefined;
+			return { kind: j.kind, target: j.target.trim().toLowerCase().slice(0, 254), ruleId: typeof j.ruleId === "string" ? j.ruleId : null, ...(scope ? { scope } : {}) };
+		});
 	const runs = (Array.isArray(r.runs) ? r.runs : [])
 		.filter((x): x is { ruleId: string; actions?: unknown } => !!x && typeof x === "object" && typeof (x as { ruleId?: unknown }).ruleId === "string")
 		.slice(0, 100)
@@ -3306,7 +3315,8 @@ export class MailboxDO extends DurableObject<Env> {
 		for (const job of due) {
 			let result: { outcome: "done" | "skipped" | "retry" | "failed"; error?: string | null };
 			try {
-				result = job.kind === "notify" ? await this.#runNotifyJob(job) : await this.#runForwardJob(job);
+				result =
+					job.kind === "notify" ? await this.#runNotifyJob(job) : job.kind === "ticket" ? await this.#runTicketJob(job) : await this.#runForwardJob(job);
 			} catch (e) {
 				result = { outcome: "retry", error: (e as Error).message };
 			}
@@ -3376,6 +3386,52 @@ export class MailboxDO extends DurableObject<Env> {
 				? raw
 				: `msg:sha256:${[...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw)))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 		await (ns.get(ns.idFromName(job.target)) as unknown as { enqueue(j: { id: string; event: typeof event }[]): Promise<unknown> }).enqueue([{ id: key, event }]);
+		return { outcome: "done" };
+	}
+
+	/**
+	 * Hand a received message to a ticket connection's object (ConnectorDO),
+	 * which opens a ticket for a new conversation or adds a reply to the one
+	 * it already opened, with its own retries. The connection dedups by
+	 * Message-ID per delivered-to address, so group copies and repeated
+	 * hand-offs make one ticket.
+	 */
+	async #runTicketJob(job: automationJobs.AutomationJob): Promise<{ outcome: "done" | "skipped" | "retry" | "failed"; error?: string | null }> {
+		const mailbox = this.mailboxAddress();
+		const ns = (this.env as unknown as { CONNECTORS?: DurableObjectNamespace }).CONNECTORS;
+		if (!mailbox || !ns) return { outcome: "skipped", error: "integrations are not set up on this deployment" };
+		const row = this.ctx.storage.sql
+			.exec(
+				`SELECT id, subject, sender, sender_name, body, date, message_id, in_reply_to, email_references, folder_id FROM emails WHERE id = ?`,
+				job.emailId,
+			)
+			.toArray()[0] as
+			| {
+					id: string;
+					subject: string | null;
+					sender: string | null;
+					sender_name: string | null;
+					body: string | null;
+					date: string | null;
+					message_id: string | null;
+					in_reply_to: string | null;
+					email_references: string | null;
+					folder_id: string;
+			  }
+			| undefined;
+		if (!row) return { outcome: "skipped", error: "message deleted" };
+		if (row.folder_id === Folders.SPAM || row.folder_id === Folders.TRASH) {
+			return { outcome: "skipped", error: `message is in ${row.folder_id}` };
+		}
+		const rule = job.ruleId ? rules.getRule(this.ctx, job.ruleId) : null;
+		const origin = await deploymentOrigin(this.env).catch(() => null);
+		const event = ticketEventFromRow(row, {
+			mailbox,
+			deliveredTo: automationJobs.ticketDeliveredTo(job.id, job.target) ?? mailbox,
+			rule: rule?.name ?? null,
+			link: origin ? `${origin}${messageDeepLink(mailbox, row.id, row.folder_id)}` : null,
+		});
+		await (ns.get(ns.idFromName(job.target)) as unknown as { enqueueTicket(events: TicketEvent[]): Promise<unknown> }).enqueueTicket([event]);
 		return { outcome: "done" };
 	}
 

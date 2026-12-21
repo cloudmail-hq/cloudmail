@@ -45,7 +45,7 @@ import {
 } from "./automation-gate-push";
 import { listMailboxes } from "./email-helpers";
 import { ConnectionStore, type ConnectionForDelivery } from "./connections-store";
-import { ADAPTER_TYPES, type AdapterType, type Connection } from "../../shared/adapters";
+import { ADAPTER_TYPES, optionsLiftPause, type AdapterType, type Connection } from "../../shared/adapters";
 
 /** Storage keys for the automation gate (see ../../shared/automation-gate.ts). */
 const GATE_KEY = "automation:gate";
@@ -259,7 +259,7 @@ export class WebhookDO extends DurableObject<Env> {
 	async updateConnection(id: string, patch: Parameters<ConnectionStore["update"]>[1]): Promise<Connection | null> {
 		const updated = this.connections.update(id, patch);
 		// A new credential or new mailboxes lift a pause: send what was held.
-		if (updated?.status === "active" && (patch.secretCt !== undefined || patch.mailboxes !== undefined || patch.options?.chatId !== undefined)) {
+		if (updated?.status === "active" && (patch.secretCt !== undefined || patch.mailboxes !== undefined || optionsLiftPause(patch.options))) {
 			this.ctx.waitUntil(this.resumeConnector(id));
 		}
 		return updated;

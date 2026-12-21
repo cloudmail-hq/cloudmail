@@ -15,7 +15,8 @@
  * - `trigger` (When): a message is received, or a reply to a message this
  *   mailbox sent is received; or an event on mail this mailbox sent: it was
  *   sent, it bounced, it was first opened, or a follow-up reminder came due.
- *   Event rules can only notify (they run after the fact, on mail already filed).
+ *   Event rules can only notify (they run after the fact, on mail already filed);
+ *   `create_ticket` is for received mail and replies only.
  * - `conditions` with `match_type` all/any, and `unless` (If): any `unless`
  *   condition that matches skips the rule, like Outlook's "except if".
  * - `actions` (Then): filing actions decide where the message is stored and
@@ -187,7 +188,8 @@ export type RuleActionType =
 	| "forward"
 	| "copy_to_mailbox"
 	| "reply_with_template"
-	| "notify";
+	| "notify"
+	| "create_ticket";
 
 export const RULE_ACTION_TYPES: readonly RuleActionType[] = [
 	"move_to_folder",
@@ -204,13 +206,48 @@ export const RULE_ACTION_TYPES: readonly RuleActionType[] = [
 	"copy_to_mailbox",
 	"reply_with_template",
 	"notify",
+	"create_ticket",
 ];
 
 /** Actions that run after the message is stored, rather than shaping how it is stored. */
-export const JOB_ACTION_TYPES: readonly RuleActionType[] = ["forward", "copy_to_mailbox", "notify"];
+export const JOB_ACTION_TYPES: readonly RuleActionType[] = ["forward", "copy_to_mailbox", "notify", "create_ticket"];
 
 /** Actions that need a `value`. */
-const VALUE_ACTIONS: readonly RuleActionType[] = ["move_to_folder", "apply_label", "set_priority", "forward", "copy_to_mailbox", "reply_with_template", "notify"];
+const VALUE_ACTIONS: readonly RuleActionType[] = [
+	"move_to_folder",
+	"apply_label",
+	"set_priority",
+	"forward",
+	"copy_to_mailbox",
+	"reply_with_template",
+	"notify",
+	"create_ticket",
+];
+
+/** Actions whose value is a connection id (`con_…`). */
+export const CONNECTION_ACTION_TYPES: readonly RuleActionType[] = ["notify", "create_ticket"];
+
+/**
+ * The loop guard of `create_ticket`: a message matching any of these never
+ * opens a ticket (or adds a comment), whatever the rule says. Automated mail,
+ * mailing-list mail, and mail from the ticket systems' own notification
+ * domains (and their subdomains), so a ticket system's "new comment" email
+ * never opens a ticket of its own. Applied when rules are evaluated, not
+ * stored with the rule, so editing a rule's own `unless` list cannot lose it.
+ */
+export const TICKET_LOOP_GUARD_UNLESS: readonly RuleCondition[] = [
+	{ field: "automated", operator: "is_true" },
+	{ field: "is_list", operator: "is_true" },
+	...["github.com", "linear.app", "atlassian.net", "zendesk.com"].map(
+		(domain): RuleCondition => ({ field: "from", operator: "domain_is", value: `.${domain}` }),
+	),
+];
+
+/** Whether the ticket loop guard keeps this message from opening a ticket. */
+export function ticketLoopGuarded(input: RuleMessage | PreparedRuleMessage): boolean {
+	const message = prepareRuleMessage(input);
+	return TICKET_LOOP_GUARD_UNLESS.some((condition) => matchesCondition(message, condition));
+}
 
 /**
  * `reply_with_template` sends a saved template back to the sender: an
@@ -284,8 +321,8 @@ export interface RuleMessage {
 
 /** A forward or copy, decided by rules and run once the message is stored. */
 export interface RuleJob {
-	type: "forward" | "copy_to_mailbox" | "notify";
-	/** The forward address, the mailbox address to copy into, or the connection id to notify through. */
+	type: "forward" | "copy_to_mailbox" | "notify" | "create_ticket";
+	/** The forward address, the mailbox address to copy into, or the connection id to notify or open a ticket through. */
 	target: string;
 	ruleId: string;
 }
@@ -705,9 +742,12 @@ export function evaluateRules(rules: Rule[], input: RuleMessage | PreparedRuleMe
 					break;
 				case "forward":
 				case "copy_to_mailbox":
-				case "notify": {
+				case "notify":
+				case "create_ticket": {
 					const target = (action.value ?? "").trim().toLowerCase();
 					if (!target) break;
+					// Never a ticket for automated mail, lists or ticket systems' own mail.
+					if (action.type === "create_ticket" && ticketLoopGuarded(message)) break;
 					if (outcome.jobs.some((job) => job.type === action.type && job.target === target)) break;
 					if (outcome.jobs.length >= MAX_RULE_JOBS) break;
 					if (action.type === "forward") {
@@ -795,8 +835,8 @@ export function validateAction(action: RuleAction): string | null {
 		return `${action.type} needs an email address`;
 	}
 	if (action.type === "set_priority" && action.value !== "high" && action.value !== "low") return "set_priority takes high or low";
-	if (action.type === "notify" && !/^con_[0-9a-f]{24}$/.test((action.value ?? "").trim())) {
-		return "notify needs a connection id (con_…); see the connections list";
+	if (CONNECTION_ACTION_TYPES.includes(action.type) && !/^con_[0-9a-f]{24}$/.test((action.value ?? "").trim())) {
+		return `${action.type} needs a connection id (con_…); see the connections list`;
 	}
 	if (action.type === "reply_with_template" && !/^[a-z0-9][a-z0-9-]{0,99}$/.test((action.value ?? "").trim().toLowerCase())) {
 		return "reply_with_template needs a template slug";
@@ -909,6 +949,8 @@ export function describeAction(action: RuleAction): string {
 			return `Reply with template ${action.value ?? ""}`.trim();
 		case "notify":
 			return `Notify through ${action.value ?? "a connection"}`;
+		case "create_ticket":
+			return `Create a ticket in ${action.value ?? "a connection"}`;
 		default:
 			return String((action as RuleAction).type);
 	}
