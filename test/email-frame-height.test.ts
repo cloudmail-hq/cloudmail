@@ -90,6 +90,15 @@ describe("frame height controller", () => {
 		expect(r.frame).toBe(HOLD_FLOOR);
 	});
 
+	it("settles a steep follower instead of taking turns with the floor", () => {
+		// A probe that still follows the frame must not be probed again: that
+		// alternates the frame between the probe height and the floor forever.
+		const r = simulate((v) => 200 + v, { rounds: 400 });
+		expect(r.holding).toBe(true);
+		expect(r.frame).toBe(HOLD_FLOOR);
+		expect(r.posts).toBeLessThan(30);
+	});
+
 	it("holds vmax at the floor, probing once", () => {
 		const r = simulate((v) => 200 + Math.max(v, 640));
 		expect(r.holding).toBe(true);

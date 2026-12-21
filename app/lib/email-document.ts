@@ -224,7 +224,6 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 						return post(ask, v, h, sig, true);
 					}
 				}
-
 			}
 			if (pending && !at(v, pending.v)) {
 				var p = pending;
@@ -303,6 +302,14 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 					return follow(v, h, sig);
 				}
 				if (pending || !at(v, holdAt) || (sig === holdSig && at(h, v))) return null;
+				/*
+				  This signature was already probed and it followed the frame, so it
+				  stays held. Probing it again would take turns with the floor.
+				*/
+				if (landed === sig && h > v) {
+					holdSig = sig;
+					return null;
+				}
 				holdSig = sig;
 				if (h <= v) {
 					holdAt = 0;
