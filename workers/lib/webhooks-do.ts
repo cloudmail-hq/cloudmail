@@ -81,8 +81,12 @@ export const SHARD_FALLBACK_MS = 15 * 60_000;
 export const SHARD_HOLD_MS = 60 * 60_000;
 /** Shard clean-ups (a deleted endpoint, a deleted mailbox) per invocation. */
 const CLEANUP_BATCH = 10;
-/** Paused shards looked at per cron tick, so their held deliveries expire. */
-const KICK_PAUSED_SHARDS = 10;
+/** Paused shards looked at per cron tick, each at most once a day, so their held deliveries expire. */
+const KICK_PAUSED_SHARDS = 5;
+const KICK_PAUSED_EVERY_MS = 24 * 60 * 60_000;
+const KICKS_KEY = "webhooks:shard-kicks";
+/** A hand-over holds its rows this long; one that never returns gives them back. */
+const HANDOVER_LEASE_MS = 60_000;
 
 /** What the operator sees of the move to shards. */
 export interface WebhookEngineState {
@@ -152,6 +156,8 @@ export class WebhookDO extends DurableObject<Env> {
 		// Switched off: what waits to be handed to its shard goes too (its shard
 		// fails its own queue when it next reads the endpoint).
 		if (updated && !updated.enabled) this.store.outboxDiscard(id);
+		// Its pause lifted (a new mailbox list): a paused shard has no alarm, so tell it.
+		if (updated && updated.pausedAt === null && this.store.shardUsed(id)) this.queueShardKick(id);
 		await this.gateChanged();
 		await this.rearm();
 		return updated;
@@ -178,6 +184,8 @@ export class WebhookDO extends DurableObject<Env> {
 	 */
 	async adoptEndpoint(id: string, owner: { id: string | null; kind: "user" | "service" | null }, now: number): Promise<WebhookEndpoint | null> {
 		const adopted = this.store.adoptEndpoint(id, owner, now);
+		// Held deliveries in its shard go out now: a paused shard has no alarm.
+		if (adopted && this.store.shardUsed(id)) this.queueShardKick(id);
 		await this.gateChanged();
 		await this.rearm();
 		return adopted;
@@ -392,16 +400,23 @@ export class WebhookDO extends DurableObject<Env> {
 	 * its events handed over from the outbox, in the background as well.
 	 */
 	async enqueue(events: EnqueueInput[]): Promise<{ queued: number }> {
-		let queued = 0;
-		for (const event of events) queued += this.store.enqueue(event);
-		if (queued > 0) {
+		let legacy = 0;
+		let forwarded = 0;
+		for (const event of events) {
+			const r = this.store.enqueueDetailed(event);
+			legacy += r.legacy;
+			forwarded += r.forwarded;
+		}
+		if (legacy + forwarded > 0) {
 			// Alarm first, so the rows are covered even if this object is evicted
 			// before the background work gets to them.
 			await this.rearm();
-			this.ctx.waitUntil(this.drain());
-			if (this.store.outboxNextAt() !== null) this.ctx.waitUntil(this.handOver());
+			// One kind of work per invocation, within its 50 subrequests: sends
+			// here, or else hand-overs; the alarm does the other at once.
+			if (legacy > 0) this.ctx.waitUntil(this.drain());
+			else this.ctx.waitUntil(this.handOver());
 		}
-		return { queued };
+		return { queued: legacy + forwarded };
 	}
 
 	/**
@@ -512,12 +527,13 @@ export class WebhookDO extends DurableObject<Env> {
 	/** A shard reports what its sends did. Ignored when the endpoint changed since it read it. */
 	async applyShardStatus(endpointId: string, rev: number, status: ShardStatus): Promise<boolean> {
 		const before = this.store.getEndpoint(endpointId);
-		const applied = this.store.applyShardStatus(endpointId, rev, status);
+		const result = this.store.applyShardStatus(endpointId, rev, status);
+		const after = this.store.getEndpoint(endpointId);
 		// Switched off or paused by its shard: the gate may change.
-		if (applied && before && (before.enabled !== status.enabled || (before.pausedAt === null) !== (status.pausedAt === null))) {
+		if (before && after && (before.enabled !== after.enabled || (before.pausedAt === null) !== (after.pausedAt === null))) {
 			await this.gateChanged();
 		}
-		return applied;
+		return result.applied;
 	}
 
 	async getEngine(): Promise<WebhookEngineState> {
@@ -565,6 +581,8 @@ export class WebhookDO extends DurableObject<Env> {
 		if (!id) return false;
 		try {
 			await this.shard(id)!.whPing(id);
+			// A roll back (or a deletion) may have happened while the shard answered.
+			if ((await this.engineTarget()) !== "shard" || this.store.getEndpoint(id)?.engine !== "legacy") return true;
 			this.store.setEngine(id, "shard");
 			console.log(`webhook ${id}: now sent from its own shard`);
 		} catch (e) {
@@ -581,10 +599,17 @@ export class WebhookDO extends DurableObject<Env> {
 	 */
 	private async handOver(): Promise<void> {
 		const now = Date.now();
-		const due = this.store.outboxDue(now, HANDOVER_ENDPOINTS, HANDOVER_PER_ENDPOINT);
+		// Claimed (leased): a roll back or a second hand-over leaves these to
+		// this one, which decides when the shard answers.
+		const due = this.store.outboxDue(now, HANDOVER_ENDPOINTS, HANDOVER_PER_ENDPOINT, HANDOVER_LEASE_MS);
 		await Promise.all(
 			[...due].map(async ([endpointId, rows]) => {
 				const ids = rows.map((r) => r.id);
+				// Moved back to legacy (a roll back, a fall back) since these were queued.
+				if (this.store.getEndpoint(endpointId)?.engine !== "shard") {
+					this.store.outboxToLegacy(endpointId, now, ids);
+					return;
+				}
 				try {
 					const shard = this.shard(endpointId);
 					if (!shard) throw new Error("no shard binding");
@@ -592,26 +617,35 @@ export class WebhookDO extends DurableObject<Env> {
 						endpointId,
 						rows.map((r) => ({ eventId: r.eventId, type: r.type, mailbox: r.mailbox, payload: r.payload, createdAt: r.createdAt })),
 					);
+					// The shard has them, whatever happened here meanwhile.
 					this.store.outboxAck(ids);
 				} catch (e) {
-					const oldest = this.store.outboxOldest(endpointId) ?? now;
-					if (now - oldest >= SHARD_FALLBACK_MS) {
-						const moved = this.store.outboxToLegacy(endpointId, now);
+					const at = Date.now();
+					const oldest = this.store.outboxOldest(endpointId) ?? at;
+					if (this.store.getEndpoint(endpointId)?.engine !== "shard") {
+						this.store.outboxToLegacy(endpointId, at, ids);
+					} else if (at - oldest >= SHARD_FALLBACK_MS) {
 						this.store.setEngine(endpointId, "legacy", {
-							holdUntil: now + SHARD_HOLD_MS,
+							holdUntil: at + SHARD_HOLD_MS,
 							note: `Its shard did not take events for ${Math.round(SHARD_FALLBACK_MS / 60_000)} minutes: ${(e as Error).message}`.slice(0, 300),
 						});
+						const moved = this.store.outboxToLegacy(endpointId, at, ids) + this.store.outboxToLegacy(endpointId, at);
 						console.error(`webhook ${endpointId}: shard unreachable, ${moved} events queued here instead`);
 					} else {
 						const attempts = Math.max(...rows.map((r) => r.attempts));
-						this.store.outboxDefer(ids, now + HANDOVER_RETRY_MS[Math.min(attempts, HANDOVER_RETRY_MS.length - 1)]);
+						this.store.outboxDefer(ids, at + HANDOVER_RETRY_MS[Math.min(attempts, HANDOVER_RETRY_MS.length - 1)]);
 					}
 				}
 			}),
 		);
-		// Queued here by a fall back: send them.
-		if (this.store.nextWakeAt() !== null && this.store.nextWakeAt()! <= Date.now()) this.ctx.waitUntil(this.drain());
+		// Anything queued here meanwhile (a fall back) is sent by the alarm, in its own invocation.
 		await this.rearm();
+	}
+
+	/** Tell an endpoint's shard to look at its queue (after adoption or an unpause); retried until it answers. */
+	private queueShardKick(endpointId: string): void {
+		this.store.addShardCleanup(endpointId, "kick", null, Date.now());
+		this.ctx.waitUntil(this.runShardCleanups());
 	}
 
 	/** Purge deleted endpoints' shards and forget deleted mailboxes in them. Never throws. */
@@ -622,6 +656,7 @@ export class WebhookDO extends DurableObject<Env> {
 				const shard = this.shard(task.endpointId);
 				if (shard) {
 					if (task.action === "purge") await shard.whPurge();
+					else if (task.action === "kick") await shard.whKick(task.endpointId);
 					else await shard.whForgetMailbox(task.endpointId, task.arg ?? "");
 				}
 				this.store.shardCleanupDone(task.id);
@@ -723,17 +758,35 @@ export class WebhookDO extends DurableObject<Env> {
 		} catch (e) {
 			console.error("webhook: expiring held deliveries failed:", (e as Error).message);
 		}
-		// The same for paused endpoints' shards, a few per tick.
+		const next = this.store.nextWakeAt();
+		if (next !== null && next <= Date.now()) {
+			await this.drain();
+			return;
+		}
+		// Paused endpoints' shards arm no alarm either: each is looked at about
+		// once a day, a few per tick, oldest look first.
+		await this.kickPausedShards(Date.now());
+		await this.rearm();
+	}
+
+	private async kickPausedShards(now: number): Promise<void> {
+		const kicked = ((await this.ctx.storage.get<Record<string, number>>(KICKS_KEY)) ?? {}) as Record<string, number>;
 		const paused = this.store.listEndpoints().filter((e) => e.pausedAt !== null && this.store.shardUsed(e.id));
-		for (const endpoint of paused.slice(0, KICK_PAUSED_SHARDS)) {
+		const due = paused
+			.filter((e) => now - (kicked[e.id] ?? 0) >= KICK_PAUSED_EVERY_MS)
+			.sort((a, b) => (kicked[a.id] ?? 0) - (kicked[b.id] ?? 0))
+			.slice(0, KICK_PAUSED_SHARDS);
+		if (due.length === 0) return;
+		for (const endpoint of due) {
 			try {
 				await this.shard(endpoint.id)?.whKick(endpoint.id);
+				kicked[endpoint.id] = now;
 			} catch (e) {
 				console.error(`webhook ${endpoint.id}: kicking its shard failed:`, (e as Error).message);
 			}
 		}
-		const next = this.store.nextWakeAt();
-		if (next !== null && next <= Date.now()) await this.drain();
-		else await this.rearm();
+		const live = new Set(paused.map((e) => e.id));
+		for (const id of Object.keys(kicked)) if (!live.has(id)) delete kicked[id];
+		await this.ctx.storage.put(KICKS_KEY, kicked);
 	}
 }

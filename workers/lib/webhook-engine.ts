@@ -165,7 +165,7 @@ export class WebhookDeliveryEngine {
 	 * Send what is due, at most `passes` batches of {@link DRAIN_BATCH}. The
 	 * caller handles the licence lock and the alarm.
 	 */
-	async drainDue(passes = DRAIN_PASSES): Promise<void> {
+	async drainDue(passes = DRAIN_PASSES, beforeBatch?: (pass: number) => Promise<boolean>): Promise<void> {
 		try {
 			const failed = this.store.failHeldDeliveries(Date.now());
 			if (failed > 0) console.error(`webhook: ${failed} deliveries held by a paused endpoint expired unsent`);
@@ -173,6 +173,8 @@ export class WebhookDeliveryEngine {
 			console.error("webhook: expiring held deliveries failed:", (e as Error).message);
 		}
 		for (let pass = 0; pass < passes; pass++) {
+			// A shard reads its endpoint again before each batch; false stops here.
+			if (beforeBatch && !(await beforeBatch(pass))) break;
 			const now = Date.now();
 			const batch = this.store.claimDue(now, DRAIN_BATCH);
 			if (batch.length === 0) break;

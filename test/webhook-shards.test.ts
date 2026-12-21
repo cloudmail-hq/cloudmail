@@ -112,6 +112,8 @@ function world() {
 	// Shards, made on demand, as the CONNECTORS namespace would.
 	const shards = new Map<string, { object: ConnectorDO; db: DatabaseSync; state: { alarm: number | null } }>();
 	const unreachable = new Set<string>();
+	/** A shard method held open until its gate resolves (to make calls overlap). */
+	const gates = new Map<string, Promise<void>>();
 	const shard = (endpointId: string) => {
 		let s = shards.get(endpointId);
 		if (!s) {
@@ -134,8 +136,10 @@ function world() {
 			get(target: Record<string, unknown>, prop: string) {
 				const value = target[prop];
 				if (typeof value !== "function") return value;
-				return (...args: unknown[]) => {
-					if (unreachable.has(endpointId)) return Promise.reject(new Error("shard unreachable"));
+				return async (...args: unknown[]) => {
+					if (unreachable.has(endpointId)) throw new Error("shard unreachable");
+					const gate = gates.get(prop);
+					if (gate) await gate;
 					return (value as (...a: unknown[]) => unknown).apply(target, args);
 				};
 			},
@@ -145,11 +149,13 @@ function world() {
 	// Receivers.
 	const sent: Sent[] = [];
 	const answers = new Map<string, number>();
+	const onRequest: { fn: ((url: string) => void) | null } = { fn: null };
 	vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = String(input instanceof Request ? input.url : input);
 		const headers = Object.fromEntries(new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).entries());
 		const body = typeof init?.body === "string" ? init.body : input instanceof Request ? await input.text() : "";
 		sent.push({ url, headers, body });
+		onRequest.fn?.(url);
 		return new Response("ok", { status: answers.get(url) ?? 200 });
 	});
 
@@ -197,7 +203,7 @@ function world() {
 		await settle();
 	}
 
-	return { registry, store, shards, shard, unreachable, sent, answers, settle, runRegistry, runShards, endpoint, event, reg };
+	return { registry, store, shards, shard, unreachable, gates, onRequest, sent, answers, settle, runRegistry, runShards, endpoint, event, reg };
 }
 
 describe("webhook delivery shards", () => {
@@ -305,6 +311,7 @@ describe("webhook delivery shards", () => {
 
 		// A report carrying an old revision is ignored: a person's change wins.
 		const row = (await w.registry.webhookShardRow(ep.id))!;
+		advance(1000);
 		await w.registry.updateEndpoint(ep.id, { name: "Renamed", now: Date.now() });
 		const applied = await w.registry.applyShardStatus(ep.id, row.rev, {
 			enabled: false,
@@ -317,6 +324,8 @@ describe("webhook delivery shards", () => {
 			lastFailureAt: null,
 			failingNoticeAt: null,
 			pending: 0,
+			// Switched off before the rename: the person's later change stands.
+			updatedAt: row.row.updated_at as number,
 		});
 		expect(applied).toBe(false);
 		expect(w.store.getEndpoint(ep.id)).toMatchObject({ enabled: true, name: "Renamed", consecutiveFailures: 1 });
@@ -448,5 +457,99 @@ describe("webhook delivery shards", () => {
 		await w.runRegistry();
 		expect(w.store.getEndpoint(ep.id)!.engine).toBe("legacy");
 		expect(await w.registry.getEngine()).toMatchObject({ available: false });
+	});
+
+	it("sends again once an endpoint its shard switched off is turned back on", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		w.answers.set(URL_A, 410);
+		await w.event("evt_1");
+		await w.runRegistry();
+		expect(w.store.getEndpoint(ep.id)).toMatchObject({ enabled: false });
+		w.answers.set(URL_A, 200);
+		advance(1000);
+		await w.registry.updateEndpoint(ep.id, { enabled: true, now: Date.now() });
+		await w.event("evt_2");
+		await w.runRegistry();
+		await w.runShards();
+		expect(w.sent.map((r) => JSON.parse(r.body).id)).toEqual(["evt_1", "evt_2"]);
+	});
+
+	it("keeps a switch-off its shard made, though the row moved on meanwhile", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		w.answers.set(URL_A, 410);
+		// While the shard sends, a leftover legacy attempt moves the row's revision.
+		w.onRequest.fn = () => (w.store as unknown as { sql: { exec(q: string, ...b: unknown[]): unknown } }).sql.exec(`UPDATE webhook_endpoints SET rev = rev + 1 WHERE id = ?`, ep.id);
+		await w.event("evt_1");
+		await w.runRegistry();
+		w.onRequest.fn = null;
+		expect(w.store.getEndpoint(ep.id)).toMatchObject({ enabled: false, disabledReason: expect.stringMatching(/410/) });
+	});
+
+	it("does not send twice when a roll back comes during a hand-over", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		let open!: () => void;
+		w.gates.set("whEnqueue", new Promise<void>((r) => (open = r)));
+		const enqueued = w.registry.enqueue([{ eventId: "evt_1", type: "message.received", mailbox: "a@x.com", payload: JSON.stringify({ id: "evt_1" }), now: Date.now() }]);
+		await enqueued;
+		await Promise.resolve();
+		await w.registry.setEngineTarget("legacy");
+		open();
+		w.gates.delete("whEnqueue");
+		await w.settle();
+		await w.runRegistry();
+		await w.runShards();
+		expect(w.sent.filter((r) => JSON.parse(r.body).id === "evt_1")).toHaveLength(1);
+		expect(w.store.getEndpoint(ep.id)!.engine).toBe("legacy");
+	});
+
+	it("leaves an endpoint home when a roll back comes while its shard answers the switch", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		let open!: () => void;
+		w.gates.set("whPing", new Promise<void>((r) => (open = r)));
+		await w.registry.kick();
+		const switching = w.registry.alarm();
+		await Promise.resolve();
+		await w.registry.setEngineTarget("legacy");
+		open();
+		await switching;
+		await w.settle();
+		expect(w.store.getEndpoint(ep.id)!.engine).toBe("legacy");
+	});
+
+	it("sends what a paused shard held once an administrator adopts the endpoint", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		const verdict = { v: "lost" as "ok" | "lost" };
+		const s = w.shard(ep.id);
+		s.object.deps = { ...s.object.deps, shardEngine: () => ({ locked: async () => false, ownerVerdict: async () => verdict.v }) };
+		await w.event("evt_1");
+		await w.runRegistry();
+		expect(w.store.getEndpoint(ep.id)!.pausedAt).not.toBeNull();
+		expect(w.sent).toHaveLength(0);
+		verdict.v = "ok";
+		// Past the minute an owner verdict is reused.
+		advance(2 * 60_000);
+		await w.registry.adoptEndpoint(ep.id, { id: ADMIN, kind: "user" }, Date.now());
+		await w.settle();
+		expect(w.sent.map((r) => JSON.parse(r.body).id)).toEqual(["evt_1"]);
+	});
+
+	it("drops a deleted mailbox's events that wait to be handed over", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		w.unreachable.add(ep.id);
+		await w.event("evt_1", "gone@x.com");
+		expect((await w.registry.getEngine()).handingOver).toBe(1);
+		await w.registry.forgetMailbox("gone@x.com");
+		expect((await w.registry.getEngine()).handingOver).toBe(0);
 	});
 });

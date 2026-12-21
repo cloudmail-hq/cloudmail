@@ -147,6 +147,8 @@ export class WebhookShard {
 	/** A manual retry: the endpoint's current settings first, then one attempt now. */
 	async retry(endpointId: string, deliveryId: string): Promise<RetryResult | null> {
 		if ((await this.loadEndpointId()) !== endpointId) return null;
+		// After a pass that is running: its counts are reported before this reads the endpoint again.
+		await this.running?.catch(() => {});
 		const rev = await this.refresh(endpointId);
 		if (rev === "gone") return null;
 		if (rev === "unknown") return { outcome: "owner_check_failed", delivery: this.store().getDelivery(deliveryId) };
@@ -227,7 +229,10 @@ export class WebhookShard {
 		}
 	}
 
-	/** One send run; a call during a run asks for one more after it. */
+	/**
+	 * One send run per invocation, within its 50 subrequests. A call during a
+	 * run arms the alarm for one more, in an invocation of its own.
+	 */
 	private pass(): Promise<void> {
 		if (this.running) {
 			this.again = true;
@@ -235,10 +240,9 @@ export class WebhookShard {
 		}
 		this.running = (async () => {
 			try {
-				do {
-					this.again = false;
-					await this.passOnce();
-				} while (this.again);
+				this.again = false;
+				await this.passOnce();
+				if (this.again) await this.host.ctx.storage.setAlarm(Date.now());
 			} finally {
 				this.running = null;
 			}
@@ -254,14 +258,20 @@ export class WebhookShard {
 				if (this.store().nextWakeAt() !== null) await this.host.ctx.storage.setAlarm(Date.now() + SHARD_LOCKED_RETRY_MS);
 				return;
 			}
-			const rev = await this.refresh(endpointId);
-			if (rev === "gone") return;
-			if (rev === "unknown") {
+			// Before each batch: report what the last one did, then read the
+			// endpoint again, so no batch sends with settings older than its start.
+			const read: { rev: number | "gone" | "unknown" | null } = { rev: null };
+			await this.engine().drainDue(SHARD_PASSES, async () => {
+				if (typeof read.rev === "number") await this.report(endpointId, read.rev);
+				read.rev = await this.refresh(endpointId);
+				return typeof read.rev === "number";
+			});
+			if (read.rev === "gone") return;
+			if (read.rev === "unknown") {
 				await this.armAt(Date.now() + SHARD_REGISTRY_RETRY_MS);
 				return;
 			}
-			await this.engine().drainDue(SHARD_PASSES);
-			await this.report(endpointId, rev);
+			if (typeof read.rev === "number") await this.report(endpointId, read.rev);
 			await this.rearm();
 		} catch (e) {
 			console.error(`webhook shard ${endpointId}: pass failed:`, (e as Error).message);
