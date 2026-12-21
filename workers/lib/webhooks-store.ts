@@ -295,7 +295,11 @@ const MIGRATIONS: { name: string; statements: string[] }[] = [
 				next_at INTEGER NOT NULL,
 				-- Held while a hand-over is in flight, so a roll back or a second
 				-- hand-over cannot also queue it.
-				lease_until INTEGER
+				lease_until INTEGER,
+				-- Set just before it is first sent to the shard. From then on the shard
+				-- may hold it (an answer can be lost), so it is never queued here by a
+				-- roll back, only by the fall back.
+				offered INTEGER NOT NULL DEFAULT 0
 			)`,
 			`CREATE INDEX IF NOT EXISTS idx_webhook_shard_outbox_due ON webhook_shard_outbox(next_at)`,
 			`CREATE TABLE IF NOT EXISTS webhook_shard_cleanup (
@@ -442,6 +446,8 @@ export interface OutboxRow {
 	payload: string;
 	createdAt: number;
 	attempts: number;
+	/** Sent to the shard before: it may hold it. */
+	offered: boolean;
 }
 
 /** An event as handed to a shard. */
@@ -1309,6 +1315,11 @@ export class WebhookStore {
 			.map((r) => String(r.id));
 	}
 
+	/** Deliveries waiting (pending or retrying), whatever the endpoint's state: a shard's backstop. */
+	pendingCount(): number {
+		return Number(this.one(`SELECT COUNT(*) AS n FROM webhook_deliveries WHERE status IN ('pending', 'retrying')`)?.n ?? 0);
+	}
+
 	/** Whether the endpoint ever used a shard (its log and queue may live there). */
 	shardUsed(id: string): boolean {
 		return Number(this.one(`SELECT shard_used FROM webhook_endpoints WHERE id = ?`, id)?.shard_used ?? 0) === 1;
@@ -1338,10 +1349,11 @@ export class WebhookStore {
 				.exec(
 					`UPDATE webhook_shard_outbox SET lease_until = ?
 					  WHERE id IN (SELECT id FROM webhook_shard_outbox
-					                WHERE endpoint_id = ? AND ${free} ORDER BY id ASC LIMIT ?)
+					                WHERE endpoint_id = ? AND next_at <= ? AND ${free} ORDER BY id ASC LIMIT ?)
 					 RETURNING *`,
 					now + leaseMs,
 					endpointId,
+					now,
 					now,
 					perEndpoint,
 				)
@@ -1356,10 +1368,17 @@ export class WebhookStore {
 					payload: String(r.payload),
 					createdAt: Number(r.created_at),
 					attempts: Number(r.attempts),
+					offered: Number(r.offered) === 1,
 				}));
 			if (rows.length > 0) out.set(endpointId, rows);
 		}
 		return out;
+	}
+
+	/** About to be sent to the shard: from now on it may hold them. */
+	outboxMarkOffered(ids: number[]): void {
+		if (ids.length === 0) return;
+		this.sql.exec(`UPDATE webhook_shard_outbox SET offered = 1 WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids));
 	}
 
 	/** The shard has these: drop them. */
@@ -1399,7 +1418,7 @@ export class WebhookStore {
 						// so those keep going to the shard until the fall back takes them.
 						this.sql.exec(
 							`SELECT * FROM webhook_shard_outbox
-							  WHERE endpoint_id = ? AND attempts = 0 AND (lease_until IS NULL OR lease_until <= ?) ORDER BY id ASC`,
+							  WHERE endpoint_id = ? AND offered = 0 AND (lease_until IS NULL OR lease_until <= ?) ORDER BY id ASC`,
 							endpointId,
 							now,
 						)
@@ -1439,7 +1458,7 @@ export class WebhookStore {
 	/** How many hand-overs wait for this endpoint, offered to its shard before or not. */
 	outboxCounts(endpointId: string): { offered: number; fresh: number } {
 		const row = this.one(
-			`SELECT SUM(CASE WHEN attempts > 0 THEN 1 ELSE 0 END) AS offered, SUM(CASE WHEN attempts = 0 THEN 1 ELSE 0 END) AS fresh
+			`SELECT SUM(CASE WHEN offered = 1 THEN 1 ELSE 0 END) AS offered, SUM(CASE WHEN offered = 0 THEN 1 ELSE 0 END) AS fresh
 			   FROM webhook_shard_outbox WHERE endpoint_id = ?`,
 			endpointId,
 		);
@@ -1514,7 +1533,9 @@ export class WebhookStore {
 				...keys.map((k) => row[k] as never),
 			);
 			const now = Date.now();
-			if (before && Number(before.enabled) === 1 && Number(row.enabled) !== 1) {
+			// Switched off: nothing queued here goes out, also what arrived since
+			// this copy last saw it switched off (it must not wait for a re-enable).
+			if (Number(row.enabled) !== 1) {
 				this.abandonQueued(id, row.disabled_reason == null ? "Endpoint disabled" : String(row.disabled_reason), now);
 			}
 			if (before && before.paused_at == null && row.paused_at != null) {

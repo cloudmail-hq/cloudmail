@@ -126,8 +126,11 @@ export class WebhookShard {
 	async enqueue(endpointId: string, items: ForwardedEvent[]): Promise<{ queued: number }> {
 		await this.bind(endpointId);
 		const queued = this.store().insertForwarded(endpointId, items, Date.now());
-		if (queued > 0) {
-			// A backstop first, so the rows are covered if this object is evicted.
+		// Whenever something waits (also after a repeated hand-over that added
+		// nothing: an earlier one may have stored rows and then failed), a
+		// backstop alarm is set before answering, so accepted rows always have a
+		// wake-up. If it cannot be set, the registry hears a failure and offers again.
+		if (queued > 0 || this.store().pendingCount() > 0) {
 			await this.armAt(Date.now() + BACKSTOP_MS);
 			this.host.ctx.waitUntil(this.pass());
 		}

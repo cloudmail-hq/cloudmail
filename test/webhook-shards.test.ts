@@ -597,4 +597,93 @@ describe("webhook delivery shards", () => {
 		await w.runRegistry();
 		expect(tables()).toHaveLength(0);
 	});
+
+	it("hands over only what is due, leaving a deferred hand-over to its time", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		w.unreachable.add(ep.id);
+		await w.event("evt_1");
+		w.unreachable.delete(ep.id);
+		await w.event("evt_2");
+		expect(w.sent.map((r) => JSON.parse(r.body).id)).toEqual(["evt_2"]);
+		expect((await w.registry.getEngine()).handingOver).toBe(1);
+		advance(20_000);
+		await w.runRegistry();
+		expect(w.sent.map((r) => JSON.parse(r.body).id)).toEqual(["evt_2", "evt_1"]);
+	});
+
+	it("keeps handing over while the licence holds overdue deliveries back", async () => {
+		const w = world();
+		const legacy = w.endpoint("Legacy", "https://hooks.example.com/legacy");
+		const sharded = w.endpoint("Sharded", "https://hooks.example.com/sharded");
+		w.registry.shardFor = ((orig) => (id: string) => (id === legacy.id ? null : orig!(id)))(w.registry.shardFor);
+		await w.runRegistry();
+		advance(20_000);
+		await w.runRegistry();
+		expect(w.store.getEndpoint(sharded.id)!.engine).toBe("shard");
+		w.store.setEngine(legacy.id, "legacy", { holdUntil: Date.now() + 10 * 3_600_000 });
+		w.answers.set("https://hooks.example.com/legacy", 500);
+		await w.event("evt_1");
+		// Locked from now on: the legacy retry is overdue but held; the shard's hand-over must still go.
+		w.registry.lockedFn = async () => true;
+		w.unreachable.add(sharded.id);
+		await w.event("evt_2");
+		w.unreachable.delete(sharded.id);
+		advance(5 * 60_000);
+		await w.runRegistry();
+		expect((await w.registry.getEngine()).handingOver).toBe(0);
+	});
+
+	it("never queues an offered event at home on a roll back, also when the registry stopped before hearing back", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		// The registry stops mid-hand-over: the shard took it; nothing was acknowledged or deferred.
+		w.unreachable.add(ep.id);
+		await w.event("evt_1");
+		w.unreachable.delete(ep.id);
+		advance(20_000);
+		const claimed = w.store.outboxDue(Date.now(), 10, 10, 60_000).get(ep.id)!;
+		w.store.outboxMarkOffered(claimed.map((r) => r.id));
+		await w.shard(ep.id).object.whEnqueue(ep.id, claimed.map((r) => ({ eventId: r.eventId, type: r.type, mailbox: r.mailbox, payload: r.payload, createdAt: r.createdAt })));
+		await w.settle();
+		advance(2 * 60_000);
+		await w.registry.setEngineTarget("legacy");
+		await w.runRegistry();
+		await w.runShards();
+		expect(w.sent.filter((r) => JSON.parse(r.body).id === "evt_1")).toHaveLength(1);
+		expect(w.store.listDeliveries(ep.id).filter((d) => d.eventId === "evt_1")).toHaveLength(0);
+	});
+
+	it("arms a wake-up in a shard on a repeated hand-over that added nothing", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		w.answers.set(URL_A, 500);
+		await w.event("evt_1");
+		const s = w.shards.get(ep.id)!;
+		s.state.alarm = null;
+		const item = { eventId: "evt_1", type: "message.received" as const, mailbox: "a@x.com", payload: JSON.stringify({ id: "evt_1" }), createdAt: Date.now() };
+		expect(await s.object.whEnqueue(ep.id, [item])).toEqual({ queued: 0 });
+		expect(s.state.alarm).not.toBeNull();
+	});
+
+	it("fails a shard's queue whenever it reads its endpoint switched off", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		await w.registry.updateEndpoint(ep.id, { enabled: false, now: Date.now() });
+		// The shard learns it is off, then gets an event the registry queued just before.
+		await w.shard(ep.id).object.whKick(ep.id);
+		const item = { eventId: "evt_late", type: "message.received" as const, mailbox: "a@x.com", payload: JSON.stringify({ id: "evt_late" }), createdAt: Date.now() };
+		await w.shard(ep.id).object.whEnqueue(ep.id, [item]);
+		await w.settle();
+		advance(2 * 60_000);
+		await w.runShards();
+		await w.shard(ep.id).object.whKick(ep.id);
+		const log = await w.registry.listDeliveries(ep.id);
+		expect(log.find((d) => d.eventId === "evt_late")?.status).toBe("failed");
+		expect(w.sent).toHaveLength(0);
+	});
 });

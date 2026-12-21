@@ -1092,7 +1092,9 @@ describe("background work while locked", () => {
 		expect(guard).toBeGreaterThan(-1);
 		// Claims happen in the engine's drainDue, after the guard.
 		expect(guard).toBeLessThan(drain.indexOf("drainDue"));
-		expect(drain.slice(guard, drain.indexOf("try {"))).toMatch(/setAlarm\(Date\.now\(\) \+ LICENCE_PAUSE_MS\)[\s\S]*return;/);
+		// Locked: deliveries wait LICENCE_PAUSE_MS (rearm uses lockedUntil), other alarm work still runs.
+		expect(drain.slice(guard, drain.indexOf("try {"))).toMatch(/lockedUntil = Date\.now\(\) \+ LICENCE_PAUSE_MS[\s\S]*return;/);
+		expect(src).toMatch(/Math\.max\(at, this\.lockedUntil\)/);
 		// A manual send checks the lock before it claims (./webhook-engine.ts).
 		const engine = readFileSync(join(ROOT, "workers/lib/webhook-engine.ts"), "utf8");
 		const sendNow = engine.slice(engine.indexOf("async sendNow("), engine.indexOf("async attempt("));

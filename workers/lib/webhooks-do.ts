@@ -127,6 +127,10 @@ export class WebhookDO extends DurableObject<Env> {
 	private readonly engine: WebhookDeliveryEngine;
 	/** Test seam: the shard for an endpoint. */
 	shardFor: ((endpointId: string) => ShardStub | null) | null = null;
+	/** While the licence is locked: deliveries are not looked at again before this. */
+	private lockedUntil = 0;
+	/** Test seam: whether background work is locked. */
+	lockedFn: (() => Promise<boolean>) | null = null;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -493,10 +497,14 @@ export class WebhookDO extends DurableObject<Env> {
 		// is claimed, so rows and attempt counts are untouched, and the alarm is
 		// pushed out a fixed interval rather than to the (already due) next
 		// row, which would fire again at once.
-		if (await backgroundLocked(this.env)) {
-			if (this.store.nextWakeAt() !== null) await this.ctx.storage.setAlarm(Date.now() + LICENCE_PAUSE_MS);
+		if (this.lockedFn ? await this.lockedFn() : await backgroundLocked(this.env)) {
+			// Deliveries wait; other work (hand-overs, clean-ups, moves) still
+			// runs at its own time. `rearm` takes this into account.
+			this.lockedUntil = Date.now() + LICENCE_PAUSE_MS;
+			await this.rearm();
 			return;
 		}
+		this.lockedUntil = 0;
 		try {
 			await this.engine.drainDue();
 		} catch (e) {
@@ -612,12 +620,14 @@ export class WebhookDO extends DurableObject<Env> {
 				// never offered to the shard go home; any offered before keep going to
 				// the shard, which may already hold them and sends what it has.
 				if (this.store.getEndpoint(endpointId)?.engine !== "shard") {
-					const fresh = rows.filter((r) => r.attempts === 0).map((r) => r.id);
+					const fresh = rows.filter((r) => !r.offered).map((r) => r.id);
 					if (fresh.length > 0) this.store.outboxToLegacy(endpointId, now, fresh);
-					rows = rows.filter((r) => r.attempts > 0);
+					rows = rows.filter((r) => r.offered);
 					if (rows.length === 0) return;
 				}
 				const ids = rows.map((r) => r.id);
+				// Before the call: if this object stops during it, they stay the shard's.
+				this.store.outboxMarkOffered(ids);
 				try {
 					const shard = this.shard(endpointId);
 					if (!shard) throw new Error("no shard binding");
@@ -685,9 +695,15 @@ export class WebhookDO extends DurableObject<Env> {
 		await this.rearm().catch(() => {});
 	}
 
+	/** When deliveries are next due, after any licence-lock wait. */
+	private deliveriesDueAt(): number | null {
+		const at = this.store.nextWakeAt();
+		return at === null ? null : Math.max(at, this.lockedUntil);
+	}
+
 	private async rearm(): Promise<void> {
 		const times = [
-			this.store.nextWakeAt(),
+			this.deliveriesDueAt(),
 			this.gatePush && !this.gatePush.done ? this.gatePush.nextAt : null,
 			this.store.outboxNextAt(),
 			this.store.shardCleanupNextAt(),
@@ -732,7 +748,7 @@ export class WebhookDO extends DurableObject<Env> {
 			await this.rearm();
 			return;
 		}
-		const due = this.store.nextWakeAt();
+		const due = this.deliveriesDueAt();
 		if (due !== null && due <= now) {
 			await this.drain();
 			return;
@@ -774,7 +790,7 @@ export class WebhookDO extends DurableObject<Env> {
 		} catch (e) {
 			console.error("webhook: expiring held deliveries failed:", (e as Error).message);
 		}
-		const next = this.store.nextWakeAt();
+		const next = this.deliveriesDueAt();
 		if (next !== null && next <= Date.now()) {
 			await this.drain();
 			return;
