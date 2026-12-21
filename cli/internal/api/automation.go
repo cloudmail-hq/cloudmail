@@ -212,7 +212,9 @@ var (
 		"trash", "mark_spam", "mute_thread", "set_priority", "skip_auto_draft", "forward",
 		"copy_to_mailbox", "reply_with_template", "notify"}
 	RuleMatchTypes = []string{"all", "any"}
-	RuleTriggers   = []string{"received", "reply_received"}
+	RuleTriggers   = []string{"received", "reply_received", "sent", "bounced", "opened", "followup_due"}
+	// EventRuleTriggers run on mail this mailbox sent, not on mail arriving; their rules can only notify.
+	EventRuleTriggers = []string{"sent", "bounced", "opened", "followup_due"}
 
 	// BooleanRuleFields are true or false: they take is_true or is_false and no value.
 	BooleanRuleFields = []string{"has_attachment", "is_list", "automated", "is_reply",
@@ -286,6 +288,14 @@ func (r *RuleInput) Validate(requireBody bool) error {
 	if err := ValidateActions(r.Actions); err != nil {
 		return err
 	}
+	if contains(EventRuleTriggers, r.Trigger) {
+		for _, a := range r.Actions {
+			if a.Type != "notify" {
+				return fail.Usagef("a rule that runs when mail is sent, bounces, is opened or a follow-up comes due can only notify; %q is not allowed", a.Type).
+					WithRemediation("use --then notify:<connection-id>; see `cloudmail connection list`")
+			}
+		}
+	}
 	if requireBody {
 		if len(r.Conditions) == 0 {
 			return fail.Usagef("a rule needs at least one condition").
@@ -302,7 +312,7 @@ func (r *RuleInput) Validate(requireBody bool) error {
 func validateTrigger(t string) error {
 	if t != "" && !contains(RuleTriggers, t) {
 		return fail.Usagef("unknown trigger %q", t).
-			WithRemediation("use %s", strings.Join(RuleTriggers, " or "))
+			WithRemediation("use %s", strings.Join(RuleTriggers, ", "))
 	}
 	return nil
 }

@@ -356,7 +356,7 @@ var flagEnums = map[string][]string{
 	"sort":          {"date", "subject", "sender", "recipient", "read", "starred", "priority"},
 	"threaded-mode": {"reply", "forward"},
 	"match":         {"all", "any"},
-	"when":          {"received", "reply_received"},
+	"when":          {"received", "reply_received", "sent", "bounced", "opened", "followup_due"},
 	"wire":          {"anthropic", "openai"},
 	"auth":          {"bearer", "x-api-key", "api-key", "custom", "none"},
 	"fallback":      {"on", "off"},

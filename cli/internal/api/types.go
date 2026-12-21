@@ -205,7 +205,8 @@ type Rule struct {
 	Conditions     []RuleCondition `json:"conditions,omitempty"`
 	Actions        []RuleAction    `json:"actions,omitempty"`
 	StopProcessing *bool           `json:"stop_processing,omitempty"`
-	// Trigger is "received" or "reply_received". Empty means received.
+	// Trigger is "received" (empty means received), "reply_received", or an
+	// event on sent mail: "sent", "bounced", "opened", "followup_due".
 	Trigger string `json:"trigger,omitempty"`
 	// Unless conditions skip the rule when any of them matches.
 	Unless    []RuleCondition `json:"unless,omitempty"`

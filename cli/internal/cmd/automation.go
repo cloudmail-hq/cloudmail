@@ -209,7 +209,9 @@ stored mail first with `+"`rule preview`"+`.
 A rule is When, If, Then --
 
   --when    received (the default), or reply_received: only replies to mail this
-            mailbox sent
+            mailbox sent. On mail this mailbox sent: sent, bounced (once per
+            bounced recipient), opened (the first open) or followup_due; these
+            rules can only notify (--then notify:<connection-id>)
   --if      conditions; --match all (the default) needs every one, any needs one
   --unless  conditions; if any of them matches, the rule is skipped
   --then    actions
@@ -251,6 +253,10 @@ Actions are written type[:value] --
 		"# Star every reply to mail this mailbox sent",
 		"cloudmail rule create --name 'Replies' --when reply_received --if always:is_true \\",
 		"    --then star --then set_priority:high",
+		"",
+		"# Tell a Slack channel when mail this mailbox sent bounces",
+		"cloudmail rule create --name 'Bounces' --when bounced --if always:is_true \\",
+		"    --then notify:con_0123456789abcdef01234567",
 		"",
 		"# Label bulk mail from unknown senders, after checking what it would catch",
 		"cloudmail rule preview --if 'header[List-Unsubscribe]:exists' --unless sender_known:is_true \\",
@@ -312,7 +318,7 @@ type ruleLogicFlags struct {
 
 func (lf *ruleLogicFlags) register(c *cobra.Command) {
 	f := c.Flags()
-	f.StringVar(&lf.when, "when", "", "received (default) or reply_received")
+	f.StringVar(&lf.when, "when", "", "received (default), reply_received, sent, bounced, opened or followup_due")
 	f.StringVar(&lf.matchType, "match", "", "all (every condition) or any (at least one)")
 	f.StringArrayVar(&lf.ifSpecs, "if", nil,
 		"condition as field:operator:value (repeatable)")

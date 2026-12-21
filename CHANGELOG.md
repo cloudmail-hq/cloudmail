@@ -24,6 +24,26 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.30.1 - 2026-12-21
+
+### Fixed
+
+- **The new rule triggers in the app and the CLI.** 1.30.0 added rules that
+  run when you send a message, when it bounces, when it is opened and when a
+  follow-up comes due, but only the API, the SDKs and MCP could make them.
+  The rule editor's **When** menu now has them, offers only **Notify** for
+  them, and keeps a rule's Notify actions when you switch to one. The CLI
+  takes `--when sent`, `bounced`, `opened` and `followup_due`, and says
+  before sending when such a rule asks for anything but `notify:`.
+- Creating such a rule with an action other than Notify through the API
+  answered 500. It now answers 422 with code `event_rule_actions`, and a rule
+  limit reached in storage answers 422 as intended.
+- **ntfy.sh and its daily limit.** The public ntfy.sh limits anonymous
+  messages per sending IP, and Cloudflare Workers share their outgoing IPs,
+  so it can refuse with "daily message quota reached". CloudMail waits and
+  retries, but use an ntfy.sh access token (`?auth=`) or your own ntfy
+  server for notifications you rely on. The Integrations docs say so.
+
 ## 1.30.0 - 2026-12-21
 
 ### Added

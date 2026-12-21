@@ -25,6 +25,7 @@ import {
 	MAX_RULE_UNLESS,
 	describeAction,
 	describeCondition,
+	isEventTrigger,
 	parseRuleSize,
 	ruleFieldLabel,
 	ruleOperatorLabel,
@@ -192,9 +193,14 @@ const ACTIONS: { value: RuleActionType; label: string; needs?: ActionNeeds }[] =
 	{ value: "notify", label: "Notify", needs: "connection" },
 ];
 
-const TRIGGERS: { value: RuleTrigger; label: string }[] = [
+const TRIGGERS: { value: RuleTrigger; label: string; short?: string }[] = [
 	{ value: "received", label: "A message arrives" },
-	{ value: "reply_received", label: "A reply to mail you sent arrives" },
+	{ value: "reply_received", label: "A reply to mail you sent arrives", short: "Replies to your mail" },
+	// Event rules: about mail this mailbox sent; they can only notify.
+	{ value: "sent", label: "You send a message", short: "When you send" },
+	{ value: "bounced", label: "A message you sent bounces", short: "When mail bounces" },
+	{ value: "opened", label: "A message you sent is opened", short: "When mail is opened" },
+	{ value: "followup_due", label: "A follow-up reminder comes due", short: "When a follow-up is due" },
 ];
 
 interface Draft {
@@ -468,7 +474,8 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 	/** One line for the list: When, If, Then, Unless. */
 	const describeRule = (rule: Rule): string => {
 		const parts: string[] = [];
-		if ((rule.trigger ?? "received") === "reply_received") parts.push("Replies to your mail");
+		const when = TRIGGERS.find((t) => t.value === (rule.trigger ?? "received"))?.short;
+		if (when) parts.push(when);
 		const conditions = rule.conditions
 			.map(describeCondition)
 			.join(rule.match_type === "any" ? " or " : " and ");
@@ -731,7 +738,17 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 						<span className="text-xs font-medium text-text-secondary">When</span>
 						<select
 							value={draft.trigger}
-							onChange={(e) => edit({ ...draft, trigger: e.target.value as RuleTrigger })}
+							onChange={(e) => {
+								const trigger = e.target.value as RuleTrigger;
+								if (!isEventTrigger(trigger)) return edit({ ...draft, trigger });
+								// An event rule can only notify: keep its Notify actions, or start with one.
+								const kept = draft.actions.filter((a) => a.type === "notify");
+								edit({
+									...draft,
+									trigger,
+									actions: kept.length > 0 ? kept : [{ type: "notify", value: connections.find((c) => !connectionUnpaired(c))?.id ?? "" }],
+								});
+							}}
 							aria-label="When"
 							className={selectClass}
 						>
@@ -908,7 +925,7 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 											aria-label="Action"
 											className={selectClass}
 										>
-											{ACTIONS.map((a) => (
+											{(isEventTrigger(draft.trigger) ? ACTIONS.filter((a) => a.value === "notify") : ACTIONS).map((a) => (
 												<option key={a.value} value={a.value}>
 													{a.label}
 												</option>
@@ -1117,7 +1134,12 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 								onClick={() =>
 									edit({
 										...draft,
-										actions: [...draft.actions, { type: "mark_read" }],
+										actions: [
+											...draft.actions,
+											isEventTrigger(draft.trigger)
+												? { type: "notify", value: connections.find((c) => !connectionUnpaired(c))?.id ?? "" }
+												: { type: "mark_read" },
+										],
 									})
 								}
 								className={ADD_LINK_CLASS}

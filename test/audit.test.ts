@@ -607,6 +607,43 @@ describe("recording through real requests", () => {
 		expect(check).toEqual([]);
 	});
 
+	it("refuses an event rule that would do more than notify with a 422, before the mailbox is asked", async () => {
+		const created: unknown[] = [];
+		const { request } = buildApp({
+			identity: ADMIN,
+			mailbox: {
+				async createRule(input: unknown) {
+					created.push(input);
+					return { id: "r1" };
+				},
+			},
+		});
+		const res = await request(`/api/v1/mailboxes/${SUPPORT}/rules`, {
+			method: "POST",
+			body: JSON.stringify({ name: "x", trigger: "sent", conditions: [{ field: "subject", operator: "contains", value: "x" }], actions: [{ type: "apply_label", value: "x" }] }),
+		});
+		expect(res.status).toBe(422);
+		expect(((await res.json()) as { code: string }).code).toBe("event_rule_actions");
+		expect(created).toEqual([]);
+	});
+
+	it("reports a rule limit from the mailbox as a 422 though RPC dropped the error's name", async () => {
+		const { request } = buildApp({
+			identity: ADMIN,
+			mailbox: {
+				async createRule() {
+					// What arrives over Durable Object RPC: the message, not the class or name.
+					throw new Error("A mailbox may have at most 100 rules");
+				},
+			},
+		});
+		const res = await request(`/api/v1/mailboxes/${SUPPORT}/rules`, {
+			method: "POST",
+			body: JSON.stringify({ name: "x", conditions: [{ field: "subject", operator: "contains", value: "x" }], actions: [{ type: "mark_read" }] }),
+		});
+		expect(res.status).toBe(422);
+	});
+
 	it("does not put the forwarding address in the log", async () => {
 		// The log is readable by whoever can read the mailbox's history, so it must
 		// not become a second copy of its configuration.

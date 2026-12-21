@@ -807,7 +807,7 @@ Integrations send to services other than email. Each kind is an **adapter**, and
 | Slack | Incoming webhook URL (`hooks.slack.com/services/…`) | A Slack app with Incoming Webhooks turned on, added to one channel |
 | Telegram | Bot token | @BotFather's `/newbot`; then pair a chat (below) |
 | Microsoft Teams | Workflows URL (on `logic.azure.com` or `powerplatform.com`) | The channel's Workflows → "Post to a channel when a webhook request is received". The old Office 365 connector webhooks were retired in May 2026. A workflow belongs to the person who made it |
-| ntfy | Topic URL, such as `https://ntfy.sh/a-long-random-name` | ntfy.sh or your own server (any public https host). For a protected topic add ntfy's `?auth=` parameter |
+| ntfy | Topic URL, such as `https://ntfy.sh/a-long-random-name` | ntfy.sh or your own server (any public https host). For a protected topic add ntfy's `?auth=` parameter. The public ntfy.sh limits anonymous messages per sending IP, and Cloudflare Workers share their outgoing IPs, so it can answer 429 ("daily message quota reached"): use an ntfy.sh access token in `?auth=`, which counts against your own account, or your own ntfy server |
 
 Each adapter calls only its own service's hosts (for ntfy, the host in its topic URL), checked again before every request. Sender-written text never pings anyone: Discord's `allowed_mentions` is empty, Slack's `<!channel>` is escaped, Telegram gets plain text, and Teams' card text is escaped.
 

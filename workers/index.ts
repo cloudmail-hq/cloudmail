@@ -4021,14 +4021,25 @@ async function ruleTargetProblem(c: AppContext, actions: readonly { type: string
 	return null;
 }
 
+/**
+ * A storage-layer limit error. Over Durable Object RPC an error keeps its
+ * message but not its class or name, so the message is checked too.
+ */
+function isRuleLimitError(e: unknown): boolean {
+	const err = e as Error;
+	return err?.name === "RuleLimitError" || /can only notify|at most/i.test(err?.message ?? "");
+}
+
 app.post("/api/v1/mailboxes/:mailboxId/rules", async (c: AppContext) => {
 	const body = CreateRuleBody.parse(await c.req.json());
+	const pairing = validateTriggerActions(body.trigger as Parameters<typeof validateTriggerActions>[0], body.actions);
+	if (pairing) return c.json({ error: pairing, code: "event_rule_actions" }, 422);
 	const problem = await ruleTargetProblem(c, body.actions);
 	if (problem) return problem;
 	try {
 		return c.json(await c.var.mailboxStub.createRule(body as never), 201);
 	} catch (e) {
-		if ((e as Error).name === "RuleLimitError") {
+		if (isRuleLimitError(e)) {
 			return c.json({ error: (e as Error).message }, 422);
 		}
 		throw e;
@@ -4037,6 +4048,10 @@ app.post("/api/v1/mailboxes/:mailboxId/rules", async (c: AppContext) => {
 
 app.put("/api/v1/mailboxes/:mailboxId/rules/:ruleId", async (c: AppContext) => {
 	const body = UpdateRuleBody.parse(await c.req.json());
+	if (body.trigger !== undefined && body.actions) {
+		const pairing = validateTriggerActions(body.trigger as Parameters<typeof validateTriggerActions>[0], body.actions);
+		if (pairing) return c.json({ error: pairing, code: "event_rule_actions" }, 422);
+	}
 	if (body.actions) {
 		const problem = await ruleTargetProblem(c, body.actions);
 		if (problem) return problem;
@@ -4045,7 +4060,7 @@ app.put("/api/v1/mailboxes/:mailboxId/rules/:ruleId", async (c: AppContext) => {
 		const rule = await c.var.mailboxStub.updateRule(c.req.param("ruleId")!, body as never);
 		return rule ? c.json(rule) : c.json({ error: "Rule not found" }, 404);
 	} catch (e) {
-		if ((e as Error).name === "RuleLimitError") {
+		if (isRuleLimitError(e)) {
 			return c.json({ error: (e as Error).message }, 422);
 		}
 		throw e;
