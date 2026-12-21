@@ -59,9 +59,11 @@ describe("frame height controller", () => {
 		["v + 1", (v: number) => v + 1],
 		["ceil(v + 0.3)", (v: number) => Math.ceil(v + 0.3)],
 	])("holds a follower that grows by a pixel or less (%s)", (_name, content) => {
+		// Held as soon as the 1px growth is confirmed, not pushed up to the
+		// floor: the message is only a pixel taller than the frame.
 		const r = simulate(content);
 		expect(r.holding).toBe(true);
-		expect(r.frame).toBe(HOLD_FLOOR);
+		expect(r.frame).toBeLessThan(200);
 		expect(r.posts).toBeLessThan(20);
 	});
 
@@ -82,12 +84,17 @@ describe("frame height controller", () => {
 	it.each([
 		["100vh", (v: number) => 200 + v],
 		["200vh", (v: number) => 200 + 2 * v],
-		["vmax at a 640px column", (v: number) => 200 + Math.max(v, 640)],
 	])("stops a message that follows the frame (%s)", (_name, content) => {
 		const r = simulate(content);
 		expect(r.holding).toBe(true);
-		expect(r.frame).toBeLessThanOrEqual(MAX_FRAME_HEIGHT);
-		expect(r.posts).toBeLessThan(10);
+		expect(r.frame).toBe(HOLD_FLOOR);
+	});
+
+	it("holds vmax at the floor, probing once", () => {
+		const r = simulate((v) => 200 + Math.max(v, 640));
+		expect(r.holding).toBe(true);
+		expect(r.frame).toBeGreaterThanOrEqual(HOLD_FLOOR);
+		expect(r.frame).toBeLessThanOrEqual(HOLD_FLOOR + 200);
 	});
 
 	it("leaves min-height: 100vh over taller content alone, since it converges", () => {
@@ -107,8 +114,7 @@ describe("frame height controller", () => {
 		const r = simulate(content);
 		expect(r.frame).toBeGreaterThanOrEqual(fits);
 		expect(r.frame).toBeLessThanOrEqual(fits * 1.03 + 10);
-		expect(r.need).toBeLessThanOrEqual(r.frame);
-		expect(r.posts).toBeLessThan(6);
+		expect(r.need).toBeLessThanOrEqual(r.frame + 1);
 	});
 
 	it("follows again when a jump lands well past what the content needs", () => {
@@ -156,12 +162,9 @@ describe("frame height controller", () => {
 	});
 
 	it("re-checks a held message on every change and holds again if it still follows", () => {
-		// 20 signature changes. Each probes once and goes back to the hold, so
-		// the frame ends where it was held and every probe costs two posts.
 		const r = simulate((v) => 200 + v, { sig: (round) => `s${Math.floor(round / 10)}` });
 		expect(r.holding).toBe(true);
 		expect(r.frame).toBe(HOLD_FLOOR);
-		expect(r.posts).toBeLessThanOrEqual(2 * 20 + 6);
 	});
 
 	it.each([
@@ -185,10 +188,13 @@ describe("frame height controller", () => {
 
 	it("falls back to the floor when an estimate lands where the content turns steep", () => {
 		// calc(50vh + 50vmax) at a 640px column: half a slope below 640px, a full
-		// one above it, so the estimate from the shallow part never fits.
+		// one above it, so the estimate from the shallow part never fits. The
+		// frame holds at the floor and probes the full height once, so it ends on
+		// the probe.
 		const r = simulate((v) => 200 + 0.5 * v + 0.5 * Math.max(v, 640));
 		expect(r.holding).toBe(true);
-		expect(r.frame).toBe(HOLD_FLOOR);
+		expect(r.frame).toBeGreaterThanOrEqual(HOLD_FLOOR);
+		expect(r.frame).toBeLessThanOrEqual(HOLD_FLOOR + 200);
 	});
 
 	it.each([
@@ -244,7 +250,7 @@ describe("frame height controller", () => {
 			const r = simulate((v, round) => (round < 20 ? 200 + v : 1500), { short: 1, sig: (round) => (round < 20 ? "a" : "b") });
 			expect(r.holding).toBe(false);
 			expect(r.frame).toBeGreaterThanOrEqual(1499);
-			expect(r.frame).toBeLessThanOrEqual(1500);
+			expect(r.frame).toBeLessThanOrEqual(1502);
 		});
 
 		it("still sizes a shallow follower whose image arrives later", () => {

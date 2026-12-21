@@ -217,13 +217,14 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 				  it. A real follower grows with the probe and goes back to the hold.
 				  Once per signature, so the probe and the hold never take turns.
 				*/
-				if (h > v && holdAt > 0 && landed !== sig && h > holdAt + 1) {
-					landed = sig;
-					if (holdAt < maxHeight) {
-						var ask = Math.min(stepTo(v, h), maxHeight);
-						if (ask > holdAt) return post(ask, v, h, sig, true);
+				if (h > v && holdAt > 0 && landed !== sig && h > holdAt + 1 && h > v + 1 && holdAt < maxHeight) {
+					var ask = Math.min(stepTo(v, h), maxHeight);
+					if (ask > holdAt) {
+						landed = sig;
+						return post(ask, v, h, sig, true);
 					}
 				}
+
 			}
 			if (pending && !at(v, pending.v)) {
 				var p = pending;
