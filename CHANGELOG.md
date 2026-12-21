@@ -24,6 +24,22 @@ features, nothing a customer must do. Major: something a customer must do, or
 a change to what a licence covers.
 -->
 
+## 1.31.1 - 2026-12-21
+
+### Fixed
+
+Three edge cases in 1.31.0's per-endpoint webhook queues, from review:
+
+- **While the licence is locked**, an endpoint's own queue now still tells
+  the deployment how many deliveries it holds, so `pending.shard` in
+  `cloudmail webhook engine` is right. The roll back steps wait for that
+  number to reach 0.
+- **If an endpoint's queue could not report back** (an endpoint switched off
+  after a 410, a failure streak, a pause), it reports again before it reads
+  the endpoint's settings, instead of overwriting what it found.
+- **A long backlog of retries** in the shared queue can no longer hold back
+  moving endpoints to their own queues: due work takes turns.
+
 ## 1.31.0 - 2026-12-21
 
 ### Changed

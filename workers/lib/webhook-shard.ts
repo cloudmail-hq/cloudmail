@@ -31,6 +31,8 @@ export const SHARD_REGISTRY_RETRY_MS = 5 * 60_000;
 export const SHARD_LOCKED_RETRY_MS = 10 * 60_000;
 /** A backstop alarm armed before background work starts. */
 const BACKSTOP_MS = 60_000;
+/** The revision of a status report that has not reached the registry yet. */
+const UNREPORTED_KEY = "webhook:unreported-rev";
 
 /** The Durable Object name of an endpoint's shard. */
 export function shardName(endpointId: string): string {
@@ -53,6 +55,8 @@ export interface ShardRegistry {
 	/** The endpoint's row (secret included) and its revision; null when deleted. */
 	webhookShardRow(endpointId: string): Promise<{ row: Record<string, unknown>; rev: number } | null>;
 	applyShardStatus(endpointId: string, rev: number, status: ShardStatus): Promise<boolean>;
+	/** How many deliveries wait in the shard, when it cannot send (licence locked). */
+	noteShardPending(endpointId: string, pending: number): Promise<void>;
 }
 
 export interface ShardHost {
@@ -206,6 +210,10 @@ export class WebhookShard {
 	private async refresh(endpointId: string): Promise<number | "gone" | "unknown"> {
 		const registry = this.host.registry();
 		if (!registry) return "unknown";
+		// A report that did not get through goes first: reading the registry's row
+		// now would overwrite what it says (a switch-off, a pause, the streak).
+		const unreported = await this.host.ctx.storage.get<number>(UNREPORTED_KEY);
+		if (unreported !== undefined && !(await this.report(endpointId, unreported))) return "unknown";
 		let read: Awaited<ReturnType<ShardRegistry["webhookShardRow"]>>;
 		try {
 			read = await registry.webhookShardRow(endpointId);
@@ -221,14 +229,24 @@ export class WebhookShard {
 		return read.rev;
 	}
 
-	/** Tell the registry what the sends did. Never throws. */
-	private async report(endpointId: string, rev: number): Promise<void> {
+	/**
+	 * Tell the registry what the sends did. Never throws. False when it did
+	 * not get through: the revision is kept, and the report is tried again
+	 * before the endpoint is next read.
+	 */
+	private async report(endpointId: string, rev: number): Promise<boolean> {
 		const status = this.store().shardStatus(endpointId);
-		if (!status) return;
+		if (!status) return true;
 		try {
-			await this.host.registry()?.applyShardStatus(endpointId, rev, status);
+			const registry = this.host.registry();
+			if (!registry) throw new Error("no registry");
+			await registry.applyShardStatus(endpointId, rev, status);
+			await this.host.ctx.storage.delete(UNREPORTED_KEY);
+			return true;
 		} catch (e) {
 			console.error(`webhook shard ${endpointId}: reporting failed:`, (e as Error).message);
+			await this.host.ctx.storage.put(UNREPORTED_KEY, rev).catch(() => {});
+			return false;
 		}
 	}
 
@@ -260,14 +278,21 @@ export class WebhookShard {
 			if (await this.engine().locked()) {
 				// Counted directly: on a first hand-over this shard has no copy of the
 				// endpoint yet, so `nextWakeAt` (which joins it) would see nothing.
-				if (this.store().pendingCount() > 0) await this.host.ctx.storage.setAlarm(Date.now() + SHARD_LOCKED_RETRY_MS);
+				const pending = this.store().pendingCount();
+				if (pending > 0) await this.host.ctx.storage.setAlarm(Date.now() + SHARD_LOCKED_RETRY_MS);
+				// The registry shows it (`pending.shard`): a roll back waits for it to be 0.
+				await this.host.registry()?.noteShardPending(endpointId, pending).catch(() => {});
 				return;
 			}
 			// Before each batch: report what the last one did, then read the
 			// endpoint again, so no batch sends with settings older than its start.
 			const read: { rev: number | "gone" | "unknown" | null } = { rev: null };
 			await this.engine().drainDue(SHARD_PASSES, async () => {
-				if (typeof read.rev === "number") await this.report(endpointId, read.rev);
+				// A report that fails stops the pass: the next read would overwrite it.
+				if (typeof read.rev === "number" && !(await this.report(endpointId, read.rev))) {
+					read.rev = "unknown";
+					return false;
+				}
 				read.rev = await this.refresh(endpointId);
 				return typeof read.rev === "number";
 			});
@@ -276,7 +301,10 @@ export class WebhookShard {
 				await this.armAt(Date.now() + SHARD_REGISTRY_RETRY_MS);
 				return;
 			}
-			if (typeof read.rev === "number") await this.report(endpointId, read.rev);
+			if (typeof read.rev === "number" && !(await this.report(endpointId, read.rev))) {
+				await this.armAt(Date.now() + SHARD_REGISTRY_RETRY_MS);
+				return;
+			}
 			await this.rearm();
 		} catch (e) {
 			console.error(`webhook shard ${endpointId}: pass failed:`, (e as Error).message);

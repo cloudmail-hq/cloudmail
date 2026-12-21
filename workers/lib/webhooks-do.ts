@@ -90,6 +90,10 @@ const KICKS_KEY = "webhooks:shard-kicks";
 /** A hand-over holds its rows this long; one that never returns gives them back. */
 const HANDOVER_LEASE_MS = 60_000;
 
+/** The kinds of work the registry's alarm does, one per invocation, in turns. */
+type AlarmWork = "drain" | "handover" | "cleanup" | "switch";
+const ALARM_WORK_ORDER: AlarmWork[] = ["drain", "handover", "cleanup", "switch"];
+
 /** What the operator sees of the move to shards. */
 export interface WebhookEngineState {
 	target: WebhookEngineTarget;
@@ -131,6 +135,8 @@ export class WebhookDO extends DurableObject<Env> {
 	private lockedUntil = 0;
 	/** Test seam: whether background work is locked. */
 	lockedFn: (() => Promise<boolean>) | null = null;
+	/** The kind of alarm work done last, so due kinds take turns. */
+	private lastWork: AlarmWork | "" = "";
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -546,6 +552,11 @@ export class WebhookDO extends DurableObject<Env> {
 		return result.applied;
 	}
 
+	/** A locked shard's count of waiting deliveries, so `pending.shard` stays true. */
+	async noteShardPending(endpointId: string, pending: number): Promise<void> {
+		this.store.noteShardPending(endpointId, pending);
+	}
+
 	async getEngine(): Promise<WebhookEngineState> {
 		const summary = this.store.engineSummary();
 		return {
@@ -748,25 +759,35 @@ export class WebhookDO extends DurableObject<Env> {
 			await this.rearm();
 			return;
 		}
-		const due = this.deliveriesDueAt();
-		if (due !== null && due <= now) {
+		// Due work, taken in turns, so a long backlog of one kind (a slow
+		// receiver's retries) cannot hold the others back, the move included.
+		const at = (t: number | null) => t !== null && t <= now;
+		const due: AlarmWork[] = [];
+		if (at(this.deliveriesDueAt())) due.push("drain");
+		if (at(this.store.outboxNextAt())) due.push("handover");
+		if (at(this.store.shardCleanupNextAt())) due.push("cleanup");
+		if (at(await this.switchWakeAt())) due.push("switch");
+		if (due.length === 0) {
+			await this.rearm();
+			return;
+		}
+		const order = ALARM_WORK_ORDER;
+		const start = (order.indexOf(this.lastWork as AlarmWork) + 1) % order.length;
+		const work = [...order.slice(start), ...order.slice(0, start)].find((w) => due.includes(w))!;
+		this.lastWork = work;
+		if (work === "drain") {
 			await this.drain();
 			return;
 		}
-		const handover = this.store.outboxNextAt();
-		if (handover !== null && handover <= now) {
+		if (work === "handover") {
 			await this.handOver();
 			return;
 		}
-		const cleanup = this.store.shardCleanupNextAt();
-		if (cleanup !== null && cleanup <= now) {
+		if (work === "cleanup") {
 			await this.runShardCleanups();
 			return;
 		}
-		const switchAt = await this.switchWakeAt();
-		if (switchAt !== null && switchAt <= now && (await this.switchOne(now))) {
-			await this.ctx.storage.put("webhooks:last-switch", now);
-		}
+		if (await this.switchOne(now)) await this.ctx.storage.put("webhooks:last-switch", now);
 		await this.rearm();
 	}
 

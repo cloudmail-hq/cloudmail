@@ -88,6 +88,7 @@ function world() {
 					if (typeof k === "string") kv.set(k, v);
 					else for (const [key, val] of Object.entries(k)) kv.set(key, val);
 				},
+				delete: async (k: string) => kv.delete(k),
 				getAlarm: async () => state.alarm,
 				setAlarm: async (at: number) => void (state.alarm = at),
 				deleteAlarm: async () => void (state.alarm = null),
@@ -708,5 +709,60 @@ describe("webhook delivery shards", () => {
 		advance(11 * 60_000);
 		await w.runShards();
 		expect(w.sent.map((r) => JSON.parse(r.body).id)).toEqual(["evt_1"]);
+	});
+
+	it("keeps a switch-off whose report did not get through, and reports it before reading the endpoint again", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		const s = w.shard(ep.id);
+		const fail = { on: true };
+		s.object.deps = {
+			...s.object.deps,
+			shardRegistry: () => ({
+				webhookShardRow: (id: string) => w.registry.webhookShardRow(id),
+				applyShardStatus: async (id: string, rev: number, st: never) => {
+					if (fail.on) throw new Error("registry busy");
+					return w.registry.applyShardStatus(id, rev, st);
+				},
+				noteShardPending: (id: string, n: number) => w.registry.noteShardPending(id, n),
+			}),
+		};
+		w.answers.set(URL_A, 410);
+		await w.event("evt_1");
+		// Switched off in the shard; the registry did not hear it.
+		expect(w.store.getEndpoint(ep.id)!.enabled).toBe(true);
+		fail.on = false;
+		await w.event("evt_2");
+		await w.runShards();
+		expect(w.store.getEndpoint(ep.id)!.enabled).toBe(false);
+		expect(w.sent.map((r) => JSON.parse(r.body).id)).toEqual(["evt_1"]);
+	});
+
+	it("shows a locked shard's waiting deliveries, so a roll back waits for them", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		const s = w.shard(ep.id);
+		s.object.deps = { ...s.object.deps, shardEngine: () => ({ locked: async () => true, ownerVerdict: async () => "ok" }) };
+		await w.event("evt_1");
+		expect((await w.registry.getEngine()).pending.shard).toBe(1);
+	});
+
+	it("moves endpoints while deliveries are still due: due work takes turns", async () => {
+		const w = world();
+		const busy = w.endpoint("Busy", "https://hooks.example.com/busy");
+		w.store.setEngine(busy.id, "legacy", { holdUntil: Date.now() + 10 * 3_600_000 });
+		w.answers.set("https://hooks.example.com/busy", 500);
+		for (let i = 0; i < 60; i++) await w.event(`evt_${i}`);
+		const waiting = w.endpoint("Waiting", "https://hooks.example.com/waiting");
+		advance(10 * 60_000);
+		// Drain takes one alarm; with deliveries still due, the next one moves the waiting endpoint.
+		await w.registry.alarm();
+		await w.settle();
+		expect(w.store.listDeliveries(busy.id, 100).filter((d) => d.status !== "delivered" && (d.nextAttemptAt ?? Infinity) <= Date.now()).length).toBeGreaterThan(0);
+		await w.registry.alarm();
+		await w.settle();
+		expect(w.store.getEndpoint(waiting.id)!.engine).toBe("shard");
 	});
 });

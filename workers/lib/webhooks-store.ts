@@ -1257,6 +1257,11 @@ export class WebhookStore {
 		this.sql.exec(`DELETE FROM webhook_shard_outbox WHERE endpoint_id = ?`, id);
 	}
 
+	/** A shard's count of waiting deliveries, when it cannot report the rest (licence locked). */
+	noteShardPending(id: string, pending: number): void {
+		this.sql.exec(`UPDATE webhook_endpoints SET shard_pending = ? WHERE id = ?`, pending, id);
+	}
+
 	/** Switch an endpoint's engine. Not a change to its settings, so `rev` stays. */
 	setEngine(id: string, engine: WebhookEngine, opts: { holdUntil?: number | null; note?: string | null } = {}): void {
 		this.sql.exec(
