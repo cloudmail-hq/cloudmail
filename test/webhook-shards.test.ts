@@ -174,6 +174,8 @@ function world() {
 		await settle();
 		for (let i = 0; i < times; i++) {
 			if (reg.state.alarm === null || reg.state.alarm > Date.now()) break;
+			// As the runtime does: a fired alarm is gone unless the handler sets another.
+			reg.state.alarm = null;
 			await registry.alarm();
 			await settle();
 		}
@@ -182,6 +184,7 @@ function world() {
 	async function runShards() {
 		for (const s of shards.values()) {
 			if (s.state.alarm !== null && s.state.alarm <= Date.now()) {
+				s.state.alarm = null;
 				await s.object.alarm();
 				await settle();
 			}
@@ -685,5 +688,25 @@ describe("webhook delivery shards", () => {
 		const log = await w.registry.listDeliveries(ep.id);
 		expect(log.find((d) => d.eventId === "evt_late")?.status).toBe("failed");
 		expect(w.sent).toHaveLength(0);
+	});
+
+	it("keeps a wake-up in a shard locked by the licence on its very first hand-over", async () => {
+		const w = world();
+		const ep = w.endpoint();
+		await w.runRegistry();
+		const lock = { on: true };
+		const s = w.shard(ep.id);
+		s.object.deps = { ...s.object.deps, shardEngine: () => ({ locked: async () => lock.on, ownerVerdict: async () => "ok" }) };
+		await w.event("evt_1");
+		expect(w.sent).toHaveLength(0);
+		// The backstop fires while still locked: it must leave a retry behind.
+		advance(2 * 60_000);
+		await w.runShards();
+		expect(w.sent).toHaveLength(0);
+		expect(s.state.alarm).not.toBeNull();
+		lock.on = false;
+		advance(11 * 60_000);
+		await w.runShards();
+		expect(w.sent.map((r) => JSON.parse(r.body).id)).toEqual(["evt_1"]);
 	});
 });

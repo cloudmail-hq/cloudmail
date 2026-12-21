@@ -258,7 +258,9 @@ export class WebhookShard {
 		if (endpointId === null) return;
 		try {
 			if (await this.engine().locked()) {
-				if (this.store().nextWakeAt() !== null) await this.host.ctx.storage.setAlarm(Date.now() + SHARD_LOCKED_RETRY_MS);
+				// Counted directly: on a first hand-over this shard has no copy of the
+				// endpoint yet, so `nextWakeAt` (which joins it) would see nothing.
+				if (this.store().pendingCount() > 0) await this.host.ctx.storage.setAlarm(Date.now() + SHARD_LOCKED_RETRY_MS);
 				return;
 			}
 			// Before each batch: report what the last one did, then read the
