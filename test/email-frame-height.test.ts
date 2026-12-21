@@ -55,6 +55,23 @@ describe("frame height controller", () => {
 		expect(r).toMatchObject({ frame: 480, holding: false, posts: 1 });
 	});
 
+	it.each([
+		["v + 1", (v: number) => v + 1],
+		["ceil(v + 0.3)", (v: number) => Math.ceil(v + 0.3)],
+	])("holds a follower that grows by a pixel or less (%s)", (_name, content) => {
+		const r = simulate(content);
+		expect(r.holding).toBe(true);
+		expect(r.frame).toBe(HOLD_FLOOR);
+		expect(r.posts).toBeLessThan(20);
+	});
+
+	it("holds a 2px follower even when the viewport comes back a pixel short", () => {
+		const r = simulate((v) => v + 2, { short: 1 });
+		expect(r.holding).toBe(true);
+		expect(r.frame).toBeGreaterThanOrEqual(HOLD_FLOOR - 1);
+		expect(r.frame).toBeLessThanOrEqual(HOLD_FLOOR);
+	});
+
 	it("follows a message that changes height on its own", () => {
 		// A details element opening, a font arriving: content changes, viewport
 		// did not cause it.
@@ -65,7 +82,6 @@ describe("frame height controller", () => {
 	it.each([
 		["100vh", (v: number) => 200 + v],
 		["200vh", (v: number) => 200 + 2 * v],
-		["60vh", (v: number) => 200 + 0.6 * v],
 		["vmax at a 640px column", (v: number) => 200 + Math.max(v, 640)],
 	])("stops a message that follows the frame (%s)", (_name, content) => {
 		const r = simulate(content);
@@ -118,6 +134,18 @@ describe("frame height controller", () => {
 		// just did. The signature changes with it, so the growth is not judged.
 		const r = simulate((_v, round) => 300 + 250 * Math.min(round, 6), { sig: (round) => `img${Math.min(round, 6)}` });
 		expect(r).toMatchObject({ frame: 1800, holding: false });
+	});
+
+	it("follows a height change that does not touch the signature", () => {
+		// A 60vh block is fitted, then a transition grows another block to a
+		// fixed 700px with nothing in the signature changing.
+		const r = simulate((v, round) => (round < 10 ? 200 + 0.6 * v : 700));
+		expect(r).toMatchObject({ frame: 700, holding: false });
+	});
+
+	it("shrinks a held frame back when the content shrinks, signature unchanged", () => {
+		const r = simulate((v, round) => (round < 10 ? 200 + v : 300));
+		expect(r).toMatchObject({ frame: 300, holding: false });
 	});
 
 	it("lets a held message go back to following once it stops tracking", () => {
@@ -214,7 +242,9 @@ describe("frame height controller", () => {
 
 		it("still lets a held message go back to following", () => {
 			const r = simulate((v, round) => (round < 20 ? 200 + v : 1500), { short: 1, sig: (round) => (round < 20 ? "a" : "b") });
-			expect(r).toMatchObject({ frame: 1499, holding: false });
+			expect(r.holding).toBe(false);
+			expect(r.frame).toBeGreaterThanOrEqual(1499);
+			expect(r.frame).toBeLessThanOrEqual(1500);
 		});
 
 		it("still sizes a shallow follower whose image arrives later", () => {

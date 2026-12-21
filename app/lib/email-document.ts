@@ -146,6 +146,27 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 		return height;
 	}
 
+	/*
+	  The viewport the frame will have once it shows this height. A 1px step
+	  cannot be told apart from the pixel that zoom rounds off, so it is
+	  posted as 2px and then judged like any other growth.
+	*/
+	function stepTo(v, h) { return h > v && h - v <= 2 ? v + 3 : h; }
+
+	/*
+	  A frame that grew by 2px so a 1px step would be measurable shows up as a
+	  slope of 0.5, which is the slope of a message that really does fit. The
+	  extra pixel is the frame's, not the content's, so it does not count.
+	*/
+	function slope(v, h, p) {
+		var dv = v - p.v;
+		var dh = h - p.h;
+		if (v > p.h) dh -= Math.min(v - p.h, 2);
+		return dv > 0 ? dh / dv : 0;
+	}
+
+
+
 	function follow(v, h, sig) {
 		if (h > maxHeight) {
 			holdAt = maxHeight;
@@ -155,7 +176,7 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 			posted = maxHeight;
 			return maxHeight;
 		}
-		return post(h, v, h, sig, false);
+		return post(stepTo(v, h), v, h, sig, false);
 	}
 
 	return {
@@ -184,6 +205,7 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 				if (h > v && v > floorAt) {
 					holdAt = floorAt;
 					posted = floorAt;
+					landed = sig;
 					pending = { v: floorAt, check: true };
 					return floorAt;
 				}
@@ -195,9 +217,12 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 				  it. A real follower grows with the probe and goes back to the hold.
 				  Once per signature, so the probe and the hold never take turns.
 				*/
-				if (h > v && holdAt > 0 && landed !== sig) {
+				if (h > v && holdAt > 0 && landed !== sig && h > holdAt + 1) {
 					landed = sig;
-					if (holdAt < maxHeight) return post(Math.min(h, maxHeight), v, h, sig, true);
+					if (holdAt < maxHeight) {
+						var ask = Math.min(stepTo(v, h), maxHeight);
+						if (ask > holdAt) return post(ask, v, h, sig, true);
+					}
 				}
 			}
 			if (pending && !at(v, pending.v)) {
@@ -211,7 +236,7 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 				if (tracked) {
 					small = 0;
 					holdSig = sig;
-					var s = dh / dv;
+					var s = slope(v, h, p);
 					var target;
 					if (s < STEEP) {
 						/*
@@ -276,7 +301,7 @@ export const HEIGHT_CONTROLLER_SOURCE = `function createHeightController(maxHeig
 					holdAt = 0;
 					return follow(v, h, sig);
 				}
-				if (pending || !at(v, holdAt) || sig === holdSig) return null;
+				if (pending || !at(v, holdAt) || (sig === holdSig && at(h, v))) return null;
 				holdSig = sig;
 				if (h <= v) {
 					holdAt = 0;
