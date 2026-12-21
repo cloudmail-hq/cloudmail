@@ -425,3 +425,18 @@ func TestEventRuleTriggersOnlyNotify(t *testing.T) {
 		t.Fatal("an unknown trigger should fail")
 	}
 }
+
+func TestEventRulePreviewRefusedLocally(t *testing.T) {
+	srv, hits := fakeDeployment(t, func(r *http.Request, w http.ResponseWriter) bool {
+		_, _ = w.Write([]byte(`{"scanned":0,"matches":[]}`))
+		return true
+	})
+	e := run(t, srv, "--mailbox", "s@x.com", "rule", "preview", "--when", "sent",
+		"--if", "always:is_true", "--then", "archive")
+	if e == nil || !strings.Contains(e.Error(), "can only notify") {
+		t.Fatalf("want a local can-only-notify error, got %v", e)
+	}
+	if h := hits(); len(h) != 0 {
+		t.Fatalf("the preview should not reach the server: %+v", h)
+	}
+}

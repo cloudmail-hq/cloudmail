@@ -288,13 +288,8 @@ func (r *RuleInput) Validate(requireBody bool) error {
 	if err := ValidateActions(r.Actions); err != nil {
 		return err
 	}
-	if contains(EventRuleTriggers, r.Trigger) {
-		for _, a := range r.Actions {
-			if a.Type != "notify" {
-				return fail.Usagef("a rule that runs when mail is sent, bounces, is opened or a follow-up comes due can only notify; %q is not allowed", a.Type).
-					WithRemediation("use --then notify:<connection-id>; see `cloudmail connection list`")
-			}
-		}
+	if err := validateEventRuleActions(r.Trigger, r.Actions); err != nil {
+		return err
 	}
 	if requireBody {
 		if len(r.Conditions) == 0 {
@@ -304,6 +299,21 @@ func (r *RuleInput) Validate(requireBody bool) error {
 		if len(r.Actions) == 0 {
 			return fail.Usagef("a rule needs at least one action").
 				WithRemediation("add --then move_to_folder:archive")
+		}
+	}
+	return nil
+}
+
+// validateEventRuleActions refuses anything but notify on a rule that runs on
+// sent mail (sent, bounced, opened, followup_due), as the server does.
+func validateEventRuleActions(trigger string, actions []RuleAction) error {
+	if !contains(EventRuleTriggers, trigger) {
+		return nil
+	}
+	for _, a := range actions {
+		if a.Type != "notify" {
+			return fail.Usagef("a rule that runs when mail is sent, bounces, is opened or a follow-up comes due can only notify; %q is not allowed", a.Type).
+				WithRemediation("use --then notify:<connection-id>; see `cloudmail connection list`")
 		}
 	}
 	return nil
@@ -606,6 +616,9 @@ func (c *Client) PreviewRule(ctx context.Context, mailbox string, in RulePreview
 		return nil, err
 	}
 	if err := ValidateActions(in.Actions); err != nil {
+		return nil, err
+	}
+	if err := validateEventRuleActions(in.Trigger, in.Actions); err != nil {
 		return nil, err
 	}
 	if in.Limit < 0 || in.Limit > MaxRulePreview {
