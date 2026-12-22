@@ -769,7 +769,7 @@ class ConnectionsResource(_Base):
         return self._get(f"/api/v1/connections/{_seg(connection_id)}/tickets", **({"limit": limit} if limit is not None else {}))
 
     def retry_ticket(self, connection_id: str, ticket_id: str) -> Json:
-        """retryConnectionTicket: try a failed ticket again; it looks for the issue first, so it never opens a second one."""
+        """retryConnectionTicket: try a failed ticket again; it looks for the issue first, unless its last_error says to check the repository by hand."""
         return self._send("POST", f"/api/v1/connections/{_seg(connection_id)}/tickets/{_seg(ticket_id)}/retry", None)
 
     def adopt(self, connection_id: str) -> Json:

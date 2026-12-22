@@ -94,7 +94,7 @@ function isPlausibleAttribution(candidate: string): boolean {
 
 /** True when the body looks like HTML rather than a plain-text part. */
 export function looksLikeHtml(body: string): boolean {
-	return /<(?:br|p|div|table|blockquote|span|a|html|body|img)\b[^>]*>/i.test(
+	return /<(?:br|p|div|table|blockquote|span|a|html|body|img)(?=[\s/>])[^>]*>/i.test(
 		body,
 	);
 }

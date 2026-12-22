@@ -690,7 +690,7 @@ export class ConnectionsResource extends Resource {
 			query: { limit: opts.limit === undefined ? undefined : String(opts.limit) },
 		});
 	}
-	/** Try a failed ticket again now; it looks for the issue first, so it never opens a second one. */
+	/** Try a failed ticket again now; it looks for the issue first, unless its `lastError` says to check the repository by hand. */
 	retryTicket(id: string, ticketId: string) {
 		return this.call("retryConnectionTicket", { params: { id, ticketId } });
 	}

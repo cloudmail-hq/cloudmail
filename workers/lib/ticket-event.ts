@@ -36,10 +36,20 @@ export function parseReferences(raw: unknown): string[] {
 	return out.slice(-50);
 }
 
+/** Lines a sender wrote between or after ">" quotes (answers under each question). */
+function answersBetweenQuotes(quoted: string): string {
+	const lines = quoted.split(/\r?\n/);
+	const first = lines.findIndex((line) => /^\s*>/.test(line));
+	// No ">" lines: an Outlook-style history, where nothing below the divider is new.
+	return first === -1 ? "" : lines.slice(first).filter((line) => !/^\s*>/.test(line)).join("\n").trim();
+}
+
 /** What the sender wrote, as plain text: the quoted history left out, cut to {@link TICKET_TEXT_LIMIT}. */
 export function ticketText(body: string | null | undefined): string {
-	const visible = splitQuotedBody(body ?? "").visible;
-	const text = looksLikeHtml(visible) ? htmlToTextLines(visible) : visible.replace(/\r\n/g, "\n").trim();
+	const { visible, quoted } = splitQuotedBody(body ?? "");
+	const text = looksLikeHtml(body ?? "")
+		? htmlToTextLines(visible)
+		: [visible.replace(/\r\n/g, "\n").trim(), answersBetweenQuotes(quoted)].filter(Boolean).join("\n\n");
 	return text.length <= TICKET_TEXT_LIMIT ? text : `${text.slice(0, TICKET_TEXT_LIMIT - 1)}…`;
 }
 

@@ -118,6 +118,12 @@ Don't do that.
    Also check that the GitHub Release has its CLI archives, and that mailer's
    next scheduled update finds nothing new.
 
+7. **Refresh the website.** trycloudmail.com states the latest release and
+   counts the API, the CLI and the MCP tools from it. Its daily `Refresh app
+   data` workflow pushes the new numbers to the branch `appdata-refresh`, but
+   nothing goes live until that branch is merged, so merge it (or run the
+   workflow by hand first) as part of the release.
+
 If the live check fails, fix forward on `main` with a feature pull request
 and cut the release again; the version was never published. A release whose
 Durable Object migrations already ran on mailer can't be rolled back there,

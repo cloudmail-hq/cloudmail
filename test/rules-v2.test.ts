@@ -431,6 +431,15 @@ describe("preview and test", () => {
 		const fwd = previewRule(ctx, rule({ conditions: [cond({ field: "is_list", operator: "is_true" })], actions: [{ type: "forward", value: "me@x.com" }] }), "support@acme.com");
 		expect(fwd.matches[0].outcome.jobs).toEqual([]);
 		db.prepare("UPDATE emails SET folder_id = 'inbox' WHERE id = 'news'").run();
+		// Delivery files the message before it opens tickets, so a rule that bins it opens none.
+		db.prepare("UPDATE emails SET folder_id = 'inbox' WHERE id = 'news'").run();
+		const connection = `con_${"a".repeat(24)}`;
+		const onList = [cond({ field: "is_list", operator: "is_true" })];
+		const jobsOf = (actions: Rule["actions"]) =>
+			previewRule(ctx, rule({ conditions: onList, actions }), "support@acme.com").matches.flatMap((m) => m.outcome.jobs.map((j) => j.type));
+		expect(jobsOf([{ type: "notify", value: connection }])).toEqual(["notify"]);
+		expect(jobsOf([{ type: "trash" }, { type: "notify", value: connection }])).toEqual([]);
+
 		const replies = previewRule(ctx, rule({ trigger: "reply_received" }), "support@acme.com");
 		expect(replies.matches.map((m) => m.emailId)).toEqual(["reply"]);
 	});

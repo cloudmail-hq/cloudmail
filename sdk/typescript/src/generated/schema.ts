@@ -3799,7 +3799,7 @@ export interface paths {
         put?: never;
         /**
          * Try a failed ticket again now
-         * @description A ticket whose create may have reached the service is looked for first, so a retry never opens a second one. For a linked ticket, its failed replies are sent again.
+         * @description A ticket whose create may have reached the service is looked for first. The exception: when `lastError` says CloudMail cannot check for a duplicate, look in the repository before retrying, because that retry opens a new issue. For a linked ticket, its failed replies are sent again.
          */
         post: operations["retryConnectionTicket"];
         delete?: never;

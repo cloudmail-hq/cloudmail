@@ -17,21 +17,28 @@
  *   - search adapters (GitHub): `pending → creating` (written before the
  *     POST), then `linked`; after an ambiguous failure (a timeout, a reset, a
  *     5xx) the state stays `creating`, and the next step writes `searching`
- *     and lists issues carrying the marker. Found: linked. None, once the
- *     create is {@link SEARCH_SETTLE_MS} old: back to `pending`. Anything less
- *     certain waits for the next attempt and never creates.
+ *     and lists issues carrying the marker label. None: it looks for the
+ *     marker in the issues' text too, in case someone took the label off.
+ *     Found: linked. None, once the create is {@link SEARCH_SETTLE_MS} old:
+ *     back to `pending`. Anything less certain waits for the next attempt and
+ *     never creates.
  *   - client-id adapters (Linear): every attempt names the same issue id, so
  *     a retry cannot make a second issue; "already exists" reads it back.
  * A crash at any point leaves a state that resumes at the right step.
+ *
+ * A ticket stays where it was created: the repository or team of its create is
+ * written with it (`target`), and its searches and comments go there, whatever
+ * the connection points at later. Issue #12 of one repository is somebody
+ * else's issue in another.
  *
  * Comments are at least once, keyed by Message-ID: one that got a 2xx is
  * recorded and never sent again. A comment whose ticket is still being
  * created waits (up to {@link COMMENT_WAIT_MS}) instead of opening a second one.
  */
 
-import { TICKET_TEXT_LIMIT, type TicketEvent } from "../../shared/adapters";
+import { TICKET_TEXT_LIMIT, type ConnectionOptions, type TicketEvent } from "../../shared/adapters";
 import { webhookRetryDelayMs, WEBHOOK_MAX_ATTEMPTS, WEBHOOK_RETRY_AFTER_MAX_MS } from "../../shared/webhooks";
-import { ticketMarker, uuidV5, type RemoteTicket, type TicketAdapter, type TicketVerdict } from "./adapters/ticket";
+import { ticketMarker, uuidV5, type RemoteTicket, type SearchVerdict, type TicketAdapter, type TicketVerdict } from "./adapters/ticket";
 
 /** A reply whose ticket is still being created waits this long, then fails (and is sent if the ticket links later). */
 export const COMMENT_WAIT_MS = 60 * 60_000;
@@ -56,6 +63,15 @@ export const WAIT_TIMEOUT_REASON = "The ticket was still not created after an ho
  */
 export const MARKER_DROPPED_REASON =
 	"GitHub did not say whether it opened the issue, and this token cannot set labels, so CloudMail cannot check for a duplicate. Look in the repository before pressing Retry.";
+/**
+ * A create whose outcome is unknown, in a repository the connection has moved
+ * away from and can no longer read: no search can tell, so a person must look.
+ */
+export const OLD_PLACE_UNCHECKED_REASON = (place: string) =>
+	`CloudMail cannot check whether the issue was opened in ${place}, where this connection pointed before. Look there before pressing Retry, which opens the issue where the connection points now.`;
+/** A reply whose issue is somewhere the connection's credential can no longer write. */
+export const OLD_PLACE_REPLY_REASON = (place: string, error: string) =>
+	`This conversation's issue is in ${place}, where this connection pointed before, and the credential cannot comment there: ${error}`;
 /** Retry of a ticket whose create was already cleaned up. */
 export const TOO_OLD_REASON = "This ticket is too old to try again. Open the issue by hand if it is still needed.";
 export const TICKET_FAILED_REASON = "The ticket for this conversation was not created.";
@@ -91,6 +107,13 @@ interface TicketRow {
 	url: string | null;
 	maybe_created: number;
 	create_sent_at: number | null;
+	/** JSON of the options (repository or team) the last create was sent with; null before the first one. */
+	target: string | null;
+	/** The connection's revision at the last create, and whether issues were known to lose their label then. */
+	create_revision: string | null;
+	create_marker_dropped: number;
+	/** 1: a person was asked to look in the repository, so Retry creates without searching. */
+	look_first: number;
 	last_error: string | null;
 	created_at: number;
 	updated_at: number;
@@ -130,7 +153,7 @@ export type StepOutcome =
 export interface StepContext {
 	adapter: TicketAdapter;
 	secret: string;
-	options: import("../../shared/adapters").ConnectionOptions;
+	options: ConnectionOptions;
 	mailboxes: string[] | null;
 	/** The connection's revision (`updatedAt`): facts learned about it are kept per revision. */
 	revision: string;
@@ -169,6 +192,31 @@ function build(make: () => Request): Request {
 function thrownVerdict(e: unknown): TicketVerdict {
 	if (e instanceof HostNotAllowedError || e instanceof BuildError) return { kind: "reject", status: 0, error: (e as Error).message };
 	return { kind: "retry", status: 0, error: (e as Error)?.message || "request failed", retryAfterMs: null, ambiguous: true };
+}
+
+/**
+ * One request, following a single redirect to the same host: a renamed or
+ * transferred GitHub repository answers its old name with the new address of
+ * the same issues. `ctx.send` refuses any host but the adapter's own.
+ */
+async function sendOnce(ctx: StepContext, make: () => Request): Promise<{ status: number; headers: Headers; body: string; calls: number }> {
+	const request = build(make);
+	const again = request.clone();
+	const answer = await ctx.send(request);
+	const location = [301, 302, 307, 308].includes(answer.status) ? answer.headers.get("location") : null;
+	if (!location) return { ...answer, calls: 1 };
+	const next = new URL(location, request.url);
+	if (next.origin !== new URL(request.url).origin) return { ...answer, calls: 1 };
+	const body = again.method === "GET" ? undefined : await again.text();
+	return { ...(await ctx.send(new Request(next, { method: again.method, headers: again.headers, body }))), calls: 2 };
+}
+
+/** Where a ticket's issue is (or may be): the options its create was sent with, or the connection's own before that. */
+function placeOf(ticket: TicketRow, ctx: StepContext): { options: ConnectionOptions; moved: boolean; name: string } {
+	const options = ticket.target ? (JSON.parse(ticket.target) as ConnectionOptions) : ctx.options;
+	const name = options.repo ?? options.teamId ?? "another place";
+	const moved = name.toLowerCase() !== (ctx.options.repo ?? ctx.options.teamId ?? "").toLowerCase();
+	return { options, moved, name };
 }
 
 async function hashHex(text: string, chars = 24): Promise<string> {
@@ -238,6 +286,11 @@ export class TicketQueue {
 			-- 1 once a create may have reached the service without an answer we could read.
 			maybe_created INTEGER NOT NULL DEFAULT 0,
 			create_sent_at INTEGER,
+			-- Where the last create went (JSON options): searches and comments go there, not where the connection points now.
+			target TEXT,
+			create_revision TEXT,
+			create_marker_dropped INTEGER NOT NULL DEFAULT 0,
+			look_first INTEGER NOT NULL DEFAULT 0,
 			last_error TEXT,
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL
@@ -493,15 +546,20 @@ export class TicketQueue {
 		// later Retry searches first. A clear "not created" answer puts it back.
 		const maybeBefore = Number(ticket.maybe_created) === 1 ? 1 : 0;
 		this.sql.exec(
-			`UPDATE tickets SET state = 'creating', maybe_created = 1, create_sent_at = ?, updated_at = ? WHERE id = ?`,
+			`UPDATE tickets SET state = 'creating', maybe_created = 1, create_sent_at = ?, target = ?, create_revision = ?, create_marker_dropped = ?, look_first = 0, updated_at = ?
+			  WHERE id = ?`,
 			ctx.now(),
+			JSON.stringify(ctx.options),
+			ctx.revision,
+			this.markerDropped(ctx.revision) ? 1 : 0,
 			ctx.now(),
 			ticket.id,
 		);
 		let verdict: TicketVerdict;
 		let calls = 1;
 		try {
-			const answer = await ctx.send(build(() => adapter.create(event, ctx.secret, ctx.options, { marker: ticket.marker, clientId: ticket.client_id })));
+			const answer = await sendOnce(ctx, () => adapter.create(event, ctx.secret, ctx.options, { marker: ticket.marker, clientId: ticket.client_id }));
+			calls = answer.calls;
 			verdict = adapter.parseCreate(answer.status, answer.headers, answer.body, { marker: ticket.marker });
 			if (verdict.kind === "exists" && adapter.readBack && adapter.parseReadBack) {
 				calls++;
@@ -549,58 +607,90 @@ export class TicketQueue {
 	private async searchStep(row: TicketJobRow, ticket: TicketRow, ctx: StepContext): Promise<StepOutcome> {
 		const { adapter } = ctx;
 		if (!adapter.search || !adapter.parseSearch) return { kind: "idle" };
-		let verdict: ReturnType<NonNullable<TicketAdapter["parseSearch"]>>;
-		try {
-			const answer = await ctx.send(build(() => adapter.search!(ctx.secret, ctx.options, ticket.marker)));
-			verdict = adapter.parseSearch(answer.status, answer.headers, answer.body);
-		} catch (e) {
-			// Whatever went wrong, it is not an answer: search again later, create nothing.
-			verdict = { kind: "inconclusive", status: 0, error: (e as Error).message || "request failed", retryAfterMs: null };
+		// Look where the create went, not where the connection points now.
+		const place = placeOf(ticket, ctx);
+		let calls = 0;
+		const look = async (make: () => Request, parse: NonNullable<TicketAdapter["parseSearch"]>): Promise<SearchVerdict> => {
+			try {
+				const answer = await sendOnce(ctx, make);
+				calls += answer.calls;
+				return parse(answer.status, answer.headers, answer.body, ticket.marker);
+			} catch (e) {
+				calls++;
+				// Whatever went wrong, it is not an answer: search again later, create nothing.
+				return { kind: "inconclusive", status: 0, error: (e as Error).message || "request failed", retryAfterMs: null };
+			}
+		};
+		let verdict = await look(() => adapter.search!(ctx.secret, place.options, ticket.marker), adapter.parseSearch);
+		const settledAt = ticket.create_sent_at === null ? 0 : Number(ticket.create_sent_at) + SEARCH_SETTLE_MS;
+		// Before a "none" is believed: someone may have taken the label off the
+		// issue, and its text still carries the marker.
+		if (verdict.kind === "none" && adapter.searchText && adapter.parseSearchText && ctx.now() >= settledAt) {
+			verdict = await look(() => adapter.searchText!(ctx.secret, place.options, ticket.marker), adapter.parseSearchText);
 		}
 		const now = ctx.now();
 		switch (verdict.kind) {
 			case "found":
 				this.linkTicket(ticket.id, verdict.ticket, now);
 				this.finish(row, "done", now, { status: 200 });
-				return { kind: "sent", calls: 1 };
+				return { kind: "sent", calls };
 			case "none": {
-				if (this.markerDropped(ctx.revision)) {
-					// The issue would not carry the label, so "none" proves nothing: a person must look.
-					this.finish(row, "failed", now, { status: 200, error: MARKER_DROPPED_REASON });
-					this.failTicket(ticket.id, now, MARKER_DROPPED_REASON);
-					return { kind: "sent", calls: 1 };
-				}
-				const sentAt = ticket.create_sent_at === null ? null : Number(ticket.create_sent_at);
-				if (sentAt !== null && now - sentAt < SEARCH_SETTLE_MS) {
+				if (now < settledAt) {
 					// Too soon to be sure: look again once the create has settled. Not an attempt.
-					this.sql.exec(`UPDATE ticket_jobs SET next_at = ?, updated_at = ? WHERE id = ?`, sentAt + SEARCH_SETTLE_MS, now, row.id);
-					return { kind: "sent", calls: 1 };
+					this.sql.exec(`UPDATE ticket_jobs SET next_at = ?, updated_at = ? WHERE id = ?`, settledAt, now, row.id);
+					return { kind: "sent", calls };
+				}
+				// The label was known to be lost when the create went out, or was seen lost since with the same credential.
+				if (Number(ticket.create_marker_dropped) === 1 || this.markerDropped(ticket.create_revision ?? ctx.revision)) {
+					// The issue would not carry the label, so "none" proves nothing: a person must look.
+					this.askToLook(row, ticket.id, now, 200, MARKER_DROPPED_REASON);
+					return { kind: "sent", calls };
 				}
 				// Not created: the next step creates it, at once.
 				this.setState(ticket.id, "pending", now);
 				this.sql.exec(`UPDATE ticket_jobs SET next_at = ?, updated_at = ? WHERE id = ?`, now, now, row.id);
-				return { kind: "sent", calls: 1 };
+				return { kind: "sent", calls };
 			}
 			case "auth":
+				if (place.moved && verdict.status !== 401) {
+					// The connection works; it just cannot read the old place. Pausing it would stop every other ticket.
+					this.askToLook(row, ticket.id, now, verdict.status, OLD_PLACE_UNCHECKED_REASON(place.name));
+					return { kind: "sent", calls };
+				}
 				this.recordError(row, now, verdict.status, ctx.scrub(verdict.error));
-				return { kind: "auth", status: verdict.status, error: verdict.error, calls: 1 };
+				return { kind: "auth", status: verdict.status, error: verdict.error, calls };
 			case "inconclusive":
 				// Stay `searching`: the next attempt searches again, and nothing is created meanwhile.
 				this.sql.exec(`UPDATE tickets SET last_error = ?, updated_at = ? WHERE id = ?`, ctx.scrub(verdict.error), now, ticket.id);
-				return this.retryLater(row, ticket.id, verdict.status, ctx.scrub(verdict.error), verdict.retryAfterMs, now, 1);
+				return this.retryLater(row, ticket.id, verdict.status, ctx.scrub(verdict.error), verdict.retryAfterMs, now, calls);
 		}
+	}
+
+	/** Its issue may exist and no search can tell: fail it, and let the person's Retry create without searching. */
+	private askToLook(row: TicketJobRow, ticketId: string, now: number, status: number, reason: string): void {
+		this.finish(row, "failed", now, { status, error: reason });
+		this.failTicket(ticketId, now, reason);
+		this.sql.exec(`UPDATE tickets SET look_first = 1 WHERE id = ?`, ticketId);
 	}
 
 	private async commentStep(row: TicketJobRow, ticket: TicketRow, event: TicketEvent, ctx: StepContext): Promise<StepOutcome> {
 		const { adapter } = ctx;
 		const remote: RemoteTicket = { remoteId: ticket.remote_id ?? "", remoteKey: ticket.remote_key ?? "", url: ticket.url };
+		// The issue number only means something where the issue was created.
+		const place = placeOf(ticket, ctx);
+		let calls = 1;
 		let verdict: TicketVerdict;
 		try {
 			const clientId = await uuidV5(row.id);
-			const answer = await ctx.send(build(() => adapter.comment(event, ctx.secret, ctx.options, remote, { clientId })));
+			const answer = await sendOnce(ctx, () => adapter.comment(event, ctx.secret, place.options, remote, { clientId }));
+			calls = answer.calls;
 			verdict = adapter.parseComment(answer.status, answer.headers, answer.body);
 		} catch (e) {
 			verdict = thrownVerdict(e);
+		}
+		if (verdict.kind === "auth" && place.moved && verdict.status !== 401) {
+			// The credential was changed for another repository: this reply fails, the connection goes on.
+			verdict = { kind: "reject", status: verdict.status, error: OLD_PLACE_REPLY_REASON(place.name, verdict.error) };
 		}
 		const now = ctx.now();
 		switch (verdict.kind) {
@@ -609,15 +699,15 @@ export class TicketQueue {
 				// Recorded at once: a comment that was accepted is never sent again.
 				this.finish(row, "done", now, { status: 200, remoteId: verdict.kind === "ok" ? verdict.ticket.remoteId || null : null });
 				this.sql.exec(`UPDATE tickets SET updated_at = ? WHERE id = ?`, now, ticket.id);
-				return { kind: "sent", calls: 1 };
+				return { kind: "sent", calls };
 			case "auth":
 				this.recordError(row, now, verdict.status, ctx.scrub(verdict.error));
-				return { kind: "auth", status: verdict.status, error: verdict.error, calls: 1 };
+				return { kind: "auth", status: verdict.status, error: verdict.error, calls };
 			case "reject":
 				this.finish(row, "failed", now, { status: verdict.status, error: ctx.scrub(verdict.error) });
-				return { kind: "sent", calls: 1 };
+				return { kind: "sent", calls };
 			case "retry":
-				return this.retryLater(row, null, verdict.status, ctx.scrub(verdict.error), verdict.retryAfterMs, now, 1);
+				return this.retryLater(row, null, verdict.status, ctx.scrub(verdict.error), verdict.retryAfterMs, now, calls);
 		}
 	}
 
@@ -721,11 +811,17 @@ export class TicketQueue {
 
 	list(limit = 50, covered: string[] | null = null): TicketSummary[] {
 		const n = Math.min(Math.max(Math.floor(limit) || 50, 1), TICKETS_LISTED);
-		const rows = this.sql.exec(`SELECT * FROM tickets ORDER BY updated_at DESC LIMIT ?`, TICKETS_LISTED).toArray() as unknown as TicketRow[];
-		return rows
-			.filter((row) => covered === null || covered.includes(String(row.mailbox).toLowerCase()))
-			.slice(0, n)
-			.map((row) => this.summary(row));
+		// The mailboxes are part of the query: rows the caller may not see must not use up the limit.
+		const rows = (
+			covered === null
+				? this.sql.exec(`SELECT * FROM tickets ORDER BY updated_at DESC LIMIT ?`, n)
+				: this.sql.exec(
+						`SELECT * FROM tickets WHERE LOWER(mailbox) IN (SELECT value FROM json_each(?)) ORDER BY updated_at DESC LIMIT ?`,
+						JSON.stringify(covered.map((m) => m.toLowerCase())),
+						n,
+					)
+		).toArray() as unknown as TicketRow[];
+		return rows.map((row) => this.summary(row));
 	}
 
 	summary(row: TicketRow): TicketSummary {
@@ -753,8 +849,8 @@ export class TicketQueue {
 	 * Try a failed ticket again: a create that may have reached the service
 	 * searches first. For a linked ticket, its failed replies are sent again.
 	 * A ticket that failed because no search could tell whether its issue
-	 * exists (its marker label is dropped) is created at once: the person was
-	 * asked to look first. Returns the ticket; `refused` when it cannot be tried
+	 * exists (`look_first`) is created at once: the person was asked to look
+	 * first. Returns the ticket; `refused` when it cannot be tried
 	 * again (its create was cleaned up); null when there is none (or it is not
 	 * the caller's to see).
 	 */
@@ -768,7 +864,7 @@ export class TicketQueue {
 				this.sql.exec(`UPDATE tickets SET last_error = ?, updated_at = ? WHERE id = ?`, TOO_OLD_REASON, now, id);
 				return { refused: TOO_OLD_REASON, ticket: this.summary(this.ticket(id)!) };
 			}
-			const searchFirst = Number(ticket.maybe_created) === 1 && ticket.last_error !== MARKER_DROPPED_REASON;
+			const searchFirst = Number(ticket.maybe_created) === 1 && Number(ticket.look_first) !== 1;
 			this.sql.exec(`UPDATE tickets SET state = ?, updated_at = ? WHERE id = ?`, searchFirst ? "searching" : "pending", now, id);
 			// A new window and a full set of attempts: the person asked for it.
 			this.sql.exec(
@@ -808,6 +904,8 @@ export class TicketQueue {
 			.exec(`SELECT * FROM ticket_jobs WHERE status = 'pending' AND COALESCE(window_at, created_at) < ?`, now - maxAgeMs)
 			.toArray() as unknown as TicketJobRow[];
 		for (const row of stale) {
+			// Failed a moment ago with its ticket: keep that reason, which is what a Retry of the ticket brings back.
+			if (this.job(row.id)?.status !== "pending") continue;
 			this.finish(row, "failed", now, { error: "Not sent within 3 days" });
 			if (row.kind === "create") this.failTicket(row.ticket_id, now, "Not created within 3 days");
 		}

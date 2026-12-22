@@ -327,7 +327,7 @@ export class ConnectorDO extends DurableObject<Env> {
 		}
 	}
 
-	/** One ticket request: only to the adapter's own hosts, no redirects, with the send timeout. */
+	/** One ticket request: only to the adapter's own hosts, with the send timeout. Redirects are the step's to follow. */
 	private async sendTicketRequest(type: AdapterType, secret: string, request: Request): Promise<{ status: number; headers: Headers; body: string }> {
 		if (!adapterHostAllowed(type, new URL(request.url).hostname, secret)) throw new HostNotAllowedError();
 		const response = await (this.deps.fetch ?? fetch)(request, { redirect: "manual", signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
@@ -735,8 +735,9 @@ export class ConnectorDO extends DurableObject<Env> {
 		}
 		const scrub = (text: string) => (secret ? String(text).split(secret).join("…") : String(text));
 		for (const item of listed) {
-			// Room for the registry read and a step's calls (Linear's "already exists" reads the issue back: two).
-			if (budget < 3) break;
+			// Room for the registry read and a step's calls: at most four (a search by label
+			// and one by text, each following a renamed repository's redirect).
+			if (budget < 5) break;
 			const row = this.tickets.job(item.id);
 			if (!row || row.status !== "pending" || Number(row.next_at) > Date.now()) continue;
 			// A reply waiting for its ticket, or a job that can only fail: no call.

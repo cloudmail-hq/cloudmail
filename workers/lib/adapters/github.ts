@@ -5,13 +5,16 @@
  * (Issues: read and write, on one repository), `Authorization: Bearer`.
  *   - create:  POST /repos/{owner}/{repo}/issues  {title, body, labels: [marker]}
  *   - search:  GET  /repos/{owner}/{repo}/issues?labels=<marker>&state=all
+ *              GET  /search/issues?q="<marker>" in:body repo:{owner}/{repo}
  *   - comment: POST /repos/{owner}/{repo}/issues/{number}/comments  {body}
  *   - check:   GET  /repos/{owner}/{repo}
  *
  * GitHub has no idempotency key, so the issue carries a marker: the label
  * `cm-<hash>` and a footer line in its body. After an ambiguous failure the
  * connection lists issues with that label (the issues list reads the
- * database, not the search index) before it creates again.
+ * database, not the search index) before it creates again. When none has it,
+ * GitHub's search looks for the footer line, for an issue whose label was
+ * taken off by hand.
  *
  * Limits: 80 content-creating requests a minute and 500 an hour; a primary
  * limit answers 403 or 429 with `x-ratelimit-remaining: 0` and
@@ -85,6 +88,16 @@ function issueFrom(value: unknown): RemoteTicket | null {
 	return { remoteId: String(issue.number), remoteKey: `#${issue.number}`, url: typeof issue.html_url === "string" ? issue.html_url : null };
 }
 
+/** The oldest issue in a list from GitHub (pull requests left out). */
+function firstIssue(list: unknown[]): SearchVerdict {
+	const issues = list
+		.filter((x) => x && typeof x === "object" && !("pull_request" in (x as object)))
+		.map(issueFrom)
+		.filter((x): x is RemoteTicket => x !== null)
+		.sort((a, b) => Number(a.remoteId) - Number(b.remoteId));
+	return issues[0] ? { kind: "found", ticket: issues[0] } : { kind: "none" };
+}
+
 /**
  * The issue named by an answer that did not parse (cut, or odd): its own
  * `html_url` ends with its number, and the issue's own fields come before any
@@ -144,16 +157,41 @@ export const githubAdapter: TicketAdapter = {
 				return { kind: "inconclusive", status, error: "GitHub's answer could not be read", retryAfterMs: null };
 			}
 			if (!Array.isArray(list)) return { kind: "inconclusive", status, error: "GitHub's answer was not a list", retryAfterMs: null };
-			const issues = list
-				.filter((x) => x && typeof x === "object" && !("pull_request" in (x as object)))
-				.map(issueFrom)
-				.filter((x): x is RemoteTicket => x !== null)
-				.sort((a, b) => Number(a.remoteId) - Number(b.remoteId));
-			return issues[0] ? { kind: "found", ticket: issues[0] } : { kind: "none" };
+			return firstIssue(list);
 		}
 		const error = errorText(body, status);
 		if (isRateLimit(status, h, body)) return { kind: "inconclusive", status, error, retryAfterMs: rateLimitWait(h) };
 		if (status === 401 || status === 403 || status === 404 || status === 410) return { kind: "auth", status, error };
+		return { kind: "inconclusive", status, error, retryAfterMs: retryAfterMs(h.get("retry-after")) };
+	},
+
+	searchText(secret: string, options: ConnectionOptions, marker: string): Request {
+		const repo = repoPath(options).slice("/repos/".length);
+		const q = `"${marker}" in:body repo:${repo} is:issue`;
+		return new Request(`${API}/search/issues?q=${encodeURIComponent(q)}&per_page=10`, { method: "GET", headers: headers(secret, false) });
+	},
+
+	parseSearchText(status: number, h: Headers, body: string, marker?: string): SearchVerdict {
+		if (status >= 200 && status < 300) {
+			let found: { incomplete_results?: unknown; items?: unknown };
+			try {
+				found = JSON.parse(body) as typeof found;
+			} catch {
+				return { kind: "inconclusive", status, error: "GitHub's answer could not be read", retryAfterMs: null };
+			}
+			if (!Array.isArray(found?.items)) return { kind: "inconclusive", status, error: "GitHub's answer was not a list", retryAfterMs: null };
+			// Search matches words loosely: only an issue whose text has the marker is ours.
+			const verdict = firstIssue(found.items.filter((x) => !!marker && String((x as { body?: unknown } | null)?.body ?? "").includes(marker)));
+			if (verdict.kind === "none" && found.incomplete_results === true) {
+				return { kind: "inconclusive", status, error: "GitHub's search did not finish", retryAfterMs: null };
+			}
+			return verdict;
+		}
+		const error = errorText(body, status);
+		if (isRateLimit(status, h, body)) return { kind: "inconclusive", status, error, retryAfterMs: rateLimitWait(h) };
+		// 401 is the token's fault; any other 4xx means this token cannot search here.
+		if (status === 401) return { kind: "auth", status, error };
+		if (status >= 400 && status < 500) return { kind: "none" };
 		return { kind: "inconclusive", status, error, retryAfterMs: retryAfterMs(h.get("retry-after")) };
 	},
 

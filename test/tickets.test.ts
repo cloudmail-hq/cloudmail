@@ -43,8 +43,10 @@ import { ConnectorDO, NOT_LISTED_REASON, NOT_NOTIFY_REASON, NOT_TICKETS_REASON, 
 import {
 	COMMENT_WAIT_MS,
 	MARKER_DROPPED_REASON,
+	OLD_PLACE_UNCHECKED_REASON,
 	SEARCH_SETTLE_MS,
 	TICKET_FAILED_REASON,
+	TICKETS_LISTED,
 	TICKET_JOBS_KEPT,
 	TOO_OLD_REASON,
 	WAIT_TIMEOUT_REASON,
@@ -107,6 +109,9 @@ describe("GitHub Issues adapter", () => {
 		for (const bad of ["", "ghp_short", "https://github.com", "token abc", LIN_KEY]) expect(checkAdapterSecret("github", bad).ok, bad).toBe(false);
 		expect(cleanConnectionOptions("github", { repo: "acme/support" })).toEqual({ ok: true, options: { repo: "acme/support" } });
 		expect(cleanConnectionOptions("github", { repo: "https://github.com/acme/support.git" })).toEqual({ ok: true, options: { repo: "acme/support" } });
+		// Another service's option is refused, not dropped: on Telegram "none of ours" would unpair the chat.
+		expect(cleanConnectionOptions("telegram", { repo: "acme/support" }).ok).toBe(false);
+		expect(cleanConnectionOptions("telegram", { chatId: "123" })).toEqual({ ok: true, options: { chatId: "123" } });
 		for (const bad of [{}, { repo: "acme" }, { repo: "acme/support/x" }, { repo: "-acme/x" }, { repo: "acme/.." }]) {
 			expect(cleanConnectionOptions("github", bad).ok, JSON.stringify(bad)).toBe(false);
 		}
@@ -234,6 +239,12 @@ describe("ids", () => {
 		expect(parseReferences('["<x@a>","y@b","x@a"]')).toEqual(["x@a", "y@b"]);
 		expect(parseReferences("<x@a> <y@b>")).toEqual(["x@a", "y@b"]);
 		expect(ticketText("Thanks!\n\n> old\n> older")).toBe("Thanks!");
+		// Answers written between the quotes are the sender's own words.
+		expect(ticketText("First answer\n> Question\nSecond answer")).toBe("First answer\n\nSecond answer");
+		expect(ticketText("Yes\n\nOn Mon, Dec 21, 2026 at 10:00 AM ann@acme.com wrote:\n> old")).toBe("Yes");
+		expect(ticketText("Hi\n\n-----Original Message-----\nFrom: Ann\nold text")).toBe("Hi");
+		// An address in angle brackets is not a tag.
+		expect(ticketText("Contact <a@example.com> please")).toBe("Contact <a@example.com> please");
 		expect(ticketText("<p>Hi &amp; thanks</p><blockquote>old</blockquote>")).toBe("Hi & thanks");
 		expect(ticketText("x".repeat(30_000)).length).toBe(20_000);
 	});
@@ -357,21 +368,26 @@ describe("preview adapters", () => {
 // ── The ticket queue in ConnectorDO ────────────────────────────────
 
 interface Issue {
+	repo: string;
 	number: number;
 	labels: string[];
 	title: string;
 	body: string;
 }
 
-/** A fake GitHub that remembers issues and comments, so a search finds what a create made. */
+/** A fake GitHub that remembers issues and comments per repository, so a search finds what a create made. */
 function fakeGitHub(opts: { dropLabels?: boolean; public?: boolean } = {}) {
 	const issues: Issue[] = [];
-	const comments: { issue: number; body: string }[] = [];
+	const comments: { repo: string; issue: number; body: string }[] = [];
+	/** Repositories the token can reach. */
+	const repos = new Set(["acme/support"]);
+	/** Old name → new name: GitHub answers the old one with a redirect. */
+	const renamed = new Map<string, string>();
 	/** An issue as GitHub answers it: its own fields first, the body repeated in full, then nested objects. */
 	const issueJson = (i: Issue) => ({
-		url: `https://api.github.com/repos/acme/support/issues/${i.number}`,
-		repository_url: "https://api.github.com/repos/acme/support",
-		html_url: `https://github.com/acme/support/issues/${i.number}`,
+		url: `https://api.github.com/repos/${i.repo}/issues/${i.number}`,
+		repository_url: `https://api.github.com/repos/${i.repo}`,
+		html_url: `https://github.com/${i.repo}/issues/${i.number}`,
 		id: 9000 + i.number,
 		number: i.number,
 		title: i.title,
@@ -382,25 +398,38 @@ function fakeGitHub(opts: { dropLabels?: boolean; public?: boolean } = {}) {
 	});
 	const respond = async (req: Request, body: string): Promise<Response> => {
 		const url = new URL(req.url);
-		if (req.method === "POST" && url.pathname === "/repos/acme/support/issues") {
+		if (req.method === "GET" && url.pathname === "/search/issues") {
+			const m = /^"([^"]+)" in:body repo:(\S+) is:issue$/.exec(url.searchParams.get("q") ?? "");
+			if (!m || !repos.has(m[2]!)) return Response.json({ message: "Validation Failed" }, { status: 422 });
+			const items = issues.filter((i) => i.repo === m[2] && i.body.includes(m[1]!)).map(issueJson);
+			return Response.json({ total_count: items.length, incomplete_results: false, items });
+		}
+		const path = /^\/repos\/([^/]+\/[^/]+)(\/.*)?$/.exec(url.pathname);
+		const repo = path?.[1] ?? "";
+		const rest = path?.[2] ?? "";
+		const now = renamed.get(repo);
+		if (now) return new Response("", { status: req.method === "GET" ? 301 : 307, headers: { location: `https://api.github.com/repos/${now}${rest}${url.search}` } });
+		if (!repos.has(repo)) return Response.json({ message: "Not Found" }, { status: 404 });
+		if (req.method === "POST" && rest === "/issues") {
 			const input = JSON.parse(body) as { title: string; body: string; labels: string[] };
 			// GitHub drops labels on a new issue, without an error, when the account cannot push.
-			const issue = { number: issues.length + 1, labels: opts.dropLabels ? [] : input.labels, title: input.title, body: input.body };
+			const number = issues.filter((i) => i.repo === repo).length + 1;
+			const issue = { repo, number, labels: opts.dropLabels ? [] : input.labels, title: input.title, body: input.body };
 			issues.push(issue);
 			return Response.json(issueJson(issue), { status: 201 });
 		}
-		if (req.method === "GET" && url.pathname === "/repos/acme/support/issues") {
+		if (req.method === "GET" && rest === "/issues") {
 			const label = url.searchParams.get("labels");
-			return Response.json(issues.filter((i) => i.labels.includes(label!)).map(issueJson));
+			return Response.json(issues.filter((i) => i.repo === repo && i.labels.includes(label!)).map(issueJson));
 		}
-		const m = /^\/repos\/acme\/support\/issues\/(\d+)\/comments$/.exec(url.pathname);
+		const m = /^\/issues\/(\d+)\/comments$/.exec(rest);
 		if (req.method === "POST" && m) {
-			comments.push({ issue: Number(m[1]), body: (JSON.parse(body) as { body: string }).body });
+			comments.push({ repo, issue: Number(m[1]), body: (JSON.parse(body) as { body: string }).body });
 			return Response.json({ id: 1000 + comments.length, html_url: "https://github.com/x" }, { status: 201 });
 		}
-		if (req.method === "GET" && url.pathname === "/repos/acme/support") {
+		if (req.method === "GET" && rest === "") {
 			return Response.json({
-				full_name: "acme/support",
+				full_name: repo,
 				has_issues: true,
 				private: !opts.public,
 				permissions: { admin: false, maintain: false, push: !opts.dropLabels, triage: false, pull: true },
@@ -408,7 +437,7 @@ function fakeGitHub(opts: { dropLabels?: boolean; public?: boolean } = {}) {
 		}
 		return new Response("not found", { status: 404 });
 	};
-	return { issues, comments, respond };
+	return { issues, comments, repos, renamed, respond };
 }
 
 /** A fake Linear that remembers issues by their client-chosen id. */
@@ -551,7 +580,7 @@ async function makeTickets(
 	/** Make every waiting job due now, as if its time came. */
 	const dueNow = () => db.exec("UPDATE ticket_jobs SET next_at = 0 WHERE status = 'pending'");
 	const creates = () => sent.filter((s) => s.method === "POST" && /\/issues$/.test(s.url)).length;
-	const searches = () => sent.filter((s) => s.method === "GET" && /\/issues\?/.test(s.url)).length;
+	const searches = () => sent.filter((s) => s.method === "GET" && /\/repos\/.*\/issues\?/.test(s.url)).length;
 	const subrequests = () => calls.registry + calls.locked + calls.owner + calls.key + calls.fetch;
 	const resetCalls = () => {
 		for (const k of Object.keys(calls) as (keyof typeof calls)[]) calls[k] = 0;
@@ -751,9 +780,8 @@ describe("review fixes", () => {
 		await c.object.alarm();
 		// The first create shows the label was dropped.
 		expect(c.tickets()[0]!.state).toBe("linked");
-		// The next one's answer is lost after GitHub made it.
-		c.script.push(async (_req, _body, fallback) => {
-			await fallback();
+		// The next one's answer is lost, and GitHub's search shows no issue (it may only be late).
+		c.script.push(async () => {
 			throw new Error("timeout");
 		});
 		await c.object.enqueueTicket([ev({ emailId: "e2", messageId: "b1@x" })]);
@@ -764,12 +792,12 @@ describe("review fixes", () => {
 		const second = c.tickets()[1]!;
 		expect(second).toMatchObject({ state: "failed", last_error: MARKER_DROPPED_REASON });
 		await c.object.alarm();
-		expect(c.github.issues).toHaveLength(2);
+		expect(c.github.issues).toHaveLength(1);
 		// The person looked and pressed Retry: it creates, without another search.
 		const searchesBefore = c.searches();
 		await c.object.retryTicket(second.id, null);
 		expect(c.searches()).toBe(searchesBefore);
-		expect(c.github.issues).toHaveLength(3);
+		expect(c.github.issues).toHaveLength(2);
 	});
 
 	it("forgets that labels were dropped once the connection gets a new token or repository", async () => {
@@ -843,6 +871,178 @@ describe("review fixes", () => {
 		expect(JSON.stringify(openApiDocument)).not.toMatch(/"linear"|Linear:/);
 	});
 });
+
+describe("a ticket stays in the repository it was created in", () => {
+	/** Point the connection at another repository, as Settings does: a new revision. */
+	const move = (c: Awaited<ReturnType<typeof makeTickets>>, repo: string) => {
+		c.state.conn = { ...c.state.conn, options: { repo }, updatedAt: "2026-12-21T01:00:00.000Z" };
+	};
+	const reply = (over: Partial<TicketEvent> = {}) => ev({ emailId: "e2", messageId: "a2@x", inReplyTo: "a1@shop.example.com", text: "My address is 1 Main St", ...over });
+
+	it("posts a reply on the issue's own repository after the connection moved, never on the same number elsewhere", async () => {
+		const c = await makeTickets();
+		c.github.repos.add("acme/public-site");
+		await c.object.enqueueTicket([ev()]);
+		await c.object.alarm();
+		// Somebody else's issue #1 in the other repository.
+		c.github.issues.push({ repo: "acme/public-site", number: 1, labels: [], title: "Unrelated", body: "" });
+		move(c, "acme/public-site");
+		await c.object.enqueueTicket([reply()]);
+		await c.object.alarm();
+		expect(c.github.comments).toEqual([expect.objectContaining({ repo: "acme/support", issue: 1 })]);
+		// A new conversation goes where the connection points now.
+		await c.object.enqueueTicket([ev({ emailId: "e3", messageId: "b1@x" })]);
+		await c.object.alarm();
+		expect(c.github.issues.map((i) => `${i.repo}#${i.number}`)).toEqual(["acme/support#1", "acme/public-site#1", "acme/public-site#2"]);
+	});
+
+	it("fails only that reply when the credential cannot reach the old repository, and keeps the connection working", async () => {
+		const c = await makeTickets();
+		await c.object.enqueueTicket([ev()]);
+		await c.object.alarm();
+		c.github.repos.delete("acme/support");
+		c.github.repos.add("acme/new");
+		move(c, "acme/new");
+		await c.object.enqueueTicket([reply(), ev({ emailId: "e3", messageId: "b1@x" })]);
+		await c.object.alarm();
+		expect(c.github.comments).toHaveLength(0);
+		expect(c.jobs().find((j) => j.kind === "comment")).toMatchObject({ status: "failed", last_error: expect.stringContaining("acme/support") });
+		expect(c.pauses).toHaveLength(0);
+		expect(c.github.issues.at(-1)).toMatchObject({ repo: "acme/new", number: 1 });
+		// In the connection's own repository the same answer still pauses it.
+		c.github.repos.delete("acme/new");
+		await c.object.enqueueTicket([ev({ emailId: "e4", messageId: "c1@x" })]);
+		await c.object.alarm();
+		expect(c.pauses).toHaveLength(1);
+	});
+
+	it("looks for an unclear create where it was sent, and asks a person when it can no longer look there", async () => {
+		for (const reachable of [true, false]) {
+			const c = await makeTickets();
+			c.script.push(async (_req, _body, fallback) => {
+				await fallback();
+				throw new Error("timeout");
+			});
+			await c.object.enqueueTicket([ev()]);
+			await c.object.alarm();
+			c.github.repos.add("acme/new");
+			if (!reachable) c.github.repos.delete("acme/support");
+			move(c, "acme/new");
+			c.dueNow();
+			await c.object.alarm();
+			expect(c.github.issues).toHaveLength(1);
+			if (reachable) {
+				expect(c.tickets()[0]).toMatchObject({ state: "linked", remote_key: "#1" });
+				continue;
+			}
+			expect(c.tickets()[0]).toMatchObject({ state: "failed", last_error: OLD_PLACE_UNCHECKED_REASON("acme/support") });
+			expect(c.pauses).toHaveLength(0);
+			// The person looked and pressed Retry: it opens where the connection points now.
+			expect(await c.object.retryTicket(c.tickets()[0]!.id, null)).toMatchObject({ state: "linked" });
+			expect(c.github.issues.at(-1)).toMatchObject({ repo: "acme/new" });
+		}
+	});
+
+	it("follows a renamed repository's redirect to the same issue, and no redirect to another host", async () => {
+		const c = await makeTickets();
+		await c.object.enqueueTicket([ev()]);
+		await c.object.alarm();
+		c.github.repos.add("acme/helpdesk");
+		c.github.renamed.set("acme/support", "acme/helpdesk");
+		move(c, "acme/helpdesk");
+		await c.object.enqueueTicket([reply()]);
+		await c.object.alarm();
+		expect(c.github.comments).toEqual([expect.objectContaining({ repo: "acme/helpdesk", issue: 1 })]);
+		expect(c.github.comments[0]!.body).toContain("1 Main St");
+		c.script.push(async () => new Response("", { status: 307, headers: { location: "https://evil.example/x" } }));
+		await c.object.enqueueTicket([reply({ emailId: "e3", messageId: "a3@x" })]);
+		await c.object.alarm();
+		expect(c.sent.some((s) => s.url.includes("evil.example"))).toBe(false);
+	});
+});
+
+describe("second review round", () => {
+	it("finds an issue whose marker label was taken off by the marker in its text", async () => {
+		const c = await makeTickets();
+		c.script.push(async (_req, _body, fallback) => {
+			await fallback();
+			throw new Error("timeout");
+		});
+		await c.object.enqueueTicket([ev()]);
+		await c.object.alarm();
+		c.github.issues[0]!.labels = [];
+		c.db.exec("UPDATE tickets SET create_sent_at = 0");
+		c.dueNow();
+		await c.object.alarm();
+		expect(c.tickets()[0]).toMatchObject({ state: "linked", remote_key: "#1" });
+		expect(c.creates()).toBe(1);
+	});
+
+	it("reads GitHub's text search: only issues with the marker count, and an unfinished search is no answer", () => {
+		const h = new Headers();
+		const answer = (items: unknown[], incomplete = false) => JSON.stringify({ incomplete_results: incomplete, items });
+		const ours = { number: 7, body: "x <sub>CloudMail cm-1</sub>" };
+		expect(githubAdapter.parseSearchText!(200, h, answer([{ number: 3, body: "cm 1" }, ours]), "cm-1")).toMatchObject({ kind: "found", ticket: { remoteId: "7" } });
+		expect(githubAdapter.parseSearchText!(200, h, answer([{ number: 3, body: "other" }]), "cm-1")).toEqual({ kind: "none" });
+		expect(githubAdapter.parseSearchText!(200, h, answer([], true), "cm-1").kind).toBe("inconclusive");
+		// A token that cannot search leaves the label's answer standing; a rate limit or an outage waits.
+		expect(githubAdapter.parseSearchText!(422, h, "{}", "cm-1")).toEqual({ kind: "none" });
+		expect(githubAdapter.parseSearchText!(403, new Headers({ "retry-after": "30" }), "{}", "cm-1")).toMatchObject({ kind: "inconclusive", retryAfterMs: 30_000 });
+		expect(githubAdapter.parseSearchText!(502, h, "", "cm-1").kind).toBe("inconclusive");
+	});
+
+	it("remembers that a create's label would be dropped after the token is replaced", async () => {
+		const c = await makeTickets({ dropLabels: true });
+		await c.object.checkTickets();
+		c.script.push(async () => {
+			throw new Error("timeout");
+		});
+		await c.object.enqueueTicket([ev()]);
+		await c.object.alarm();
+		c.ghOpts.dropLabels = false;
+		c.state.conn = { ...c.state.conn, updatedAt: "2026-12-21T01:00:00.000Z" };
+		c.db.exec("UPDATE tickets SET create_sent_at = 0");
+		c.dueNow();
+		await c.object.alarm();
+		expect(c.tickets()[0]).toMatchObject({ state: "failed", last_error: MARKER_DROPPED_REASON });
+	});
+
+	it("lists the caller's tickets even when 200 newer ones belong to a mailbox it no longer covers", async () => {
+		const c = await makeTickets();
+		await c.object.enqueueTicket([ev()]);
+		await c.object.alarm();
+		const later = Date.now() + 60_000;
+		for (let i = 0; i < TICKETS_LISTED + 5; i++) {
+			c.db.exec(
+				`INSERT INTO tickets (id, scope, mailbox, state, marker, client_id, create_job_id, created_at, updated_at) VALUES ('tkt_n${i}', 's', 'sales@acme.com', 'linked', 'cm-x', 'x', 'new:${i}', ${later}, ${later})`,
+			);
+		}
+		expect((await c.object.listTickets(50, ["Support@acme.com"])).map((t) => t.mailbox)).toEqual(["support@acme.com"]);
+		expect(await c.object.listTickets(50, null)).toHaveLength(50);
+		expect(await c.object.listTickets(50, [])).toEqual([]);
+	});
+
+	it("keeps the ticket's reason on replies that expired with it, so Retry sends them too", async () => {
+		const c = await makeTickets();
+		c.script.push(async () => new Response("down", { status: 503 }));
+		await c.object.enqueueTicket([ev(), reply2()]);
+		await c.object.alarm();
+		c.db.exec(`UPDATE ticket_jobs SET created_at = created_at - ${4 * 24 * 60 * 60_000}`);
+		await c.object.alarm();
+		expect(c.jobs().find((j) => j.kind === "comment")).toMatchObject({ status: "failed", last_error: TICKET_FAILED_REASON });
+		c.db.exec("UPDATE tickets SET create_sent_at = 0");
+		await c.object.retryTicket(c.tickets()[0]!.id, null);
+		for (let i = 0; i < 3; i++) {
+			c.dueNow();
+			await c.object.alarm();
+		}
+		expect(c.github.comments).toHaveLength(1);
+	});
+});
+
+function reply2() {
+	return ev({ emailId: "e2", messageId: "a2@x", inReplyTo: "a1@shop.example.com" });
+}
 
 describe("no duplicates on GitHub", () => {
 	it("after an ambiguous failure, finds the issue by its marker and never creates a second", async () => {

@@ -570,7 +570,8 @@ func (c *Client) ListConnectionTickets(ctx context.Context, id string, limit int
 
 // RetryConnectionTicket tries a failed ticket again now; for a linked one, it
 // sends the replies that failed again. The server looks for an issue a
-// failed attempt may have made first, so it never opens a second one.
+// failed attempt may have made first, unless its last error says that cannot
+// be checked: then look in the repository before retrying.
 func (c *Client) RetryConnectionTicket(ctx context.Context, id, ticketID string) (*Ticket, error) {
 	if err := requireID("connection", id); err != nil {
 		return nil, err

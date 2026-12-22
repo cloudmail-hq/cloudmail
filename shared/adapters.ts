@@ -239,6 +239,11 @@ export function optionsLiftPause(options: ConnectionOptions | undefined): boolea
 /** Keep only the options an adapter uses, checked; anything else is dropped. */
 export function cleanConnectionOptions(type: AdapterType, raw: unknown): { ok: true; options: ConnectionOptions } | { ok: false; error: string } {
 	const input = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+	// Options are replaced as a whole, so another service's option must not pass as
+	// "none of ours": on Telegram that would unpair the chat.
+	for (const [key, owner] of [["repo", "github"], ["teamId", "linear"]] as const) {
+		if (input[key] !== undefined && type !== owner) return { ok: false, error: `${ADAPTERS[type].label} has no "${key}" option` };
+	}
 	if (type === "github") {
 		const repo = typeof input.repo === "string" ? input.repo.trim().replace(/^https:\/\/github\.com\//i, "").replace(/(\.git)?\/?$/, "") : "";
 		if (!repo) return { ok: false, error: "GitHub Issues needs the repository, as owner/name" };

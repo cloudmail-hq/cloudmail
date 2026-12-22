@@ -50,6 +50,30 @@ a change to what a licence covers.
 
 ### Added
 
+- **Open a GitHub issue from an email.** A new integration, GitHub Issues,
+  and a new rule action, "Create ticket" (`create_ticket:<connection-id>`).
+  A new conversation opens one issue in the repository you pick, and each
+  reply to it is added to that issue as a comment. Copies of a group message
+  make one issue, not one per member. If GitHub does not answer clearly
+  whether it made an issue, CloudMail looks for it before trying again, so
+  you do not get the same issue twice. Install it under Settings →
+  Integrations, then connect a repository with a fine-grained access token
+  that can read and write its issues. "Test" only checks the token and the
+  repository; it opens nothing, and it warns when the repository is public
+  or the token cannot set labels.
+- "Create ticket" never acts on automated mail, mailing lists or mail from
+  GitHub, Linear, Jira and Zendesk, whatever the rule's own "Unless"
+  conditions say, so a ticket system's email cannot open a ticket of its own.
+  The action works on rules for received mail and replies, not on rules for
+  sent, bounced or opened mail.
+- `GET /api/v1/connections/{id}/tickets` lists a connection's recent tickets,
+  and `POST /api/v1/connections/{id}/tickets/{ticketId}/retry` tries a failed
+  one again. Also in the app (Recent tickets), the CLI
+  (`cloudmail connection tickets` and `retry-ticket`, `--repo` on
+  `connection create`), the SDKs and the MCP tools `list_connection_tickets`
+  and `retry_ticket`.
+- A Linear adapter is built but not yet enabled; Jira and Zendesk follow. They
+  are turned on once each has been checked against the real service.
 - The API returns each held attachment's `disposition` and `content_id`, and
   `GET /api/v1/mailboxes/:mailbox/approvals/:id/messages/:m/attachments/:a`
   downloads one while the approval is pending or failed.
@@ -76,33 +100,6 @@ a change to what a licence covers.
 
   Nothing changes in how the app works, and there is nothing to do after the
   update.
-
-### Added
-
-- **Open a GitHub issue from an email.** A new integration, GitHub Issues,
-  and a new rule action, "Create ticket" (`create_ticket:<connection-id>`).
-  A new conversation opens one issue in the repository you pick, and each
-  reply to it is added to that issue as a comment. Copies of a group message
-  make one issue, not one per member. If GitHub does not answer clearly
-  whether it made an issue, CloudMail looks for it before trying again, so
-  you do not get the same issue twice. Install it under Settings →
-  Integrations, then connect a repository with a fine-grained access token
-  that can read and write its issues. "Test" only checks the token and the
-  repository; it opens nothing, and it warns when the repository is public
-  or the token cannot set labels.
-- "Create ticket" never acts on automated mail, mailing lists or mail from
-  GitHub, Linear, Jira and Zendesk, whatever the rule's own "Unless"
-  conditions say, so a ticket system's email cannot open a ticket of its own.
-  The action works on rules for received mail and replies, not on rules for
-  sent, bounced or opened mail.
-- `GET /api/v1/connections/{id}/tickets` lists a connection's recent tickets,
-  and `POST /api/v1/connections/{id}/tickets/{ticketId}/retry` tries a failed
-  one again. Also in the app (Recent tickets), the CLI
-  (`cloudmail connection tickets` and `retry-ticket`, `--repo` on
-  `connection create`), the SDKs and the MCP tools `list_connection_tickets`
-  and `retry_ticket`.
-- A Linear adapter is built but not yet enabled; Jira and Zendesk follow. They
-  are turned on once each has been checked against the real service.
 
 ## 1.31.1 - 2026-12-21
 

@@ -69,7 +69,14 @@ export interface TicketAdapter {
 	parseCreate(status: number, headers: Headers, body: string, ctx?: { marker: string }): TicketVerdict;
 	/** `search` adapters: find the issue carrying this marker. */
 	search?(secret: string, options: ConnectionOptions, marker: string): Request;
-	parseSearch?(status: number, headers: Headers, body: string): SearchVerdict;
+	parseSearch?(status: number, headers: Headers, body: string, marker?: string): SearchVerdict;
+	/**
+	 * `search` adapters: find the issue by the marker in its text, for when the
+	 * label is gone. A token that cannot search answers `none`: the label's
+	 * "none" stands.
+	 */
+	searchText?(secret: string, options: ConnectionOptions, marker: string): Request;
+	parseSearchText?(status: number, headers: Headers, body: string, marker?: string): SearchVerdict;
 	/** `client_id` adapters: read the issue that already exists. */
 	readBack?(secret: string, options: ConnectionOptions, clientId: string): Request;
 	parseReadBack?(status: number, headers: Headers, body: string): TicketVerdict;

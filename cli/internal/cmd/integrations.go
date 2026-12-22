@@ -749,8 +749,9 @@ func connectionRetryTicket(a *App) *cobra.Command {
 		Short: "Try a failed ticket again now",
 		Long: strings.TrimSpace(`
 Try a failed ticket again now. If an earlier try may have opened the issue, it is
-looked for first, so this never opens a second one. For a linked ticket, the
-replies that failed are added again. Ticket ids come from ` + "`cloudmail connection tickets`" + `.`),
+looked for first. The exception: when its error says CloudMail cannot check for a
+duplicate, look in the repository before you retry, because that retry opens a
+new issue. For a linked ticket, the replies that failed are added again. Ticket ids come from ` + "`cloudmail connection tickets`" + `.`),
 		Args: cobra.ExactArgs(2),
 		RunE: func(c *cobra.Command, args []string) error {
 			t, err := a.Client.RetryConnectionTicket(a.Ctx(c), args[0], args[1])

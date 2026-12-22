@@ -574,7 +574,7 @@ function ConnectionRow({ connection, adapter, isAdmin }: { connection: Connectio
 				</form>
 			)}
 
-			{changingOptions && <OptionsEditor connection={connection} fields={fields} onDone={() => setChangingOptions(false)} />}
+			{changingOptions && <OptionsEditor connection={connection} fields={fields} onDone={() => setChangingOptions(false)} onSaved={() => setTestResult(null)} />}
 
 			{showDeliveries && (tickets ? <Tickets connectionId={connection.id} /> : <Deliveries connectionId={connection.id} />)}
 		</li>
@@ -622,7 +622,18 @@ function OptionFields({
 }
 
 /** Change a ticket connection's settings (another repository). Lifts a pause the old one caused. */
-function OptionsEditor({ connection, fields, onDone }: { connection: Connection; fields: AdapterOptionField[]; onDone: () => void }) {
+function OptionsEditor({
+	connection,
+	fields,
+	onDone,
+	onSaved,
+}: {
+	connection: Connection;
+	fields: AdapterOptionField[];
+	onDone: () => void;
+	/** The settings changed: a test result shown for the old ones no longer holds. */
+	onSaved: () => void;
+}) {
 	const update = useUpdateConnection();
 	const [options, setOptions] = useState<ConnectionOptions>(() => ({ ...connection.options }));
 	const [error, setError] = useState<string | null>(null);
@@ -636,6 +647,7 @@ function OptionsEditor({ connection, fields, onDone }: { connection: Connection;
 			{
 				onSuccess: () => {
 					toast.success("Saved");
+					onSaved();
 					onDone();
 				},
 				onError: (err) => setError(errorMessage(err, "Couldn't save it.")),

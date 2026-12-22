@@ -173,7 +173,9 @@ export function ruleMessageForRow(ctx: DurableObjectState, row: EmailRow, mailbo
  * mail in Spam or Trash. Notifications and tickets: failed authentication,
  * and mail in Spam or Trash. A preview should not promise what never happens.
  */
-function withoutRefusedForwards(outcome: RuleOutcome, message: RuleMessage, folder: string): RuleOutcome {
+function withoutRefusedForwards(outcome: RuleOutcome, message: RuleMessage, currentFolder: string): RuleOutcome {
+	// Delivery files the message first, so a rule that bins it opens no ticket for it.
+	const folder = outcome.folder ?? currentFolder;
 	const unwanted = message.auth === "fail" || folder === Folders.SPAM || folder === Folders.TRASH;
 	const forwardRefused = unwanted || (message.headers ?? {})[FORWARDED_HEADER.toLowerCase()] !== undefined;
 	if (!forwardRefused) return outcome;

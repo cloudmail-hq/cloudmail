@@ -197,7 +197,7 @@ The Capability column names what the session needs. A plain word such as `read` 
 | `test_connection` | Send a sample notification through a connection now and report what the service answered; for GitHub Issues, only check the token and repository | `webhooks:manage`; see below |
 | `pair_connection` | Telegram: list the chats that messaged the bot, or pair one; nothing is sent until a chat is paired | `webhooks:manage`; see below |
 | `list_connection_tickets` | Recent tickets a GitHub Issues connection opened: state, issue key and link, last error, replies added | `webhooks:manage`; see below |
-| `retry_ticket` | Try a failed ticket again (it looks for the issue first, so it never opens a second one) | `webhooks:manage`; see below |
+| `retry_ticket` | Try a failed ticket again (it looks for the issue first, unless its error says to check the repository by hand) | `webhooks:manage`; see below |
 | `delete_connection` | Delete a connection; rules that use it stop | `webhooks:manage`; see below |
 | `create_agent_inbox` | New mailbox for an agent, with a token confined to it (secret shown once) | admin + `mailboxes:manage` |
 | `list_agent_inboxes` | Agent inboxes with send mode, allowed recipients and time left | admin + `mailboxes:manage` |
