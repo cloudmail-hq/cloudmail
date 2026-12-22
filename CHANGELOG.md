@@ -49,8 +49,9 @@ a change to what a licence covers.
 - The API returns each held attachment's `disposition` and `content_id`, and
   `GET /api/v1/mailboxes/:mailbox/approvals/:id/messages/:m/attachments/:a`
   downloads one while the approval is pending or failed.
-  `cloudmail approval attachment`, `client.approvals.attachment()` in the
-  TypeScript SDK and `approvals.attachment()` in the Python SDK do the same.
+  The CLI command is `cloudmail approval attachment`. The TypeScript and
+  Python SDK source trees also include `approvals.attachment()`; SDK packages
+  are published separately from the app.
 
 ## 1.31.2 - 2026-12-21 [security]
 
