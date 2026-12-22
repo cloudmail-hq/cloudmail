@@ -393,12 +393,12 @@ describe("approvals routes", () => {
 
 		// The cross-mailbox list uses the same per-mailbox signing context.
 		const across = (await (await h.request("/api/v1/approvals", { cookie })).json()) as typeof list;
-		const fromAcross = across.approvals.find((a) => a.id === id)!.messages[0]!.attachments[0]!.sig;
-		expect(fromAcross).toBe(sig);
+		const fromAcross = across.approvals.find((a) => a.id === id)!.messages[0]!.attachments[0]!.sig!;
 
-		// No cookie, as from the sandboxed frame.
+		// Exercise the cross-mailbox URL without a cookie. Two valid reads need
+		// not issue identical signatures if their expiry windows differ.
 		const mb = encodeURIComponent(SUPPORT.toLowerCase());
-		const signed = await h.request(`/held/${mb}/${id}/0/0?sig=${encodeURIComponent(sig)}`);
+		const signed = await h.request(`/held/${mb}/${id}/0/0?sig=${encodeURIComponent(fromAcross)}`);
 		expect(signed.status).toBe(200);
 		expect(signed.headers.get("content-type")).toBe("image/png");
 		expect(signed.headers.get("content-disposition")).toBe("inline");

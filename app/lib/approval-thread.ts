@@ -9,6 +9,7 @@
 
 import { bareMessageId } from "shared/message-ids";
 import { Folders } from "shared/folders";
+import { stripTrackingPixelsForDisplay } from "shared/tracking-inject";
 import type { HeldMessage, SendApproval } from "~/services/api";
 import type { Attachment, Email } from "~/types";
 import { cidImageSources } from "./cid-images";
@@ -102,7 +103,8 @@ export function listedHeldFiles(message: HeldMessage, email: Email) {
 
 /** A held message's drawn `cid:` images as attachments served by the approval route. */
 function heldInlineParts(approvalId: string, message: HeldMessage, index: number, mailboxId: string): Attachment[] {
-	const drawn = new Set(cidImageSources(message.html).map((src) => src.id));
+	if (!message.attachments.length || !message.html) return [];
+	const drawn = new Set(cidImageSources(stripTrackingPixelsForDisplay(message.html)).map((src) => src.id));
 	const out: Attachment[] = [];
 	message.attachments.forEach((a, i) => {
 		const cid = normalizeContentId(a.content_id);

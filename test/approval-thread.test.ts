@@ -160,6 +160,14 @@ describe("heldAsEmail", () => {
 		expect(listedHeldFiles(message, email)).toEqual([]);
 	});
 
+	it("lists the filename when its only CID image is removed from the displayed body", () => {
+		const message = { ...held, html: '<img data-tt-open src = cid:chart@x>', attachments: [image] };
+		const email = heldAsEmail(approval, message, 0, "sales@example.com");
+		const prepared = prepareEmailHtml(email.body, { mailboxId: "sales@example.com", emailId: email.id, attachments: email.attachments, allowRemoteImages: false });
+		expect(prepared.html).toBe("");
+		expect(listedHeldFiles(message, email)).toEqual([image]);
+	});
+
 	it("keeps parts listed when a CID occurs only in text, a comment, or an unrelated attribute", () => {
 		const message = { ...held, html: `cid:chart@x <!-- <img src=cid:chart@x> --><img alt=' src="cid:chart@x"' src="data:,">`, attachments: [image] };
 		const email = heldAsEmail(approval, message, 0, "sales@example.com");
