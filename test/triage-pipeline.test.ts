@@ -200,8 +200,9 @@ describe("classification", () => {
 		customLabel("Bug reports", "Customer bug reports");
 		store({ id: "m1" });
 		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-		// Scanner fails closed; nothing is labelled, nothing throws.
-		expect(await run("m1", fakeAi({ throws: true }).env)).toBe("injection");
+		// Unscanned mail is not classified: nothing is labelled, nothing throws,
+		// and the outcome says the model failed, so the queue tries again.
+		expect(await run("m1", fakeAi({ throws: true }).env)).toBe("model_failed");
 		spy.mockRestore();
 		expect(labelsOf("m1")).toEqual([]);
 		expect(folderOf("m1")).toBe("inbox");
@@ -609,6 +610,32 @@ describe("post-ingest queue (shared alarm job with summaries)", () => {
 		await drainTriageQueue(fakeAi().env, stubFor(ctx), queue(), settings());
 		expect(triage.pendingTriageCount(ctx)).toBe(0);
 		expect(labelsOf("q6")).toEqual([{ name: "Bug reports", source: "ai" }]);
+	});
+
+	it("retries a message whose injection scan failed, and never files it as an attack", async () => {
+		customLabel("Bug reports", "Customer bug reports");
+		store({ id: "s1" });
+		triage.enqueueTriage(ctx, "s1", "founder@example.org");
+		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+		let scannerUp = false;
+		const run = vi.fn(async (model: string, input: Record<string, any>) => {
+			if (isTriageCall(model, input)) return { response: { labels: input.response_format.json_schema.properties.labels.items.enum.slice(0, 1) } };
+			if (!scannerUp) throw new Error("scanner down");
+			return { response: "NO" };
+		});
+		const env = { AI: { run } as unknown as Ai };
+		await drainTriageQueue(env, stubFor(ctx), queue(), settings());
+		// Nothing was classified on an unscanned message, and it is still queued.
+		expect(run.mock.calls.filter((c) => isTriageCall(c[0], c[1]))).toHaveLength(0);
+		expect(stateOf("s1")).toBeNull();
+		expect(triage.pendingTriageCount(ctx)).toBe(1);
+
+		scannerUp = true;
+		await drainTriageQueue(env, stubFor(ctx), queue(), settings());
+		spy.mockRestore();
+		expect(stateOf("s1")).toBe("done");
+		expect(labelsOf("s1")).toEqual([{ name: "Bug reports", source: "ai" }]);
+		expect(triage.pendingTriageCount(ctx)).toBe(0);
 	});
 
 	it("retries a model failure, then gives up", async () => {

@@ -38,7 +38,7 @@ import {
 import { Folders } from "../../shared/folders";
 import { headerValue, parseStoredHeaders } from "../../shared/headers";
 import { parseStoredMailboxSettings, type ResolvedMailboxSettings } from "../../shared/mailbox-settings";
-import { isPromptInjection, runJsonClassifier } from "./ai";
+import { scanPromptInjection, runJsonClassifier } from "./ai";
 import { aiAvailable, aiFor, type RouterEnv } from "./ai-router";
 import type { AiWorkBudget } from "./ai-budget";
 import { stripHtmlToText } from "./email-helpers";
@@ -255,7 +255,15 @@ export async function runPostIngest(
 		}
 
 		const ai = aiFor(env, { feature: "triage" });
-		if (await isPromptInjection(ai, message.bodyHtml)) {
+		const scan = await scanPromptInjection(ai, message.bodyHtml);
+		if (scan === "error") {
+			// The scanner did not answer. That says nothing about the message, so
+			// it is retried like any model failure, not filed as an attack.
+			ctx.scratch.reason = "model_failed";
+			for (const step of steps) await step.apply(ctx, null);
+			return "model_failed";
+		}
+		if (scan === "injection") {
 			ctx.scratch.reason = "injection";
 			for (const step of steps) await step.apply(ctx, null);
 			return "injection";

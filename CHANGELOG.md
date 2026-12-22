@@ -47,6 +47,13 @@ a change to what a licence covers.
   image is unavailable. Inline images also resolve when the message uses
   unquoted image sources or spaces around `src` values, including when the
   approval was read from the list across mailboxes.
+- **A stalled injection check no longer costs a message its labels.** Before AI
+  reads a new message, it is checked for instructions aimed at the AI. Now
+  and then Workers AI never answered that check, and after 15 seconds the
+  message was filed as suspicious: no labels, no second look, and an
+  automatic draft with fewer tools. A check that has not answered after 6
+  seconds is now asked again, and if it still fails, labelling tries again
+  later. A message that could not be checked is still never treated as safe.
 
 ### Added
 

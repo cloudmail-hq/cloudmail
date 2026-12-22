@@ -170,6 +170,32 @@ export async function withTimeout<T>(role: AiRole, ms: number, run: (signal: Abo
 	}
 }
 
+/**
+ * Roles whose call is tried twice inside the role's one timeout: the first try
+ * is given up after this long. Workers AI now and then never answers a call
+ * that normally takes about a second whatever the prompt size (measured on
+ * the scanner's model, 2026-12-22: at most 1.8 s for 1,000 to 150,000
+ * characters), so a second try answers where waiting longer does not.
+ */
+const FIRST_TRY_MS: Partial<Record<AiRole, number>> = { injection_scanner: 6_000 };
+
+/** `withTimeout`, with a second try for the roles in `FIRST_TRY_MS`. Only a stall is retried, never an error. */
+async function withStallRetry<T>(role: AiRole, ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+	const first = FIRST_TRY_MS[role];
+	if (first === undefined || first >= ms) return withTimeout(role, ms, run);
+	try {
+		return await withTimeout(role, first, run);
+	} catch (e) {
+		if (!(e instanceof AiTimeoutError)) throw e;
+	}
+	try {
+		return await withTimeout(role, ms - first, run);
+	} catch (e) {
+		// The caller waited for the whole budget, so that is what it is told.
+		throw e instanceof AiTimeoutError ? new AiTimeoutError(role, ms) : e;
+	}
+}
+
 function totalTimeoutMs(role: AiRole): number {
 	const t = ROLE_TIMEOUTS[role];
 	return typeof t === "number" ? t : 60_000;
@@ -410,7 +436,7 @@ function workersAiModel(
 				}
 				return responseText(result);
 			}
-			return responseText(await withTimeout(role, ms, (s) => run(chatBody(req), s)));
+			return responseText(await withStallRetry(role, ms, (s) => run(chatBody(req), s)));
 		},
 		async json(req) {
 			const result = await withTimeout(role, ms, (s) =>

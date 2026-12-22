@@ -318,6 +318,41 @@ describe("per-role timeouts", () => {
 		expect(await e).toMatchObject({ name: "AiTimeoutError", ms: 15_000, role: "embeddings" });
 	});
 
+	it("a scanner call that stalls is tried again after 6 s, inside the same 15 s", async () => {
+		vi.useFakeTimers();
+		// The first call never answers, the second does.
+		const run = vi.fn().mockImplementationOnce(() => new Promise(() => {})).mockResolvedValueOnce({ response: "NO" });
+		const m = await resolveModel({ AI: { run } as never }, "injection_scanner", { config: null, recorder: null });
+		const p = m.text({ system: "S", user: "U", maxTokens: 10 });
+		await vi.advanceTimersByTimeAsync(5_999);
+		expect(run).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(2);
+		expect(await p).toBe("NO");
+		expect(run).toHaveBeenCalledTimes(2);
+		expect(run.mock.calls[1]).toEqual(run.mock.calls[0]);
+	});
+
+	it("a scanner that stalls twice gives up at 15 s, and an error is not retried", async () => {
+		vi.useFakeTimers();
+		const hang = { run: vi.fn(() => new Promise(() => {})) };
+		const m = await resolveModel({ AI: hang as never }, "injection_scanner", { config: null, recorder: null });
+		let done = false;
+		const p = m.text({ system: "S", user: "U", maxTokens: 10 }).catch((e) => {
+			done = true;
+			return e;
+		});
+		await vi.advanceTimersByTimeAsync(14_999);
+		expect(done).toBe(false);
+		await vi.advanceTimersByTimeAsync(2);
+		expect(await p).toMatchObject({ name: "AiTimeoutError", ms: 15_000, role: "injection_scanner" });
+		expect(hang.run).toHaveBeenCalledTimes(2);
+
+		const broken = { run: vi.fn(async () => { throw new Error("5028: retired"); }) };
+		const b = await resolveModel({ AI: broken as never }, "injection_scanner", { config: null, recorder: null });
+		await expect(b.text({ system: "S", user: "U", maxTokens: 10 })).rejects.toThrow("5028");
+		expect(broken.run).toHaveBeenCalledTimes(1);
+	});
+
 	it("a fail-closed caller turns a scanner timeout into 'injection'", async () => {
 		vi.useFakeTimers();
 		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
