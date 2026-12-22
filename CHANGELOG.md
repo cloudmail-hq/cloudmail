@@ -28,6 +28,8 @@ a change to what a licence covers.
 
 ## Unreleased
 
+## 1.32.1 - 2026-12-23 [security]
+
 ### Security
 
 - **Security fixes** for deployments with more than one user, and for the check
