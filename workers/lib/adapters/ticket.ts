@@ -9,7 +9,7 @@
  * way it avoids a second issue after an ambiguous failure:
  *   - `search`: the issue carries a marker (a label and a body footer), and
  *     after an ambiguous failure the connection searches for the marker
- *     before creating again (GitHub, later Jira);
+ *     before creating again (GitHub);
  *   - `client_id`: the create names the issue's id itself (a UUID v5 of the
  *     job), so a retry names the same issue and "already exists" counts as
  *     created (Linear).

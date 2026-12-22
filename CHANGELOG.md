@@ -76,8 +76,8 @@ a change to what a licence covers.
   (`cloudmail connection tickets` and `retry-ticket`, `--repo` on
   `connection create`), the SDKs and the MCP tools `list_connection_tickets`
   and `retry_ticket`.
-- A Linear adapter is built but not yet enabled; Jira and Zendesk follow. They
-  are turned on once each has been checked against the real service.
+- A Linear adapter is built but not yet enabled. It is turned on once it has been
+  checked against the real service.
 - The API returns each held attachment's `disposition` and `content_id`, and
   `GET /api/v1/mailboxes/:mailbox/approvals/:id/messages/:m/attachments/:a`
   downloads one while the approval is pending or failed.
