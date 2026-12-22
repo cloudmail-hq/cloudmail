@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { conversationLayout, heldAsEmail, isDrawnImage, searchWithoutApproval } from "../app/lib/approval-thread";
+import { conversationLayout, heldAsEmail, listedHeldFiles, searchWithoutApproval } from "../app/lib/approval-thread";
 import { resolveHeldConversation } from "../workers/durableObject/references";
 import { heldAttachmentAt, present, withConversations } from "../workers/routes/approvals";
 import { prepareEmailHtml } from "../app/lib/email-html";
@@ -52,6 +52,7 @@ describe("conversationLayout", () => {
 describe("heldAsEmail", () => {
 	const approval = {
 		id: "apr_1",
+		status: "pending" as const,
 		created_at: "2026-12-01T09:00:00.000Z",
 		revised_at: null,
 		thread_id: "t1",
@@ -95,14 +96,14 @@ describe("heldAsEmail", () => {
 				html: '<p>Chart:</p><img src="cid:chart@x"><img src="https://images.example/a.png" width="300" height="200">',
 				attachments: [
 					{ filename: "a.pdf", type: "application/pdf", disposition: "attachment", content_id: null },
-					{ filename: "chart.png", type: "image/png", disposition: "inline", content_id: "<chart@x>" },
+					{ filename: "chart.png", type: "image/png", disposition: "inline", content_id: "<chart@x>", sig: "signed" },
 				],
 			},
 			1,
 			"sales@example.com",
 		);
 		expect(out.attachments).toHaveLength(1);
-		const url = "/api/v1/mailboxes/sales%40example.com/approvals/apr_1/messages/1/attachments/1?disposition=inline";
+		const url = "/held/sales%40example.com/apr_1/1/1?sig=signed";
 		expect(out.attachments![0]).toMatchObject({ content_id: "chart@x", disposition: "inline", url });
 		const prepared = prepareEmailHtml(out.body, { mailboxId: "sales@example.com", emailId: out.id, attachments: out.attachments, allowRemoteImages: false });
 		expect(prepared.html).toContain(`src="${url}"`);
@@ -122,14 +123,56 @@ describe("heldAsEmail", () => {
 				attachments: [
 					{ filename: "unused.png", type: "image/png", disposition: "inline", content_id: "unused@x" },
 					{ filename: "list.csv", type: "text/csv", disposition: "inline", content_id: "chart@x" },
-					{ filename: "chart.png", type: "image/png", disposition: "inline", content_id: "chart@x" },
+					{ filename: "chart.png", type: "image/png", disposition: "inline", content_id: "chart@x", sig: "signed" },
 				],
 			},
 			0,
 			"sales@example.com",
 		);
 		expect(out.attachments!.map((a) => a.filename)).toEqual(["chart.png"]);
-		expect(out.attachments![0]!.url).toContain("/messages/0/attachments/2?");
+		expect(out.attachments![0]!.url).toContain("/apr_1/0/2?sig=");
+	});
+
+	const image = { filename: "chart.png", type: "image/png", disposition: "inline" as const, content_id: "<chart@x>", sig: "signed" };
+	it.each(["sent", "rejected", "sent_unconfirmed", "sending"] as const)("lists the image by name for a %s approval, even with stale metadata", (status) => {
+		const message = { ...held, html: '<img src="cid:chart@x">', attachments: [image] };
+		const email = heldAsEmail({ ...approval, status }, message, 0, "sales@example.com");
+		expect(email.attachments).toEqual([]);
+		expect(listedHeldFiles(message, email)).toEqual([image]);
+	});
+
+	it.each(["pending", "failed"] as const)("only hides the %s part that supplied an inline URL", (status) => {
+		const unsigned = { ...image, filename: "unsigned.png", sig: undefined };
+		const duplicate = { ...image, filename: "also-chart.png" };
+		const message = { ...held, html: "<IMG SRC = cid:chart@x>", attachments: [unsigned, image, duplicate] };
+		const email = heldAsEmail({ ...approval, status }, message, 0, "sales@example.com");
+		expect(email.attachments?.map((a) => a.filename)).toEqual([image.filename]);
+		expect(listedHeldFiles(message, email)).toEqual([unsigned, duplicate]);
+	});
+
+	it.each([
+		'<img SRC = "  CID:<CHART@X>  ">', "<IMG\nSRC = cid:chart@x>", "<img alt='value > 0' src = 'cid:chart@x'>",
+	])("resolves and removes from the file list only the image in %s", (html) => {
+		const message = { ...held, html, attachments: [image] };
+		const email = heldAsEmail(approval, message, 0, "sales@example.com");
+		const prepared = prepareEmailHtml(email.body, { mailboxId: "sales@example.com", emailId: email.id, attachments: email.attachments, allowRemoteImages: false });
+		expect(prepared.html).toContain('src="/held/sales%40example.com/apr_1/0/0?sig=signed"');
+		expect(listedHeldFiles(message, email)).toEqual([]);
+	});
+
+	it("lists the filename when its only CID image is removed from the displayed body", () => {
+		const message = { ...held, html: '<img data-tt-open src = cid:chart@x>', attachments: [image] };
+		const email = heldAsEmail(approval, message, 0, "sales@example.com");
+		const prepared = prepareEmailHtml(email.body, { mailboxId: "sales@example.com", emailId: email.id, attachments: email.attachments, allowRemoteImages: false });
+		expect(prepared.html).toBe("");
+		expect(listedHeldFiles(message, email)).toEqual([image]);
+	});
+
+	it("keeps parts listed when a CID occurs only in text, a comment, or an unrelated attribute", () => {
+		const message = { ...held, html: `cid:chart@x <!-- <img src=cid:chart@x> --><img alt=' src="cid:chart@x"' src="data:,">`, attachments: [image] };
+		const email = heldAsEmail(approval, message, 0, "sales@example.com");
+		expect(email.attachments).toEqual([]);
+		expect(listedHeldFiles(message, email)).toEqual([image]);
 	});
 
 	it("dates a revised message by its revision and takes a bare from address", () => {
@@ -190,19 +233,6 @@ describe("present: thread context", () => {
 		const batch = present(record([message({ threadId: "t1", inReplyTo: "o" }), message({ threadId: "t1", inReplyTo: "o" })]), at);
 		expect(batch.thread_id).toBeNull();
 		expect(batch.in_reply_to).toBeNull();
-	});
-});
-
-describe("isDrawnImage", () => {
-	const drawn = new Set(["chart@x"]);
-	it("is true only for an inline image the body refers to", () => {
-		expect(isDrawnImage({ filename: "c.png", type: "image/png", disposition: "inline", content_id: "<Chart@X>" }, drawn)).toBe(true);
-		// Inline but never drawn: the reviewer must still see it listed.
-		expect(isDrawnImage({ filename: "d.png", type: "image/png", disposition: "inline", content_id: "other@x" }, drawn)).toBe(false);
-		// Drawn id, but not an image.
-		expect(isDrawnImage({ filename: "c.csv", type: "text/csv", disposition: "inline", content_id: "chart@x" }, drawn)).toBe(false);
-		expect(isDrawnImage({ filename: "c.png", type: "image/png", disposition: "attachment", content_id: "chart@x" }, drawn)).toBe(false);
-		expect(isDrawnImage({ filename: "c.png", type: "image/png", disposition: "inline", content_id: "  " }, drawn)).toBe(false);
 	});
 });
 

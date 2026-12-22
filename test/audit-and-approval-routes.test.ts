@@ -391,9 +391,14 @@ describe("approvals routes", () => {
 		const one = (await (await h.request(`${BASE}/${id}`, { cookie })).json()) as { approval: { messages: { attachments: { sig?: string }[] }[] } };
 		expect(one.approval.messages[0]!.attachments[0]!.sig).toMatch(/^\d+\./);
 
-		// No cookie, as from the sandboxed frame.
+		// The cross-mailbox list uses the same per-mailbox signing context.
+		const across = (await (await h.request("/api/v1/approvals", { cookie })).json()) as typeof list;
+		const fromAcross = across.approvals.find((a) => a.id === id)!.messages[0]!.attachments[0]!.sig!;
+
+		// Exercise the cross-mailbox URL without a cookie. Two valid reads need
+		// not issue identical signatures if their expiry windows differ.
 		const mb = encodeURIComponent(SUPPORT.toLowerCase());
-		const signed = await h.request(`/held/${mb}/${id}/0/0?sig=${encodeURIComponent(sig)}`);
+		const signed = await h.request(`/held/${mb}/${id}/0/0?sig=${encodeURIComponent(fromAcross)}`);
 		expect(signed.status).toBe(200);
 		expect(signed.headers.get("content-type")).toBe("image/png");
 		expect(signed.headers.get("content-disposition")).toBe("inline");
@@ -407,8 +412,13 @@ describe("approvals routes", () => {
 		// The API route still wants a session or token.
 		expect((await h.request(`${BASE}/${id}/messages/0/attachments/0`)).status).toBe(401);
 
+		// Invalid percent escapes are a missing resource, not a server error.
+		expect((await h.request(`/held/bad%/${id}/0/0?sig=invalid`)).status).toBe(404);
+
 		// Once rejected, the signed URL stops working too.
 		expect((await h.request(`${BASE}/${id}/reject`, post({}, { cookie }))).status).toBe(200);
+		const history = (await (await h.request("/api/v1/approvals?status=rejected", { cookie })).json()) as typeof list;
+		expect(history.approvals.find((a) => a.id === id)!.messages[0]!.attachments[0]).not.toHaveProperty("sig");
 		expect((await h.request(`/held/${mb}/${id}/0/0?sig=${encodeURIComponent(sig)}`)).status).toBe(404);
 	});
 

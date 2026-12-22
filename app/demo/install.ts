@@ -110,7 +110,7 @@ export async function installDemo(): Promise<void> {
 	demoHooks.heldAttachmentUrl = (mailboxId, approvalId, messageIndex, attachmentIndex) => {
 		const approval = rt.store.box(mailboxId).extra[`approvals/${approvalId}`]?.approval;
 		const part = approval?.messages?.[messageIndex]?.attachments?.[attachmentIndex];
-		if (!part) return "about:blank";
+		if (!part) return null;
 		// A `data:` URL: the message frame cannot load this page's `blob:` URLs.
 		return rt.files.dataUrl({ id: `held:${approvalId}:${messageIndex}:${attachmentIndex}`, filename: part.filename, mimetype: part.type });
 	};

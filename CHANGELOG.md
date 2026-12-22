@@ -43,6 +43,10 @@ a change to what a licence covers.
   shows that image instead of a broken one. Images from other sites stay
   blocked. Pictures in the message no longer appear in the list of attached
   files.
+- Approvals keep attachment names visible after a decision and when an inline
+  image is unavailable. Inline images also resolve when the message uses
+  unquoted image sources or spaces around `src` values, including when the
+  approval was read from the list across mailboxes.
 
 ### Added
 
