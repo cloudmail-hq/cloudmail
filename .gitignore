@@ -19,3 +19,4 @@ opencode.jsonc
 skills-lock.json
 .DS_Store
 worker-configuration.d.ts
+frame-lab-out/

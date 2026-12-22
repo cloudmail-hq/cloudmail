@@ -9,8 +9,12 @@
 
 import { bareMessageId } from "shared/message-ids";
 import { Folders } from "shared/folders";
+import { stripTrackingPixelsForDisplay } from "shared/tracking-inject";
 import type { HeldMessage, SendApproval } from "~/services/api";
-import type { Email } from "~/types";
+import type { Attachment, Email } from "~/types";
+import { cidImageSources } from "./cid-images";
+import { normalizeContentId } from "shared/compose-quote";
+import { getHeldAttachmentUrl } from "~/lib/utils";
 
 /** Messages shown before the rest fold behind "Show N earlier". */
 export const VISIBLE_TAIL = 3;
@@ -59,13 +63,17 @@ export function heldBodyHtml(m: Pick<HeldMessage, "html" | "text">): string {
 /**
  * A held message as an `Email`, so the approval page renders it with the same
  * `MessageCard` as the thread above it. In the Drafts folder, because a draft
- * body is shown exactly as written (no link cleaning). No attachments: a held
- * attachment carries only its name and type, so the page lists the names.
+ * body is shown exactly as written (no link cleaning).
+ *
+ * Only the inline parts go on the Email, each pointing at the approval's own
+ * attachment route, so the `cid:` images the body draws resolve there. Files
+ * are listed by name under the card instead, and remote images stay blocked.
  */
 export function heldAsEmail(
-	approval: Pick<SendApproval, "id" | "created_at" | "revised_at" | "thread_id" | "in_reply_to">,
+	approval: Pick<SendApproval, "id" | "status" | "created_at" | "revised_at" | "thread_id" | "in_reply_to">,
 	message: HeldMessage,
 	index: number,
+	mailboxId: string,
 ): Email {
 	const from = typeof message.from === "string" ? { email: message.from, name: null } : message.from;
 	return {
@@ -83,8 +91,38 @@ export function heldAsEmail(
 		starred: false,
 		body: heldBodyHtml(message),
 		in_reply_to: approval.in_reply_to ?? null,
-		attachments: [],
+		attachments: approval.status === "pending" || approval.status === "failed" ? heldInlineParts(approval.id, message, index, mailboxId) : [],
 	};
+}
+
+/** Keep the filenames of parts that weren't embedded, including unavailable historical images. */
+export function listedHeldFiles(message: HeldMessage, email: Email) {
+	const embedded = new Set(email.attachments?.map((part) => part.id));
+	return message.attachments.filter((_, i) => !embedded.has(`${email.id}:${i}`));
+}
+
+/** A held message's drawn `cid:` images as attachments served by the approval route. */
+function heldInlineParts(approvalId: string, message: HeldMessage, index: number, mailboxId: string): Attachment[] {
+	if (!message.attachments.length || !message.html) return [];
+	const drawn = new Set(cidImageSources(stripTrackingPixelsForDisplay(message.html)).map((src) => src.id));
+	const out: Attachment[] = [];
+	message.attachments.forEach((a, i) => {
+		const cid = normalizeContentId(a.content_id);
+		if (a.disposition !== "inline" || !a.type.toLowerCase().startsWith("image/") || !drawn.has(cid)) return;
+		const url = getHeldAttachmentUrl(mailboxId, approvalId, index, i, a.sig);
+		if (!url) return;
+		drawn.delete(cid); // Only one part can supply a given src; list any duplicate by name.
+		out.push({
+			id: `held:${approvalId}:${index}:${i}`,
+			filename: a.filename,
+			mimetype: a.type,
+			size: 0,
+			content_id: cid,
+			disposition: "inline",
+			url,
+		});
+	});
+	return out;
 }
 
 /**

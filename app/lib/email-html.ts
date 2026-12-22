@@ -16,6 +16,8 @@
 
 import DOMPurify from "dompurify";
 
+import { normalizeContentId } from "shared/compose-quote";
+import { resolveCidImages } from "./cid-images";
 import { getAttachmentUrl } from "~/lib/utils";
 import {
 	formatHeaderLines,
@@ -78,14 +80,14 @@ function buildCidMap(
 	const map = new Map<string, string>();
 	for (const att of attachments ?? []) {
 		if (!att.content_id) continue;
-		const cid = att.content_id.replace(/^<|>$/g, "").trim().toLowerCase();
+		const cid = normalizeContentId(att.content_id);
 		// Inline disposition: these land in an <img> inside the reading pane, and
 		// an attachment disposition makes the browser download them instead of
 		// rendering them. A part may name its own message: the composer's quote
 		// preview gathers parts from the draft and the original.
 		if (cid) {
 			const owner = (att as { email_id?: string }).email_id || emailId;
-			map.set(cid, getAttachmentUrl(mailboxId, owner, att.id, { inline: true }));
+			map.set(cid, att.url ?? getAttachmentUrl(mailboxId, owner, att.id, { inline: true }));
 		}
 	}
 	return map;
@@ -154,18 +156,10 @@ export function prepareEmailHtml(
 	const withhold = (prefix: string, quote: string, url: string, tracker: boolean) =>
 		`${prefix}${tracker ? " data-tracker" : ""} data-blocked-src=${quote}${url}${quote} src=${quote}${PLACEHOLDER_GIF}${quote}`;
 
-	let out = stripTrackingPixelsForDisplay(html).replace(
+	let out = resolveCidImages(stripTrackingPixelsForDisplay(html), cidMap).replace(
 		/(<img\b[^>]*?)\ssrc=(["'])(.*?)\2/gi,
 		(match, prefix: string, quote: string, url: string, offset: number, whole: string) => {
 			const trimmed = url.trim();
-
-			if (/^cid:/i.test(trimmed)) {
-				const cid = trimmed.slice(4).replace(/^<|>$/g, "").toLowerCase();
-				const resolved = cidMap.get(cid);
-				return resolved
-					? `${prefix} src=${quote}${resolved}${quote}`
-					: match;
-			}
 
 			if (!REMOTE_URL.test(trimmed)) return match;
 

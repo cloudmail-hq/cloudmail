@@ -309,7 +309,7 @@ export function createAuthenticate(deps: AuthDeps): MiddlewareHandler<MailboxCon
 
 		const pathname = new URL(c.req.url).pathname;
 		// API paths always resolve identity, whatever they end in.
-		if (!isApiPath(pathname) && (isStaticPath(pathname) || pathname.startsWith("/t/") || pathname.startsWith("/u/") || pathname.startsWith("/img/"))) return next();
+		if (!isApiPath(pathname) && (isStaticPath(pathname) || pathname.startsWith("/t/") || pathname.startsWith("/u/") || pathname.startsWith("/img/") || pathname.startsWith("/held/"))) return next();
 
 		const store = deps.getStore(c.env);
 
@@ -563,8 +563,9 @@ export function createAuthGate(deps: AuthDeps): MiddlewareHandler<MailboxContext
 		const signedIn = Boolean(c.var.accessIdentity);
 
 		// Signed-token endpoints: the token is the credential. `/img/` is the
-		// image proxy, loaded from the sandboxed email frame without cookies.
-		if (pathname.startsWith("/t/") || pathname.startsWith("/u/") || pathname.startsWith("/img/") || pathname.startsWith("/push/") || pathname.startsWith("/api/auth/")) return next();
+		// image proxy and `/held/` a held message's attachment, both loaded from
+		// the sandboxed email frame without cookies.
+		if (pathname.startsWith("/t/") || pathname.startsWith("/u/") || pathname.startsWith("/img/") || pathname.startsWith("/held/") || pathname.startsWith("/push/") || pathname.startsWith("/api/auth/")) return next();
 
 		// Before the static check, so an extension cannot dress an API call up as a file.
 		if (isApiPath(pathname)) {

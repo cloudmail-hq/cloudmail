@@ -26,7 +26,7 @@ import MessageCard from "~/components/mail/MessageCard";
 import { Button } from "~/components/ui/button";
 import { EmptyState } from "~/components/ui/page";
 import { draftFromMessage, draftProblem, editsFromDraft, needsHtmlMode, tabForStatus, type ApprovalDraft } from "~/lib/approval-edit";
-import { conversationLayout, heldAsEmail, searchWithoutApproval } from "~/lib/approval-thread";
+import { conversationLayout, heldAsEmail, listedHeldFiles, searchWithoutApproval } from "~/lib/approval-thread";
 import { cn } from "~/lib/utils";
 import { errorMessage, showToast } from "~/lib/toast";
 import { confirmAction } from "~/lib/confirm";
@@ -112,7 +112,7 @@ const HELD_FRAME_MAX = 2000;
 
 /** One held message as the next card in the thread: expanded, marked Draft, images off, no actions. */
 function HeldCard({ mailboxId, approval, message, index }: { mailboxId: string; approval: SendApproval; message: HeldMessage; index: number }) {
-	const email = useMemo(() => heldAsEmail(approval, message, index), [approval, message, index]);
+	const email = useMemo(() => heldAsEmail(approval, message, index, mailboxId), [approval, message, index, mailboxId]);
 	const total = approval.messages.length;
 	const extras = [
 		// Templates render per recipient, so each message in a batch says its own subject.
@@ -120,6 +120,9 @@ function HeldCard({ mailboxId, approval, message, index }: { mailboxId: string; 
 		message.bcc.length ? `Bcc ${message.bcc.join(", ")}` : null,
 		message.send_at ? `Sends ${when(message.send_at)}` : null,
 	].filter(Boolean);
+	// Images the body draws with `cid:` show in the card; every other part,
+	// inline or not, is named here, because the reviewer sees it nowhere else.
+	const files = listedHeldFiles(message, email);
 	return (
 		<div aria-label={total > 1 ? `Message ${index + 1} of ${total}` : "Held message"} className="[&>article]:border-b-0">
 			{/* No mailboxEmail: the card names the From the agent chose, not "You". */}
@@ -136,13 +139,13 @@ function HeldCard({ mailboxId, approval, message, index }: { mailboxId: string; 
 				frameMaxHeight={HELD_FRAME_MAX}
 				actions={null}
 			/>
-			{extras.length || message.attachments.length ? (
+			{extras.length || files.length ? (
 				<div className="space-y-1 px-4 pb-3 text-xs text-text-secondary">
 					{extras.length ? <p>{extras.join(" · ")}</p> : null}
-					{message.attachments.length ? (
+					{files.length ? (
 						<p className="flex min-w-0 items-start gap-1">
 							<Paperclip size={12} className="mt-0.5 shrink-0 text-text-tertiary" aria-hidden />
-							<span className="min-w-0 break-words">Attached: {message.attachments.map((a) => a.filename).join(", ")}</span>
+							<span className="min-w-0 break-words">Attached: {files.map((a) => a.filename).join(", ")}</span>
 						</p>
 					) : null}
 				</div>

@@ -159,6 +159,11 @@ export interface Attachment {
 	content_id?: string;
 	disposition?: string;
 	/**
+	 * Where the bytes are, when not under `emails/:id/attachments/:id`: a held
+	 * message's parts live under its approval. `cid:` images resolve to this.
+	 */
+	url?: string;
+	/**
 	 * True when the part was refused at delivery and no blob was stored.
 	 *
 	 * Arrives as SQLite's 0/1, so read it as truthy rather than `=== true`.

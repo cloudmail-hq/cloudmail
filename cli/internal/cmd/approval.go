@@ -2,6 +2,9 @@ package cmd
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -288,6 +291,65 @@ sent.`),
 	revise.Flags().StringVar(&rmdf, "markdown-file", "", "replace the body with this Markdown file, rendered by the server (- for stdin)")
 	revise.MarkFlagsMutuallyExclusive("body-file", "markdown-file")
 
+	var attOut string
+	attachment := &cobra.Command{
+		Use:   "attachment <approval-id> <message> <attachment>",
+		Short: "Download an attachment of a held message",
+		Long: strings.TrimSpace(`
+Download one attachment of a held message, so you can look at it before
+approving. <message> and <attachment> are positions from 0, in the order
+` + "`approval show`" + ` lists messages and their attachments. Available while the
+send is pending or failed; once it is sent or rejected the stored copy is gone
+(exit 3, not found). Without --output-file the bytes go to stdout.`),
+		Example: exampleBlock(
+			"cloudmail approval attachment <approval-id> 0 0 --output-file ./quote.pdf",
+			"cloudmail approval attachment <approval-id> 0 1 > chart.png",
+		),
+		Args: cobra.ExactArgs(3),
+		RunE: func(c *cobra.Command, args []string) error {
+			mb, err := a.mustMailbox()
+			if err != nil {
+				return err
+			}
+			m, err1 := strconv.Atoi(args[1])
+			n, err2 := strconv.Atoi(args[2])
+			if err1 != nil || err2 != nil || m < 0 || n < 0 {
+				return fail.Usagef("<message> and <attachment> are positions from 0, like 0 or 1")
+			}
+			if attOut == "" {
+				_, _, err := a.Client.DownloadHeldAttachment(a.Ctx(c), mb, args[0], m, n, a.Out.Out())
+				return err
+			}
+			// Written beside the destination and renamed into place, so a failed
+			// download never leaves a truncated file under the name asked for.
+			tmp, err := os.CreateTemp(filepath.Dir(attOut), ".cloudmail-attachment-*")
+			if err != nil {
+				return fail.Errf("cannot write next to %s: %v", attOut, err)
+			}
+			defer os.Remove(tmp.Name())
+			if err := tmp.Chmod(0o600); err != nil {
+				tmp.Close()
+				return fail.Errf("cannot write %s: %v", attOut, err)
+			}
+			size, ctype, err := a.Client.DownloadHeldAttachment(a.Ctx(c), mb, args[0], m, n, tmp)
+			if cerr := tmp.Close(); err == nil && cerr != nil {
+				err = fail.Errf("cannot write %s: %v", attOut, cerr)
+			}
+			if err != nil {
+				return err
+			}
+			if err := os.Rename(tmp.Name(), attOut); err != nil {
+				return fail.Errf("cannot write %s: %v", attOut, err)
+			}
+			return a.emit(output.Result{
+				Data:    map[string]any{"path": attOut, "bytes": size, "content_type": ctype},
+				Summary: fmt.Sprintf("wrote %s to %s", humanBytes(float64(size)), attOut),
+			})
+		},
+	}
+	// No shorthand: -o is the global --output flag.
+	attachment.Flags().StringVar(&attOut, "output-file", "", "write to this path")
+
 	retry := &cobra.Command{
 		Use:   "retry <approval-id>",
 		Short: "Put a failed send back in the queue",
@@ -453,7 +515,7 @@ approval. Read only: a person changes it in the mailbox settings.`),
 		},
 	}
 
-	c.AddCommand(list, count, show, wait, policy, edit, revise, approve, reject, retry)
+	c.AddCommand(list, count, show, wait, policy, attachment, edit, revise, approve, reject, retry)
 	return c
 }
 

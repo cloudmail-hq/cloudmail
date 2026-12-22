@@ -38,6 +38,11 @@ import * as sequences from "../lib/sequences";
 import { trackingBaseUrlFromRequest } from "../lib/tracking-send";
 import { approvalBase } from "../lib/approval-link";
 import { MARKDOWN_MAX_CHARS } from "../../shared/markdown-email";
+import { isBlockedAttachment } from "../../shared/attachment-types";
+import { canServeInline } from "../lib/attachments";
+import { serveR2Object } from "../lib/r2-download";
+import { getImageProxySecret } from "../lib/image-proxy";
+import { signHeldAttachment } from "../../shared/held-attachment";
 
 type AppContext = Context<MailboxContext>;
 
@@ -118,8 +123,35 @@ async function linkBase(c: AppContext): Promise<string> {
 	return approvalBase(c.env, trackingBaseUrlFromRequest(c.req.url));
 }
 
-async function presentContext(c: AppContext): Promise<PresentContext> {
-	return { mailbox: mailboxOf(c).toLowerCase(), base: await linkBase(c) };
+async function presentContext(c: AppContext, rows: ApprovalRecord[], mailboxId: string = mailboxOf(c), base?: string): Promise<PresentContext> {
+	const mailbox = mailboxId.toLowerCase();
+	const ctx: PresentContext = { mailbox, base: base ?? await linkBase(c) };
+	// Frame image loads carry no session cookie, so each held part the page can
+	// draw gets a signature (shared/held-attachment.ts). Only for rows that can
+	// still serve their parts.
+	const signable = rows.filter((r) => HELD_ATTACHMENT_STATUSES.has(r.status) && (r.payload as { batch?: HeldBatch }).batch?.messages.some((m) => m.attachments?.length));
+	if (signable.length) {
+		try {
+			const secret = await getImageProxySecret(c.env);
+			const sigs = new Map<string, Map<number, string[]>>();
+			for (const row of signable) {
+				const byMessage = new Map<number, string[]>();
+				const messages = (row.payload as { batch?: HeldBatch }).batch?.messages ?? [];
+				for (let i = 0; i < messages.length; i++) {
+					const parts = messages[i]!.attachments ?? [];
+					if (parts.length) {
+						byMessage.set(i, await Promise.all(parts.map((_, a) =>
+							signHeldAttachment(secret, { mailbox, approvalId: row.id, messageIndex: i, attachmentIndex: a }))));
+					}
+				}
+				sigs.set(row.id, byMessage);
+			}
+			ctx.attachmentSigs = sigs;
+		} catch (e) {
+			console.error("Held attachment signatures unavailable:", (e as Error).message);
+		}
+	}
+	return ctx;
 }
 
 /** The mailbox call that turns stored threading into a readable conversation. */
@@ -155,7 +187,7 @@ export async function withConversations<T extends { thread_id: string | null; in
 
 /** One approval as the API returns it, for the mailbox in the request path. */
 async function presentFor(c: AppContext, row: ApprovalRecord) {
-	return (await withConversations(c.var.mailboxStub, [present(row, await presentContext(c))]))[0]!;
+	return (await withConversations(c.var.mailboxStub, [present(row, await presentContext(c, [row]))]))[0]!;
 }
 
 /**
@@ -168,7 +200,7 @@ async function presentWithDelivery(
 	row: ApprovalRecord,
 	where: { mailbox: string; stub: { getDeliverySummaries(ids: string[]): Promise<unknown> } } = { mailbox: mailboxOf(c), stub: c.var.mailboxStub },
 ) {
-	const out = (await withConversations(where.stub, [present(row, { mailbox: where.mailbox.toLowerCase(), base: await linkBase(c) })]))[0]!;
+	const out = (await withConversations(where.stub, [present(row, await presentContext(c, [row], where.mailbox))]))[0]!;
 	const ids = out.sent_messages.map((m) => m.email_id).filter((id): id is string => !!id);
 	if (ids.length === 0) return out;
 	try {
@@ -193,6 +225,8 @@ async function presentWithDelivery(
 export interface PresentContext {
 	mailbox: string;
 	base: string;
+	/** Per approval, per message, per attachment: the signature a frame image load carries. */
+	attachmentSigs?: Map<string, Map<number, string[]>>;
 }
 
 /** What the API returns for one approval: everything a reviewer needs to decide. */
@@ -223,7 +257,23 @@ export function present(a: ApprovalRecord, at: PresentContext) {
 			subject: m.subject,
 			html: m.html ?? null,
 			text: m.text ?? null,
-			attachments: (m.attachments ?? []).map((x) => ({ filename: x.filename, type: x.type })),
+			/**
+			 * `disposition` and `content_id` say which parts the body shows with
+			 * `cid:`; the bytes are at `…/:id/messages/:m/attachments/:a`, by
+			 * position, while the approval is pending or failed.
+			 */
+			attachments: (m.attachments ?? []).map((x, i) => ({
+				filename: x.filename,
+				type: x.type,
+				disposition: x.disposition,
+				content_id: x.contentId ?? null,
+				/**
+				 * Verifies a frame's image load of this part. The message frame is an
+				 * opaque origin and sends no session cookie, so the signature is the
+				 * credential. Absent when no secret is available.
+				 */
+				...(at.attachmentSigs?.get(a.id)?.get(messages.indexOf(m))?.[i] ? { sig: at.attachmentSigs.get(a.id)!.get(messages.indexOf(m))![i] } : {}),
+			})),
 			send_at: m.sendAt ?? null,
 			bulk: m.kind === "bulk",
 			/** `false`: the sender asked for no open/click tracking on this message. Null follows the mailbox. */
@@ -280,7 +330,7 @@ approvalRoutes.get(BASE, requireCapability("read"), async (c) => {
 	const status = raw === "all" || (APPROVAL_STATUSES as readonly string[]).includes(raw) ? (raw as ApprovalStatus | "all") : "pending";
 	const limit = Number(c.req.query("limit")) || 50;
 	const rows = (await c.var.mailboxStub.listSendApprovals({ status, limit })) as ApprovalRecord[];
-	const at = await presentContext(c);
+	const at = await presentContext(c, rows);
 	return c.json({ approvals: await withConversations(c.var.mailboxStub, rows.map((r) => present(r, at))) });
 });
 
@@ -293,6 +343,77 @@ approvalRoutes.get(`${BASE}/:id`, requireCapability("read"), async (c) => {
 	if (!row) return c.json({ error: "Approval not found" }, 404);
 	return c.json({ approval: await presentWithDelivery(c, row) });
 });
+
+/**
+ * The stored part at message `m`, attachment `a` of a held batch, or null.
+ * Positions come from the request, but the R2 key always comes from the row,
+ * so a request can only reach bytes this approval stashed. Pure; exported for
+ * tests.
+ */
+export function heldAttachmentAt(row: Pick<ApprovalRecord, "payload">, m: string, a: string): HeldAttachment | null {
+	if (!/^\d{1,3}$/.test(m) || !/^\d{1,3}$/.test(a)) return null;
+	const payload = row.payload as { batch?: HeldBatch };
+	const part = payload.batch?.messages[Number(m)]?.attachments?.[Number(a)];
+	return part && part.key.startsWith("held/") ? part : null;
+}
+/** Statuses whose held attachments can still be read: the ones that may still be sent. */
+export const HELD_ATTACHMENT_STATUSES: ReadonlySet<string> = new Set(["pending", "failed"]);
+
+type HeldAttachment = NonNullable<HeldBatch["messages"][number]["attachments"]>[number];
+
+/**
+ * One held attachment's bytes: how the approval page shows the images a held
+ * body refers to with `cid:`, and a download for the rest. Reading, like the
+ * approval itself. The stash is removed once the message is sent or rejected,
+ * so a decided approval answers 404.
+ */
+approvalRoutes.get(`${BASE}/:id/messages/:m/attachments/:a`, requireCapability("read"), async (c) => {
+	const row = await loadRow(c);
+	if (!row) return c.json({ error: "Approval not found" }, 404);
+	return serveHeldPart(c.env.BUCKET, c.req.raw, row, c.req.param("m"), c.req.param("a"), c.req.query("disposition"));
+});
+
+/**
+ * The bytes of one held part, for the API route above and the signed frame
+ * route (./held-image.ts). The caller has authorised the read; this checks the
+ * row can still serve parts and builds the response.
+ */
+export async function serveHeldPart(
+	bucket: R2Bucket,
+	request: Request,
+	row: ApprovalRecord,
+	m: string,
+	a: string,
+	disposition: string | undefined,
+): Promise<Response> {
+	const json = (body: unknown, status: number) =>
+		new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+	// Only while it can still be sent. The stash is removed on send and reject,
+	// but a failed removal is only logged, so the status decides.
+	if (!HELD_ATTACHMENT_STATUSES.has(row.status)) return json({ error: "Attachment not found" }, 404);
+	const part = heldAttachmentAt(row, m, a);
+	if (!part) return json({ error: "Attachment not found" }, 404);
+	// The send schema refuses these, but a stored row is not re-trusted.
+	if (isBlockedAttachment(part.filename)) {
+		return json({ error: "This attachment was blocked because its file type can run code on your computer.", blocked: true }, 403);
+	}
+	const headers = new Headers();
+	headers.set("Content-Type", part.type || "application/octet-stream");
+	// `filename` must be ASCII or some browsers drop the whole header and
+	// fall back to the URL; `filename*` carries the real name.
+	const ascii = part.filename.replace(/[^\x20-\x7e]|["\\]/g, "_");
+	headers.set(
+		"Content-Disposition",
+		canServeInline(part.type, disposition)
+			? "inline"
+			: `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(part.filename)}`,
+	);
+	// Never reused from the browser cache: every read passes the route's check.
+	headers.set("Cache-Control", "no-store");
+	headers.set("X-Content-Type-Options", "nosniff");
+	const res = await serveR2Object(bucket, part.key, request, headers);
+	return res ?? json({ error: "Attachment file not found" }, 404);
+}
 
 /** Ids of a token and every ancestor it was minted from. */
 function lineage(tokens: Pick<ApiTokenInfo, "id" | "parentId">[], id: string): Set<string> {
@@ -525,7 +646,8 @@ approvalRoutes.get("/api/v1/approvals", async (c) => {
 			try {
 				const stub = getMailboxStub(c.env, mailbox);
 				const rows = (await stub.listSendApprovals({ status, limit })) as ApprovalRecord[];
-				found.push(...(await withConversations(stub, rows.map((r) => present(r, { mailbox, base })))));
+				const at = await presentContext(c, rows, mailbox, base);
+				found.push(...(await withConversations(stub, rows.map((r) => present(r, at)))));
 			} catch (e) {
 				console.error(`approvals: ${mailbox} unreadable:`, (e as Error).message);
 			}

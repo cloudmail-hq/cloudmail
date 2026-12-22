@@ -905,7 +905,9 @@ export const APPROVALS = [
 	{
 		tokenName: "Renewals assistant", mailbox: SALES.email, fromName: "Northwind Sales", to: OSKAR.email,
 		subject: "Your annual plan renews on December 1",
-		html: "<p>Hi Oskar,</p><p>Your Northwind Team plan (25 seats) renews on December 1 for another year at $5,700. It includes unlimited status pages, SMS and voice alerts, and priority support.</p><p>As an apology for last week's delayed alerts, we've added a second month of credit to your renewal.</p><p>Reply to this email if you'd like to change anything.</p><p>Northwind Sales</p>",
+		// An inline image, so the approval page shows a held `cid:` part.
+		html: "<p>Hi Oskar,</p><p>Your Northwind Team plan (25 seats) renews on December 1 for another year at $5,700. It includes unlimited status pages, SMS and voice alerts, and priority support.</p><p>As an apology for last week's delayed alerts, we've added a second month of credit to your renewal.</p><p><img src=\"cid:renewal-summary@northwind.example\" alt=\"Renewal summary: Team plan, 25 seats, $5,700 a year, two months of credit\" width=\"480\" height=\"315\" style=\"max-width:100%;height:auto\"></p><p>Reply to this email if you'd like to change anything.</p><p>Northwind Sales</p>",
+		inline: [{ name: "renewal-summary.png", kind: "png", contentId: "renewal-summary@northwind.example" }],
 	},
 	{
 		// A reply in the "Pricing for 60 seats" thread, answering Daniel's quote, so

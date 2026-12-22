@@ -107,6 +107,13 @@ export async function installDemo(): Promise<void> {
 		const attachment = (rt.store.getEmail(mailboxId, emailId).attachments ?? []).find((a: { id: string }) => a.id === attachmentId);
 		return attachment ? rt.files.url(attachment) : "about:blank";
 	};
+	demoHooks.heldAttachmentUrl = (mailboxId, approvalId, messageIndex, attachmentIndex) => {
+		const approval = rt.store.box(mailboxId).extra[`approvals/${approvalId}`]?.approval;
+		const part = approval?.messages?.[messageIndex]?.attachments?.[attachmentIndex];
+		if (!part) return null;
+		// A `data:` URL: the message frame cannot load this page's `blob:` URLs.
+		return rt.files.dataUrl({ id: `held:${approvalId}:${messageIndex}:${attachmentIndex}`, filename: part.filename, mimetype: part.type });
+	};
 	demoHooks.pictureUrl = (address, generated) => (generated ? rt.files.face(address) : null);
 
 	installFetch(rt);
