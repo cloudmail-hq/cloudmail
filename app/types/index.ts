@@ -159,8 +159,8 @@ export interface Attachment {
 	content_id?: string;
 	disposition?: string;
 	/**
-	 * Where the bytes are, when not under `emails/:id/attachments/:id`: a held
-	 * message's parts live under its approval. `cid:` images resolve to this.
+	 * Where the message frame loads an inline image from: a signed path, since
+	 * the frame sends no session cookie. `cid:` images resolve to this.
 	 */
 	url?: string;
 	/**

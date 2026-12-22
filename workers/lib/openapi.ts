@@ -795,6 +795,7 @@ const schemas: Record<string, SchemaObject> = {
 			content_id: str(),
 			disposition: str(),
 			blocked: { type: ["boolean", "integer"], description: "Refused at delivery; no blob stored." },
+			url: str({ description: "Only for an image the body shows with `cid:`: a signed path that serves it without a session, for the web app's sandboxed message frame. Expires within two days." }),
 		},
 		["id", "filename", "mimetype", "size"],
 	),

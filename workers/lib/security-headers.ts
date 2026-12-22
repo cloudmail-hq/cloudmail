@@ -157,11 +157,16 @@ export function securityHeadersFor(options: {
 	return headers;
 }
 
-/** Path pattern for the attachment download route. */
+/**
+ * Path pattern for the attachment download route. The path is already plain
+ * (./request-address.ts), and the handlers set the strict policy themselves
+ * too (`storedPartHeaders` in ./attachments.ts).
+ */
 export function isAttachmentPath(pathname: string): boolean {
 	return (
 		/^\/api\/v1\/mailboxes\/[^/]+\/(?:emails\/[^/]+\/attachments\/[^/]+|approvals\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+)$/.test(pathname) ||
-		/^\/held\/[^/]+\/[^/]+\/[^/]+\/[^/]+$/.test(pathname)
+		/^\/held\/[^/]+\/[^/]+\/[^/]+\/[^/]+$/.test(pathname) ||
+		/^\/img\/part\/[^/]+\/[^/]+\/[^/]+$/.test(pathname)
 	);
 }
 

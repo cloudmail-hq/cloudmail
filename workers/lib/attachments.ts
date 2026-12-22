@@ -6,6 +6,7 @@
  * Eliminates the triplicated atob → Uint8Array → R2.put pattern.
  */
 import type { Env } from "../types";
+import { ATTACHMENT_CSP } from "./security-headers";
 
 export interface StoredAttachment {
 	id: string;
@@ -109,6 +110,42 @@ const INLINE_SAFE_TYPES: Record<string, true> = {
 	"text/plain": true,
 };
 
+const MIME_TOKEN = "[a-z0-9!#$&^_.+-]+";
+const PLAIN_TYPE = new RegExp(`^${MIME_TOKEN}/${MIME_TOKEN}$`);
+
+/** The stored type without its parameters, or null when that is not one plain `type/subtype`. */
+function baseType(mimetype: string | undefined | null): string | null {
+	const base = (mimetype ?? "").split(";")[0]!.trim().toLowerCase();
+	return PLAIN_TYPE.test(base) ? base : null;
+}
+
+/**
+ * The `Content-Type` a stored part is served with.
+ *
+ * Built from the parsed type; only a plain charset is carried over.
+ */
+export function servedContentType(mimetype: string | undefined | null): string {
+	const base = baseType(mimetype);
+	if (!base) return "application/octet-stream";
+	if (!base.startsWith("text/") || mimetype!.includes(",")) return base;
+	const charset = /;\s*charset="?([a-z0-9_.:-]+)"?\s*(?:;|$)/i.exec(mimetype!)?.[1];
+	return charset ? `${base}; charset=${charset}` : base;
+}
+
+/**
+ * Headers for the bytes of a stored part, on every route that serves one.
+ *
+ * The policy is set here and not left to the path match in ./security-headers.ts,
+ * so a route that match does not know about is covered as well.
+ */
+export function storedPartHeaders(mimetype: string | undefined | null): Headers {
+	return new Headers({
+		"Content-Type": servedContentType(mimetype),
+		"Content-Security-Policy": ATTACHMENT_CSP,
+		"X-Content-Type-Options": "nosniff",
+	});
+}
+
 /**
  * Whether an attachment may be served with `Content-Disposition: inline`.
  *
@@ -125,8 +162,13 @@ export function canServeInline(
 	requestedDisposition: string | undefined | null,
 ): boolean {
 	if (requestedDisposition !== "inline") return false;
-	const baseType = (mimetype ?? "").split(";")[0]!.trim().toLowerCase();
-	return INLINE_SAFE_TYPES[baseType] === true;
+	const base = baseType(mimetype);
+	return base !== null && Object.hasOwn(INLINE_SAFE_TYPES, base);
+}
+
+/** An image type a message body may draw: the images among the inline-safe types. */
+export function isInlineImage(mimetype: string | undefined | null): boolean {
+	return canServeInline(mimetype, "inline") && baseType(mimetype)!.startsWith("image/");
 }
 
 /**

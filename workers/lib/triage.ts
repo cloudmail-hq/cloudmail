@@ -38,7 +38,7 @@ import {
 import { Folders } from "../../shared/folders";
 import { headerValue, parseStoredHeaders } from "../../shared/headers";
 import { parseStoredMailboxSettings, type ResolvedMailboxSettings } from "../../shared/mailbox-settings";
-import { isPromptInjection, runJsonClassifier } from "./ai";
+import { scanPromptInjection, runJsonClassifier } from "./ai";
 import { aiAvailable, aiFor, type RouterEnv } from "./ai-router";
 import type { AiWorkBudget } from "./ai-budget";
 import { stripHtmlToText } from "./email-helpers";
@@ -59,7 +59,7 @@ export interface TriageStub {
 		labelConfidence?: string | null,
 	): Promise<{ applied: string[]; archived: boolean; moved?: string | null; kept?: string; skipped?: string }>;
 	markTriaged(emailId: string, state: string): Promise<void>;
-	backfillCandidates(limit: number): Promise<{ id: string }[]>;
+	backfillCandidates(limit: number): Promise<{ id: string; triage_state?: string | null }[]>;
 	backfillRemaining(): Promise<number>;
 }
 
@@ -254,17 +254,8 @@ export async function runPostIngest(
 			return "capped";
 		}
 
-		const ai = aiFor(env, { feature: "triage" });
-		if (await isPromptInjection(ai, message.bodyHtml)) {
-			ctx.scratch.reason = "injection";
-			for (const step of steps) await step.apply(ctx, null);
-			return "injection";
-		}
-
 		const properties: Record<string, unknown> = {};
 		const required: string[] = [];
-		let system = "";
-		let user = "";
 		for (const step of wanting) {
 			const part = step.schema?.(ctx);
 			if (!part) continue;
@@ -272,10 +263,24 @@ export async function runPostIngest(
 			required.push(...part.required);
 		}
 		const request = ctx.scratch.request as ReturnType<typeof buildClassifyRequest> | undefined;
-		if (request) {
-			system = request.system;
-			user = request.user;
+		const system = request?.system ?? "";
+		const user = request?.user ?? "";
+
+		const ai = aiFor(env, { feature: "triage" });
+		const scan = await scanPromptInjection(ai, request?.untrusted);
+		if (scan === "error") {
+			// The scanner did not answer. That says nothing about the message, so
+			// it is retried like any model failure, not filed as an attack.
+			ctx.scratch.reason = "model_failed";
+			for (const step of steps) await step.apply(ctx, null);
+			return "model_failed";
 		}
+		if (scan === "injection") {
+			ctx.scratch.reason = "injection";
+			for (const step of steps) await step.apply(ctx, null);
+			return "injection";
+		}
+
 		const answer = await runJsonClassifier(ai, {
 			system,
 			user,
@@ -364,6 +369,9 @@ export async function drainTriageQueue(
 	return { processed, capped, outOfTime: false };
 }
 
+/** Model failures in a row that end a backfill step. */
+const BACKFILL_MAX_FAILURES_IN_A_ROW = 3;
+
 /**
  * One bounded backfill step over the last 14 days.
  *
@@ -372,6 +380,12 @@ export async function drainTriageQueue(
  * messages per call. Each message goes through the same pipeline and the same
  * daily cap as new mail, so a backfill cannot spend past it; it stops at the
  * first capped message.
+ *
+ * It also stops when the model fails several times in a row: that is an outage,
+ * and the messages stay for a later step. A message that failed goes behind the
+ * ones not tried yet. One that fails again, in a step where the classifier
+ * answered for other mail, is given up. Failures are not counted in
+ * `processed`, so a caller that repeats until nothing was processed stops too.
  */
 export async function runBackfillStep(
 	env: RouterEnv,
@@ -384,6 +398,9 @@ export async function runBackfillStep(
 	let processed = 0;
 	let classified = 0;
 	let capped = false;
+	const failed: { id: string; before: boolean }[] = [];
+	let failedInARow = 0;
+	let answered = false;
 	for (const candidate of candidates) {
 		const row = await stub.getEmail(candidate.id);
 		if (!row) continue;
@@ -392,8 +409,21 @@ export async function runBackfillStep(
 			capped = true;
 			break;
 		}
+		if (outcome === "model_failed") {
+			failed.push({ id: candidate.id, before: candidate.triage_state === "retry" });
+			failedInARow += 1;
+			if (failedInARow >= BACKFILL_MAX_FAILURES_IN_A_ROW) break;
+			continue;
+		}
+		// Only this outcome shows that the classifier is up: header rules never
+		// ask it, and an "injection" is the scanner's answer.
+		if (outcome === "classified") {
+			failedInARow = 0;
+			answered = true;
+		}
 		processed += 1;
 		if (outcome === "classified" || outcome === "heuristic") classified += 1;
 	}
+	for (const f of failed) await stub.markTriaged(f.id, f.before && answered ? "failed" : "retry");
 	return { processed, classified, remaining: await stub.backfillRemaining(), capped };
 }

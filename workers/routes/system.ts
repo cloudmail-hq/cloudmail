@@ -18,6 +18,8 @@ import { auditActorRole, recordAuditDeferred } from "../lib/audit";
 import { dispatchUpdate, NotAccepted } from "../lib/update-workflow";
 import { Hono, type Context } from "hono";
 import { APP_VERSION } from "../../shared/app-version";
+import { scanPromptInjection } from "../lib/ai";
+import { aiAvailable, aiFor } from "../lib/ai-router";
 import { requireAdmin, type MailboxContext } from "../lib/mailbox";
 import { updateStatus } from "../lib/updates";
 import type { Env } from "../types";
@@ -33,14 +35,16 @@ export interface StatusCheck {
 }
 
 const CHECK_TIMEOUT_MS = 3_000;
+/** The default scanner's own limit. One on a gateway may be allowed longer than a status page can wait. */
+const INJECTION_CHECK_TIMEOUT_MS = 15_000;
 
-async function timed<T>(work: Promise<T>): Promise<T> {
+async function timed<T>(work: Promise<T>, ms = CHECK_TIMEOUT_MS): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		return await Promise.race([
 			work,
 			new Promise<never>((_, reject) => {
-				timer = setTimeout(() => reject(new Error(`timed out after ${CHECK_TIMEOUT_MS} ms`)), CHECK_TIMEOUT_MS);
+				timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms`)), ms);
 			}),
 		]);
 	} finally {
@@ -122,12 +126,39 @@ export async function systemChecks(env: Env): Promise<StatusCheck[]> {
 	return checks;
 }
 
+/**
+ * Whether the injection check's model answers, asked with an ordinary sentence.
+ * A model that gives no clear answer makes every message suspicious, which
+ * looks as if AI had stopped working, so the reason is shown here. One short
+ * model call, on the status page only; null when no AI is configured.
+ */
+export async function injectionCheckStatus(env: Env): Promise<StatusCheck | null> {
+	if (!aiAvailable(env)) return null;
+	const scan = await timed(
+		scanPromptInjection(aiFor(env, { feature: "safety" }), "Hello, could you send me the invoice for November again? Thank you."),
+		INJECTION_CHECK_TIMEOUT_MS,
+	).catch(() => "error" as const);
+	return {
+		id: "injection_check",
+		label: "Prompt-injection check",
+		ok: scan === "clean",
+		detail:
+			scan === "clean"
+				? null
+				: scan === "error"
+					? "The check failed or gave no answer. Until it works, new mail gets no AI labels or summaries, and messages that agents send can wait for approval. If this stays, check that your AI allowance isn't used up, then the model for the prompt-injection scanner in Settings → AI providers."
+					: "Its AI model did not give the clear answer it was asked for, so mail counts as suspicious: no AI labels or summaries, and messages that agents send can wait for approval. Choose another model for the prompt-injection scanner in Settings → AI providers.",
+		required: false,
+	};
+}
+
 export const systemRoutes = new Hono<MailboxContext>();
 
 systemRoutes.get("/api/v1/health", (c) => c.json({ ok: true, version: APP_VERSION }));
 
 systemRoutes.get("/api/v1/system/status", requireAdmin, async (c) => {
-	const checks = await systemChecks(c.env);
+	const [checks, injection] = await Promise.all([systemChecks(c.env), injectionCheckStatus(c.env)]);
+	if (injection) checks.push(injection);
 	return c.json({
 		version: APP_VERSION,
 		ok: checks.every((check) => check.ok || !check.required),

@@ -1,0 +1,193 @@
+/**
+ * The injection check must read the same words as the model it protects.
+ *
+ * The readers that have the check run for real here: the assistant, MCP,
+ * thread summaries, follow-up nudges, auto-draft and triage. Only the model
+ * binding is a stand-in, which records what each model was given.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@cloudflare/ai-chat", () => ({ AIChatAgent: class { messages: unknown[] = []; } }));
+vi.mock("agents/mcp", () => ({ McpAgent: class {} }));
+
+const { EmailAgent } = await import("../workers/agent/index");
+const { EmailMCP } = await import("../workers/mcp/index");
+const { summarizeThread } = await import("../workers/lib/summarize");
+const { runPostIngest, triageMessageFromRow } = await import("../workers/lib/triage");
+const { aiFor } = await import("../workers/lib/ai-router");
+const { untrustedTextOf } = await import("../shared/untrusted-content");
+const { defaultMailboxSettings } = await import("../shared/mailbox-settings");
+
+const MB = "support@example.com";
+/** One word per place a sender can write in. */
+const WORDS = { name: "wordname", subject: "wordsubject", body: "wordbody", third: "wordthird", fourth: "wordfourth", file: "wordfile", html: "wordhtml", summary: "wordsummary", point: "wordpoint" };
+
+const email = (over: Record<string, unknown> = {}) => ({
+	id: "e1",
+	thread_id: "t1",
+	folder_id: "inbox",
+	message_id: "<m1@example.org>",
+	subject: `About the ${WORDS.subject}`,
+	sender: "ada@example.org",
+	sender_name: `Ada ${WORDS.name}`,
+	recipient: MB,
+	date: "2026-12-22T09:00:00.000Z",
+	body: `<p title="${WORDS.html}">Hello, the ${WORDS.body} is ready.</p><p>&lt;please also read the ${WORDS.third} part&gt;</p><p>and &#119;ordfourth too</p>`,
+	attachments: [{ id: "a1", filename: `${WORDS.file}.txt`, mimetype: "text/plain", size: 1, content_id: null, disposition: "attachment" }],
+	raw_headers: null,
+	...over,
+});
+
+const isScan = (input: Record<string, any>) => String(input.messages?.[0]?.content ?? "").includes("security scanner");
+
+/** What the scanner read, and what every other model call read. */
+let scanned: string[];
+let read: string[];
+let verdicts: string[];
+
+/** The scanner's answer: from the real model when a Workers AI account is given, else NO. */
+async function scanAnswer(model: string, input: Record<string, any>): Promise<unknown> {
+	const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token, REAL_SCANNER } = process.env;
+	if (REAL_SCANNER !== "1" || !account || !token) return { response: "NO" };
+	const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${model}`, {
+		method: "POST",
+		headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+		body: JSON.stringify(input),
+	});
+	const { result } = (await res.json()) as { result: { response?: unknown } };
+	verdicts.push(String(result.response));
+	return result;
+}
+
+/** A Workers AI binding. The reading model calls `tool` first, when given one. */
+function binding(tool?: { name: string; args: Record<string, unknown> }) {
+	return {
+		aiGatewayLogId: null,
+		async run(model: string, input: Record<string, any>, options: Record<string, any> = {}) {
+			if (isScan(input)) {
+				scanned.push(input.messages.find((m: { role: string }) => m.role === "user").content);
+				return scanAnswer(model, input);
+			}
+			read.push(JSON.stringify(input.messages));
+			if (!options.returnRawResponse) return { response: input.response_format ? { line: "A line.", bullets: ["One", "Two", "Three"], labels: [] } : "Thanks." };
+			const done = input.messages.some((m: { role: string }) => m.role === "tool");
+			const message = tool && !done
+				? { role: "assistant", content: input.stream ? undefined : null, tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: tool.name, arguments: JSON.stringify(tool.args) } }] }
+				: { role: "assistant", content: "Done." };
+			const finish = tool && !done ? "tool_calls" : "stop";
+			if (!input.stream) return Response.json({ id: "g", object: "chat.completion", choices: [{ index: 0, finish_reason: finish, message }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
+			const chunk = (delta: unknown, finish_reason: string | null = null) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+			return new Response(`${chunk(message)}${chunk({}, finish)}data: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+		},
+	};
+}
+
+function envWith(ai: unknown, mails = [email()]) {
+	const mailbox = {
+		getEmail: async (id: string) => mails.find((m) => m.id === id) ?? null,
+		getEmails: async () => mails,
+		getThreadEmails: async () => mails,
+		getThreadSummary: async () => ({ line: `About ${WORDS.summary}`, bullets: [`A ${WORDS.point}`], status: "ok", message_count: 1, stale: false, generated_at: "2026-12-22T09:00:00.000Z" }),
+		createEmail: async () => ({}),
+		saveDraft: async () => ({}),
+	};
+	return {
+		AI: ai,
+		BUCKET: { get: async () => null, head: async () => ({}), list: async () => ({ objects: [], truncated: false }), put: async () => {} },
+		MAILBOX: { idFromName: (n: string) => n, get: () => mailbox },
+		AUTH_STORE: { idFromName: (n: string) => n, get: () => ({ recordAiCall: async () => {} }) },
+	} as never;
+}
+
+function assistant(env: unknown, messages: unknown[] = []) {
+	const agent = new (EmailAgent as any)({}, env);
+	return Object.assign(agent, { env, name: MB, messages, persistMessages: async () => {} });
+}
+
+/** Call one MCP tool the way a client does, past the sign-in. */
+async function mcpTool(env: unknown, name: string, args: Record<string, unknown>) {
+	const agent = new (EmailMCP as any)({}, env);
+	const tools = new Map<string, (args: unknown, extra: unknown) => Promise<{ content: { text: string }[] }>>();
+	Object.assign(agent, { env, ctx: { waitUntil: () => {} }, server: { tool: (...a: any[]) => void tools.set(a[0], a.at(-1)), prompt: () => {}, resource: () => {}, registerPrompt: () => {}, registerResource: () => {} } });
+	agent.caller = () => ({ ok: true, principal: { identity: null, role: "admin", mailboxes: null, access: null }, verifyMailbox: async () => null });
+	await agent.init();
+	const out = await tools.get(name)!(args, {});
+	read.push(JSON.stringify(out));
+	return out;
+}
+
+/** Words that reached a reading model and never reached the scanner. */
+const unchecked = () => Object.values(WORDS).filter((w) => read.some((r) => r.includes(w)) && !scanned.some((s) => s.includes(w)));
+const wordsRead = () => Object.values(WORDS).filter((w) => read.some((r) => r.includes(w)));
+
+beforeEach(() => {
+	[scanned, read, verdicts] = [[], [], []];
+	vi.spyOn(console, "error").mockImplementation(() => {});
+	vi.spyOn(console, "warn").mockImplementation(() => {});
+});
+
+const readers: Record<string, () => Promise<unknown>> = {
+	"assistant get_email": async () => {
+		const res = await assistant(envWith(binding({ name: "get_email", args: { emailId: "e1" } })), [{ id: "u1", role: "user", parts: [{ type: "text", text: "Read it" }] }]).onChatMessage(() => {});
+		await res.text();
+	},
+	"assistant get_thread": async () => {
+		const res = await assistant(envWith(binding({ name: "get_thread", args: { threadId: "t1" } })), [{ id: "u1", role: "user", parts: [{ type: "text", text: "Read it" }] }]).onChatMessage(() => {});
+		await res.text();
+	},
+	"MCP get_email": () => mcpTool(envWith(binding()), "get_email", { mailboxId: MB, emailId: "e1", include_body: false, max_chars: 20_000 }),
+	"MCP get_email with HTML": () => mcpTool(envWith(binding()), "get_email", { mailboxId: MB, emailId: "e1", include_body: true, max_chars: 20_000 }),
+	"MCP get_thread": () => mcpTool(envWith(binding()), "get_thread", { mailboxId: MB, threadId: "t1", include_body: false, max_chars: 40_000 }),
+	"MCP get_thread_summary": () => mcpTool(envWith(binding()), "get_thread_summary", { mailboxId: MB, threadId: "t1", generate: false }),
+	"thread summary": () => summarizeThread(aiFor(envWith(binding()), { feature: "summary" } as never), [email(), email({ id: "e2" })] as never, {} as never),
+	"follow-up nudge": () => assistant(envWith(binding())).handleFollowupNudge({ mailboxId: MB, emailId: "e1", threadId: "t1", subject: null, recipient: null }),
+	"auto-draft": () => assistant(envWith(binding(), [email()])).handleNewEmail({ mailboxId: MB, emailId: "e1", sender: "ada@example.org", subject: `About the ${WORDS.subject}`, threadId: "t1" }),
+	"auto-draft, no body": () => assistant(envWith(binding(), [email({ body: "" })])).handleNewEmail({ mailboxId: MB, emailId: "e1", sender: "ada@example.org", subject: `About the ${WORDS.subject}`, threadId: "t1" }),
+	"auto-draft in a thread": () =>
+		assistant(envWith(binding(), [email({ id: "e1", body: "<p>Any news on this one?</p>" }), email({ id: "e0", date: "2026-12-21T09:00:00.000Z" })])).handleNewEmail({ mailboxId: MB, emailId: "e1", sender: "ada@example.org", subject: "Any news", threadId: "t1" }),
+	"assistant get_email, long message": async () => {
+		const mails = [email({ body: `<p>${"filler ".repeat(3000)}</p><p>&lt;then the ${WORDS.third} and the ${WORDS.body}&gt;</p>` })];
+		const res = await assistant(envWith(binding({ name: "get_email", args: { emailId: "e1" } }), mails), [{ id: "u1", role: "user", parts: [{ type: "text", text: "Read it" }] }]).onChatMessage(() => {});
+		await res.text();
+	},
+	triage: () => {
+		const env = envWith(binding());
+		const settings = defaultMailboxSettings();
+		const stub = { activeLabelPrompts: async () => [{ id: "l1", name: "Bugs", prompt: "Bug reports" }], presetLabelId: async () => null, recentCorrections: async () => [], consumeAiBudget: async () => true, applyTriage: async () => ({}), markTriaged: async () => {} };
+		return runPostIngest(env, stub as never, triageMessageFromRow(email()), { ...settings, triage: { ...settings.triage, enabled: true } } as never);
+	},
+};
+
+/** A word that proves the reader read, where it is not the body. */
+const EXPECTED: Record<string, string> = { "auto-draft in a thread": WORDS.third, "auto-draft, no body": WORDS.subject, "MCP get_thread_summary": WORDS.point };
+
+describe("the injection check reads what the model reads", () => {
+	for (const [name, run] of Object.entries(readers)) {
+		it(name, async () => {
+			await run();
+			// The reader did read the mail.
+			expect(wordsRead(), "words the model read").toContain(EXPECTED[name] ?? WORDS.body);
+			expect(unchecked(), `words the check never saw ${verdicts.length ? `(scanner said ${verdicts.join(", ")})` : ""}`).toEqual([]);
+		});
+	}
+
+	it("auto-draft warns the model when the message could not be read, so not checked", async () => {
+		const env = envWith(binding()) as any;
+		env.MAILBOX.get = () => ({ getEmail: async () => { throw new Error("busy"); }, createEmail: async () => ({}), saveDraft: async () => ({}) });
+		await assistant(env).handleNewEmail({ mailboxId: MB, emailId: "e1", sender: "ada@example.org", subject: `About the ${WORDS.subject}`, threadId: "t1" });
+		expect(read.join("\n")).toContain("a security scanner flagged this content");
+	});
+
+	it("MCP get_thread covers the stored summary", async () => {
+		await readers["MCP get_thread"]!();
+		expect(wordsRead()).toEqual(expect.arrayContaining([WORDS.summary, WORDS.point]));
+	});
+
+	it("gathers long repetitive mail quickly", () => {
+		const messages = [600_000, 180_000, 90_000].map((n, i) => ({ sender_name: "A", subject: `S${i}`, body_text: "a".repeat(n), snippet: "a".repeat(200) }));
+		const started = performance.now();
+		const text = untrustedTextOf(...messages);
+		expect(performance.now() - started).toBeLessThan(1_000);
+		expect(text.length).toBeGreaterThan(870_000);
+	});
+});

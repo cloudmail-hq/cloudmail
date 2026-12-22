@@ -9,6 +9,7 @@ import { sendEmail } from "./email-sender";
 import { MAILBOX_DATABASE_LIMIT_BYTES } from "../shared/mailbox-storage";
 import {
 	canServeInline,
+	storedPartHeaders,
 	storeAttachments,
 	attachmentKey,
 	rawMessageKey,
@@ -2847,7 +2848,7 @@ app.post("/api/v1/mailboxes/:mailboxId/drafts", async (c: AppContext) => {
 app.get("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {
 	const email = await c.var.mailboxStub.getEmailByRef(c.req.param("id")!);
 	if (!email) return c.json({ error: "Email not found" }, 404);
-	const [secured] = await withMessageSecurity(c.env, [email]);
+	const [secured] = await withMessageSecurity(c.env, [email], c.req.param("mailboxId")!);
 	return new Response(JSON.stringify(secured), {
 		headers: { "Content-Type": "application/json" },
 	});
@@ -3012,7 +3013,7 @@ app.get("/api/v1/mailboxes/:mailboxId/threads/:threadId", async (c: AppContext) 
 		c.req.param("threadId")!,
 		folder ? { folder } : {},
 	);
-	return c.json(await withMessageSecurity(c.env, emails));
+	return c.json(await withMessageSecurity(c.env, emails, c.req.param("mailboxId")!));
 });
 
 app.post("/api/v1/mailboxes/:mailboxId/threads/:threadId/read", async (c: AppContext) => {
@@ -4242,8 +4243,7 @@ app.get("/api/v1/mailboxes/:mailboxId/emails/:emailId/attachments/:attachmentId"
 		);
 	}
 
-	const headers = new Headers();
-	headers.set("Content-Type", attachment.mimetype);
+	const headers = storedPartHeaders(attachment.mimetype);
 
 	// The same URL backs three things: the download link, the `cid:` images
 	// rewritten into the message body, and the preview overlay. Only the first
@@ -4276,10 +4276,6 @@ app.get("/api/v1/mailboxes/:mailboxId/emails/:emailId/attachments/:attachmentId"
 	// id. `private` rather than `public` so a shared cache cannot serve one
 	// mailbox's attachment to another caller.
 	headers.set("Cache-Control", "private, max-age=31536000, immutable");
-	// Belt and braces alongside the allowlist above: even for a type we agreed to
-	// serve inline, the browser must honour the declared `Content-Type` rather
-	// than sniffing the bytes and deciding a `text/plain` part is really HTML.
-	headers.set("X-Content-Type-Options", "nosniff");
 
 	// Range, If-Range and If-None-Match, so media seeking, PDF viewers and
 	// resumed downloads read only what they need; see `serveR2Object`. The

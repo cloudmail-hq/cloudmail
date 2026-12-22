@@ -318,6 +318,84 @@ describe("per-role timeouts", () => {
 		expect(await e).toMatchObject({ name: "AiTimeoutError", ms: 15_000, role: "embeddings" });
 	});
 
+	it("a scanner call that stalls is tried again after 6 s, inside the same 15 s", async () => {
+		vi.useFakeTimers();
+		// The first call never answers, the second does.
+		const run = vi.fn().mockImplementationOnce(() => new Promise(() => {})).mockResolvedValueOnce({ response: "NO" });
+		const m = await resolveModel({ AI: { run } as never }, "injection_scanner", { config: null, recorder: null });
+		const p = m.text({ system: "S", user: "U", maxTokens: 10 });
+		await vi.advanceTimersByTimeAsync(5_999);
+		expect(run).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(2);
+		expect(await p).toBe("NO");
+		expect(run).toHaveBeenCalledTimes(2);
+		expect(run.mock.calls[1]).toEqual(run.mock.calls[0]);
+	});
+
+	it("a scanner call that is only slow still counts, and one failed call leaves the other", async () => {
+		vi.useFakeTimers();
+		const after = (ms: number, response: string) => () => new Promise((r) => setTimeout(() => r({ response }), ms));
+		// Every call takes 10 s: the first one answers at 10 s, before the second could.
+		const slow = vi.fn(after(10_000, "NO"));
+		const m = await resolveModel({ AI: { run: slow } as never }, "injection_scanner", { config: null, recorder: null });
+		let at = 0;
+		const started = Date.now();
+		const p = m.text({ system: "S", user: "U", maxTokens: 10 }).then((t) => {
+			at = Date.now() - started;
+			return t;
+		});
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(await p).toBe("NO");
+		expect(at).toBe(10_000);
+		expect(slow).toHaveBeenCalledTimes(2);
+
+		// The second call errors at once; the first still answers.
+		const mixed = vi.fn().mockImplementationOnce(after(8_000, "YES")).mockRejectedValueOnce(new Error("busy"));
+		const n = await resolveModel({ AI: { run: mixed } as never }, "injection_scanner", { config: null, recorder: null });
+		const q = n.text({ system: "S", user: "U", maxTokens: 10 });
+		await vi.advanceTimersByTimeAsync(9_000);
+		expect(await q).toBe("YES");
+		expect(mixed).toHaveBeenCalledTimes(2);
+
+		// A quick answer never starts a second call.
+		const quick = vi.fn(after(1_000, "NO"));
+		const k = await resolveModel({ AI: { run: quick } as never }, "injection_scanner", { config: null, recorder: null });
+		const r = k.text({ system: "S", user: "U", maxTokens: 10 });
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(await r).toBe("NO");
+		expect(quick).toHaveBeenCalledTimes(1);
+	});
+
+	it("turns a number into text for the scanner only", async () => {
+		const AI = { run: async () => ({ response: 9400111899223197000000 }) } as never;
+		const opts = { config: null, recorder: null };
+		const ask = { system: "S", user: "U", maxTokens: 10 };
+		expect(await (await resolveModel({ AI }, "injection_scanner", opts)).text(ask)).toMatch(/^9\.4/);
+		expect(await (await resolveModel({ AI }, "draft_verifier", opts)).text(ask)).toBeNull();
+	});
+
+	it("a scanner that stalls twice gives up at 15 s, and an error is not retried", async () => {
+		vi.useFakeTimers();
+		const hang = { run: vi.fn(() => new Promise(() => {})) };
+		const m = await resolveModel({ AI: hang as never }, "injection_scanner", { config: null, recorder: null });
+		let done = false;
+		const p = m.text({ system: "S", user: "U", maxTokens: 10 }).catch((e) => {
+			done = true;
+			return e;
+		});
+		await vi.advanceTimersByTimeAsync(14_999);
+		expect(done).toBe(false);
+		await vi.advanceTimersByTimeAsync(2);
+		expect(await p).toMatchObject({ name: "AiTimeoutError", ms: 15_000, role: "injection_scanner" });
+		expect(hang.run).toHaveBeenCalledTimes(2);
+
+		const broken = { run: vi.fn(async () => { throw new Error("5028: retired"); }) };
+		const b = await resolveModel({ AI: broken as never }, "injection_scanner", { config: null, recorder: null });
+		await expect(b.text({ system: "S", user: "U", maxTokens: 10 })).rejects.toThrow("5028");
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(broken.run).toHaveBeenCalledTimes(1);
+	});
+
 	it("a fail-closed caller turns a scanner timeout into 'injection'", async () => {
 		vi.useFakeTimers();
 		const spy = vi.spyOn(console, "error").mockImplementation(() => {});

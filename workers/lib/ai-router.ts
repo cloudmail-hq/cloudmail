@@ -170,6 +170,51 @@ export async function withTimeout<T>(role: AiRole, ms: number, run: (signal: Abo
 	}
 }
 
+/**
+ * Roles that get a second call when the first has not answered after this long.
+ * Workers AI now and then never answers a call that normally takes about a
+ * second whatever the prompt size (measured on the scanner's model,
+ * 2026-12-22: at most 1.8 s for 1,000 to 150,000 characters).
+ */
+const SECOND_CALL_AFTER_MS: Partial<Record<AiRole, number>> = { injection_scanner: 6_000 };
+
+/**
+ * `withTimeout`, with a second call for the roles in `SECOND_CALL_AFTER_MS`.
+ * Both share the role's one timeout and the first answer wins, so a call that
+ * is only slow still counts. An error is not retried; once both calls are
+ * open, one failing leaves the other to answer.
+ */
+async function withSecondCall<T>(role: AiRole, ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+	const after = SECOND_CALL_AFTER_MS[role];
+	if (after === undefined || after >= ms) return withTimeout(role, ms, run);
+	return withTimeout(
+		role,
+		ms,
+		(signal) =>
+			new Promise<T>((resolve, reject) => {
+				let open = 0;
+				const call = () => {
+					open++;
+					// In an async function, so a call that throws at once settles like any other.
+					(async () => run(signal))().then(
+						(answer) => {
+							clearTimeout(timer);
+							resolve(answer);
+						},
+						(e) => {
+							open--;
+							if (open > 0) return;
+							clearTimeout(timer);
+							reject(e);
+						},
+					);
+				};
+				const timer = setTimeout(call, after);
+				call();
+			}),
+	);
+}
+
 function totalTimeoutMs(role: AiRole): number {
 	const t = ROLE_TIMEOUTS[role];
 	return typeof t === "number" ? t : 60_000;
@@ -318,10 +363,14 @@ export interface ResolvedModel {
 // ── Workers AI response parsing ────────────────────────────────────
 
 /** Text out of either Workers AI response shape (`{response}` or chat completions). */
-export function responseText(result: unknown): string | null {
+export function responseText(result: unknown, options: { scalars?: boolean } = {}): string | null {
 	if (!result || typeof result !== "object") return typeof result === "string" ? result : null;
 	const r = result as { response?: unknown; choices?: { message?: { content?: unknown } }[] };
 	if (typeof r.response === "string") return r.response;
+	// Workers AI parses an answer that is valid JSON, so a short one can arrive as
+	// a number or a boolean. Only for callers that compare it: a long number has
+	// lost digits by then.
+	if (options.scalars && (typeof r.response === "number" || typeof r.response === "boolean")) return String(r.response);
 	const content = r.choices?.[0]?.message?.content;
 	return typeof content === "string" ? content : null;
 }
@@ -410,7 +459,7 @@ function workersAiModel(
 				}
 				return responseText(result);
 			}
-			return responseText(await withTimeout(role, ms, (s) => run(chatBody(req), s)));
+			return responseText(await withSecondCall(role, ms, (s) => run(chatBody(req), s)), { scalars: role === "injection_scanner" });
 		},
 		async json(req) {
 			const result = await withTimeout(role, ms, (s) =>

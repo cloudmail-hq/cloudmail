@@ -38,6 +38,7 @@ import {
 	type TrialDeps,
 } from "../workers/lib/licence";
 import { isLicenceExempt, licenceGate, licenceGateDeps } from "../workers/lib/licence-gate";
+import { withPlainAddress } from "../workers/lib/request-address";
 import { preSend } from "../workers/lib/pre-send";
 import { DEV_KEY_ID, LICENCE_KEYS, PRODUCTION_KEY_ID, onlyDevKey, verificationJwks } from "../shared/licence-keys";
 import {
@@ -872,6 +873,42 @@ describe("free trial", () => {
 		await storeValid();
 		invalidateLicenceCache(e);
 		expect((await call("/api/v1/mailboxes")).status).toBe(200);
+	});
+
+	it("gives equivalent addresses the same answer: on trial, ended, licensed", async () => {
+		const e = { ...env, AUTH_STORE: { idFromName: () => "g", get: () => rpc } } as unknown as Env;
+		invalidateLicenceCache(e);
+		const server = trialServer();
+		licenceGateDeps.deps = () => trialDeps({ fetch: server.fetch });
+		const app = new Hono<any>();
+		// What the auth gate leaves: a sign-in method for a signed-in caller, none for the public reads it lets through.
+		app.use("*", async (c, next) => {
+			if (c.req.header("x-test-signed-in")) c.set("authMethod", "session");
+			return next();
+		});
+		app.use("*", licenceGate);
+		app.all("*", (c) => c.json({ ok: true }));
+		const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
+		const serve = withPlainAddress<Env, ExecutionContext>((r, en, cx) => app.fetch(r, en, cx));
+		const call = (path: string, signedIn = true) => serve(new Request(`https://${HOST}${path}`, { headers: signedIn ? { "x-test-signed-in": "1" } : {} }), e, ctx);
+
+		const work = ["/api/v1/mailboxes", "/%61pi/v1/mailboxes", "/api/v1/m%61ilboxes", "/api/v1/mailboxes/support%40example.com/emails"];
+		const activate = ["/api/v1/licence", "/api/v1/licenc%65", "/api/auth/state"];
+		const statuses = async (paths: string[]) => Promise.all(paths.map(async (p) => (await call(p)).status));
+
+		expect((await call("/api/v1/mailboxes")).status).toBe(200);
+		expect(await statuses(work)).toEqual(work.map(() => 200));
+
+		clock += 7 * DAY;
+		invalidateLicenceCache(e);
+		expect(await statuses(work)).toEqual(work.map(() => 402));
+		// The way out stays open.
+		expect(await statuses(activate)).toEqual(activate.map(() => 200));
+
+		await storeValid();
+		invalidateLicenceCache(e);
+		expect(await statuses(work)).toEqual(work.map(() => 200));
+		expect(await statuses(activate)).toEqual(activate.map(() => 200));
 	});
 
 	it("0033_licence_trial_checks follows 0032_licence_trial, and the trial row is separate from the licence row", async () => {

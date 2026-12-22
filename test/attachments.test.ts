@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	attachmentKey,
 	canServeInline,
+	storedPartHeaders,
 	sanitizeAttachmentFilename,
 } from "../workers/lib/attachments";
 
@@ -192,5 +195,43 @@ describe("canServeInline", () => {
 		expect(canServeInline("constructor", "inline")).toBe(false);
 		expect(canServeInline("toString", "inline")).toBe(false);
 		expect(canServeInline("__proto__", "inline")).toBe(false);
+	});
+});
+
+describe("storedPartHeaders", () => {
+	it("serves the type that was checked, never the stored string", () => {
+		for (const [stored, served] of [
+			["image/png", "image/png"],
+			["IMAGE/PNG; name=a.png", "image/png"],
+			["image/png;,text/html", "image/png"],
+			["image/png; charset=x, text/html", "image/png"],
+			["text/plain; charset=utf-8", "text/plain; charset=utf-8"],
+			['text/plain; format=flowed; charset="iso-8859-1"', "text/plain; charset=iso-8859-1"],
+			["text/plain; charset=utf-8,text/html", "text/plain"],
+			["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+			["image/png,text/html", "application/octet-stream"],
+			["image/png text/html", "application/octet-stream"],
+			["png", "application/octet-stream"],
+			["", "application/octet-stream"],
+			[null, "application/octet-stream"],
+		] as const) {
+			const headers = storedPartHeaders(stored);
+			expect(headers.get("content-type"), String(stored)).toBe(served);
+			expect(headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+			expect(headers.get("x-content-type-options")).toBe("nosniff");
+		}
+	});
+
+	it("does not take a type that lists two for a safe one", () => {
+		expect(canServeInline("image/png,text/html", "inline")).toBe(false);
+		expect(canServeInline("constructor", "inline")).toBe(false);
+	});
+
+	it("is what every route that serves a stored part uses", () => {
+		for (const file of ["index.ts", "routes/approvals.ts", "routes/inline-part.ts"]) {
+			const source = readFileSync(join(__dirname, "../workers", file), "utf8");
+			expect(source, file).toContain("storedPartHeaders(");
+			expect(source, file).not.toMatch(/"Content-Type",?:? *(?:attachment|part)\./);
+		}
 	});
 });

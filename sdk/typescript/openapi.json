@@ -24675,6 +24675,10 @@
 							"integer"
 						],
 						"description": "Refused at delivery; no blob stored."
+					},
+					"url": {
+						"type": "string",
+						"description": "Only for an image the body shows with `cid:`: a signed path that serves it without a session, for the web app's sandboxed message frame. Expires within two days."
 					}
 				},
 				"required": [

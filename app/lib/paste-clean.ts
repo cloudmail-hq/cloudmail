@@ -616,6 +616,9 @@ function dataImageBytes(src: string): number | null {
 function allowedImageSrc(src: string | null, counter: Counter): string | null {
 	if (!src) return null;
 	const s = src.trim();
+	// Copied from the reader: an address with this mailbox's name in it, which
+	// only works for a day or two. It must not go out in a message.
+	if (/^https?:\/\/[^/]+\/img\/part\//i.test(s)) return null;
 	if (/^https:\/\//i.test(s)) return s;
 	const bytes = dataImageBytes(s);
 	if (bytes === null || bytes < PASTED_DATA_IMAGE_MIN_BYTES) return null;

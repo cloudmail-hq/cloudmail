@@ -342,7 +342,7 @@ describe("MCP wiring of the new tools", () => {
 
 	it("thread summaries and analytics are marked untrusted", () => {
 		expect(block("get_thread_summary")).toMatch(/scanForInjection[\s\S]*wrapUntrusted[\s\S]*untrusted: true/);
-		expect(block("get_pending_send")).toMatch(/scanForInjection\(\s*\[view\.subject, view\.body_text\]/);
+		expect(block("get_pending_send")).toMatch(/scanForInjection\(untrustedTextOf\(view\)\)/);
 		expect(block("get_analytics")).toContain("markUntrustedRows");
 	});
 });

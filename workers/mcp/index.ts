@@ -145,7 +145,7 @@ import { auditActorRole, credentialDetail, recordAudit } from "../lib/audit";
 import { isPromptInjection } from "../lib/ai";
 import { aiFor } from "../lib/ai-router";
 import type { SendActor } from "../lib/pre-send";
-import { markUntrustedEmail, markUntrustedRows, markUntrustedThread, randomBoundary, wrapUntrusted } from "../../shared/untrusted-content";
+import { markUntrustedEmail, markUntrustedRows, markUntrustedThread, randomBoundary, untrustedTextOf, wrapUntrusted } from "../../shared/untrusted-content";
 import { askInbox, hybridSearch, semanticDeps } from "../lib/semantic";
 // Also registers the agent approval rule in PRE_SEND_RULES.
 import { isRequester, reviseHeld, revisionRecipientRefusal } from "../lib/agent-send-gate";
@@ -1055,7 +1055,7 @@ export class EmailMCP extends McpAgent<Env> {
 				if ("error" in email) return mcpResult(email);
 				// Sender-written fields are fenced and the result tagged untrusted, so
 				// a client model can tell this text from its user's instructions.
-				const injectionSuspected = await scanForInjection(String((email as { body_text?: unknown }).body_text ?? ""));
+				const injectionSuspected = await scanForInjection(untrustedTextOf(email));
 				return mcpResult(markUntrustedEmail(email as Record<string, unknown>, { injectionSuspected }));
 			},
 		);
@@ -1077,9 +1077,7 @@ export class EmailMCP extends McpAgent<Env> {
 				const denied = await who.verifyMailbox(mailboxId, "read");
 				if (denied) return denied;
 				const thread = await toolGetThreadCompact(env, mailboxId, threadId, { includeBody: include_body, maxChars: max_chars });
-				const injectionSuspected = await scanForInjection(
-					thread.messages.map((m) => String((m as { body_text?: unknown }).body_text ?? "")).join("\n\n"),
-				);
+				const injectionSuspected = await scanForInjection(untrustedTextOf(thread.summary, ...thread.messages));
 				return mcpText(markUntrustedThread(thread, { injectionSuspected }));
 			},
 		);
@@ -2473,9 +2471,7 @@ export class EmailMCP extends McpAgent<Env> {
 					maxChars: max_chars,
 				});
 				if ("error" in view) return mcpResult(view);
-				const injectionSuspected = await scanForInjection(
-					[view.subject, view.body_text].filter((v) => typeof v === "string" && v).join("\n\n"),
-				);
+				const injectionSuspected = await scanForInjection(untrustedTextOf(view));
 				return mcpResult(markUntrustedEmail(view, { injectionSuspected }));
 			},
 		);
@@ -2665,7 +2661,7 @@ export class EmailMCP extends McpAgent<Env> {
 				// Model output over third-party mail can carry an injection through,
 				// so it is scanned (a trip holds this session's sends) and fenced.
 				const { line, bullets } = result.summary;
-				const injectionSuspected = await scanForInjection([line, ...bullets].filter(Boolean).join("\n"));
+				const injectionSuspected = await scanForInjection(untrustedTextOf(result.summary));
 				const boundary = randomBoundary();
 				return mcpText({
 					...result,
