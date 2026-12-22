@@ -20,7 +20,9 @@ import { serveHeldPart } from "./approvals";
 const NOT_FOUND = () => new Response(JSON.stringify({ error: "Attachment not found" }), { status: 404, headers: { "Content-Type": "application/json" } });
 
 export async function handleHeldImage(c: Context<{ Bindings: Env }>): Promise<Response> {
-	const mailbox = decodeURIComponent(c.req.param("mailbox") ?? "").toLowerCase();
+	// Hono already decodes path parameters. Decoding again can throw on a
+	// malformed escape or on a literal percent in the mailbox name.
+	const mailbox = (c.req.param("mailbox") ?? "").toLowerCase();
 	const approvalId = c.req.param("approval") ?? "";
 	const m = c.req.param("m") ?? "";
 	const a = c.req.param("a") ?? "";

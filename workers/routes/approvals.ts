@@ -123,9 +123,9 @@ async function linkBase(c: AppContext): Promise<string> {
 	return approvalBase(c.env, trackingBaseUrlFromRequest(c.req.url));
 }
 
-async function presentContext(c: AppContext, rows: ApprovalRecord[], mailboxId: string = mailboxOf(c)): Promise<PresentContext> {
+async function presentContext(c: AppContext, rows: ApprovalRecord[], mailboxId: string = mailboxOf(c), base?: string): Promise<PresentContext> {
 	const mailbox = mailboxId.toLowerCase();
-	const ctx: PresentContext = { mailbox, base: await linkBase(c) };
+	const ctx: PresentContext = { mailbox, base: base ?? await linkBase(c) };
 	// Frame image loads carry no session cookie, so each held part the page can
 	// draw gets a signature (shared/held-attachment.ts). Only for rows that can
 	// still serve their parts.
@@ -646,7 +646,8 @@ approvalRoutes.get("/api/v1/approvals", async (c) => {
 			try {
 				const stub = getMailboxStub(c.env, mailbox);
 				const rows = (await stub.listSendApprovals({ status, limit })) as ApprovalRecord[];
-				found.push(...(await withConversations(stub, rows.map((r) => present(r, { mailbox, base })))));
+				const at = await presentContext(c, rows, mailbox, base);
+				found.push(...(await withConversations(stub, rows.map((r) => present(r, at)))));
 			} catch (e) {
 				console.error(`approvals: ${mailbox} unreadable:`, (e as Error).message);
 			}

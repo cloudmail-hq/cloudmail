@@ -38,6 +38,10 @@ a change to what a licence covers.
   newsletters and mail whose pictures load one by one keep their full
   height as before. A frame is also never taller than 20,000px; a longer
   message scrolls for the rest.
+- Approvals keep attachment names visible after a decision and when an inline
+  image is unavailable. Inline images also resolve when the message uses
+  unquoted image sources or spaces around `src` values, including when the
+  approval was read from the list across mailboxes.
 
 ## 1.31.2 - 2026-12-21 [security]
 

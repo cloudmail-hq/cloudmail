@@ -103,6 +103,7 @@
 		"jose": "^6.2.1",
 		"lucide-react": "^1.8.0",
 		"markdown-it": "^14.3.4",
+		"parse5": "^7.3.0",
 		"postal-mime": "^2.6.1",
 		"react": "^19.1.0",
 		"react-dom": "^19.1.0",
