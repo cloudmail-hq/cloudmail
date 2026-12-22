@@ -140,14 +140,17 @@ export interface TicketJobRow {
 type Sql = DurableObjectStorage["sql"];
 
 /** What one step means for the drain around it. */
-export type StepOutcome =
+type StepResult =
 	/** Nothing went out (a waiting comment, a job that could only fail). */
 	| { kind: "idle" }
-	| { kind: "sent"; calls: number }
+	| { kind: "sent" }
 	/** The credential, repository or team was refused: pause the connection. */
-	| { kind: "auth"; status: number; error: string; calls: number }
+	| { kind: "auth"; status: number; error: string }
 	/** The service asked us to wait: everything waits. */
-	| { kind: "rate"; ms: number; calls: number };
+	| { kind: "rate"; ms: number };
+
+/** `calls`: the requests the step sent, failed ones included: each is a subrequest. */
+export type StepOutcome = StepResult & { calls: number };
 
 /** What a step needs from its connection, all read by the drain. */
 export interface StepContext {
@@ -199,16 +202,16 @@ function thrownVerdict(e: unknown): TicketVerdict {
  * transferred GitHub repository answers its old name with the new address of
  * the same issues. `ctx.send` refuses any host but the adapter's own.
  */
-async function sendOnce(ctx: StepContext, make: () => Request): Promise<{ status: number; headers: Headers; body: string; calls: number }> {
+async function sendOnce(ctx: StepContext, make: () => Request): Promise<{ status: number; headers: Headers; body: string }> {
 	const request = build(make);
 	const again = request.clone();
 	const answer = await ctx.send(request);
 	const location = [301, 302, 307, 308].includes(answer.status) ? answer.headers.get("location") : null;
-	if (!location) return { ...answer, calls: 1 };
+	if (!location) return answer;
 	const next = new URL(location, request.url);
-	if (next.origin !== new URL(request.url).origin) return { ...answer, calls: 1 };
+	if (next.origin !== new URL(request.url).origin) return answer;
 	const body = again.method === "GET" ? undefined : await again.text();
-	return { ...(await ctx.send(new Request(next, { method: again.method, headers: again.headers, body }))), calls: 2 };
+	return ctx.send(new Request(next, { method: again.method, headers: again.headers, body }));
 }
 
 /** Where a ticket's issue is (or may be): the options its create was sent with, or the connection's own before that. */
@@ -511,6 +514,15 @@ export class TicketQueue {
 	 * {@link settleWithoutCall} said it needs a call.
 	 */
 	async step(row: TicketJobRow, ctx: StepContext): Promise<StepOutcome> {
+		let calls = 0;
+		const send: StepContext["send"] = (request) => {
+			calls++;
+			return ctx.send(request);
+		};
+		return { ...(await this.runStep(row, { ...ctx, send })), calls };
+	}
+
+	private async runStep(row: TicketJobRow, ctx: StepContext): Promise<StepResult> {
 		const now = ctx.now();
 		const ticket = this.ticket(row.ticket_id);
 		if (!ticket) return { kind: "idle" };
@@ -532,7 +544,7 @@ export class TicketQueue {
 		return row.kind === "create" ? this.createStep(row, ticket, event, ctx) : this.commentStep(row, ticket, event, ctx);
 	}
 
-	private async createStep(row: TicketJobRow, ticket: TicketRow, event: TicketEvent, ctx: StepContext): Promise<StepOutcome> {
+	private async createStep(row: TicketJobRow, ticket: TicketRow, event: TicketEvent, ctx: StepContext): Promise<StepResult> {
 		const { adapter } = ctx;
 		if (adapter.dedup === "search" && (ticket.state === "creating" || ticket.state === "searching")) {
 			// A create may have gone through: look for its marker before anything else.
@@ -556,13 +568,10 @@ export class TicketQueue {
 			ticket.id,
 		);
 		let verdict: TicketVerdict;
-		let calls = 1;
 		try {
 			const answer = await sendOnce(ctx, () => adapter.create(event, ctx.secret, ctx.options, { marker: ticket.marker, clientId: ticket.client_id }));
-			calls = answer.calls;
 			verdict = adapter.parseCreate(answer.status, answer.headers, answer.body, { marker: ticket.marker });
 			if (verdict.kind === "exists" && adapter.readBack && adapter.parseReadBack) {
-				calls++;
 				const read = await ctx.send(build(() => adapter.readBack!(ctx.secret, ctx.options, ticket.client_id)));
 				verdict = adapter.parseReadBack(read.status, read.headers, read.body);
 			}
@@ -578,19 +587,19 @@ export class TicketQueue {
 				if (verdict.markerDropped !== undefined) this.setMarkerDropped(verdict.markerDropped, ctx.revision);
 				this.linkTicket(ticket.id, verdict.ticket, now);
 				this.finish(row, "done", now, { status: 200 });
-				return { kind: "sent", calls };
+				return { kind: "sent" };
 			case "auth":
 				// Not created: back to pending, held with the paused connection.
 				this.sql.exec(`UPDATE tickets SET maybe_created = ? WHERE id = ?`, maybeBefore, ticket.id);
 				this.setState(ticket.id, "pending", now, ctx.scrub(verdict.error));
 				this.recordError(row, now, verdict.status, ctx.scrub(verdict.error));
-				return { kind: "auth", status: verdict.status, error: verdict.error, calls };
+				return { kind: "auth", status: verdict.status, error: verdict.error };
 			case "reject":
 				// Refused: this attempt made nothing (an earlier unclear one still may have).
 				this.sql.exec(`UPDATE tickets SET maybe_created = ? WHERE id = ?`, maybeBefore, ticket.id);
 				this.finish(row, "failed", now, { status: verdict.status, error: ctx.scrub(verdict.error) });
 				this.failTicket(ticket.id, now, ctx.scrub(verdict.error));
-				return { kind: "sent", calls };
+				return { kind: "sent" };
 			case "retry": {
 				if (verdict.ambiguous) {
 					// Maybe created: stay `creating`, so the next step searches (or, for a client id, names the same issue).
@@ -599,24 +608,21 @@ export class TicketQueue {
 					this.sql.exec(`UPDATE tickets SET maybe_created = ? WHERE id = ?`, maybeBefore, ticket.id);
 					this.setState(ticket.id, "pending", now, ctx.scrub(verdict.error));
 				}
-				return this.retryLater(row, ticket.id, verdict.status, ctx.scrub(verdict.error), verdict.retryAfterMs, now, calls);
+				return this.retryLater(row, ticket.id, verdict.status, ctx.scrub(verdict.error), verdict.retryAfterMs, now);
 			}
 		}
 	}
 
-	private async searchStep(row: TicketJobRow, ticket: TicketRow, ctx: StepContext): Promise<StepOutcome> {
+	private async searchStep(row: TicketJobRow, ticket: TicketRow, ctx: StepContext): Promise<StepResult> {
 		const { adapter } = ctx;
 		if (!adapter.search || !adapter.parseSearch) return { kind: "idle" };
 		// Look where the create went, not where the connection points now.
 		const place = placeOf(ticket, ctx);
-		let calls = 0;
 		const look = async (make: () => Request, parse: NonNullable<TicketAdapter["parseSearch"]>): Promise<SearchVerdict> => {
 			try {
 				const answer = await sendOnce(ctx, make);
-				calls += answer.calls;
 				return parse(answer.status, answer.headers, answer.body, ticket.marker);
 			} catch (e) {
-				calls++;
 				// Whatever went wrong, it is not an answer: search again later, create nothing.
 				return { kind: "inconclusive", status: 0, error: (e as Error).message || "request failed", retryAfterMs: null };
 			}
@@ -633,36 +639,36 @@ export class TicketQueue {
 			case "found":
 				this.linkTicket(ticket.id, verdict.ticket, now);
 				this.finish(row, "done", now, { status: 200 });
-				return { kind: "sent", calls };
+				return { kind: "sent" };
 			case "none": {
 				if (now < settledAt) {
 					// Too soon to be sure: look again once the create has settled. Not an attempt.
 					this.sql.exec(`UPDATE ticket_jobs SET next_at = ?, updated_at = ? WHERE id = ?`, settledAt, now, row.id);
-					return { kind: "sent", calls };
+					return { kind: "sent" };
 				}
 				// The label was known to be lost when the create went out, or was seen lost since with the same credential.
 				if (Number(ticket.create_marker_dropped) === 1 || this.markerDropped(ticket.create_revision ?? ctx.revision)) {
 					// The issue would not carry the label, so "none" proves nothing: a person must look.
 					this.askToLook(row, ticket.id, now, 200, MARKER_DROPPED_REASON);
-					return { kind: "sent", calls };
+					return { kind: "sent" };
 				}
 				// Not created: the next step creates it, at once.
 				this.setState(ticket.id, "pending", now);
 				this.sql.exec(`UPDATE ticket_jobs SET next_at = ?, updated_at = ? WHERE id = ?`, now, now, row.id);
-				return { kind: "sent", calls };
+				return { kind: "sent" };
 			}
 			case "auth":
 				if (place.moved && verdict.status !== 401) {
 					// The connection works; it just cannot read the old place. Pausing it would stop every other ticket.
 					this.askToLook(row, ticket.id, now, verdict.status, OLD_PLACE_UNCHECKED_REASON(place.name));
-					return { kind: "sent", calls };
+					return { kind: "sent" };
 				}
 				this.recordError(row, now, verdict.status, ctx.scrub(verdict.error));
-				return { kind: "auth", status: verdict.status, error: verdict.error, calls };
+				return { kind: "auth", status: verdict.status, error: verdict.error };
 			case "inconclusive":
 				// Stay `searching`: the next attempt searches again, and nothing is created meanwhile.
 				this.sql.exec(`UPDATE tickets SET last_error = ?, updated_at = ? WHERE id = ?`, ctx.scrub(verdict.error), now, ticket.id);
-				return this.retryLater(row, ticket.id, verdict.status, ctx.scrub(verdict.error), verdict.retryAfterMs, now, calls);
+				return this.retryLater(row, ticket.id, verdict.status, ctx.scrub(verdict.error), verdict.retryAfterMs, now);
 		}
 	}
 
@@ -673,17 +679,15 @@ export class TicketQueue {
 		this.sql.exec(`UPDATE tickets SET look_first = 1 WHERE id = ?`, ticketId);
 	}
 
-	private async commentStep(row: TicketJobRow, ticket: TicketRow, event: TicketEvent, ctx: StepContext): Promise<StepOutcome> {
+	private async commentStep(row: TicketJobRow, ticket: TicketRow, event: TicketEvent, ctx: StepContext): Promise<StepResult> {
 		const { adapter } = ctx;
 		const remote: RemoteTicket = { remoteId: ticket.remote_id ?? "", remoteKey: ticket.remote_key ?? "", url: ticket.url };
 		// The issue number only means something where the issue was created.
 		const place = placeOf(ticket, ctx);
-		let calls = 1;
 		let verdict: TicketVerdict;
 		try {
 			const clientId = await uuidV5(row.id);
 			const answer = await sendOnce(ctx, () => adapter.comment(event, ctx.secret, place.options, remote, { clientId }));
-			calls = answer.calls;
 			verdict = adapter.parseComment(answer.status, answer.headers, answer.body);
 		} catch (e) {
 			verdict = thrownVerdict(e);
@@ -699,20 +703,20 @@ export class TicketQueue {
 				// Recorded at once: a comment that was accepted is never sent again.
 				this.finish(row, "done", now, { status: 200, remoteId: verdict.kind === "ok" ? verdict.ticket.remoteId || null : null });
 				this.sql.exec(`UPDATE tickets SET updated_at = ? WHERE id = ?`, now, ticket.id);
-				return { kind: "sent", calls };
+				return { kind: "sent" };
 			case "auth":
 				this.recordError(row, now, verdict.status, ctx.scrub(verdict.error));
-				return { kind: "auth", status: verdict.status, error: verdict.error, calls };
+				return { kind: "auth", status: verdict.status, error: verdict.error };
 			case "reject":
 				this.finish(row, "failed", now, { status: verdict.status, error: ctx.scrub(verdict.error) });
-				return { kind: "sent", calls };
+				return { kind: "sent" };
 			case "retry":
-				return this.retryLater(row, null, verdict.status, ctx.scrub(verdict.error), verdict.retryAfterMs, now, calls);
+				return this.retryLater(row, null, verdict.status, ctx.scrub(verdict.error), verdict.retryAfterMs, now);
 		}
 	}
 
 	/** Schedule the next attempt, or give up (failing the ticket too for a create). */
-	private retryLater(row: TicketJobRow, ticketId: string | null, status: number, error: string, retryAfter: number | null, now: number, calls: number): StepOutcome {
+	private retryLater(row: TicketJobRow, ticketId: string | null, status: number, error: string, retryAfter: number | null, now: number): StepResult {
 		// A rate limit is the service pacing us, not a failure: it costs no attempt.
 		const attempts = status === 429 || (retryAfter !== null && status === 403) ? Number(row.attempts) : Number(row.attempts) + 1;
 		const backoff = webhookRetryDelayMs(Math.max(attempts, 1));
@@ -721,7 +725,7 @@ export class TicketQueue {
 			this.sql.exec(`UPDATE ticket_jobs SET attempts = ? WHERE id = ?`, attempts, row.id);
 			this.finish(row, "failed", now, { status: status || null, error });
 			if (ticketId) this.failTicket(ticketId, now, error);
-			return { kind: "sent", calls };
+			return { kind: "sent" };
 		}
 		this.sql.exec(
 			`UPDATE ticket_jobs SET attempts = ?, next_at = ?, last_status = ?, last_error = ?, updated_at = ? WHERE id = ?`,
@@ -732,7 +736,7 @@ export class TicketQueue {
 			now,
 			row.id,
 		);
-		return retryAfter !== null ? { kind: "rate", ms: wait, calls } : { kind: "sent", calls };
+		return retryAfter !== null ? { kind: "rate", ms: wait } : { kind: "sent" };
 	}
 
 	private recordError(row: TicketJobRow, now: number, status: number, error: string): void {

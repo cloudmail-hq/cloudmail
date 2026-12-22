@@ -243,6 +243,7 @@ describe("ids", () => {
 		expect(ticketText("First answer\n> Question\nSecond answer")).toBe("First answer\n\nSecond answer");
 		expect(ticketText("Yes\n\nOn Mon, Dec 21, 2026 at 10:00 AM ann@acme.com wrote:\n> old")).toBe("Yes");
 		expect(ticketText("Hi\n\n-----Original Message-----\nFrom: Ann\nold text")).toBe("Hi");
+		expect(ticketText("Thanks\n> previous line\n\n-----Original Message-----\nFrom: Ann\nSent: Monday\nold text")).toBe("Thanks");
 		// An address in angle brackets is not a tag.
 		expect(ticketText("Contact <a@example.com> please")).toBe("Contact <a@example.com> please");
 		expect(ticketText("<p>Hi &amp; thanks</p><blockquote>old</blockquote>")).toBe("Hi & thanks");
@@ -1252,6 +1253,25 @@ describe("the ticket queue's edges", () => {
 		expect(await c.object.checkTickets()).toMatchObject({ ok: true, detail: expect.stringContaining("acme/support") });
 		expect(c.sent).toEqual([expect.objectContaining({ method: "GET", url: "https://api.github.com/repos/acme/support" })]);
 		expect(c.github.issues).toHaveLength(0);
+	});
+
+	it("counts a redirected request that fails, so a pass of them stays under 50 subrequests", async () => {
+		const c = await makeTickets();
+		await c.object.enqueueTicket([ev()]);
+		await c.object.alarm();
+		await c.object.enqueueTicket(Array.from({ length: 20 }, (_, i) => ev({ emailId: `r${i}`, messageId: `r${i}@x`, inReplyTo: "a1@shop.example.com" })));
+		for (let i = 0; i < 20; i++) {
+			c.script.push(
+				async () => new Response("", { status: 307, headers: { location: "https://api.github.com/repos/acme/helpdesk/issues/1/comments" } }),
+				async () => {
+					throw new Error("timeout");
+				},
+			);
+		}
+		c.resetCalls();
+		await c.object.alarm();
+		expect(c.calls.fetch).toBeGreaterThan(10);
+		expect(c.subrequests(), JSON.stringify(c.calls)).toBeLessThanOrEqual(50);
 	});
 
 	it("keeps every pass under the Workers Free plan's 50 subrequests, with mixed work", async () => {

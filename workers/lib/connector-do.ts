@@ -54,6 +54,8 @@ export const PARK_RECHECK_MS = 6 * 60 * 60_000;
 
 /** A job being sent is claimed for this long, so an overlapping drain cannot send it too. */
 export const CLAIM_MS = 15_000; // the 10 s send timeout and a margin
+/** The same for a ticket step, which can send up to four requests one after another. */
+export const TICKET_CLAIM_MS = 45_000;
 
 /** How long a notified message's key is remembered, so a late copy of it does not notify again. */
 export const SEEN_KEPT_MS = JOB_MAX_AGE_MS;
@@ -402,10 +404,10 @@ export class ConnectorDO extends DurableObject<Env> {
 		let resumed = 0;
 		for (const table of JOB_TABLES) {
 			resumed += this.ctx.storage.sql.exec(
-				// Held jobs only: a job a running drain has claimed (next_at within CLAIM_MS) keeps its claim.
+				// Held jobs only: a job a running drain has claimed (next_at within the claim) keeps its claim.
 				`UPDATE ${table} SET next_at = ? WHERE status = 'pending' AND next_at > ? AND id NOT LIKE 'test:%'`,
 				now,
-				now + CLAIM_MS,
+				now + (table === "ticket_jobs" ? TICKET_CLAIM_MS : CLAIM_MS),
 			).rowsWritten;
 		}
 		await this.rearm();
@@ -742,9 +744,9 @@ export class ConnectorDO extends DurableObject<Env> {
 			if (!row || row.status !== "pending" || Number(row.next_at) > Date.now()) continue;
 			// A reply waiting for its ticket, or a job that can only fail: no call.
 			if (this.tickets.settleWithoutCall(row, Date.now())) continue;
-			if (!this.tickets.claim(row.id, Date.now(), CLAIM_MS)) continue;
+			if (!this.tickets.claim(row.id, Date.now(), TICKET_CLAIM_MS)) continue;
 			// If the object dies during the step, the alarm picks the job up when the claim ends.
-			await this.armAt(Date.now() + CLAIM_MS);
+			await this.armAt(Date.now() + TICKET_CLAIM_MS);
 			// Last, right before the call: the connection may have changed (see the notify loop).
 			const fresh = await registry.getConnectionForDelivery(id);
 			budget -= 1;
@@ -763,7 +765,7 @@ export class ConnectorDO extends DurableObject<Env> {
 				scrub,
 				now: () => Date.now(),
 			});
-			budget -= outcome.kind === "idle" ? 0 : outcome.calls;
+			budget -= outcome.calls;
 			if (outcome.kind === "auth") {
 				await this.pauseAndHold(registry, id, AUTH_PAUSE_REASON(outcome.status), found.connection.updatedAt);
 				return;

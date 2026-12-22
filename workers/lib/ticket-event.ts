@@ -5,7 +5,7 @@
 
 import { TICKET_TEXT_LIMIT, type TicketEvent } from "../../shared/adapters";
 import { htmlToTextLines } from "../../shared/html-text";
-import { looksLikeHtml, splitQuotedBody } from "../../shared/quoted-text";
+import { looksLikeHtml, splitQuotedBody, splitQuotedText } from "../../shared/quoted-text";
 
 /** A Message-ID as tickets key it: no angle brackets, no spaces, lowercase. Null when empty or absurd. */
 export function normalizeMessageId(value: unknown): string | null {
@@ -27,13 +27,14 @@ export function parseReferences(raw: unknown): string[] {
 			items = raw.match(/<[^<>\s]+>/g) ?? raw.split(/\s+/);
 		}
 	}
-	const out: string[] = [];
+	// A Set: a hostile header can carry tens of thousands of ids.
+	const ids = new Set<string>();
 	for (const item of items) {
 		const id = normalizeMessageId(item);
-		if (id && !out.includes(id)) out.push(id);
+		if (id) ids.add(id);
 	}
 	// The newest ancestors are at the end; keep those when there are too many.
-	return out.slice(-50);
+	return [...ids].slice(-50);
 }
 
 /** Lines a sender wrote between or after ">" quotes (answers under each question). */
@@ -41,7 +42,11 @@ function answersBetweenQuotes(quoted: string): string {
 	const lines = quoted.split(/\r?\n/);
 	const first = lines.findIndex((line) => /^\s*>/.test(line));
 	// No ">" lines: an Outlook-style history, where nothing below the divider is new.
-	return first === -1 ? "" : lines.slice(first).filter((line) => !/^\s*>/.test(line)).join("\n").trim();
+	if (first === -1) return "";
+	const rest = lines.slice(first).filter((line) => !/^\s*>/.test(line)).join("\n");
+	// An older message below the answers, under a divider or its own headers, is
+	// history too. (The split needs a line above the history, so it gets one.)
+	return splitQuotedText(`.\n${rest}`).visible.slice(1).trim();
 }
 
 /** What the sender wrote, as plain text: the quoted history left out, cut to {@link TICKET_TEXT_LIMIT}. */

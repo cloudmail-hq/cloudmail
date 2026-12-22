@@ -55,8 +55,10 @@ a change to what a licence covers.
   A new conversation opens one issue in the repository you pick, and each
   reply to it is added to that issue as a comment. Copies of a group message
   make one issue, not one per member. If GitHub does not answer clearly
-  whether it made an issue, CloudMail looks for it before trying again, so
-  you do not get the same issue twice. Install it under Settings →
+  whether it made an issue, CloudMail looks for it before trying again. If it
+  has no way to tell, the ticket fails and asks you to look in the repository
+  before you press Retry. An issue's replies stay in the repository it was
+  opened in, even if you point the connection at another one later. Install it under Settings →
   Integrations, then connect a repository with a fine-grained access token
   that can read and write its issues. "Test" only checks the token and the
   repository; it opens nothing, and it warns when the repository is public
