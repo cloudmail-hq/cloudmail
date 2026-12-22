@@ -52,6 +52,8 @@ export type SearchVerdict =
 	| { kind: "none" }
 	/** Not an answer to rely on: wait for the next attempt, and do not create. */
 	| { kind: "inconclusive"; status: number; error: string; retryAfterMs: number | null }
+	/** The service will not run this search for this credential, now or later: nobody but a person can tell. */
+	| { kind: "refused"; status: number; error: string }
 	| { kind: "auth"; status: number; error: string };
 
 /** What a create needs besides the message: the marker and the client-chosen id, both fixed before any call. */
@@ -72,8 +74,8 @@ export interface TicketAdapter {
 	parseSearch?(status: number, headers: Headers, body: string, marker?: string): SearchVerdict;
 	/**
 	 * `search` adapters: find the issue by the marker in its text, for when the
-	 * label is gone. A token that cannot search answers `none`: the label's
-	 * "none" stands.
+	 * label is gone. A token that cannot search answers `refused`, never
+	 * `none`: that is not proof that there is no issue.
 	 */
 	searchText?(secret: string, options: ConnectionOptions, marker: string): Request;
 	parseSearchText?(status: number, headers: Headers, body: string, marker?: string): SearchVerdict;

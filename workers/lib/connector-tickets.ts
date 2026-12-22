@@ -18,7 +18,8 @@
  *     POST), then `linked`; after an ambiguous failure (a timeout, a reset, a
  *     5xx) the state stays `creating`, and the next step writes `searching`
  *     and lists issues carrying the marker label. None: it looks for the
- *     marker in the issues' text too, in case someone took the label off.
+ *     marker in the issues' text too, in case someone took the label off (a
+ *     service that refuses that search leaves it to a person).
  *     Found: linked. None, once the create is {@link SEARCH_SETTLE_MS} old:
  *     back to `pending`. Anything less certain waits for the next attempt and
  *     never creates.
@@ -63,6 +64,9 @@ export const WAIT_TIMEOUT_REASON = "The ticket was still not created after an ho
  */
 export const MARKER_DROPPED_REASON =
 	"GitHub did not say whether it opened the issue, and this token cannot set labels, so CloudMail cannot check for a duplicate. Look in the repository before pressing Retry.";
+/** A create whose outcome is unknown, where the service refuses the search that would tell. */
+export const SEARCH_REFUSED_REASON =
+	"GitHub did not say whether it opened the issue, and it refused to let this token search for it, so CloudMail cannot check for a duplicate. Look in the repository before pressing Retry.";
 /**
  * A create whose outcome is unknown, in a repository the connection has moved
  * away from and can no longer read: no search can tell, so a person must look.
@@ -657,6 +661,10 @@ export class TicketQueue {
 				this.sql.exec(`UPDATE ticket_jobs SET next_at = ?, updated_at = ? WHERE id = ?`, now, now, row.id);
 				return { kind: "sent" };
 			}
+			case "refused":
+				// No search will ever tell, and creating on a guess could make a second issue: a person must look.
+				this.askToLook(row, ticket.id, now, verdict.status, place.moved ? OLD_PLACE_UNCHECKED_REASON(place.name) : SEARCH_REFUSED_REASON);
+				return { kind: "sent" };
 			case "auth":
 				if (place.moved && verdict.status !== 401) {
 					// The connection works; it just cannot read the old place. Pausing it would stop every other ticket.

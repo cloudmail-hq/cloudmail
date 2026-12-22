@@ -4,12 +4,17 @@
  *
  *   node scripts/release-check.mjs     on a release/X.Y.Z branch, before
  *                                      running it on mailer
+ *   node scripts/release-check.mjs --seal
+ *                                      record the released entries, after
+ *                                      renaming Unreleased (or on purpose
+ *                                      correcting an old entry)
  *
  * `releaseFlowProblems` is also what test/release-flow.test.ts runs on every
  * pull request in cloudmail-hq/cloudmail.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseChangelog } from "./release-notes.mjs";
 
@@ -53,6 +58,37 @@ export function releaseFlowProblems({ branch, changelog, version }) {
 	return problems;
 }
 
+/** Where the released part of CHANGELOG.md is recorded. */
+export const SEAL_FILE = "scripts/released-changelog.json";
+
+/** The released entries' fingerprint: everything from the newest `## X.Y.Z` heading down. */
+export function changelogSeal(changelog) {
+	const lines = changelog.split(/\r?\n/);
+	const at = lines.findIndex((l) => /^## \d+\.\d+\.\d+ /.test(l));
+	const released = at === -1 ? "" : lines.slice(at).map((l) => l.trimEnd()).join("\n").trim();
+	return {
+		through: /^## (\d+\.\d+\.\d+) /.exec(released)?.[1] ?? null,
+		sha256: createHash("sha256").update(released).digest("hex"),
+	};
+}
+
+/**
+ * The problem when the released entries are not the recorded ones, or null.
+ *
+ * It catches a merge that nobody sees go wrong: a release renames
+ * `## Unreleased`, and merging it into a branch that added lines there moves
+ * those lines into the released entry, with no conflict. The feature would then
+ * ship in a later release with no notes, and be announced in one without it.
+ */
+export function sealProblem(changelog, sealed) {
+	const now = changelogSeal(changelog);
+	if (now.through === sealed?.through && now.sha256 === sealed?.sha256) return null;
+	if (now.through !== sealed?.through) {
+		return `CHANGELOG.md's newest release is ${now.through}, but ${SEAL_FILE} records ${sealed?.through ?? "none"}. On a release branch, run \`node scripts/release-check.mjs --seal\`. Elsewhere, take both files' released parts from main.`;
+	}
+	return `The released part of CHANGELOG.md (${now.through} and older) changed. If you merged or rebased after a release, your lines moved into it: put them back under \`## Unreleased\`. To correct an old entry on purpose, run \`node scripts/release-check.mjs --seal\`.`;
+}
+
 /** Compare vX.Y.Z tags numerically. */
 function compare(a, b) {
 	const pa = a.slice(1).split(".").map(Number);
@@ -66,12 +102,20 @@ function git(args) {
 }
 
 function main() {
+	if (process.argv.includes("--seal")) {
+		const seal = changelogSeal(readFileSync("CHANGELOG.md", "utf8"));
+		writeFileSync(SEAL_FILE, `${JSON.stringify(seal, null, "\t")}\n`);
+		console.log(`Recorded the released changelog through ${seal.through}.`);
+		return;
+	}
 	const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]);
 	const problems = releaseFlowProblems({
 		branch,
 		changelog: readFileSync("CHANGELOG.md", "utf8"),
 		version: JSON.parse(readFileSync("package.json", "utf8")).version,
 	});
+	const sealed = sealProblem(readFileSync("CHANGELOG.md", "utf8"), JSON.parse(readFileSync(SEAL_FILE, "utf8")));
+	if (sealed) problems.push(sealed);
 	if (!RELEASE_BRANCH.test(branch)) problems.push(`Run this on a release/X.Y.Z branch, not ${branch}.`);
 
 	// Into origin/main explicitly: a clone that tracks only some branches would

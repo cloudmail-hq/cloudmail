@@ -58,7 +58,9 @@ a change to what a licence covers.
   whether it made an issue, CloudMail looks for it before trying again. If it
   has no way to tell, the ticket fails and asks you to look in the repository
   before you press Retry. An issue's replies stay in the repository it was
-  opened in, even if you point the connection at another one later. Install it under Settings →
+  opened in, even if you point the connection at another one later. After a
+  year with no new mail in a conversation, a later reply opens a new issue.
+  Install it under Settings →
   Integrations, then connect a repository with a fine-grained access token
   that can read and write its issues. "Test" only checks the token and the
   repository; it opens nothing, and it warns when the repository is public

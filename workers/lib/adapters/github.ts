@@ -189,9 +189,9 @@ export const githubAdapter: TicketAdapter = {
 		}
 		const error = errorText(body, status);
 		if (isRateLimit(status, h, body)) return { kind: "inconclusive", status, error, retryAfterMs: rateLimitWait(h) };
-		// 401 is the token's fault; any other 4xx means this token cannot search here.
+		// 401 is the token's fault; any other 4xx means this token cannot search here, which proves nothing about the issue.
 		if (status === 401) return { kind: "auth", status, error };
-		if (status >= 400 && status < 500) return { kind: "none" };
+		if (status >= 400 && status < 500) return { kind: "refused", status, error };
 		return { kind: "inconclusive", status, error, retryAfterMs: retryAfterMs(h.get("retry-after")) };
 	},
 

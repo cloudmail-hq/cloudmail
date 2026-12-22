@@ -44,6 +44,7 @@ import {
 	COMMENT_WAIT_MS,
 	MARKER_DROPPED_REASON,
 	OLD_PLACE_UNCHECKED_REASON,
+	SEARCH_REFUSED_REASON,
 	SEARCH_SETTLE_MS,
 	TICKET_FAILED_REASON,
 	TICKETS_LISTED,
@@ -986,10 +987,39 @@ describe("second review round", () => {
 		expect(githubAdapter.parseSearchText!(200, h, answer([{ number: 3, body: "cm 1" }, ours]), "cm-1")).toMatchObject({ kind: "found", ticket: { remoteId: "7" } });
 		expect(githubAdapter.parseSearchText!(200, h, answer([{ number: 3, body: "other" }]), "cm-1")).toEqual({ kind: "none" });
 		expect(githubAdapter.parseSearchText!(200, h, answer([], true), "cm-1").kind).toBe("inconclusive");
-		// A token that cannot search leaves the label's answer standing; a rate limit or an outage waits.
-		expect(githubAdapter.parseSearchText!(422, h, "{}", "cm-1")).toEqual({ kind: "none" });
+		// A token that cannot search proves nothing; a rate limit or an outage waits.
+		for (const status of [403, 404, 422]) expect(githubAdapter.parseSearchText!(status, h, "{}", "cm-1")).toMatchObject({ kind: "refused", status });
 		expect(githubAdapter.parseSearchText!(403, new Headers({ "retry-after": "30" }), "{}", "cm-1")).toMatchObject({ kind: "inconclusive", retryAfterMs: 30_000 });
 		expect(githubAdapter.parseSearchText!(502, h, "", "cm-1").kind).toBe("inconclusive");
+	});
+
+	it("creates nothing when GitHub refuses the text search: asks a person, whose Retry then creates", async () => {
+		const c = await makeTickets();
+		c.script.push(async (_req, _body, fallback) => {
+			await fallback();
+			throw new Error("timeout");
+		});
+		await c.object.enqueueTicket([ev()]);
+		await c.object.alarm();
+		// The label is gone, and the search that would find the issue by its text is refused.
+		c.github.issues[0]!.labels = [];
+		c.db.exec("UPDATE tickets SET create_sent_at = 0");
+		c.dueNow();
+		c.script.push(
+			async (_req, _body, fallback) => fallback(),
+			async () => Response.json({ message: "Validation Failed" }, { status: 422 }),
+		);
+		await c.object.alarm();
+		for (let i = 0; i < 3; i++) {
+			c.dueNow();
+			await c.object.alarm();
+		}
+		expect(c.creates()).toBe(1);
+		expect(c.tickets()[0]).toMatchObject({ state: "failed", last_error: SEARCH_REFUSED_REASON });
+		expect(c.state.conn.status).toBe("active");
+		await c.object.retryTicket(c.tickets()[0]!.id);
+		expect(c.creates()).toBe(2);
+		expect(c.tickets()[0]).toMatchObject({ state: "linked" });
 	});
 
 	it("remembers that a create's label would be dropped after the token is replaced", async () => {

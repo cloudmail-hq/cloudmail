@@ -11,12 +11,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseChangelog } from "../scripts/release-notes.mjs";
-import { releaseFlowProblems } from "../scripts/release-check.mjs";
+import { SEAL_FILE, changelogSeal, releaseFlowProblems, sealProblem } from "../scripts/release-check.mjs";
 
 const changelog = readFileSync(join(__dirname, "../CHANGELOG.md"), "utf8");
 const version = JSON.parse(readFileSync(join(__dirname, "../package.json"), "utf8")).version as string;
 const head = process.env.GITHUB_HEAD_REF ?? "";
 const ours = process.env.GITHUB_REPOSITORY === "cloudmail-hq/cloudmail";
+/** Another repository's CI: a deployment's own copy, whose changelog is its own business. */
+const copy = !!process.env.GITHUB_REPOSITORY && !ours;
 
 describe("release flow", () => {
 	it.runIf(ours && head !== "")(`this pull request (${head}) follows it`, () => {
@@ -31,9 +33,29 @@ describe("release flow", () => {
 		expect(parseChangelog(changelog)[0].version).toBe(version);
 	});
 
+	it.skipIf(copy)("the released entries are the recorded ones, so no unreleased line slipped into them", () => {
+		expect(sealProblem(changelog, JSON.parse(readFileSync(join(__dirname, "..", SEAL_FILE), "utf8")))).toBeNull();
+	});
+
 	const released = "# Changelog\n\n## 1.2.0 - 2026-12-10\n\n- x\n";
 	const pending = "# Changelog\n\n## Unreleased\n\n- y\n\n## 1.2.0 - 2026-12-10\n\n- x\n";
 	const cut = "# Changelog\n\n## Unreleased\n\n## 1.3.0 - 2026-12-20\n\n- y\n\n## 1.2.0 - 2026-12-10\n\n- x\n";
+
+	it("catches lines that a merge moved from Unreleased into a released entry", () => {
+		const seal = changelogSeal(cut);
+		expect(seal.through).toBe("1.3.0");
+		expect(sealProblem(cut, seal)).toBeNull();
+		// Unreleased lines, Windows line ends and trailing spaces are not the released part.
+		expect(sealProblem(cut.replace("## Unreleased\n", "## Unreleased\n\n- z\n"), seal)).toBeNull();
+		expect(sealProblem(`${cut.replace(/\n/g, " \r\n")}\r\n`, seal)).toBeNull();
+		// What the merge leaves: the feature's line under 1.3.0, and nothing under Unreleased.
+		const trapped = cut.replace("- y\n", "- y\n- my feature\n");
+		expect(releaseFlowProblems({ branch: "fix-thing", changelog: trapped, version: "1.3.0" })).toEqual([]);
+		expect(sealProblem(trapped, seal)).toMatch(/put them back under/);
+		// A release that was not recorded, and an old entry that changed.
+		expect(sealProblem(cut, changelogSeal(released))).toMatch(/--seal/);
+		expect(sealProblem(cut.replace("- x\n", ""), seal)).toMatch(/released part/);
+	});
 
 	it("lets a feature branch through only with Unreleased first", () => {
 		expect(releaseFlowProblems({ branch: "fix-thing", changelog: pending, version: "1.2.0" })).toEqual([]);
