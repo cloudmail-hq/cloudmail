@@ -39,9 +39,9 @@ export default function UnconfirmedSendsNotice({ mailboxId, count, emailId }: Pr
 	const shown = emailId ? all.filter((s) => s.email_id === emailId) : all;
 	// On a message: only when that message is one of them.
 	if (emailId && shown.length === 0) return null;
-	// Over the workspace the count alone is enough to say so: the notice must
-	// not vanish because the list could not be loaded or has not arrived yet.
-	if (!emailId && shown.length === 0 && !isError && isFetching) return null;
+	// An empty list is newer than the count: the last one has just been dealt
+	// with. But the notice must not vanish because the list could not be loaded.
+	if (!emailId && shown.length === 0 && !isError) return null;
 	const total = emailId ? 1 : Math.max(count, shown.length);
 
 	const single = shown.length === 1 && total === 1 ? shown[0] : null;

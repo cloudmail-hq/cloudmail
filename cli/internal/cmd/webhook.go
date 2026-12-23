@@ -187,6 +187,21 @@ answered. A failed test is not retried.`),
 	return c
 }
 
+// hasEveryEvent reports whether an endpoint's list names every event this CLI
+// knows. The number alone is not enough: an older endpoint can have as many.
+func hasEveryEvent(list []any) bool {
+	on := make(map[string]bool, len(list))
+	for _, e := range list {
+		on[output.Stringify(e)] = true
+	}
+	for _, known := range api.WebhookEvents {
+		if !on[known] {
+			return false
+		}
+	}
+	return true
+}
+
 // retrySummary explains a retry that sent nothing; empty when it was sent.
 func retrySummary(outcome string) string {
 	switch outcome {
@@ -205,7 +220,7 @@ func webhookColumns() []output.Column {
 		{Header: "url", Field: "url", Truncate: 48},
 		{Header: "events", Field: "events", Value: func(r map[string]any) string {
 			list, _ := r["events"].([]any)
-			if len(list) == len(api.WebhookEvents) {
+			if hasEveryEvent(list) {
 				return "all"
 			}
 			parts := make([]string, 0, len(list))

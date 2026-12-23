@@ -133,7 +133,9 @@ export function useUnconfirmedSends(mailboxId: string | undefined, expected: num
 		queryKey: [...queryKeys.scheduledSends.list(mailboxId ?? ""), "unconfirmed", expected] as const,
 		queryFn: ({ signal }) => api.listUnconfirmedSends(mailboxId!, { signal }),
 		enabled: !!mailboxId && expected > 0,
-		staleTime: 5_000,
+		// Coming back to a mailbox asks again: another device may have dealt with
+		// one of them and added another, with the count unchanged.
+		staleTime: 0,
 	});
 }
 

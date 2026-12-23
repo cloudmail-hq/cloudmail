@@ -1068,12 +1068,27 @@ async function attemptScheduledSend(
 	let failure: unknown = null;
 	let threw = false;
 	let ownId: string | null = null;
+	// This attempt was slow, someone pressed Send again, and that later attempt
+	// has its result: it stands, with its own provider id for later reports.
+	let answeredByLater = false;
+	const laterHasAnswer = () =>
+		(answeredByLater =
+			ctx.storage.sql
+				.exec(
+					`SELECT 1 FROM scheduled_sends s JOIN emails e ON e.id = s.email_id
+					  WHERE s.email_id = ?1 AND s.send_at <> ?2 AND e.delivery_status IN ('sent', 'delivered', 'bounced', 'failed')`,
+					item.email_id,
+					stamp,
+				)
+				.toArray().length > 0);
 	try {
-		ownId = await deliverScheduledEmail(ctx, env, email);
+		ownId = await deliverScheduledEmail(ctx, env, email, laterHasAnswer);
 	} catch (e) {
 		failure = e;
 		threw = true;
 	}
+
+	if (!threw && answeredByLater) return { outcome: "claimed-elsewhere" };
 
 	if (!threw) {
 		// Outside the `try` on purpose: the message has gone out. If recording
@@ -1816,6 +1831,12 @@ export function recordDelivery(
 			return;
 		}
 		if (outcome.error && outcome.unconfirmed) {
+			// The provider's own report was faster than the answer that never
+			// came: nothing is unknown, and nobody is told that it is.
+			if (hasProviderReport(ctx, emailId)) {
+				settleFromLedger(ctx, emailId);
+				return;
+			}
 			// Still `queued` (the provider has not given an answer we can trust),
 			// with the reason visible. Only an event moves it on.
 			ctx.storage.sql.exec(
@@ -2276,6 +2297,29 @@ export function applyProviderEvents(
 		if (all.size === 1) soleRecipients.push([...all][0]!);
 	}
 	return { applied, matched: touched.size, soleRecipients };
+}
+
+/**
+ * Whether the provider has reported anything about this message that shows it
+ * took it, or refused it for good. "No" when that can't be read: the message is
+ * then marked as unknown, which must never be lost.
+ */
+function hasProviderReport(ctx: DurableObjectState, emailId: string): boolean {
+	const types = [...TERMINAL_EVENT_TYPES, "sent", "soft_bounced", "complained"];
+	try {
+		return (
+			ctx.storage.sql
+				.exec(
+					`SELECT 1 FROM delivery_events WHERE email_id = ?1 AND source <> 'send' AND event_type IN (${types.map((_, i) => `?${i + 2}`).join(",")}) LIMIT 1`,
+					emailId,
+					...types,
+				)
+				.toArray().length > 0
+		);
+	} catch (e) {
+		console.error("delivery ledger could not be read for", emailId, (e as Error).message);
+		return false;
+	}
 }
 
 /**
@@ -2795,6 +2839,8 @@ async function deliverScheduledEmail(
 	ctx: DurableObjectState,
 	env: Env,
 	email: ScheduledEmailRow,
+	/** Asked once the provider has accepted: whether a later attempt already has its result, so that nothing of this one is written over it. */
+	laterHasAnswer: () => boolean,
 ): Promise<string | null> {
 	const recipients = splitAddressList(email.recipient);
 	if (recipients.length === 0) throw new Error("scheduled email has no recipient");
@@ -2931,6 +2977,7 @@ async function deliverScheduledEmail(
 	//
 	// Called directly rather than through the route helper: this runs inside the
 	// Durable Object, so it already has the storage context.
+	if (laterHasAnswer()) return null;
 	recordDelivery(ctx, email.id, { providerMessageId, providerId: ownId });
 	return ownId?.trim() || null;
 }

@@ -11,12 +11,14 @@ import (
 // shared/webhooks.ts; the server rejects anything else.
 var WebhookEvents = []string{
 	"message.received",
+	"message.reply_received",
 	"message.sent",
 	"message.delivery_failed",
 	"message.delivery_unconfirmed",
 	"message.bounced",
 	"message.opened",
 	"message.clicked",
+	"followup.due",
 	"deliverability.warning",
 	"usage.budget_exceeded",
 }

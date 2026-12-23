@@ -85,6 +85,8 @@ export function useMailboxLiveUpdates(
 	const versionRef = useRef<number | null>(null);
 	const unreadRef = useRef<number | null>(null);
 	const highPriorityRef = useRef<number | null>(null);
+	const openMailboxRef = useRef(mailboxId);
+	openMailboxRef.current = mailboxId;
 	const labelRef = useRef(options.mailboxLabel);
 	labelRef.current = options.mailboxLabel;
 
@@ -113,6 +115,8 @@ export function useMailboxLiveUpdates(
 
 		try {
 			const state = await api.getMailboxState(mailboxId);
+			// A slow answer about the mailbox that was open before.
+			if (openMailboxRef.current !== mailboxId) return;
 			setStalled(false);
 
 			const previousVersion = versionRef.current;
@@ -186,7 +190,7 @@ export function useMailboxLiveUpdates(
 		} catch {
 			// A failed poll is not worth a toast: it is usually a tab waking up
 			// from sleep. Surface it as `stalled` and try again on the next tick.
-			setStalled(true);
+			if (openMailboxRef.current === mailboxId) setStalled(true);
 		}
 	}, [mailboxId, queryClient]);
 
@@ -197,6 +201,7 @@ export function useMailboxLiveUpdates(
 		unreadRef.current = null;
 		setVersion(null);
 		setInboxUnread(0);
+		setSendsUnconfirmed(0);
 	}, [mailboxId]);
 
 	useEffect(() => {

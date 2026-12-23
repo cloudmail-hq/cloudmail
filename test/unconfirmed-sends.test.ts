@@ -18,6 +18,7 @@ import {
 	markUnconfirmedSent,
 	processDueScheduledSends,
 	recomputeDeliveryStatus,
+	recordDelivery as recordDeliveryInMailbox,
 	sendUnconfirmedAgain,
 	settleUnconfirmedFromVerdict,
 } from "../workers/durableObject/features";
@@ -390,6 +391,38 @@ describe("a slow first delivery comes through after Send again was pressed", () 
 			expect(countUnconfirmedSends(box.ctx)).toBe(0);
 		});
 	}
+
+	it("the second attempt has its result by then: it stands, with its id, so later reports still find the message", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		for (const status of ["sent", "delivered", "bounced"]) {
+			const box = mailboxSqlite();
+			Object.assign(box.ctx.storage, { get: async () => undefined, put: async () => {}, delete: async () => false });
+			box.db
+				.prepare(
+					`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, message_id, thread_id)
+					 VALUES ('m1', 'scheduled', 'Invoice 42', 'ada@example.com', 'grace@example.org', ?, '<p>x</p>', 'm1@example.com', 'm1')`,
+				)
+				.run(iso(Date.now()));
+			box.db.prepare(`INSERT INTO scheduled_sends (email_id, send_at, status) VALUES ('m1', ?, 'pending')`).run(iso(Date.now() - MIN));
+			let releaseA!: () => void;
+			const gateA = new Promise<void>((r) => (releaseA = r));
+			const a = envWith(async () => (await gateA, { messageId: "<a@example.com>" }));
+			const first = processDueScheduledSends(box.ctx, a.env, { now: new Date(), ...unlocked });
+			await vi.waitFor(() => expect(a.handedOver).toHaveLength(1));
+			await processDueScheduledSends(box.ctx, a.env, { now: new Date(Date.now() + 11 * MIN), ...unlocked });
+			const b = envWith(async () => ({ messageId: "<b@example.com>" }));
+			await new Promise((r) => setTimeout(r, 2));
+			expect(await sendUnconfirmedAgain(box.ctx, b.env, "m1", unlocked)).toEqual({ status: "sent" });
+			box.db.prepare(`UPDATE emails SET delivery_status = ? WHERE id = 'm1'`).run(status);
+			const now = () => box.db.prepare(`SELECT e.delivery_status, e.message_id, e.date, s.status, s.attempts FROM emails e JOIN scheduled_sends s ON s.email_id = e.id`).get();
+			const before = now();
+
+			releaseA();
+			await first;
+			expect(now()).toEqual(before);
+			expect(before).toMatchObject({ delivery_status: status, status: "sent" });
+		}
+	});
 });
 
 describe("the provider reports the message while it is still being handed over", () => {
@@ -451,6 +484,22 @@ describe("the provider reports the message while it is still being handed over",
 		expect((await sendUnconfirmedAgain(s.box.ctx, again.env, "m1", unlocked)).status).not.toBe("sent");
 		expect(again.handedOver).toEqual([]);
 		expect(s.first.handedOver).toHaveLength(1);
+	});
+
+	it("a direct send: a report that came before the unclear answer settles it, and no program is told that it is unknown", async () => {
+		for (const type of ["sent", "delivered", "bounced"] as const) {
+			const box = mailboxSqlite();
+			box.db
+				.prepare(
+					`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, message_id, thread_id, delivery_status)
+					 VALUES ('m1', 'sent', 'Invoice 42', 'ada@example.com', 'grace@example.org', ?, '<p>x</p>', 'm1@example.com', 'm1', 'queued')`,
+				)
+				.run(iso(Date.now()));
+			expect(applyProviderEvents(box.ctx, [report(type, `ses:${type}`)]).matched).toBe(1);
+			recordDeliveryInMailbox(box.ctx, "m1", { error: "It is not known whether this message was sent.", unconfirmed: true });
+			expect(box.db.prepare(`SELECT delivery_status FROM emails`).get()).toEqual({ delivery_status: type });
+			expect(box.db.prepare(`SELECT COUNT(*) AS n FROM delivery_events WHERE error_cause = 'unconfirmed'`).get()).toEqual({ n: 0 });
+		}
 	});
 
 	it("only an acceptance was reported: still sent, not unknown", async () => {
