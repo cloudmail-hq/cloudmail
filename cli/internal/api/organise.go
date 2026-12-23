@@ -89,13 +89,17 @@ func (c *Client) SaveDraft(ctx context.Context, mailbox string, body *DraftReque
 	return &out, nil
 }
 
+// DraftFolder is the id of the Drafts folder. The app shows "Drafts"; the id has
+// no "s", and the server answers an unknown folder with an empty list.
+const DraftFolder = "draft"
+
 // ListDrafts returns the Drafts folder. There is no dedicated route: drafts are
 // ordinary messages filed in a folder, and listing that folder is what the web
 // UI does too.
 func (c *Client) ListDrafts(ctx context.Context, mailbox string, page, limit int) (*EmailList, error) {
 	return c.ListEmails(ctx, ListOptions{
 		Mailbox: mailbox,
-		Folder:  "drafts",
+		Folder:  DraftFolder,
 		Page:    page,
 		Limit:   limit,
 	})

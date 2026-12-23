@@ -371,7 +371,7 @@ func schemaEnums() map[string][]string {
 		"output_formats":  {"auto", "json", "ndjson", "table", "csv", "plain"},
 		"capabilities":    allCapabilities(),
 		"roles":           {"viewer", "agent", "manager", "owner"},
-		"system_folders":  {"inbox", "archive", "sent", "drafts", "trash", "spam"},
+		"system_folders":  {"inbox", "archive", "sent", api.DraftFolder, "trash", "spam"},
 		"sort_columns":    {"date", "subject", "sender", "recipient", "read", "starred", "priority"},
 		"sort_directions": {"asc", "desc"},
 		"priorities":      {"high", "low", "none"},
