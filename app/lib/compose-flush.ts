@@ -40,6 +40,7 @@ export const SAVE_SETTLE_MS = 2_000;
  * second time.
  */
 export async function saveSettled(save: Promise<unknown>, ms: number): Promise<void> {
+	if (ms <= 0) return;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	await Promise.race([save.catch(() => {}), new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
 	clearTimeout(timer);

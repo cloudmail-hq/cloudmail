@@ -25,6 +25,7 @@ const server = vi.hoisted(() => {
 		/** Saves wait here until released. */
 		hold: null as Promise<void> | null,
 		failSave: false,
+		failRemove: false,
 		save: async ({ draft }: { draft: { body: string; draft_id?: string } }) => {
 			await state.hold;
 			if (state.failSave) throw new Error("offline");
@@ -38,7 +39,9 @@ const server = vi.hoisted(() => {
 			const old = args.supersedesDraftId ?? args.email.supersedes_draft_id;
 			if (old) state.drafts.delete(old);
 		},
-		remove: async ({ id }: { id: string }) => void state.drafts.delete(id),
+		remove: async ({ id }: { id: string }) => {
+			if (state.failRemove || !state.drafts.delete(id)) throw new Error("not found");
+		},
 	};
 	return state;
 });
@@ -58,7 +61,8 @@ vi.mock("~/queries/signatures", () => ({ useDefaultSignature: () => stable.nothi
 vi.mock("~/queries/mailboxes", () => ({ useMailbox: () => stable.mailbox }));
 vi.mock("~/queries/domains", () => ({ useMailboxAliases: () => stable.none }));
 vi.mock("~/queries/products", () => ({ useProducts: () => stable.none }));
-vi.mock("~/lib/toast", () => ({ showToast: () => {} }));
+const toasts = vi.hoisted(() => [] as { kind: string; message: string }[]);
+vi.mock("~/lib/toast", () => ({ showToast: (toast: { kind: string; message: string }) => void toasts.push(toast) }));
 vi.mock("~/services/api", () => ({ default: {} }));
 vi.mock("~/components/mail/FollowupMenu", () => ({ choiceForDefault: () => null, followupRequestFor: () => undefined }));
 
@@ -97,7 +101,9 @@ beforeEach(async () => {
 	server.sent.length = 0;
 	server.hold = null;
 	server.failSave = false;
+	server.failRemove = false;
 	server.n = 0;
+	toasts.length = 0;
 	useUIStore.setState({ composeOptions: { mode: "new", originalEmail: null } } as never);
 	const host = document.createElement("div");
 	root = createRoot(host);
@@ -287,4 +293,121 @@ it("lets only the first of Send and Discard through when both are pressed at onc
 		// The composer opens again for the next message.
 		await act(async () => useUIStore.setState({ composeOptions: { mode: "new", originalEmail: null } } as never));
 	}
+});
+
+/** The composer moves on to another message without closing, as Compose and Edit draft do. */
+const moveOn = (draftEmail?: { id: string; body: string }) =>
+	act(async () =>
+		useUIStore.setState({ composeOptions: { mode: "new", originalEmail: null, ...(draftEmail ? { draftEmail: { recipient: "b@acme.com", subject: "B", ...draftEmail } } : {}) } } as never),
+	);
+const errors = () => toasts.filter((toast) => toast.kind === "error");
+
+it("leaves an earlier message's draft alone when the next one is sent before its first save", async () => {
+	await write("Message A");
+	await tick(3000);
+	await moveOn();
+	await write("Message B");
+	await act(async () => form.handleSend(null, () => {}));
+	await tick();
+	expect(server.sent[0]).toContain("Message B");
+	expect([...server.drafts.values()]).toEqual([expect.stringContaining("Message A")]);
+	expect(errors()).toEqual([]);
+});
+
+for (const [name, go] of [
+	...ways.map(([way]) => [way, (done: () => void) => (way === "Send" ? form.handleSend(null, done) : form.handleSchedule(new Date(Date.now() + 3_600_000), done))] as const),
+	["Discard", (done: () => void) => form.handleDiscard(done)] as const,
+]) {
+	it(`${name} touches only its own draft when the composer moves on during the wait`, async () => {
+		server.drafts.set("draft-b", "<p>Draft B</p>");
+		await write("Message A");
+		const release = holdSaves();
+		await tick(3000);
+		let closed = false;
+		let done: Promise<void>;
+		await act(async () => void (done = go(() => (closed = true))));
+		await moveOn({ id: "draft-b", body: "<p>Draft B</p>" });
+		await tick(2_000);
+		await act(async () => done);
+		await release();
+		server.hold = null;
+		await tick();
+		expect(server.sent).toHaveLength(name === "Discard" ? 0 : 1);
+		expect([...server.drafts.entries()]).toEqual([["draft-b", "<p>Draft B</p>"]]);
+		// B stays open, and its next save goes to its own row.
+		expect(closed).toBe(false);
+		await act(async () => form.setBody("<p>Draft B, edited</p>"));
+		await tick(3000);
+		expect([...server.drafts.entries()]).toEqual([["draft-b", expect.stringContaining("Draft B, edited")]]);
+		expect(errors()).toEqual([]);
+	});
+}
+
+it("keeps a slow save of one message out of the next one", async () => {
+	await write("Message A");
+	const release = holdSaves();
+	await tick(3000);
+	await moveOn();
+	await release();
+	server.hold = null;
+	await write("Message B");
+	await tick(3000);
+	expect([...server.drafts.values()].sort()).toEqual([expect.stringContaining("Message A"), expect.stringContaining("Message B")]);
+});
+
+it("removes a late draft although the save behind it fails", async () => {
+	await write("One");
+	const release = holdSaves();
+	await tick(3000);
+	await write("One, two");
+	let done: Promise<void>;
+	await act(async () => void (done = form.handleSend(null, () => {})));
+	await act(async () => root.unmount());
+	await tick(2_000);
+	await act(async () => done);
+	const save = server.save;
+	let answered = 0;
+	server.save = (args) => (answered++ ? Promise.reject(new Error("offline")) : save(args));
+	// The save under way was taken before this; the one behind it fails.
+	answered = 1;
+	await release();
+	await tick();
+	server.save = save;
+	expect(server.n).toBe(1);
+	expect([...server.drafts.values()]).toEqual([]);
+});
+
+it("says so when a late draft could not be removed, and only then", async () => {
+	for (const fail of [false, true]) {
+		server.failRemove = fail;
+		server.drafts.clear();
+		await write(`One ${fail}`);
+		const release = holdSaves();
+		await tick(3000);
+		let done: Promise<void>;
+		await act(async () => void (done = form.handleSend(null, () => {})));
+		await tick(2_000);
+		await act(async () => done);
+		await release();
+		server.hold = null;
+		await tick();
+		expect(errors()).toHaveLength(fail ? 1 : 0);
+		await moveOn();
+	}
+});
+
+it("does not complain about a reopened draft that was sent while it was being saved", async () => {
+	server.drafts.set("draft-b", "<p>Draft B</p>");
+	await moveOn({ id: "draft-b", body: "<p>Draft B</p>" });
+	await act(async () => form.setBody("<p>Draft B, edited</p>"));
+	const release = holdSaves();
+	await tick(3000);
+	let done: Promise<void>;
+	await act(async () => void (done = form.handleSend(null, () => {})));
+	await release();
+	await act(async () => done);
+	await tick();
+	expect(server.sent[0]).toContain("Draft B, edited");
+	expect([...server.drafts.values()]).toEqual([]);
+	expect(errors()).toEqual([]);
 });

@@ -115,11 +115,13 @@ purpose, with `node scripts/release-check.mjs --seal`).
 
    **Timing:** the customer run is set for 06:41 UTC, but GitHub starts
    scheduled workflows late, by hours: from 17 to 22 December 2026 mailer's
-   run started between 12:44 and 16:09 UTC. Promote before about 08:30 UTC, so
-   the tag and the GitHub Release are in place hours before the run, or after
-   mailer's own scheduled run of that day has finished. In between, customers
-   could get the release within minutes of the tag. If a serious problem shows
-   up before the run starts, tag a fixed version first.
+   run started between 12:44 and 16:09 UTC. Each deployment has a run of its
+   own, and any of them can start at any time from 06:41 UTC on, so no lead
+   time is guaranteed. Promote as early in the day as you can, ideally before
+   06:41 UTC and not after about 08:30 UTC. Otherwise wait until mailer's own
+   run of that day has finished, the best sign we have that most others have
+   too. If a serious problem shows up before the runs start, tag a fixed
+   version first.
 
 6. **Confirm.** The published tag's tree matches what mailer runs. In a
    fresh clone (the candidate clone has a local tag of the same name):
