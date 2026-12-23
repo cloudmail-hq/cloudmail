@@ -783,8 +783,9 @@ it("counts an added file as an edit when the stored copy was changed elsewhere",
 for (const saved of [true, false]) {
 	it(`keeps both versions when a send fails after its draft was opened again and edited (${saved ? "saved" : "not saved yet"})`, async () => {
 		const file = { id: "f1", file: new File(["x"], "a.txt"), name: "a.txt", size: 1, type: "text/plain" };
-		server.drafts.set("draft-c", "<p>C</p>");
-		const draft = { id: "draft-c", body: "<p>C</p>", date: new Date().toISOString(), attachments: [STORED] };
+		const id = `draft-c-${saved}`;
+		server.drafts.set(id, "<p>C</p>");
+		const draft = { id, body: "<p>C</p>", date: new Date().toISOString(), attachments: [STORED] };
 		await moveOn(draft);
 		await act(async () => files.load!({ files: [file], failed: [] }));
 		await act(async () => form.setBody("<p>C, first words</p>"));
