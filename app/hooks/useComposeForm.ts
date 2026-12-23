@@ -11,7 +11,7 @@ import {
 	useState,
 } from "react";
 import { showToast } from "~/lib/toast";
-import { shouldFlushDraftOnClose } from "~/lib/compose-flush";
+import { SAVE_SETTLE_MS, saveSettled, shouldFlushDraftOnClose } from "~/lib/compose-flush";
 import {
 	buildQuotedReplyBlock,
 	formatComposeDate,
@@ -608,6 +608,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		savedSnapshotRef.current = JSON.stringify([to, cc, bcc, subject, body, quote?.html ?? ""]);
 		if (attachmentsChanged) savedAttachmentsRef.current = signature;
 		setLastSavedAt(new Date());
+		return result?.id as string | undefined;
 	}, [
 		attachments,
 		mailboxId,
@@ -630,12 +631,38 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	 * autosave is still in flight) would create a second row. Queued behind the
 	 * first, it reads the id that save produced and updates the same row.
 	 */
-	const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+	const saveQueueRef = useRef<Promise<string | undefined>>(Promise.resolve(undefined));
 	const persistDraft = useCallback(() => {
-		const run = saveQueueRef.current.catch(() => {}).then(() => persistDraftNow());
-		saveQueueRef.current = run.catch(() => {});
+		const run = saveQueueRef.current.then(() => persistDraftNow());
+		saveQueueRef.current = run.catch(() => undefined);
 		return run;
 	}, [persistDraftNow]);
+
+	/** Wait for the saves under way, one that joins meanwhile (save on close) included. */
+	const settleSaves = async () => {
+		const until = Date.now() + SAVE_SETTLE_MS;
+		let last: Promise<unknown>;
+		do {
+			last = saveQueueRef.current;
+			await saveSettled(last, until - Date.now());
+		} while (last !== saveQueueRef.current && Date.now() < until);
+	};
+
+	/**
+	 * The message is gone, but a save that outlived the wait, or ran because the
+	 * composer closed meanwhile, may still write a draft of it. Move that one to
+	 * Trash when its answer arrives. Works after the composer has closed.
+	 */
+	const dropLateDraft = (replaced: string | undefined) => {
+		void saveQueueRef.current
+			.then((late) =>
+				mailboxId && late && late !== replaced ? deleteEmailMutation.mutateAsync({ mailboxId, id: late }) : undefined,
+			)
+			.catch(() => {});
+	};
+
+	/** Set from the press of Send or Schedule until it ends, ahead of the redraw that disables the buttons. */
+	const submittingRef = useRef(false);
 
 	const handleSaveDraft = async () => {
 		if (!mailboxId || isSending) return;
@@ -878,7 +905,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		onClose: () => void,
 		overrides?: RecipientOverrides,
 	) => {
-		if (isSending) return;
+		if (isSending || submittingRef.current) return;
 		setError(null);
 		if (!mailboxId) {
 			setError("No mailbox selected.");
@@ -889,6 +916,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			return;
 		}
 
+		submittingRef.current = true;
 		setIsSending(true);
 		try {
 			const outgoing = await buildOutgoing(overrides);
@@ -925,6 +953,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			// owns: a composer opened as a new message or a reply has no `draftEmail`,
 			// yet autosave may well have created a draft for it, and that row would
 			// otherwise linger in the thread as a duplicate of what we just queued.
+			await settleSaves();
 			const draftId = draftIdRef.current ?? composeOptions.draftEmail?.id;
 
 			await scheduleEmailMutation.mutateAsync({
@@ -944,6 +973,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 
 			dispatchedRef.current = true;
 			draftIdRef.current = undefined;
+			dropLateDraft(draftId);
 
 			releaseAttachmentPreviews();
 			showToast({
@@ -957,6 +987,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			setError(message);
 			showToast({ kind: "error", message });
 		} finally {
+			submittingRef.current = false;
 			setIsSending(false);
 		}
 	};
@@ -972,9 +1003,10 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		onClose: () => void,
 		overrides?: RecipientOverrides,
 	) => {
-		e?.preventDefault(); if (isSending) return; setError(null);
+		e?.preventDefault(); if (isSending || submittingRef.current) return; setError(null);
 		if (!currentMailbox || !mailboxId) { setError("No mailbox selected."); return; }
 
+		submittingRef.current = true;
 		setIsSending(true);
 
 		try {
@@ -986,6 +1018,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			// Autosave's row wins over the one we were opened with — see the note
 			// in handleSchedule. Without this an autosaved reply-draft survives
 			// the send and shows up alongside the sent copy in the thread.
+			await settleSaves();
 			const draftId = draftIdRef.current ?? composeOptions.draftEmail?.id;
 			const mode = composeOptions.mode;
 			// Either form of reference is fine here: the server resolves a row id or a
@@ -1018,6 +1051,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			dispatchedRef.current = true;
 			// Cleared so autosave cannot write the row back after the send.
 			draftIdRef.current = undefined;
+			dropLateDraft(draftId);
 
 			releaseAttachmentPreviews();
 			onClose();
@@ -1026,7 +1060,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			setError(message); 
 			showToast({ kind: "error", message }); 
 		}
-		finally { setIsSending(false); }
+		finally { submittingRef.current = false; setIsSending(false); }
 	};
 
 	/**
@@ -1057,10 +1091,12 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	const handleDiscard = async (onClose: () => void) => {
 		if (isSending) return;
 
-		const draftId = draftIdRef.current ?? composeOptions.draftEmail?.id;
 		// Latch first: closing changes the fields, and autosave must not race the
-		// delete and re-create what we are removing.
+		// delete and re-create what we are removing. One already on its way is
+		// waited for, so the row it writes is the one removed.
 		dispatchedRef.current = true;
+		await settleSaves();
+		const draftId = draftIdRef.current ?? composeOptions.draftEmail?.id;
 		draftIdRef.current = undefined;
 
 		if (draftId && mailboxId) {
@@ -1077,6 +1113,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			}
 		}
 
+		dropLateDraft(draftId);
 		releaseAttachmentPreviews();
 		onClose();
 	};
