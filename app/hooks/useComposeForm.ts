@@ -495,7 +495,6 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	const [attachments, setAttachments] = useState<AttachmentFile[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [fieldErrors, setFieldErrors] = useState<RecipientFieldErrors>({});
-	const [isSavingDraft, setIsSavingDraft] = useState(false);
 	/**
 	 * "Remind me if no reply". Starts from the mailbox default; `null` until the
 	 * user touches it, so a settings change made while the composer is open is
@@ -527,6 +526,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	/** The message being sent. Another one on screen meanwhile is not held up by it. */
 	const [sendingDraft, setSendingDraft] = useState<ComposeDraft | null>(null);
 	const isSending = sendingDraft === draft;
+	/** The message Save was pressed for, likewise. */
+	const [savingDraft, setSavingDraft] = useState<ComposeDraft | null>(null);
+	const isSavingDraft = savingDraft === draft;
 	const mountedRef = useRef(true);
 	useEffect(() => {
 		mountedRef.current = true;
@@ -813,10 +815,11 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		if (files) own.needsFiles = false;
 		if (currentDraftRef.current === own) setLastSavedAt(new Date());
 		// The row was gone, so this is a new one, and it has no files yet.
-		if (!attachmentsChanged && replaces && result?.id && result.id !== replaces) own.needsFiles = true;
+		// So does a forward closed before its files had come.
+		if (!attachmentsChanged && result?.id && result.id !== replaces && (replaces || !files)) own.needsFiles = true;
 		// After the words, which are safe now. When the files can't be had this
 		// fails, and says so; tried again, it is only them that are missing.
-		if (own.needsFiles) await persistDraftNow(own, files ?? (await storedFiles(own)));
+		if (own.needsFiles && !own.gone) await persistDraftNow(own, files ?? (await storedFiles(own)));
 	}, [
 		saveDraftMutation,
 		to,
@@ -888,7 +891,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		// The files of the draft are still arriving: saved now, the set is incomplete.
 		if (!mailboxId || isSending || isLoadingAttachments) return;
 		const own = draft;
-		setIsSavingDraft(true);
+		setSavingDraft(own);
 		setError(null);
 		try {
 			await persistDraft();
@@ -899,7 +902,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			if (onScreen(own)) setError(message);
 			showToast({ kind: "error", message });
 		} finally {
-			setIsSavingDraft(false);
+			setSavingDraft((current) => (current === own ? null : current));
 		}
 	};
 
@@ -973,9 +976,6 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		if (!own.mailboxId) return;
 		const flush = shouldFlushDraftOnClose({
 			dispatched: own.dispatched,
-			// A stored draft keeps its files when only its text is saved. A forward has
-			// no draft yet, and would be stored without the files it is about to get.
-			loadingAttachments: isLoadingAttachments && !own.id,
 			snapshot: JSON.stringify([to, cc, bcc, subject, body, quote?.html ?? ""]),
 			savedSnapshot: own.snapshot,
 			attachmentsChanged: attachmentsSignature(attachments) !== own.attachments,

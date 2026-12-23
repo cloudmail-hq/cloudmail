@@ -3,7 +3,6 @@ import { shouldFlushDraftOnClose, type ComposeFlushState } from "~/lib/compose-f
 
 const base: ComposeFlushState = {
 	dispatched: false,
-	loadingAttachments: false,
 	snapshot: JSON.stringify(["a@example.com", "", "", "Hi", "<p>Hello</p>"]),
 	savedSnapshot: null,
 	attachmentsChanged: false,
@@ -31,9 +30,5 @@ describe("shouldFlushDraftOnClose", () => {
 
 	it("does not save an empty composer", () => {
 		expect(shouldFlushDraftOnClose({ ...base, hasContent: false })).toBe(false);
-	});
-
-	it("waits for a reopened draft's attachments, which would otherwise be dropped", () => {
-		expect(shouldFlushDraftOnClose({ ...base, loadingAttachments: true })).toBe(false);
 	});
 });

@@ -1129,3 +1129,34 @@ for (const [name, end] of [
 		expect(toasts.at(-1)).toMatchObject({ kind: "success", message: "Draft saved" });
 	});
 }
+
+it("keeps the words typed in a new forward whose files are still loading, and its files", async () => {
+	const parent = { id: "mail-2", thread_id: "thread-2", sender: "jo@shop.example.com", recipient: "me@acme.com", subject: "Plan", body: "<p>Hi</p>", date: "2026-12-23T08:00:00.000Z", attachments: [STORED] };
+	await act(async () => useUIStore.setState({ composeOptions: { mode: "forward", originalEmail: parent } } as never));
+	const arrive = files.load!;
+	await act(async () => form.setBody("<p>For you</p>"));
+	await leavePage();
+	expect([...server.drafts.values()]).toEqual([expect.stringContaining("For you")]);
+	await act(async () => arrive({ files: [file], failed: [] }));
+	await tick();
+	expect(server.drafts.size).toBe(1);
+	expect(server.saved.at(-1)).toMatchObject({ draft_id: [...server.drafts.keys()][0], replace_attachments: true });
+	expect(errors()).toEqual([]);
+});
+
+it("goes on saving the next message while Save of the one before is still waiting", async () => {
+	await write("Message A");
+	const release = holdSaves();
+	let saving: Promise<void>;
+	await act(async () => void (saving = form.handleSaveDraft()));
+	expect(form.isSavingDraft).toBe(true);
+	await moveOn();
+	server.hold = null;
+	expect(form.isSavingDraft).toBe(false);
+	await write("Message B");
+	await tick(3000);
+	expect([...server.drafts.values()]).toEqual([expect.stringContaining("Message B")]);
+	await release();
+	await act(async () => saving);
+	expect([...server.drafts.values()].sort()).toEqual([expect.stringContaining("Message A"), expect.stringContaining("Message B")]);
+});

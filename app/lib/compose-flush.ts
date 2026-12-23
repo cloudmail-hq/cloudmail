@@ -10,8 +10,6 @@
 export interface ComposeFlushState {
 	/** The message already left (sent, scheduled) or was discarded on purpose. */
 	dispatched: boolean;
-	/** A reopened draft's own attachments are still loading: the set is incomplete. */
-	loadingAttachments: boolean;
 	/** JSON of the current fields, in the same shape autosave snapshots. */
 	snapshot: string;
 	/** JSON of the fields as last written, or null if never written. */
@@ -47,7 +45,7 @@ export async function saveSettled(save: Promise<unknown>, ms: number): Promise<v
 }
 
 export function shouldFlushDraftOnClose(state: ComposeFlushState): boolean {
-	if (state.dispatched || state.loadingAttachments) return false;
+	if (state.dispatched) return false;
 	if (!state.hasContent) return false;
 	return state.snapshot !== state.savedSnapshot || state.attachmentsChanged;
 }
