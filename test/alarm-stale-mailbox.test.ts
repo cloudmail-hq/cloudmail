@@ -833,6 +833,60 @@ describe("two things touching the alarm at the same moment", () => {
 	}
 });
 
+describe("a repeat of a request finds what became of its message", () => {
+	it("in Scheduled without its entry: it gets one, and goes out once however often it is asked about", async () => {
+		const s = makeStorage();
+		const mailbox = await s.start();
+		s.addScheduled("m1", START - MIN);
+		s.db.exec(`DELETE FROM scheduled_sends`);
+		// Nothing would send it.
+		await scheduleNextAlarm(s.ctx);
+		await s.drain();
+		expect(s.sent).toHaveLength(0);
+
+		const found = await mailbox.queuedSend("m1");
+		expect(found).toMatchObject({ sendAt: new Date(START - MIN).toISOString() });
+		expect(found).not.toHaveProperty("stopped");
+		await s.drain();
+		expect(s.sent).toHaveLength(1);
+		expect(s.folderOf("m1")).toBe("sent");
+
+		expect(await mailbox.queuedSend("m1")).not.toHaveProperty("stopped");
+		await s.drain();
+		expect(s.sent).toHaveLength(1);
+	});
+
+	it("stopped, in Drafts or in the bin since: said so, and not sent", async () => {
+		const s = makeStorage();
+		const mailbox = await s.start();
+		for (const id of ["m1", "m2"]) {
+			s.addScheduled(id, START + 10 * MIN);
+			expect(await mailbox.cancelScheduledSend(id)).toMatchObject({ cancelled: true });
+		}
+		s.db.exec(`UPDATE emails SET folder_id = 'trash' WHERE id = 'm2'`);
+		for (const id of ["m1", "m2"]) expect(await mailbox.queuedSend(id)).toMatchObject({ stopped: true });
+		await s.drain();
+		expect(s.sent).toHaveLength(0);
+		expect(await mailbox.queuedSend("never")).toBeNull();
+	});
+
+	it("a message whose entry can't be written is not left behind in Scheduled", async () => {
+		const s = makeStorage();
+		const mailbox = await s.start();
+		const sql = s.ctx.storage.sql as unknown as { exec: (q: string, ...b: unknown[]) => unknown };
+		const real = sql.exec.bind(sql);
+		sql.exec = (q: string, ...b: unknown[]) => {
+			if (/INSERT INTO scheduled_sends/.test(q)) throw new Error("SQLITE_FULL");
+			return real(q, ...b);
+		};
+		const email = { id: "m1", subject: "Hi", sender: "ada@example.com", recipient: "grace@example.org", date: new Date(START + MIN).toISOString(), body: "<p>Hi</p>", thread_id: "m1" };
+		await expect(mailbox.createScheduledEmail(email as never, [], email.date)).rejects.toThrow("SQLITE_FULL");
+		sql.exec = real;
+		expect(s.folderOf("m1")).toBeNull();
+		expect(await mailbox.queuedSend("m1")).toBeNull();
+	});
+});
+
 describe("a mailbox that is being deleted", () => {
 	it("does not send its overdue mail while it is emptied, and works again afterwards", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
