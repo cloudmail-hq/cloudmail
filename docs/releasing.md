@@ -120,7 +120,8 @@ purpose, with `node scripts/release-check.mjs --seal`).
    time is guaranteed. Promote as early in the day as you can, ideally before
    06:41 UTC and not after about 08:30 UTC. Otherwise wait until mailer's own
    run of that day has finished, the best sign we have that most others have
-   too. If a serious problem shows up before the runs start, tag a fixed
+   too. A customer's run can still start after that and take the new tag. If a
+   serious problem shows up before the runs start, tag a fixed
    version first.
 
 6. **Confirm.** The published tag's tree matches what mailer runs. In a

@@ -1363,7 +1363,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		const draftId = own.id;
 		const before = new Set([...own.written, draftId]);
 		own.id = undefined;
-		if (draftId && own.mailboxId) {
+		// On its way out from another window: the server removes it with that send,
+		// and if that fails it is the only copy of the message.
+		if (draftId && own.mailboxId && !isSendingDraft(draftId, own)) {
 			try {
 				await deleteEmailMutation.mutateAsync({ mailboxId: own.mailboxId, id: draftId });
 				showToast({ kind: "success", message: "Draft moved to Trash" });

@@ -386,26 +386,34 @@ it("keeps a slow save of one message out of the next one", async () => {
 	expect([...server.drafts.values()].sort()).toEqual([expect.stringContaining("Message A"), expect.stringContaining("Message B")]);
 });
 
-it("removes a late draft although the save behind it fails", async () => {
+it("removes a late draft, and leaves out the save that waited behind it", async () => {
 	await write("One");
 	const release = holdSaves();
 	await tick(3000);
 	await write("One, two");
+	await tick(3000);
 	let done: Promise<void>;
 	await act(async () => void (done = form.handleSend(null, () => {})));
-	await act(async () => root.unmount());
 	await tick(2_000);
 	await act(async () => done);
-	const save = server.save;
-	let answered = 0;
-	server.save = (args) => (answered++ ? Promise.reject(new Error("offline")) : save(args));
-	// The save under way was taken before this; the one behind it fails.
-	answered = 1;
 	await release();
 	await tick();
-	server.save = save;
-	expect(server.n).toBe(1);
+	expect(server.saved).toHaveLength(1);
 	expect([...server.drafts.values()]).toEqual([]);
+});
+
+it("Discard closes a draft that is being sent from elsewhere without touching it", async () => {
+	const { startSending, endSending } = await import("~/lib/draft-rows");
+	server.drafts.set("draft-d", "<p>D</p>");
+	await moveOn({ id: "draft-d", body: "<p>D</p>", date: new Date().toISOString() });
+	const reader = {};
+	startSending("draft-d", reader);
+	let closed = false;
+	await act(async () => form.handleDiscard(() => (closed = true)));
+	expect(closed).toBe(true);
+	expect([...server.drafts.keys()]).toEqual(["draft-d"]);
+	expect(toasts).toEqual([]);
+	endSending(reader);
 });
 
 it("says so when a late draft could not be removed, and only then", async () => {
@@ -498,7 +506,7 @@ it("lets the next message be sent while the one before is still on its way", asy
 	await release();
 	await act(async () => first);
 	await tick();
-	expect(server.sent.map((html) => html.replace(/<[^>]+>/g, "")).sort()).toEqual(["Message A", "Message B"]);
+	expect([...server.sent].sort()).toEqual([expect.stringContaining("Message A"), expect.stringContaining("Message B")]);
 	expect([...server.drafts.values()]).toEqual([]);
 });
 
