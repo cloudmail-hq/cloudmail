@@ -301,6 +301,35 @@ describe("daily caps", () => {
 		expect(stateOf("c")).toBeNull();
 	});
 
+	it("counts an injection check that was asked twice", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			customLabel("Bug reports", "Customer bug reports");
+			for (const id of ["a", "b", "c"]) store({ id });
+			const stalling = () => {
+				const ai = fakeAi();
+				const answer = ai.run.getMockImplementation()!;
+				ai.run.mockImplementationOnce(() => new Promise<never>(() => {})).mockImplementation(answer);
+				return ai;
+			};
+			const stalled = async (id: string, cap: number) => {
+				const ai = stalling();
+				const done = run(id, ai.env, settings({ dailyAiCap: cap }));
+				await vi.advanceTimersByTimeAsync(6_000);
+				expect(await done).toBe("classified");
+				expect(ai.run).toHaveBeenCalledTimes(3);
+			};
+			await stalled("a", 200);
+			expect(triage.aiUsageToday(ctx)).toBe(3);
+			// At the limit the message still finishes, and nothing more fits.
+			await stalled("b", 5);
+			expect(triage.aiUsageToday(ctx)).toBe(5);
+			expect(await run("c", fakeAi().env, settings({ dailyAiCap: 5 }))).toBe("capped");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("is atomic: a call that does not fit is refused, not partly spent", () => {
 		expect(triage.consumeAiBudget(ctx, 3, 2)).toBe(true);
 		expect(triage.consumeAiBudget(ctx, 3, 2)).toBe(false);

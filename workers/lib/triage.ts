@@ -267,7 +267,16 @@ export async function runPostIngest(
 		const user = request?.user ?? "";
 
 		const ai = aiFor(env, { feature: "triage" });
-		const scan = await scanPromptInjection(ai, request?.untrusted);
+		let secondCalls = 0;
+		const scan = await scanPromptInjection(ai, request?.untrusted, () => secondCalls++);
+		// Only known now. The message goes on either way: its calls are made.
+		if (secondCalls > 0) {
+			try {
+				await stub.consumeAiBudget(settings.triage.dailyAiCap, secondCalls);
+			} catch (e) {
+				console.warn(`Second injection check not counted for ${message.id}:`, (e as Error).message);
+			}
+		}
 		if (scan === "error") {
 			// The scanner did not answer. That says nothing about the message, so
 			// it is retried like any model failure, not filed as an attack.

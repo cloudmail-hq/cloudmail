@@ -59,6 +59,11 @@ a change to what a licence covers.
 - A Linear adapter is built but not yet enabled. It is turned on once it has been
   checked against the real service.
 
+### Fixed
+
+- The daily AI limit for labelling now counts an injection check that had to be
+  asked a second time.
+
 ## 1.32.1 - 2026-12-23 [security]
 
 ### Security

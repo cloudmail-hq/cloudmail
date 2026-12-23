@@ -184,7 +184,7 @@ const SECOND_CALL_AFTER_MS: Partial<Record<AiRole, number>> = { injection_scanne
  * is only slow still counts. An error is not retried; once both calls are
  * open, one failing leaves the other to answer.
  */
-async function withSecondCall<T>(role: AiRole, ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+async function withSecondCall<T>(role: AiRole, ms: number, run: (signal: AbortSignal) => Promise<T>, onSecondCall?: () => void): Promise<T> {
 	const after = SECOND_CALL_AFTER_MS[role];
 	if (after === undefined || after >= ms) return withTimeout(role, ms, run);
 	return withTimeout(
@@ -209,7 +209,10 @@ async function withSecondCall<T>(role: AiRole, ms: number, run: (signal: AbortSi
 						},
 					);
 				};
-				const timer = setTimeout(call, after);
+				const timer = setTimeout(() => {
+					onSecondCall?.();
+					call();
+				}, after);
 				call();
 			}),
 	);
@@ -310,6 +313,8 @@ export interface TextRequest {
 	 * rejects the parameter.
 	 */
 	reasoning?: "none";
+	/** Called when a second call starts beside a stalled one (`SECOND_CALL_AFTER_MS`), for a caller with a budget. */
+	onSecondCall?: () => void;
 }
 
 export interface JsonRequest extends TextRequest {
@@ -459,7 +464,7 @@ function workersAiModel(
 				}
 				return responseText(result);
 			}
-			return responseText(await withSecondCall(role, ms, (s) => run(chatBody(req), s)), { scalars: role === "injection_scanner" });
+			return responseText(await withSecondCall(role, ms, (s) => run(chatBody(req), s), req.onSecondCall), { scalars: role === "injection_scanner" });
 		},
 		async json(req) {
 			const result = await withTimeout(role, ms, (s) =>

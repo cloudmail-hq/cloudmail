@@ -140,7 +140,8 @@ describe("plain address", () => {
 	it("is settled before any middleware of the app runs", () => {
 		const source = readFileSync(join(__dirname, "../workers/app.ts"), "utf8");
 		const entry = source.slice(source.indexOf("export default {"));
-		expect(entry).toMatch(/^export default \{\s*(?:\/\/[^\n]*\s*)*fetch: withPlainAddress</);
+		const code = entry.replace(/^[ \t]*\/\/.*$/gm, "").replace(/\s+/g, " ");
+		expect(code.startsWith("export default { fetch: withPlainAddress<")).toBe(true);
 		expect(entry).not.toMatch(/fetch: app\.fetch/);
 	});
 });

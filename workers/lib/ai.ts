@@ -65,9 +65,10 @@ const SCAN_MAX_TOKENS_OTHER_MODEL = 1_000;
 /**
  * Scan text for instructions aimed at a model. Pass the same string the model
  * gets, from the request or tool result it gets it in (`untrustedTextOf` in
- * shared/untrusted-content.ts).
+ * shared/untrusted-content.ts). `onSecondCall` runs when a stalled check is
+ * asked again, which is one more call.
  */
-export async function scanPromptInjection(ai: AiHandle, text: string | null | undefined): Promise<InjectionScan> {
+export async function scanPromptInjection(ai: AiHandle, text: string | null | undefined, onSecondCall?: () => void): Promise<InjectionScan> {
 	const plainText = (text ?? "").trim();
 	if (plainText.length < 10) return "clean";
 	try {
@@ -79,6 +80,7 @@ export async function scanPromptInjection(ai: AiHandle, text: string | null | un
 				user: plainText,
 				maxTokens: model.kind === "workers-ai" && model.modelId === INJECTION_SCANNER_MODEL ? SCAN_MAX_TOKENS : SCAN_MAX_TOKENS_OTHER_MODEL,
 				temperature: 0,
+				onSecondCall,
 			}),
 		);
 		if (scan === "error") console.error("Prompt injection scanner failed: empty answer");
