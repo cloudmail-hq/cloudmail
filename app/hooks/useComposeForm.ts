@@ -24,6 +24,8 @@ import {
 	startSending,
 } from "~/lib/draft-rows";
 import { SAVE_SETTLE_MS, saveSettled, shouldFlushDraftOnClose } from "~/lib/compose-flush";
+import { SendAttempts } from "~/lib/send-attempt";
+import { repeatedSendNotice } from "~/lib/send-now-outcome";
 import {
 	buildQuotedReplyBlock,
 	formatComposeDate,
@@ -62,6 +64,7 @@ import {
 } from "~/lib/attachment-transfer";
 import { replyRecipients } from "shared/headers";
 import type { AttachmentFile } from "~/components/mail/AttachmentPicker";
+import type { Email } from "~/types";
 import { bodyAsHtml } from "shared/plain-text-html";
 import { trimTrailingEmptyParagraphs } from "~/lib/editor-html";
 import {
@@ -103,6 +106,10 @@ interface ComposeDraft {
 	submitting: boolean;
 	/** The request to send it has left, so it may go out whatever comes back. */
 	requested: boolean;
+	/** An earlier try to send it got no answer, so it may have gone out. */
+	unanswered: boolean;
+	/** The pictures of its quote as that try sent them: with others it would be another message. */
+	inlineParts: { html: string; parts: Awaited<ReturnType<typeof loadQuoteInlineParts>> } | null;
 	/** It was sent or discarded: saves still waiting their turn have nothing left to keep. */
 	gone: boolean;
 	/** Its saves, one after another. Never rejects. */
@@ -143,6 +150,8 @@ const newComposeDraft = (
 	threadId: originalEmail?.thread_id || draftEmail?.thread_id || undefined,
 	submitting: false,
 	requested: false,
+	unanswered: false,
+	inlineParts: null,
 	gone: false,
 	written: new Set(),
 	saves: Promise.resolve(),
@@ -452,6 +461,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	const saveDraftMutation = useSaveDraft();
 	const deleteEmailMutation = useDeleteEmail();
 	const scheduleEmailMutation = useScheduleEmail();
+	const scheduleAttempts = useRef(new SendAttempts<Record<string, unknown> & { send_at: string; supersedes_draft_id?: string }>()).current;
 	const sendWithUndo = useSendWithUndo();
 
 	const { data: aliases = [] } = useMailboxAliases(mailboxId);
@@ -779,7 +789,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		// part of a save, and autosave runs on a timer. Null: they were still being
 		// fetched when these words were typed, so the stored ones stay as they are.
 		const signature = files ? attachmentsSignature(files) : "";
-		const attachmentsChanged = !!files && signature !== (own.needsFiles ? "" : own.attachments);
+		const attachmentsChanged = !!files && (own.needsFiles || signature !== own.attachments);
 
 		const replaces = own.id;
 		const result = await saveDraftMutation.mutateAsync({
@@ -816,7 +826,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		if (currentDraftRef.current === own) setLastSavedAt(new Date());
 		// The row was gone, so this is a new one, and it has no files yet.
 		// So does a forward closed before its files had come.
-		if (!attachmentsChanged && result?.id && result.id !== replaces && (replaces || !files)) own.needsFiles = true;
+		if (!attachmentsChanged && result?.id && result.id !== replaces && (files ? replaces && files.length > 0 : true)) own.needsFiles = true;
 		// After the words, which are safe now. When the files can't be had this
 		// fails, and says so; tried again, it is only them that are missing.
 		if (own.needsFiles && !own.gone) await persistDraftNow(own, files ?? (await storedFiles(own)));
@@ -867,6 +877,20 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			last = own.saves;
 			await saveSettled(last, until - Date.now());
 		} while (last !== own.saves && Date.now() < until);
+	};
+
+	/**
+	 * The rows there are now. `replaced`: the one the server was told to remove.
+	 * A repeat of an unanswered send names the draft of its first try, so a row
+	 * the message got since is still there, and counts as late.
+	 */
+	const rowsBefore = (own: ComposeDraft) => {
+		const rows = new Set<string | undefined>(own.written);
+		const current = own.id;
+		return (replaced: string | undefined) => {
+			if (current !== replaced) rows.delete(current);
+			return rows.add(replaced);
+		};
 	};
 
 	/**
@@ -1091,7 +1115,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		// Images the quoted original shows inline (`cid:` parts) travel as inline
 		// parts with their Content-IDs, so they render in place for the recipient
 		// instead of breaking. The composer never lists them as files.
-		const inlineParts = await inlinePartsFor(fullBody);
+		const inlineParts =
+			draft.unanswered && draft.inlineParts?.html === fullBody ? draft.inlineParts.parts : await inlinePartsFor(fullBody);
+		draft.inlineParts = { html: fullBody, parts: inlineParts };
 		const files = withoutInlineDuplicates(staged, inlineParts);
 		const apiAttachments =
 			files.length + inlineParts.length > 0 ? [...files, ...inlineParts] : undefined;
@@ -1141,15 +1167,23 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 
 	/** Report a send that failed. The message may no longer be on screen: then say where it is. */
 	const sendFailed = (own: ComposeDraft, error: unknown, fallback: string) => {
-		const message = (error instanceof Error ? error.message : null) || fallback;
+		const answer = error instanceof ApiError ? error : null;
+		const message =
+			answer?.body.code === "idempotency_request_in_progress"
+				? "The first try is still being worked on. Wait a moment before you press Send again."
+				: (error instanceof Error ? error.message : null) || fallback;
+		if (own.requested && !(answer && answer.status < 500)) own.unanswered = true;
 		if (onScreen(own)) {
-			setError(message);
-			showToast({ kind: "error", message });
+			// No answer at all. The same message pressed again is the same request
+			// (see SendAttempts), so that is safe, and tells what became of this one.
+			const said = own.unanswered && !answer ? "The app got no answer, so it is not known whether the message was sent. Press Send again: it goes out only once." : message;
+			setError(said);
+			showToast({ kind: "error", message: said });
 			return;
 		}
 		// Only an answer says that it was not sent. A timeout, a dropped connection
 		// or a server error may come after the message was accepted.
-		const notSent = !own.requested || (error instanceof ApiError && error.status < 500);
+		const notSent = !own.unanswered;
 		const said = notSent
 			? `${message} The message was not sent.`
 			: `${message} It is not known whether the message was sent. Look in Sent before you send it again.`;
@@ -1241,34 +1275,38 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			const draftId = own.id;
 			row = draftId;
 			if (row && !startSending(row, own)) throw new Error("This message is already being sent.");
-			const before = new Set([...own.written, draftId]);
+			const before = rowsBefore(own);
 
+			const threading =
+				isReply || isForward ? { reply_to_email_id: originalId, threaded_mode: isForward ? "forward" : "reply" } : {};
+			const send_at = sendAt.toISOString();
+			// As in useSendWithUndo: pressed again without an answer, it is the same request.
+			const { key, request } = scheduleAttempts.begin(JSON.stringify([mailboxId, outgoing, threading, send_at]), () => ({
+				...outgoing,
+				...threading,
+				...(draftId ? { supersedes_draft_id: draftId } : {}),
+				send_at,
+			}));
 			own.requested = true;
-			await scheduleEmailMutation.mutateAsync({
-				mailboxId,
-				email: {
-					...outgoing,
-					...(isReply || isForward
-						? {
-								reply_to_email_id: originalId,
-								threaded_mode: isForward ? "forward" : "reply",
-							}
-						: {}),
-					...(draftId ? { supersedes_draft_id: draftId } : {}),
-					send_at: sendAt.toISOString(),
-				},
-			});
+			let notice: ReturnType<typeof repeatedSendNotice> = null;
+			try {
+				const result = await scheduleEmailMutation.mutateAsync({ mailboxId, email: request, idempotencyKey: key });
+				scheduleAttempts.end();
+				if (result.replayed) {
+					notice = repeatedSendNotice(await (api.getEmail(mailboxId, result.id) as Promise<Email>).catch(() => null));
+				}
+			} catch (error) {
+				scheduleAttempts.end(error);
+				throw error;
+			}
 
 			own.dispatched = true;
 			own.gone = true;
 			own.id = undefined;
-			dropLateDrafts(own, before);
+			dropLateDrafts(own, before(request.supersedes_draft_id));
 
 			releaseAttachmentPreviews();
-			showToast({
-				kind: "success",
-				message: `Scheduled for ${formatComposeDate(sendAt.toISOString())}`,
-			});
+			showToast(notice ?? { kind: "success", message: `Scheduled for ${formatComposeDate(sendAt.toISOString())}` });
 			closeSent(own, row, onClose);
 		} catch (err: unknown) {
 			sendFailed(own, err, "Failed to schedule email.");
@@ -1308,7 +1346,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			const draftId = own.id;
 			row = draftId;
 			if (row && !startSending(row, own)) throw new Error("This message is already being sent.");
-			const before = new Set([...own.written, draftId]);
+			const before = rowsBefore(own);
 			const mode = composeOptions.mode;
 			// Either form of reference is fine here: the server resolves a row id or a
 			// Message-ID (see `getEmailByRef`), and a draft demoted back into Drafts by
@@ -1326,7 +1364,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			// could fail *after* the message had been queued — leaving the composer
 			// reporting a failed send for a message that was on its way.
 			own.requested = true;
-			await sendWithUndo({
+			const { replaced } = await sendWithUndo({
 				mailboxId,
 				email: emailData,
 				...(isReply || isForward
@@ -1342,7 +1380,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			own.gone = true;
 			// Cleared so autosave cannot write the row back after the send.
 			own.id = undefined;
-			dropLateDrafts(own, before);
+			dropLateDrafts(own, before(replaced));
 
 			releaseAttachmentPreviews();
 			closeSent(own, row, onClose);

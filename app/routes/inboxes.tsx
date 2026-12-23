@@ -79,10 +79,20 @@ function MailboxUnreadBadge({ mailboxId }: { mailboxId: string }) {
 	// From the same request as the unread count: sends in this mailbox whose
 	// outcome is not known and that nobody has dealt with yet.
 	const unconfirmed = data?.sendsUnconfirmed ?? 0;
-	if (!data?.inboxUnread && !unconfirmed) return null;
+	const failed = data?.sendsFailed ?? 0;
+	if (!data?.inboxUnread && !unconfirmed && !failed) return null;
 
 	return (
 		<>
+			{failed > 0 && (
+				<span
+					title="These couldn't be sent. Open the mailbox to see why."
+					className="shrink-0 rounded-full border border-destructive/40 bg-destructive/5 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-destructive"
+				>
+					{failed > 99 ? "99+" : failed}
+					<span> not sent</span>
+				</span>
+			)}
 			{unconfirmed > 0 && (
 				<span
 					title="We don't know if these were sent. Open the mailbox to decide."

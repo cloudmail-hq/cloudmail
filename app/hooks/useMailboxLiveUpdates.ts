@@ -56,6 +56,8 @@ export interface LiveUpdatesState {
 	inboxUnread: number;
 	/** Sends with no clear answer, waiting for a person. Drives the notice. */
 	sendsUnconfirmed: number;
+	/** Sends given up on lately that nobody has dealt with. Drives the other notice. */
+	sendsFailed: number;
 	/** Whether the last poll failed; the UI can show a quiet "reconnecting". */
 	stalled: boolean;
 	/** Force a poll now, e.g. from a Refresh button. */
@@ -78,6 +80,7 @@ export function useMailboxLiveUpdates(
 	const [version, setVersion] = useState<number | null>(null);
 	const [inboxUnread, setInboxUnread] = useState(0);
 	const [sendsUnconfirmed, setSendsUnconfirmed] = useState(0);
+	const [sendsFailed, setSendsFailed] = useState(0);
 	const [stalled, setStalled] = useState(false);
 
 	// Held in refs so the polling loop can compare against the previous sample
@@ -128,6 +131,7 @@ export function useMailboxLiveUpdates(
 			setVersion(state.version);
 			setInboxUnread(state.inboxUnread);
 			setSendsUnconfirmed(state.sendsUnconfirmed ?? 0);
+			setSendsFailed(state.sendsFailed ?? 0);
 
 			// First sample only establishes a baseline: acting on it would refetch
 			// everything immediately after the page already loaded it.
@@ -202,6 +206,7 @@ export function useMailboxLiveUpdates(
 		setVersion(null);
 		setInboxUnread(0);
 		setSendsUnconfirmed(0);
+		setSendsFailed(0);
 	}, [mailboxId]);
 
 	useEffect(() => {
@@ -248,6 +253,7 @@ export function useMailboxLiveUpdates(
 		version,
 		inboxUnread,
 		sendsUnconfirmed,
+		sendsFailed,
 		stalled,
 		checkNow: () => {
 			void poll();

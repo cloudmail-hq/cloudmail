@@ -209,11 +209,10 @@ export function assertMessageWithinSizeLimit(message: {
 /**
  * Generate an internal UUID and a proper RFC 2822 Message-ID.
  */
-export function generateMessageId(fromDomain: string): {
+export function generateMessageId(fromDomain: string, messageId: string = crypto.randomUUID()): {
 	messageId: string;
 	outgoingMessageId: string;
 } {
-	const messageId = crypto.randomUUID();
 	const outgoingMessageId = `${messageId}@${fromDomain}`;
 	return { messageId, outgoingMessageId };
 }

@@ -129,6 +129,67 @@ const TRANSIENT = new Set([
 	"E_INTERNAL_SERVER_ERROR",
 ]);
 
+/**
+ * Refusals that the same message would get again: the message, an address or
+ * the sending setup has to change first, and a person has to do that. A queued
+ * message refused with one of these goes to Drafts at once with the reason,
+ * instead of waiting out its retries in Scheduled.
+ *
+ * Only codes that say so are listed. Limits, quotas, throttling and a setup
+ * still in progress are not here: time alone can fix them. Nor is anything
+ * unknown.
+ */
+const PERMANENT = new Set([
+	// The message.
+	"E_VALIDATION_ERROR",
+	"E_FIELD_MISSING",
+	"E_TOO_MANY_RECIPIENTS",
+	"E_TOO_MANY_ATTACHMENTS",
+	"E_TOO_MANY_PARTS",
+	"E_CONTENT_TOO_LARGE",
+	"E_HEADER_NOT_ALLOWED",
+	"E_HEADER_USE_API_FIELD",
+	"E_HEADER_VALUE_INVALID",
+	"E_HEADER_VALUE_TOO_LONG",
+	"E_HEADER_NAME_INVALID",
+	"E_HEADERS_TOO_LARGE",
+	"E_HEADERS_TOO_MANY",
+	"E_ATTACHMENT_BLOCKED",
+	"E_ATTACHMENT_INVALID",
+	"E_SES_TOO_LARGE",
+	"E_SES_BAD_REQUEST",
+	"E_SES_MESSAGE_REJECTED",
+	"E_RESEND_INVALID_ATTACHMENT",
+	// Any other 4xx from SES or Resend. Timeouts, throttling and quotas have their own codes.
+	"E_SES_REJECTED",
+	"E_RESEND_REJECTED",
+	// An address.
+	"E_RECIPIENT_NOT_ALLOWED",
+	"E_RECIPIENT_PLAN_RESTRICTED",
+	"E_RECIPIENT_SUPPRESSED",
+	// The sending setup.
+	"E_SENDER_NOT_VERIFIED",
+	"E_SENDER_DOMAIN_NOT_AVAILABLE",
+	"E_SENDER_DOMAIN_NOT_CONFIGURED",
+	"E_ACCOUNT_SUSPENDED",
+	"E_PROVIDER_NOT_CONFIGURED",
+	"E_PROVIDER_NOT_IMPLEMENTED",
+	"E_SES_MAIL_FROM_NOT_VERIFIED",
+	"E_SES_ACCOUNT_SUSPENDED",
+	"E_SES_SENDING_PAUSED",
+	"E_SES_NOT_FOUND",
+	"E_SES_ACCESS_DENIED",
+	"E_SES_INVALID_CREDENTIALS",
+	"E_SES_REGION_NOT_ENABLED",
+	"E_RESEND_INVALID_KEY",
+	"E_RESEND_FORBIDDEN",
+]);
+
+/** Whether the same message would be refused again until a person changes something. */
+export function isPermanentSendError(code: string | null | undefined): boolean {
+	return !!code && PERMANENT.has(code);
+}
+
 /** The `E_*` code on a thrown send error, if it carries one. */
 export function sendErrorCode(error: unknown): string | null {
 	if (!error || typeof error !== "object") return null;

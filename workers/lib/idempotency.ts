@@ -150,6 +150,12 @@ export function reusedResponse(): Response {
 	);
 }
 
+/** A hash as a UUID (version 8: made by the application), for where an id has to look like one. */
+function uuidFromHash(hex: string): string {
+	const variant = ((Number.parseInt(hex[16]!, 16) & 3) | 8).toString(16);
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
 export function inProgressResponse(): Response {
 	return conflict(
 		IDEMPOTENCY_ERROR.inProgress,
@@ -242,6 +248,11 @@ export function idempotency(options: IdempotencyRouteOptions) {
 			if (begun.contentType) headers.set("Content-Type", begun.contentType);
 			return new Response(begun.body === "" ? null : begun.body, { status: begun.status, headers });
 		}
+
+		// The key alone protects a request that ran to its end. One that was cut
+		// off after its work was done leaves nothing to replay, so what it makes
+		// can carry this id, and a repeat finds it.
+		c.set("idempotentId", uuidFromHash(await sha256Hex(JSON.stringify([scope, key, requestHash]))));
 
 		const held = { ...ref, reservedAt: begun.reservedAt };
 		const release = () =>

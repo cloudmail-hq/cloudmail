@@ -42,6 +42,7 @@ const server = vi.hoisted(() => {
 			state.sent.push(args.email.html);
 			const old = args.supersedesDraftId ?? args.email.supersedes_draft_id;
 			if (old) state.drafts.delete(old);
+			return { id: "queued", replaced: old };
 		},
 		remove: async ({ id }: { id: string }) => {
 			if (state.failRemove || !state.drafts.delete(id)) throw new Error("not found");
@@ -270,7 +271,7 @@ it("keeps the draft when sending fails, and can send again", async () => {
 	await act(async () => void (done = form.handleSend(null, () => {})));
 	await release();
 	await act(async () => done);
-	expect(form.error).toBe("refused");
+	expect(form.error).toMatch(/^The app got no answer/);
 	expect(server.drafts.size).toBe(1);
 	server.send = send;
 	await act(async () => form.handleSend(null, () => {}));
@@ -1181,4 +1182,71 @@ it("tries the files again on closing when they could not be stored with a draft 
 	expect(server.saved).toHaveLength(before + 1);
 	expect(server.saved.at(-1)).toMatchObject({ draft_id: row, replace_attachments: true });
 	expect(toasts.at(-1)).toMatchObject({ message: "Draft saved" });
+});
+
+it("removes the draft a message got between two tries of the same send", async () => {
+	await write("One");
+	const release = holdSaves();
+	await tick(3000);
+	const send = server.send;
+	// The first try is accepted, but its answer never comes. It could name no draft yet.
+	server.send = async () => {
+		throw new Error("The operation was aborted.");
+	};
+	let done: Promise<void>;
+	await act(async () => void (done = form.handleSend(null, () => {})));
+	await tick(2_000);
+	await act(async () => done);
+	await release();
+	server.hold = null;
+	await tick();
+	expect(server.drafts.size).toBe(1);
+	// The second is answered from the first, so the server removes no draft.
+	server.send = async () => ({ id: "queued", replaced: undefined });
+	await act(async () => form.handleSend(null, () => {}));
+	await tick();
+	server.send = send;
+	expect([...server.drafts.values()]).toEqual([]);
+	expect(errors().filter((toast) => /copy/.test(toast.message))).toEqual([]);
+});
+
+it("does not say that a message was not sent when only the second try was refused", async () => {
+	await write("Message A");
+	const send = server.send;
+	server.send = async () => {
+		throw new Error("The operation was aborted.");
+	};
+	await act(async () => form.handleSend(null, () => {}));
+	const sending = holdSend();
+	let done: Promise<void>;
+	await act(async () => void (done = form.handleSend(null, () => {})));
+	await moveOn();
+	await sending.refuse(new ApiError(409, { error: "A request with this Idempotency-Key is still being processed.", code: "idempotency_request_in_progress" }));
+	await act(async () => done);
+	await tick();
+	server.send = send;
+	expect(errors()).toEqual([
+		{ kind: "error", message: expect.stringMatching(/^The app got no answer.*Press Send again: it goes out only once\.$/) },
+		{ kind: "error", message: expect.stringMatching(/^The first try is still being worked on.*not known whether the message was sent/) },
+	]);
+});
+
+it("removes the files of a row that lacked them when the person has taken them out since", async () => {
+	await write("One");
+	await act(async () => form.setAttachments([file] as never));
+	await tick(3000);
+	server.drafts.clear();
+	const save = server.save;
+	// The words make a new row. The save with the files gets through, but its answer is lost.
+	server.save = async (args) => {
+		const result = await save(args);
+		if ((args.draft as { replace_attachments?: boolean }).replace_attachments) throw new Error("The operation was aborted.");
+		return result;
+	};
+	await act(async () => form.setBody("<p>One, two</p>"));
+	await tick(3000);
+	server.save = save;
+	await act(async () => form.setAttachments([]));
+	await leavePage();
+	expect(server.saved.at(-1)).toMatchObject({ replace_attachments: true, attachments: [] });
 });

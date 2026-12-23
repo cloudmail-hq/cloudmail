@@ -43,7 +43,9 @@ import {
 	INSTANCE_IDEMPOTENT_ROUTES,
 	MAILBOX_IDEMPOTENT_ROUTES,
 	mountIdempotency,
+	IDEMPOTENT_REPLAYED_HEADER,
 } from "./lib/idempotency";
+import { IDEMPOTENCY_TTL_MS } from "./lib/idempotency-store";
 import {
 	trackOutgoingHtml,
 	trackingBaseUrlFromRequest,
@@ -3404,8 +3406,38 @@ app.get("/api/v1/mailboxes/:mailboxId/scheduled-sends", async (c: AppContext) =>
 	// `?status=unconfirmed`: only the sends still waiting for a person, which
 	// is what the app's notice asks for. Without it, every entry, as before.
 	if (c.req.query("status") === "unconfirmed") return c.json(await c.var.mailboxStub.listUnconfirmedSends());
+	// `?status=failed`: only those given up on in the last week and not dealt with.
+	if (c.req.query("status") === "failed") return c.json(await c.var.mailboxStub.listFailedSends());
 	return c.json(await c.var.mailboxStub.listScheduledSends());
 });
+
+/**
+ * Remove the draft a queued message was written in.
+ *
+ * The draft goes now the message is safely queued, and only now: a failure to
+ * store the outgoing copy leaves the user's text where they can still find it.
+ * Scoped to the Drafts folder by the DO, so a send cannot be used to destroy a
+ * received message by passing its id. An unknown id reports false and is
+ * ignored: the draft having already been tidied up elsewhere is not a reason to
+ * fail a send that has happened.
+ *
+ * Never fatal. A transient RPC or SQL failure here must not turn a successful
+ * send into a 500: the composer would report a failed send for mail already on
+ * its way. The cost is a draft left in Drafts, which the user can see and
+ * discard. The answer (`superseded_draft`) says what happened either way.
+ */
+async function supersedeDraft(c: AppContext, messageId: string, draftId: string | null | undefined): Promise<boolean> {
+	let removed = false;
+	if (!draftId) return removed;
+	try {
+		const { deleted, attachmentKeys } = await c.var.mailboxStub.destroySupersededDraft(draftId);
+		removed = deleted > 0;
+		await deleteAttachmentBlobs(c.env.BUCKET, attachmentKeys);
+	} catch (e) {
+		console.error(`Queued ${messageId} but could not supersede draft ${draftId}:`, e);
+	}
+	return removed;
+}
 
 /**
  * Queue an outbound message for later delivery.
@@ -3427,8 +3459,8 @@ app.post("/api/v1/mailboxes/:mailboxId/scheduled-sends", async (c: AppContext) =
 	const schedule = ScheduleFieldsBody.parse(raw);
 	const { to, cc, bcc, from, subject, attachments, in_reply_to, references, thread_id } = body;
 	// `text` feeds the size check and the approval preview only. The row has one
-	// body column and delivery sends it as the HTML part, so a text part, given
-	// or rendered from Markdown, is not kept (the OpenAPI description says so).
+	// body column; delivery sends it as the HTML part and makes the text part
+	// from it, so one given here is not kept (the OpenAPI description says so).
 	const { html, text } = sendBodyParts(body);
 
 	/**
@@ -3486,7 +3518,20 @@ app.post("/api/v1/mailboxes/:mailboxId/scheduled-sends", async (c: AppContext) =
 		if (rejected) return c.json(rejected.body, rejected.status);
 	}
 
-	const { messageId, outgoingMessageId } = generateMessageId(fromDomain);
+	/**
+	 * A repeat of a request that queued the message and was then cut off, before
+	 * its answer could be kept for the repeat: the message is there, so it is
+	 * answered again and not queued a second time.
+	 */
+	const repeatId = c.var.idempotentId;
+	const queued = repeatId ? await c.var.mailboxStub.queuedSend(repeatId) : null;
+	if (repeatId && queued && Date.now() - queued.queuedAt < IDEMPOTENCY_TTL_MS) {
+		const superseded_draft = await supersedeDraft(c, repeatId, schedule.supersedes_draft_id);
+		c.header(IDEMPOTENT_REPLAYED_HEADER, "true");
+		return c.json({ id: repeatId, status: "scheduled", send_at: queued.sendAt, superseded_draft }, 201);
+	}
+
+	const { messageId, outgoingMessageId } = generateMessageId(fromDomain, queued ? undefined : repeatId);
 	const sendAtIso = new Date(sendAtMs).toISOString();
 
 	// Threading. A client can only tell us the immediate parent, but RFC 5322
@@ -3670,45 +3715,17 @@ app.post("/api/v1/mailboxes/:mailboxId/scheduled-sends", async (c: AppContext) =
 	);
 
 	// Replying implies you've read the conversation, and that's true the moment
-	// you hit send — not whenever delivery happens to fire.
-	if (threadToMarkRead) await c.var.mailboxStub.markThreadRead(threadToMarkRead);
-
-	/**
-	 * The draft goes now the message is safely queued, and only now.
-	 *
-	 * After `createScheduledEmail`, so a failure to store the outgoing copy leaves
-	 * the user's text where they can still find it. Scoped to the Drafts folder by
-	 * the DO, so a send cannot be used to destroy a received message by passing
-	 * its id. An unknown id reports zero and is ignored — the draft having already
-	 * been tidied up elsewhere is not a reason to fail a send that has happened.
-	 */
-	let supersededDraft = false;
-	if (schedule.supersedes_draft_id) {
-		/**
-		 * Never fatal. The message is queued by this point, so a transient RPC or SQL
-		 * failure here must not turn a successful send into a 500: the composer would
-		 * report a failed send for mail already on its way, and the retry would queue
-		 * a duplicate — which is the entire bug this route exists to remove, arriving
-		 * from one step further along.
-		 *
-		 * The cost of swallowing it is a draft left in Drafts, which the user can see
-		 * and discard. The cost of surfacing it is a duplicate send. `superseded_draft`
-		 * reports what actually happened either way.
-		 */
+	// you hit send — not whenever delivery happens to fire. Never fatal, like the
+	// draft below: the message is queued.
+	if (threadToMarkRead) {
 		try {
-			const { deleted, attachmentKeys } =
-				await c.var.mailboxStub.destroySupersededDraft(
-					schedule.supersedes_draft_id,
-				);
-			supersededDraft = deleted > 0;
-			await deleteAttachmentBlobs(c.env.BUCKET, attachmentKeys);
+			await c.var.mailboxStub.markThreadRead(threadToMarkRead);
 		} catch (e) {
-			console.error(
-				`Queued ${messageId} but could not supersede draft ${schedule.supersedes_draft_id}:`,
-				e,
-			);
+			console.error(`Queued ${messageId} but could not mark its thread read:`, e);
 		}
 	}
+
+	const supersededDraft = await supersedeDraft(c, messageId, schedule.supersedes_draft_id);
 
 	return c.json(
 		{
@@ -3771,12 +3788,12 @@ app.post(
 				// would send it again.
 				return c.json({ ...SEND_UNCONFIRMED, detail: result.error }, 502);
 			default:
+				// Final (in Drafts), or waiting in Scheduled for the next try: a caller
+				// that sends the message again in the second case sends it twice.
 				return c.json(
-					{
-						error: result.exhausted
-							? `Delivery failed and the message has been saved to Drafts: ${result.error}`
-							: `Delivery failed, and will be retried: ${result.error}`,
-					},
+					result.exhausted
+						? { error: `Delivery failed and the message has been saved to Drafts: ${result.error}`, code: "send_failed" }
+						: { error: `Delivery failed, and will be retried: ${result.error}`, code: "send_will_retry" },
 					502,
 				);
 		}

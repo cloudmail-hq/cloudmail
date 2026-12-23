@@ -2020,7 +2020,7 @@ export async function toolScheduleSend(
 		subject: string;
 		/**
 		 * The body: `bodyMarkdown` (rendered) or `bodyHtml`. A scheduled row
-		 * keeps only the HTML, so a scheduled message goes out without a text part.
+		 * keeps only the HTML; delivery makes the text part from it.
 		 */
 		bodyHtml?: string;
 		bodyMarkdown?: string;

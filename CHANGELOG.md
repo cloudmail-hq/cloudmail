@@ -69,6 +69,23 @@ a change to what a licence covers.
 - Resend and Amazon SES: a bounce reported before the send had finished is no
   longer shown as sent. When Resend doesn't answer and then refuses a second
   try, the message counts as unknown, not as not sent.
+- With the undo delay switched off, a reply left its conversation and the draft
+  of a sent message stayed in Drafts. Both are fixed.
+- When the connection drops while you press Send, pressing it again sends the
+  message once, not twice, and tells you what became of the first try.
+- **A message that couldn't be sent no longer goes unnoticed.** When a message is
+  refused after you have closed it, the mailbox now shows a notice with the
+  reason and a button that opens the draft. Before, only a small icon in Drafts
+  told you.
+- "Undo" and "Send now" say what happened. Both did their work, but the notice
+  never came.
+- A message that can't be sent as it is (for example an address that isn't set up
+  for sending, a file that is too large, or a blocked recipient) goes back to
+  Drafts at once and tells you why. Before, it was tried three times over
+  several minutes first. Rate limits and other passing problems are still tried
+  again, and the app says that the message is waiting.
+- Mail from the web app now always has a plain-text version beside the formatted
+  one.
 
 ## 1.33.1 - 2026-12-23
 

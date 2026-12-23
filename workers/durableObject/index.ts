@@ -2752,6 +2752,20 @@ export class MailboxDO extends DurableObject<Env> {
 	 * attachments; `scheduled_sends` holds only the delivery state. Undo Send is
 	 * this same mechanism with a short delay.
 	 */
+	/**
+	 * When the message `id` was queued to be sent, and for when; null when there
+	 * is no message by this id. A cancelled one is still there, as a draft, and
+	 * counts as queued long ago: it can't be answered with, nor made again.
+	 */
+	async queuedSend(id: string): Promise<{ sendAt: string; queuedAt: number } | null> {
+		const row = this.ctx.storage.sql
+			.exec(`SELECT send_at, created_at FROM scheduled_sends WHERE email_id = ?`, id)
+			.toArray()[0] as { send_at: string; created_at: string } | undefined;
+		if (row) return { sendAt: row.send_at, queuedAt: Date.parse(`${row.created_at.replace(" ", "T")}Z`) };
+		const exists = this.ctx.storage.sql.exec(`SELECT 1 AS x FROM emails WHERE id = ?`, id).toArray().length > 0;
+		return exists ? { sendAt: "", queuedAt: 0 } : null;
+	}
+
 	async createScheduledEmail(
 		email: EmailData,
 		attachments: AttachmentData[],
@@ -2816,6 +2830,11 @@ export class MailboxDO extends DurableObject<Env> {
 	/** A person says an unconfirmed message did arrive. See features.markUnconfirmedSent. */
 	async markUnconfirmedSent(emailId: string, expectAttempts?: number) {
 		return features.markUnconfirmedSent(this.ctx, emailId, expectAttempts);
+	}
+
+	/** Sends given up on in the last week that nobody has dealt with: what the app's notice lists. */
+	async listFailedSends() {
+		return features.listFailedSends(this.ctx);
 	}
 
 	/** Sends with no clear answer and no verdict since: what the app's notice lists. */
@@ -3132,6 +3151,7 @@ export class MailboxDO extends DurableObject<Env> {
 			// Sends with no clear answer that a person has not dealt with yet; the
 			// app shows a notice while this is above zero. One indexed count.
 			sendsUnconfirmed: features.countUnconfirmedSends(this.ctx),
+			sendsFailed: features.countFailedSends(this.ctx),
 		};
 	}
 

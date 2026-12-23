@@ -58,7 +58,7 @@ export default function UnconfirmedSendsNotice({ mailboxId, count, emailId }: Pr
 				<div className="min-w-0 flex-1">
 					<p className="text-sm font-medium">{unconfirmedHeadline(total)}</p>
 					{single ? (
-						<Row mailboxId={mailboxId} send={single} showSubject={!emailId} />
+						<UnconfirmedSendRow mailboxId={mailboxId} send={single} showSubject={!emailId} />
 					) : shown.length === 0 ? (
 						<button
 							type="button"
@@ -81,7 +81,7 @@ export default function UnconfirmedSendsNotice({ mailboxId, count, emailId }: Pr
 								<ul className="mt-2 space-y-2">
 									{shown.map((send) => (
 										<li key={send.email_id} className="border-t border-warning-border pt-2">
-											<Row mailboxId={mailboxId} send={send} showSubject />
+											<UnconfirmedSendRow mailboxId={mailboxId} send={send} showSubject />
 										</li>
 									))}
 								</ul>
@@ -94,7 +94,7 @@ export default function UnconfirmedSendsNotice({ mailboxId, count, emailId }: Pr
 	);
 }
 
-function Row({ mailboxId, send, showSubject }: { mailboxId: string; send: ScheduledSend; showSubject: boolean }) {
+export function UnconfirmedSendRow({ mailboxId, send, showSubject }: { mailboxId: string; send: ScheduledSend; showSubject: boolean }) {
 	const again = useSendUnconfirmedAgain();
 	const sent = useMarkUnconfirmedSent();
 	const busy = again.isPending || sent.isPending;

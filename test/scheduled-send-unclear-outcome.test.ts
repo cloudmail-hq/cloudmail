@@ -144,41 +144,69 @@ describe("something fails before the provider is called at all", () => {
 		expect(s.row()).toMatchObject({ status: "sent", folder_id: "sent" });
 	});
 
-	it("a message with no recipient: not sent, back to Drafts as failed after the usual attempts", async () => {
+	it("a message with no recipient: not sent, back to Drafts as failed at once", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const s = setup(() => null);
 		s.db.prepare(`UPDATE emails SET recipient = '' WHERE id = 'm1'`).run();
 		await s.anHourOfAlarms();
 		expect(s.handedOver).toHaveLength(0);
-		expect(s.row()).toMatchObject({ status: "failed", folder_id: "draft", delivery_status: "failed" });
+		expect(s.row()).toMatchObject({ status: "failed", attempts: 1, folder_id: "draft", delivery_status: "failed" });
 	});
 
-	it("the binding rejecting its argument (a TypeError with no code): a refusal, retried", async () => {
+	it("the binding rejecting its argument (a TypeError with no code): refused for good, tried once", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const s = setup(() => new TypeError("Invalid email address"));
 		await s.anHourOfAlarms();
-		expect(s.handedOver).toHaveLength(3);
+		expect(s.handedOver).toHaveLength(1);
 		expect(s.row()).toMatchObject({ status: "failed", folder_id: "draft" });
 	});
 });
 
 describe("the binding refuses the message before taking it", () => {
-	const refusals: [string, () => Error][] = [
+	const temporary: [string, () => Error][] = [
 		["the rate limit", () => bindingError("Rate limit exceeded", "E_RATE_LIMIT_EXCEEDED")],
+		["the daily limit", () => bindingError("Daily limit exceeded", "E_DAILY_LIMIT_EXCEEDED")],
+		["sending setup still in progress", () => bindingError("Email Sending setup in progress", "E_EMAIL_SENDING_NOT_READY")],
+	];
+	const permanent: [string, () => Error][] = [
 		["an unverified sender", () => bindingError("Sender address not allowed", "E_SENDER_NOT_VERIFIED")],
 		["a message that is too large", () => bindingError("Email content exceeds size limit", "E_CONTENT_TOO_LARGE")],
 		["a domain with no sending setup", () => bindingError("Domain not configured for sending", "E_SENDER_DOMAIN_NOT_CONFIGURED")],
-		["sending setup still in progress", () => bindingError("Email Sending setup in progress", "E_EMAIL_SENDING_NOT_READY")],
+		["a suppressed recipient", () => bindingError("Recipient is suppressed", "E_RECIPIENT_SUPPRESSED")],
+		["a refused header", () => bindingError("Header not allowed", "E_HEADER_NOT_ALLOWED")],
 	];
 
-	for (const [name, error] of refusals) {
-		it(`${name}: retried as before, then back to Drafts with the reason`, async () => {
+	for (const [name, error] of temporary) {
+		it(`${name}: tried three times, then back to Drafts with the reason`, async () => {
 			vi.spyOn(console, "error").mockImplementation(() => {});
 			const s = setup(() => error());
 			await s.anHourOfAlarms();
-			// Three attempts, as today.
 			expect(s.handedOver).toHaveLength(3);
 			expect(s.row()).toMatchObject({ status: "failed", folder_id: "draft", delivery_status: "failed" });
+		});
+	}
+
+	for (const [name, error] of permanent) {
+		it(`${name}: tried once, and in Drafts with the reason straight away`, async () => {
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			const s = setup(() => error());
+			const { code } = error() as Error & { code: string };
+			await processDueScheduledSends(s.ctx, s.env, { now: new Date(NOW), licenceLocked: async () => false });
+			expect(s.row()).toMatchObject({ status: "failed", attempts: 1, folder_id: "draft", delivery_status: "failed" });
+			expect(s.row().delivery_error).toContain(code);
+			// Said once to webhooks too, when it happens.
+			expect(s.db.prepare(`SELECT event_type FROM delivery_events WHERE email_id = 'm1'`).all()).toHaveLength(1);
+
+			await s.anHourOfAlarms();
+			expect(s.handedOver).toHaveLength(1);
+		});
+
+		it(`${name}, on Send now: the answer says it is final`, async () => {
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			const s = setup(() => error());
+			const result = await sendScheduledSendNow(s.ctx, s.env, "m1");
+			expect(result).toMatchObject({ status: "failed", exhausted: true });
+			expect(s.row()).toMatchObject({ folder_id: "draft" });
 		});
 	}
 
@@ -188,5 +216,16 @@ describe("the binding refuses the message before taking it", () => {
 		await s.anHourOfAlarms();
 		expect(s.handedOver).toHaveLength(2);
 		expect(s.row()).toMatchObject({ status: "sent", folder_id: "sent" });
+	});
+});
+
+describe("what a queued message carries", () => {
+	it("has a plain-text part made from the body, beside the HTML", async () => {
+		const s = setup(() => null);
+		s.db.prepare(`UPDATE emails SET body = '<p>Hello Grace,</p><p>See <b>below</b>.</p>' WHERE id = 'm1'`).run();
+		await s.anHourOfAlarms();
+		const message = s.handedOver[0] as { html: string; text?: string };
+		expect(message.html).toContain("<b>below</b>");
+		expect(message.text).toBe("Hello Grace,\n\nSee below.");
 	});
 });

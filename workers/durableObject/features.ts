@@ -22,6 +22,7 @@ import {
 } from "../../shared/delivery-events";
 import { Folders } from "../../shared/folders";
 import { isBlockedAttachment } from "../../shared/attachment-types";
+import { htmlToEmailText, isPlainTextBody } from "../../shared/plain-text-html";
 import { attachmentKey } from "../lib/attachments";
 import { buildOutgoingHeaders } from "../lib/email-helpers";
 import * as threading from "./threading";
@@ -30,7 +31,7 @@ import { recomputeEngagement } from "./engagement";
 import { MISSED_SEND_ERROR } from "../../shared/send-errors";
 import { describeFailedSend, mayHaveBeenSent } from "../lib/provider-send";
 import { sendEmail } from "../email-sender";
-import { preSendOrThrow } from "../lib/pre-send";
+import { isPermanentRefusal, preSendOrThrow } from "../lib/pre-send";
 import { trackOutgoingHtml, trackingBaseUrl } from "../lib/tracking-send";
 import { backgroundLocked } from "../lib/licence";
 import { trackingOptOutStore } from "../lib/tracking-opt-outs";
@@ -684,6 +685,11 @@ export function cancelScheduledSend(
 		.exec(`SELECT status FROM scheduled_sends WHERE email_id = ?`, emailId)
 		.toArray()[0] as { status: string } | undefined;
 	if (!row) return null;
+	// It is in Drafts already. Taking it off the list ends the app's notice.
+	if (row.status === "failed") {
+		ctx.storage.sql.exec(`DELETE FROM scheduled_sends WHERE email_id = ? AND status = 'failed'`, emailId);
+		return { cancelled: true, status: "cancelled" };
+	}
 	if (row.status !== "pending") return { cancelled: false, status: row.status };
 
 	ctx.storage.transactionSync(() => {
@@ -703,8 +709,9 @@ export function cancelScheduledSend(
 /**
  * Deliver scheduled messages whose time has come.
  *
- * Each gets up to MAX_SEND_ATTEMPTS tries with linear backoff. On permanent
- * failure the message lands in Drafts with the error recorded, so a bad address
+ * Each gets up to MAX_SEND_ATTEMPTS tries with linear backoff, unless the
+ * refusal is one the same message would get again (`isPermanentRefusal`): that
+ * is final at once. When the app gives up, the message lands in Drafts with the error recorded, so a bad address
  * never silently swallows the user's mail.
  *
  * The reason is written onto the email row as well as into `scheduled_sends`.
@@ -1234,7 +1241,9 @@ async function attemptScheduledSend(
 	}
 
 	const attempts = attemptsSoFar + 1;
-	const exhausted = attempts >= MAX_SEND_ATTEMPTS;
+	// A refusal the same message would get again is final at once: the person
+	// hears why now, and the message is in Drafts to be put right.
+	const exhausted = attempts >= MAX_SEND_ATTEMPTS || isPermanentRefusal(e);
 
 	console.error(
 		`scheduled send failed for ${item.email_id} (attempt ${attempts}):`,
@@ -1413,6 +1422,44 @@ export async function sendScheduledSendNow(
 	// `refused` belongs to sending again and cannot come back from here.
 	if (result.outcome === "refused") return { status: "failed", error: result.error, exhausted: false };
 	return { status: "failed", error: result.error, exhausted: result.exhausted };
+}
+
+// ── Sends that failed for good ─────────────────────────────────────
+
+/** How long a failed send is worth a notice. Older ones are drafts like any other. */
+const FAILED_NOTICE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * A queued message that was given up on, and that nobody has dealt with since:
+ * still in Drafts and still marked. Changing the draft clears the mark, sending
+ * or deleting it removes the row. `send_at` is when it was given up on.
+ */
+const FAILED_SENDS = `FROM scheduled_sends s JOIN emails e ON e.id = s.email_id
+	WHERE s.status = 'failed' AND s.send_at >= ?1 AND e.delivery_status = 'failed' AND e.folder_id = '${Folders.DRAFT}'`;
+
+const failedSince = (now: Date) => new Date(now.getTime() - FAILED_NOTICE_MS).toISOString();
+
+/** How many of those there are. Part of the `/state` poll. */
+export function countFailedSends(ctx: DurableObjectState, now = new Date()): number {
+	try {
+		const row = ctx.storage.sql.exec(`SELECT COUNT(*) AS n ${FAILED_SENDS}`, failedSince(now)).toArray()[0] as { n: number } | undefined;
+		return Number(row?.n ?? 0);
+	} catch {
+		return 0;
+	}
+}
+
+export function listFailedSends(ctx: DurableObjectState, now = new Date()) {
+	return ctx.storage.sql
+		.exec(
+			`SELECT s.email_id, s.send_at, s.status, s.attempts, s.last_error,
+				e.subject, e.sender, e.recipient, e.cc, e.bcc,
+				${snippetSql("e")} AS snippet
+			 ${FAILED_SENDS} ORDER BY s.send_at DESC LIMIT ?2`,
+			failedSince(now),
+			UNCONFIRMED_LIST_LIMIT,
+		)
+		.toArray() as Record<string, unknown>[];
 }
 
 // ── Sends whose outcome is not known ───────────────────────────────
@@ -2843,7 +2890,9 @@ async function deliverScheduledEmail(
 	laterHasAnswer: () => boolean,
 ): Promise<string | null> {
 	const recipients = splitAddressList(email.recipient);
-	if (recipients.length === 0) throw new Error("scheduled email has no recipient");
+	if (recipients.length === 0) {
+		throw Object.assign(new Error("scheduled email has no recipient"), { code: "E_FIELD_MISSING" });
+	}
 
 	const attachmentRows = ctx.storage.sql
 		.exec(
@@ -2918,6 +2967,7 @@ async function deliverScheduledEmail(
 	const mailboxId =
 		email.tracking_mailbox_id ??
 		((ctx.id as { name?: string } | undefined)?.name?.toLowerCase() || null);
+	const text = isPlainTextBody(email.body) ? (email.body ?? "") : htmlToEmailText(email.body);
 	const html = mailboxId
 		? await trackOutgoingHtml({
 				stub: {
@@ -2927,6 +2977,7 @@ async function deliverScheduledEmail(
 				mailboxId,
 				emailId: email.id,
 				html: email.body ?? "",
+				text,
 				baseUrl: await trackingBaseUrl(env, email.tracking_base_url),
 				to: recipients,
 				cc,
@@ -2954,6 +3005,7 @@ async function deliverScheduledEmail(
 		cc,
 		bcc,
 		html: html ?? "",
+		text,
 		attachments,
 		headers: extraHeaders?.headers,
 		quotaChecked: true,
@@ -2965,6 +3017,8 @@ async function deliverScheduledEmail(
 		from: senderWithDisplayName(email),
 		subject: email.subject ?? "(no subject)",
 		html: html ?? "",
+		// From the body as written, without the tracking.
+		text,
 		...(gate.cc.length > 0 ? { cc: gate.cc } : {}),
 		...(gate.bcc.length > 0 ? { bcc: gate.bcc } : {}),
 		...(attachments.length > 0 ? { attachments } : {}),

@@ -23,7 +23,7 @@ const MIN = 60_000;
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /** A clear refusal by the binding: not sent, safe to try again later. */
-const refusal = () => Object.assign(new Error("Sender address not allowed"), { code: "E_SENDER_NOT_VERIFIED" });
+const refusal = () => Object.assign(new Error("Sender address not allowed"), { code: "E_RATE_LIMIT_EXCEEDED" });
 
 function setup() {
 	const box = mailboxSqlite();
@@ -165,7 +165,7 @@ describe("a delivery that ends after its claim was settled as unconfirmed", () =
 		expect(s.row()).toMatchObject({ status: "failed", folder_id: "draft", attempts: 1 });
 		const email = s.db.prepare(`SELECT delivery_status, delivery_error FROM emails WHERE id = 'm1'`).get() as Record<string, string>;
 		expect(email.delivery_status).toBe("failed");
-		expect(email.delivery_error).toMatch(/E_SENDER_NOT_VERIFIED/);
+		expect(email.delivery_error).toMatch(/E_RATE_LIMIT_EXCEEDED/);
 		expect(s.db.prepare(`SELECT event_type FROM delivery_events WHERE email_id = 'm1' AND event_type = 'failed'`).all()).toHaveLength(1);
 
 		// Later runs leave it alone.

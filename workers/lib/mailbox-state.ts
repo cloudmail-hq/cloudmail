@@ -22,13 +22,16 @@ export interface MailboxStateBody {
 	inboxUnreadHighPriority: number;
 	/** Sends with no clear answer, waiting for a person. Absent from an older object. */
 	sendsUnconfirmed?: number;
+	/** Sends given up on lately that nobody has dealt with. Absent from an older object. */
+	sendsFailed?: number;
 }
 
 /** Weak validator for a state snapshot. */
 export function stateEtag(state: MailboxStateBody): string {
 	// Marking an unconfirmed send as sent touches no row of `emails` when a
-	// verdict had already arrived, so the count is part of the tag.
-	return `W/"s${state.version}-${state.inboxUnread}-${state.inboxUnreadHighPriority}-${state.sendsUnconfirmed ?? 0}"`;
+	// verdict had already arrived, nor does dismissing a failed one, so both
+	// counts are part of the tag.
+	return `W/"s${state.version}-${state.inboxUnread}-${state.inboxUnreadHighPriority}-${state.sendsUnconfirmed ?? 0}-${state.sendsFailed ?? 0}"`;
 }
 
 /**

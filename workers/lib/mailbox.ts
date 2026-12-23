@@ -35,6 +35,8 @@ export type MailboxContext = {
 	Bindings: Env;
 	Variables: {
 		mailboxStub: DurableObjectStub<MailboxDO>;
+		/** An id that is the same for every repeat of a request with an Idempotency-Key; see lib/idempotency.ts. */
+		idempotentId?: string;
 		/**
 		 * Set by the Access middleware in `workers/app.ts` from the verified JWT —
 		 * a person (`email`) or an Access service token (`common_name`). Undefined

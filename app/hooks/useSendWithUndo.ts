@@ -1,11 +1,15 @@
+import { useRef } from "react";
 import { dismissToast, errorMessage, showToast } from "~/lib/toast";
 import { usePreferenceValues } from "~/queries/preferences";
 import {
 	useCancelScheduledSend,
 	useScheduleEmail,
-	useSendEmail,
 	useSendScheduledNow,
 } from "~/queries/scheduled-sends";
+import { SendAttempts } from "~/lib/send-attempt";
+import { repeatedSendNotice, sendNowNotice } from "~/lib/send-now-outcome";
+import api from "~/services/api";
+import type { Email } from "~/types";
 
 /**
  * The window used when preferences have not been read yet.
@@ -25,6 +29,15 @@ export const UNDO_SEND_WINDOW_SECONDS = 30;
  * the feature off, not by shrinking the window to nothing.
  */
 export const MIN_UNDO_WINDOW_SECONDS = 5;
+
+/**
+ * With the delay off, how long the server waits before it sends a message by
+ * itself. The app asks for it to go out at once; this is for a tab that closed,
+ * or lost its connection, between the two requests.
+ */
+export const DIRECT_SEND_FALLBACK_SECONDS = 15;
+
+type QueuedEmail = Record<string, unknown> & { delay_seconds: number; supersedes_draft_id?: string };
 
 interface SendWithUndoArgs {
 	mailboxId: string;
@@ -60,9 +73,10 @@ interface SendWithUndoArgs {
  * wrote.
  *
  * With the delay off (`preferences.sending.undoWindowEnabled === false`) the
- * message is handed straight to `POST …/emails` and delivered immediately. The
- * delay used to be unconditional, so someone who found the wait more annoying
- * than useful had no way out of it.
+ * message takes the same path, and the app asks for it to be sent the moment it
+ * is queued. It used to go to `POST …/emails`, which knows neither the message
+ * being answered nor the draft: replies left their conversation, and the draft
+ * of every sent message stayed in Drafts.
  *
  * Shared by the compose form and the "send draft" action in the email panel so
  * the two can't drift into offering undo in only one place.
@@ -71,8 +85,20 @@ export function useSendWithUndo() {
 	const scheduleEmail = useScheduleEmail();
 	const cancelScheduled = useCancelScheduledSend();
 	const sendNow = useSendScheduledNow();
-	const sendImmediately = useSendEmail();
+	const attempts = useRef(new SendAttempts<QueuedEmail>()).current;
 	const { sending } = usePreferenceValues();
+
+	/**
+	 * Ask for a queued message to go out now, and say what became of it.
+	 *
+	 * `mutateAsync` here and for Undo below: the composer this runs in has closed
+	 * by the time of the answer, and callbacks given to `mutate` are dropped then.
+	 */
+	const deliverNow = (mailboxId: string, emailId: string) =>
+		void sendNow.mutateAsync({ mailboxId, emailId }).then(
+			() => showToast({ kind: "success", message: "Message sent." }),
+			(error) => showToast(sendNowNotice(error)),
+		);
 
 	/**
 	 * The toast is the only way to reach Undo, so it has to outlive the default
@@ -103,28 +129,16 @@ export function useSendWithUndo() {
 			action: {
 				label: "Undo",
 				onClick: (dismiss) =>
-					cancelScheduled.mutate(
-						{ mailboxId, emailId },
-						{
-							onSuccess: () => {
-								dismiss();
-								showToast({
-									kind: "success",
-									message: "Send undone. Saved to Drafts.",
-								});
-							},
-							// A 409 means delivery already started. Say so rather than
-							// letting the user believe they stopped it.
-							onError: (err) => {
-								dismissToast(`undo-send:${emailId}`);
-								showToast({
-									kind: "error",
-									message: errorMessage(
-										err,
-										"Too late to undo — the message has gone out.",
-									),
-								});
-							},
+					void cancelScheduled.mutateAsync({ mailboxId, emailId }).then(
+						() => {
+							dismiss();
+							showToast({ kind: "success", message: "Send undone. Saved to Drafts." });
+						},
+						// A 409 means delivery already started. Say so rather than
+						// letting the user believe they stopped it.
+						(err) => {
+							dismissToast(`undo-send:${emailId}`);
+							showToast({ kind: "error", message: errorMessage(err, "Too late to undo — the message has gone out.") });
 						},
 					),
 			},
@@ -141,29 +155,7 @@ export function useSendWithUndo() {
 						 * can only ever lose the race and report failure.
 						 */
 						dismiss();
-						sendNow.mutate(
-							{ mailboxId, emailId },
-							{
-								onSuccess: () =>
-									showToast({ kind: "success", message: "Message sent." }),
-								/**
-								 * 409 means the alarm delivered it while the click was in
-								 * flight — the user got what they asked for, so this is not
-								 * worth an error. Anything else is reported: a failed send now
-								 * sits in Drafts or is waiting on a retry, and the user needs
-								 * to know which.
-								 */
-								onError: (err) =>
-									showToast({
-										kind: /already/i.test(errorMessage(err, ""))
-											? "success"
-											: "error",
-										message: /already/i.test(errorMessage(err, ""))
-											? "Message sent."
-											: errorMessage(err, "Could not send the message."),
-									}),
-							},
-						);
+						deliverNow(mailboxId, emailId);
 					},
 				},
 			],
@@ -176,33 +168,7 @@ export function useSendWithUndo() {
 		replyToEmailId,
 		threadedMode,
 		supersedesDraftId,
-	}: SendWithUndoArgs): Promise<{ id: string }> {
-		/**
-		 * The threading and draft-supersede fields are identical on both paths, so
-		 * they are built once. Only the delivery call differs.
-		 */
-		const body = {
-			...email,
-			...(replyToEmailId
-				? {
-						reply_to_email_id: replyToEmailId,
-						threaded_mode: threadedMode ?? "reply",
-					}
-				: {}),
-			...(supersedesDraftId ? { supersedes_draft_id: supersedesDraftId } : {}),
-		};
-
-		/**
-		 * Delay off: deliver now, and show no undo card.
-		 *
-		 * Offering one would be a lie — there is no queued row to cancel — and the
-		 * user turned the window off precisely to stop seeing it. The success toast
-		 * is left to the caller, which already reports a completed send.
-		 */
-		if (!sending.undoWindowEnabled) {
-			return await sendImmediately.mutateAsync({ mailboxId, email: body });
-		}
-
+	}: SendWithUndoArgs): Promise<{ id: string; /** The draft the server was told to remove. */ replaced: string | undefined }> {
 		/**
 		 * Read once, then used for both the schedule and the countdown.
 		 *
@@ -216,12 +182,43 @@ export function useSendWithUndo() {
 			sending.undoWindowSeconds || UNDO_SEND_WINDOW_SECONDS,
 		);
 
-		const result = await scheduleEmail.mutateAsync({
-			mailboxId,
-			email: { ...body, delay_seconds: windowSeconds },
-		});
+		// The draft is not part of what makes it the same message: a late autosave
+		// may have given it one between two presses.
+		const { key, request } = attempts.begin(
+			JSON.stringify([mailboxId, email, replyToEmailId, threadedMode]),
+			() => ({
+				...email,
+				...(replyToEmailId
+					? { reply_to_email_id: replyToEmailId, threaded_mode: threadedMode ?? "reply" }
+					: {}),
+				...(supersedesDraftId ? { supersedes_draft_id: supersedesDraftId } : {}),
+				delay_seconds: sending.undoWindowEnabled ? windowSeconds : DIRECT_SEND_FALLBACK_SECONDS,
+			}),
+		);
+		let result: Awaited<ReturnType<typeof scheduleEmail.mutateAsync>>;
+		try {
+			result = await scheduleEmail.mutateAsync({ mailboxId, email: request, idempotencyKey: key });
+			attempts.end();
+		} catch (error) {
+			attempts.end(error);
+			throw error;
+		}
 
-		offerUndo(mailboxId, result.id, windowSeconds);
-		return result;
+		const accepted = { id: result.id, replaced: request.supersedes_draft_id };
+		let seconds = windowSeconds;
+		if (result.replayed) {
+			// The first request got through and took its course: say how that went.
+			const notice = repeatedSendNotice(await (api.getEmail(mailboxId, result.id) as Promise<Email>).catch(() => null));
+			if (notice) {
+				showToast(notice);
+				return accepted;
+			}
+			seconds = Math.min(windowSeconds, Math.floor(result.remainingMs / 1000));
+		}
+
+		// With the delay off, or used up, there is nothing to undo, and a card would be a lie.
+		if (sending.undoWindowEnabled && seconds >= MIN_UNDO_WINDOW_SECONDS) offerUndo(mailboxId, result.id, seconds);
+		else deliverNow(mailboxId, result.id);
+		return accepted;
 	};
 }

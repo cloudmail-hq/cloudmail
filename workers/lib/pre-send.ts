@@ -87,6 +87,7 @@ import {
 	validateOutgoingMessage,
 	type SendableMessage,
 } from "../../shared/send-validation";
+import { isPermanentSendError, sendErrorCode } from "../../shared/send-errors";
 import { UnsendableHeaderError } from "../../shared/email-headers";
 import { validateForSender } from "./mail-transport";
 import type { SuppressionRecord, SuppressionStoreApi } from "../auth/types";
@@ -554,6 +555,22 @@ export class PreSendRefusedError extends Error {
 								? "E_HELD_FOR_APPROVAL"
 								: "E_SEND_POLICY";
 	}
+}
+
+/** Statuses of a refusal that time alone can lift: a licence, a pause, a limit, a conflict. */
+const REFUSAL_MAY_PASS = new Set([402, 408, 409, 423, 425, 429]);
+
+/**
+ * Whether a thrown send was refused in a way that trying the same message
+ * again cannot change: by the provider's code, or, for a refusal of our own
+ * gate, by its status (a rule that said no, every recipient suppressed).
+ */
+export function isPermanentRefusal(error: unknown): boolean {
+	if (error instanceof PreSendRefusedError) {
+		const { status } = error.refusal;
+		return status >= 400 && status < 500 && !REFUSAL_MAY_PASS.has(status);
+	}
+	return isPermanentSendError(sendErrorCode(error));
 }
 
 /** `preSend`, throwing {@link PreSendRefusedError} on refusal. */

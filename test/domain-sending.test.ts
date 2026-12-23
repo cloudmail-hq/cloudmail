@@ -307,6 +307,25 @@ describe("resolveTransport / sendEmail routing", () => {
 		expect(send).not.toHaveBeenCalled();
 	});
 
+	it("an encryption key that could not be read just now is not a wrong key, and is read again", async () => {
+		await storeSes();
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const { AUTH_SECRET: _none, ...env } = mailEnv(fakeBinding().binding) as Record<string, unknown>;
+		let down = true;
+		mailTransportDeps.store = () => ({
+			getDomainSending: async (hostname: string) => sending.get(hostname),
+			getOrInitMeta: async () => {
+				if (down) throw new Error("AuthDO unavailable");
+				return AUTH_SECRET;
+			},
+		});
+		const err = await resolveTransport(env as never, "a@ses.example").catch((e) => e);
+		// Tried again later, where "not configured" would be final.
+		expect(err.code).toBe("E_PROVIDER_LOOKUP_FAILED");
+		down = false;
+		expect(await resolveTransport(env as never, "a@ses.example")).toBeInstanceOf(SesTransport);
+	});
+
 	it("caches per isolate and picks up a change once invalidated or expired", async () => {
 		const { binding } = fakeBinding();
 		const env = mailEnv(binding);

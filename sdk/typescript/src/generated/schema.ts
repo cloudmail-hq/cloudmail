@@ -2095,7 +2095,7 @@ export interface paths {
         put?: never;
         /**
          * Queue a message (also how Undo Send works)
-         * @description Same body as sending, plus exactly one of `send_at` or `delay_seconds`. `reply_to_email_id` derives threading server-side. Held for approval: an API token or OAuth app on a mailbox whose `agentSend.mode` is `approve` (the default), or one without `mail:send:auto` on an `auto` mailbox, gets 202 `{status:"pending_approval", approval_id, approval_url}` and nothing is sent until a person approves it. `draft_only` refuses with 403. Browser sessions are never held. A held message keeps its send time and is queued on approval. A queued message keeps one body and delivery sends it as the HTML part: a `text` part, given or rendered from `markdown`, is not kept.
+         * @description Same body as sending, plus exactly one of `send_at` or `delay_seconds`. `reply_to_email_id` derives threading server-side. Held for approval: an API token or OAuth app on a mailbox whose `agentSend.mode` is `approve` (the default), or one without `mail:send:auto` on an `auto` mailbox, gets 202 `{status:"pending_approval", approval_id, approval_url}` and nothing is sent until a person approves it. `draft_only` refuses with 403. Browser sessions are never held. A held message keeps its send time and is queued on approval. A queued message keeps one body, and delivery sends it as the HTML part with a plain-text part made from it. A `text` part you give is not kept.
          */
         post: operations["scheduleSend"];
         delete?: never;
@@ -2114,7 +2114,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Cancel a queued send (Undo) */
+        /**
+         * Cancel a queued send (Undo)
+         * @description The message goes to Drafts. For an entry that is already `failed`, whose message is in Drafts, it only takes the entry off the list.
+         */
         delete: operations["cancelScheduledSend"];
         options?: never;
         head?: never;
@@ -2132,7 +2135,7 @@ export interface paths {
         put?: never;
         /**
          * Send a queued message immediately
-         * @description 409: the message is already being sent or has gone. 503: over the send cap, it stays queued. 502: delivery failed (it is retried, or saved to Drafts), or with `code: send_unconfirmed` the provider gave no clear answer: the message may have been sent, so do not send it again automatically.
+         * @description 409: the message is already being sent or has gone, or with `code: not_sent` it was given up on before and is in Drafts. 503: over the send cap, it stays queued. 502 with `code: send_will_retry`: refused for a reason that can pass (a rate limit, sending setup in progress), and it is tried again by itself. 502 with `code: send_failed`: refused for good, or on the third try; the message is in Drafts. 502 with `code: send_unconfirmed`: no clear answer from the provider. The message may have been sent, so do not send it again automatically.
          */
         post: operations["sendScheduledNow"];
         delete?: never;
@@ -11874,8 +11877,8 @@ export interface operations {
     listScheduledSends: {
         parameters: {
             query?: {
-                /** @description `unconfirmed`: only sends whose outcome is not known and that have had no delivery verdict since (at most 100, newest first). Omit for every entry. */
-                status?: "unconfirmed";
+                /** @description `unconfirmed`: only sends whose outcome is not known and that have had no delivery verdict since. `failed`: only sends given up on in the last seven days whose message is still in Drafts, unchanged. At most 100, newest first. Omit for every entry. */
+                status?: "unconfirmed" | "failed";
             };
             header?: never;
             path: {

@@ -307,8 +307,7 @@ async function lookup(store: TransportStoreApi, hostname: string): Promise<Domai
 	}
 }
 
-async function openSecret(env: MailEnv, store: TransportStoreApi, record: DomainSendingRecord): Promise<string | null> {
-	const keyMaterial = await authSecret(env, store);
+async function openSecret(keyMaterial: string, record: DomainSendingRecord): Promise<string | null> {
 	if (record.provider === "ses") return record.secretEnc ? openSesSecret(record.secretEnc, keyMaterial, record.hostname) : null;
 	if (record.provider === "resend") {
 		return record.resendKeyEnc ? openResendKey(record.resendKeyEnc, keyMaterial, record.hostname) : null;
@@ -338,12 +337,7 @@ async function readSettings(
 			console.error(`Sending settings refresh for ${hostname} failed; using the cached value:`, (e as Error).message);
 			return cached;
 		}
-		throw new TransportError(
-			"E_PROVIDER_LOOKUP_FAILED",
-			`Couldn't read the sending settings for ${hostname}, so the message was not sent. Try again shortly.`,
-			"cloudflare",
-			hostname,
-		);
+		throw lookupFailed(hostname);
 	}
 	if (!record || record.provider === "cloudflare") {
 		const entry = { record, secret: null, decryptFailed: false, readAt: now };
@@ -355,16 +349,34 @@ async function readSettings(
 		cache.set(hostname, entry);
 		return entry;
 	}
+	// A key that could not be read says nothing about the settings: it can be
+	// read the next time, so this is not kept, and not called a wrong key.
+	let keyMaterial: string;
+	try {
+		keyMaterial = await authSecret(env, store);
+	} catch (e) {
+		console.error(`Reading the encryption key for ${hostname}'s sending settings failed:`, (e as Error).message);
+		throw lookupFailed(hostname);
+	}
 	let secret: string | null = null;
 	let decryptFailed = false;
 	try {
-		secret = await openSecret(env, store, record);
+		secret = await openSecret(keyMaterial, record);
 	} catch {
 		decryptFailed = true;
 	}
 	const entry = { record, secret, decryptFailed, readAt: now };
 	cache.set(hostname, entry);
 	return entry;
+}
+
+function lookupFailed(hostname: string): TransportError {
+	return new TransportError(
+		"E_PROVIDER_LOOKUP_FAILED",
+		`Couldn't read the sending settings for ${hostname}, so the message was not sent. Try again shortly.`,
+		"cloudflare",
+		hostname,
+	);
 }
 
 function notConfigured(hostname: string, provider: SendingProvider, what: string): TransportError {

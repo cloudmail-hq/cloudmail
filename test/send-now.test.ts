@@ -29,7 +29,7 @@ import { describeSendError } from "../shared/send-errors";
  * app may try again. A plain Error with no code is an unclear answer instead,
  * which is never retried (see scheduled-send-unclear-outcome.test.ts).
  */
-const refusal = (text: string) => Object.assign(new Error(text), { code: "E_SENDER_NOT_VERIFIED" });
+const refusal = (text: string) => Object.assign(new Error(text), { code: "E_RATE_LIMIT_EXCEEDED" });
 /** What the app stores and reports for {@link refusal}, whatever its text. */
 const REFUSED = describeSendError(refusal("refused"));
 
