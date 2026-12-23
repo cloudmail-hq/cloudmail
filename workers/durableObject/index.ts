@@ -2921,6 +2921,10 @@ export class MailboxDO extends DurableObject<Env> {
 	 * cite, and therefore the one `findThreadByMessageIds` and `markBounced` must
 	 * match against.
 	 */
+	async sequenceHasUnclearStep(enrollmentId: string) {
+		return features.sequenceHasUnclearStep(this.ctx, enrollmentId);
+	}
+
 	async recordDelivery(emailId: string, outcome: features.DeliveryOutcome) {
 		const result = features.recordDelivery(this.ctx, emailId, outcome);
 		this.queueWebhookFlush();

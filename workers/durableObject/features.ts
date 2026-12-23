@@ -1843,6 +1843,19 @@ export interface DeliveryOutcome {
 	 * again could replace a newer one.
 	 */
 	ask?: boolean;
+	/** Set on an unclear sequence step: whose sequence ends with it. See {@link sequenceHasUnclearStep}. */
+	sequenceEnrollmentId?: string;
+}
+
+const unclearStepKey = (enrollmentId: string) => `sequence-unclear:${enrollmentId}`;
+
+/**
+ * Whether a step of this person's sequence ever ended without a clear answer.
+ * Asked before each step: the sequence stays stopped also when the write that
+ * stops it failed. "It was sent" and later reports don't change it.
+ */
+export function sequenceHasUnclearStep(ctx: DurableObjectState, enrollmentId: string): boolean {
+	return ctx.storage.sql.exec(`SELECT 1 FROM delivery_events WHERE dedupe_key = ?1`, unclearStepKey(enrollmentId)).toArray().length > 0;
 }
 
 /**
@@ -1925,6 +1938,7 @@ export function recordDelivery(
 				errorCause: "unconfirmed",
 				errorDetail: outcome.error,
 				metadata: { unconfirmed: true },
+				...(outcome.sequenceEnrollmentId ? { dedupeKey: unclearStepKey(outcome.sequenceEnrollmentId) } : {}),
 			});
 			if (outcome.ask !== false) askAboutUnconfirmed(ctx, emailId, outcome.error);
 			return;

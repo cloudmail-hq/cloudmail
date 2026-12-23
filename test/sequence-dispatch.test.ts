@@ -76,6 +76,8 @@ function harness(options: { sendThrows?: Error; /** Only for this recipient. */ 
 			created.push({ folder, email });
 		},
 		recordDelivery: async (id: string, outcome: unknown) => void recorded.push([id, outcome]),
+		// As the mailbox's ledger answers it (tested on the real one in unconfirmed-sends.test.ts).
+		sequenceHasUnclearStep: async (id: string) => recorded.some(([, o]) => (o as { sequenceEnrollmentId?: string }).sequenceEnrollmentId === id),
 	};
 
 	const env = {
@@ -392,12 +394,12 @@ describe("failure isolation", () => {
 		// Its copy in Sent says what is known, and what happened to the sequence.
 		expect(h.recorded).toContainEqual([
 			h.created[0]!.email.id,
-			{ error: expect.stringMatching(/^It is not known whether this message was sent.* This person's sequence has stopped\.$/), unconfirmed: true },
+			{ error: expect.stringMatching(/^It is not known whether this message was sent.* This person's sequence has stopped\.$/), unconfirmed: true, sequenceEnrollmentId: "enr-1" },
 		]);
 	});
 
-	/** Two steps due at once, an unclear answer to the first, and a bucket whose writes to the enrollment fail `times` times. */
-	async function stopWithFailingStorage(key: string, times: number) {
+	/** Two steps due at once, an unclear answer to the first, and a bucket that refuses each of these keys `times` times. */
+	async function stopWithFailingStorage(keys: string | string[], times: number) {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const h = harness({ sendThrows: new Error("Network connection lost."), throwsFor: "contact@example.com" });
 		putTemplate(h, "welcome");
@@ -405,9 +407,10 @@ describe("failure isolation", () => {
 		putStep(h, "step-1");
 		putStep(h, "step-2", { stepOrder: 2, scheduledAt: now() + HOUR });
 		const put = h.bucket.put;
-		let left = times;
+		const left = new Map([keys].flat().map((k) => [k, times]));
 		h.bucket.put = async (k: string, v: string) => {
-			if (k === key && left-- > 0) throw new Error("put: we encountered an internal error (10001)");
+			left.set(k, (left.get(k) ?? 0) - 1);
+			if (left.get(k)! >= 0) throw new Error("put: we encountered an internal error (10001)");
 			return put(k, v);
 		};
 		await dispatchDueSequenceEmails(h.env);
@@ -432,11 +435,26 @@ describe("failure isolation", () => {
 		expect(h.attempts).toHaveLength(1);
 	});
 
-	it("says so in Sent when the sequence could not be stopped", async () => {
+	it("both tries of the write that stops the sequence fail: the next step finds out from the mailbox, and is not sent", async () => {
 		const { h, note } = await stopWithFailingStorage("sequence-enrollments/enr-1.json", 2);
-		expect(note).toMatch(/could not be stopped: cancel it if the next step should not go out\.$/);
+		expect(note).toMatch(/This person's sequence has stopped\.$/);
+		// Nothing in the sequence's own data says so yet.
 		expect(JSON.parse(h.bucket.store.get("sequence-enrollments/enr-1.json")!).status).toBe("active");
-		expect(readStep(h, "step-1").status).toBe("sent");
+		expect(readStep(h, "step-2").status).toBe("pending");
+		// Two hours on, the next step is due.
+		const later = Date.now() + 2 * HOUR * 1000;
+		vi.spyOn(Date, "now").mockImplementation(() => later);
+		for (let tick = 0; tick < 12; tick++) await dispatchDueSequenceEmails(h.env);
+		expect(h.attempts).toHaveLength(1);
+		expect(readStep(h, "step-2").status).toBe("cancelled");
+		expect(JSON.parse(h.bucket.store.get("sequence-enrollments/enr-1.json")!).status).toBe("cancelled");
+	});
+
+	it("nor is the same step sent again when it could not be marked either", async () => {
+		const { h } = await stopWithFailingStorage(["sequence-enrollments/enr-1.json", "sequence-emails/step-1.json"], 2);
+		expect(readStep(h, "step-1").status).toBe("pending");
+		for (let tick = 0; tick < 12; tick++) await dispatchDueSequenceEmails(h.env);
+		expect(h.attempts).toHaveLength(1);
 	});
 
 	it("stops after two unclear answers in a row: trouble at the mail service must not end everyone's sequence", async () => {

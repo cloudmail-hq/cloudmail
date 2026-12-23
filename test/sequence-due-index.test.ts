@@ -86,7 +86,7 @@ type Bucket = ReturnType<typeof r2>;
 function harness() {
 	const bucket = r2();
 	const sent: any[] = [];
-	const stub = { createEmail: async () => {} };
+	const stub = { sequenceHasUnclearStep: async () => false, createEmail: async () => {} };
 	const env = {
 		BUCKET: bucket,
 		MAILBOX: { idFromName: (n: string) => n, get: () => stub },

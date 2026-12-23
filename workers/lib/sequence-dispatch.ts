@@ -278,9 +278,16 @@ async function dispatchOne(
 	const { messageId, outgoingMessageId } = generateMessageId(fromDomain);
 	const now = new Date().toISOString();
 
+	const stub = env.MAILBOX.get(env.MAILBOX.idFromName(fromAddress));
+	// A sequence ends with a step whose outcome is not known, whatever became of
+	// the write that should have stopped it. Only a person starts one again.
+	if (await (stub as any).sequenceHasUnclearStep(enrollment.id)) {
+		await sequences.cancelEnrollment(env.BUCKET, enrollment.id);
+		return "skipped";
+	}
+
 	// Record the sent copy before handing the message to the mail service, so a
 	// delivery the user can see in Sent is never missing from their own mailbox.
-	const stub = env.MAILBOX.get(env.MAILBOX.idFromName(fromAddress));
 	await (stub as any).createEmail(
 		Folders.SENT,
 		{
@@ -350,26 +357,17 @@ async function dispatchOne(
 		if (mayHaveBeenSent(e)) {
 			console.error(`sequence dispatch: ${pending.id} (step ${pending.stepOrder}) has no clear answer; the sequence stops:`, (e as Error).message);
 			// The sequence first: that one write also keeps this step from going out
-			// again, since a step of a stopped sequence is never sent. The person
-			// reads in Sent whether it stopped, so that has to be true.
-			const stopped = await twice(() => sequences.cancelEnrollment(env.BUCKET, enrollment.id)).then(
-				() => true,
-				async (err) => {
-					console.error(`sequence dispatch: could not stop enrollment ${enrollment.id} completely:`, (err as Error).message);
-					// It may have failed after that first write, on one of the steps.
-					const now = await sequences.getEnrollment(env.BUCKET, enrollment.id).catch(() => null);
-					return now?.status === "cancelled";
-				},
+			// again, since a step of a stopped sequence is never sent. If it fails,
+			// the mailbox's record below stops the sequence at its next step.
+			await twice(() => sequences.cancelEnrollment(env.BUCKET, enrollment.id)).catch((err) =>
+				console.error(`sequence dispatch: could not stop enrollment ${enrollment.id} yet:`, (err as Error).message),
 			);
 			await twice(() => sequences.markEmailSent(env.BUCKET, pending.id, messageId)).catch((err) =>
 				console.error(`sequence dispatch: could not mark ${pending.id} as handed over:`, (err as Error).message),
 			);
 			await recordDelivery(stub as unknown as DeliveryRecorder, messageId, {
-				error: `${describeFailedSend(e)} ${
-					stopped
-						? "This person's sequence has stopped."
-						: "This person's sequence could not be stopped: cancel it if the next step should not go out."
-				}`,
+				error: `${describeFailedSend(e)} This person's sequence has stopped.`,
+				sequenceEnrollmentId: enrollment.id,
 				unconfirmed: true,
 			});
 			return "unclear";

@@ -100,7 +100,8 @@ you noticing.
   - A step of a sequence is no longer sent again when the mail service gave no
     clear answer. It could repeat every five minutes until one came. That
     person's sequence now stops, and the copy in Sent says that it is not known
-    whether it went out.
+    whether it went out. It stays stopped, also after "It was sent": to begin
+    again, enroll the person again.
   - The same for a message that a rule forwards: it could go out up to four
     times.
 - Scheduled mail, snoozed mail and reminders start again by themselves if a
