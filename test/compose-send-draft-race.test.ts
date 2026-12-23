@@ -34,7 +34,7 @@ const server = vi.hoisted(() => {
 			// As POST /drafts: an id that is gone makes a new row.
 			const id = draft.draft_id && state.drafts.has(draft.draft_id) ? draft.draft_id : `d${++state.n}`;
 			state.drafts.set(id, draft.body);
-			return { id };
+			return { id, date: new Date().toISOString() };
 		},
 		send: async (args: { email: { html: string; supersedes_draft_id?: string }; supersedesDraftId?: string }) => {
 			state.sent.push(args.email.html);
@@ -65,13 +65,30 @@ vi.mock("~/queries/domains", () => ({ useMailboxAliases: () => stable.none }));
 vi.mock("~/queries/products", () => ({ useProducts: () => stable.none }));
 const toasts = vi.hoisted(() => [] as { kind: string; message: string }[]);
 vi.mock("~/lib/toast", () => ({ showToast: (toast: { kind: string; message: string }) => void toasts.push(toast) }));
-vi.mock("~/services/api", () => ({ default: {} }));
+vi.mock("~/services/api", () => ({
+	default: {},
+	ApiError: class extends Error {
+		constructor(
+			readonly status: number,
+			readonly body: { error?: string },
+		) {
+			super(body.error);
+		}
+	},
+}));
+/** A draft's stored files arrive when told to. */
+const files = vi.hoisted(() => ({ load: null as ((value: unknown) => void) | null }));
+vi.mock("~/lib/attachment-transfer", async (original) => ({
+	...(await original<typeof import("~/lib/attachment-transfer")>()),
+	stageStoredAttachments: () => new Promise((resolve) => (files.load = resolve)),
+}));
 vi.mock("~/components/mail/FollowupMenu", () => ({ choiceForDefault: () => null, followupRequestFor: () => undefined }));
 
 const { act, createElement: h } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useComposeForm } = await import("~/hooks/useComposeForm");
 const { useUIStore } = await import("~/hooks/useUIStore");
+const { ApiError } = await import("~/services/api");
 
 let form: ReturnType<typeof useComposeForm>;
 let root: ReturnType<typeof createRoot>;
@@ -299,7 +316,7 @@ it("lets only the first of Send and Discard through when both are pressed at onc
 });
 
 /** The composer moves on to another message without closing, as Compose and Edit draft do. */
-const moveOn = (draftEmail?: { id: string; body: string }) =>
+const moveOn = (draftEmail?: { id: string; body: string; date?: string; attachments?: unknown[] }) =>
 	act(async () =>
 		useUIStore.setState({ composeOptions: { mode: "new", originalEmail: null, ...(draftEmail ? { draftEmail: { recipient: "b@acme.com", subject: "B", ...draftEmail } } : {}) } } as never),
 	);
@@ -436,7 +453,7 @@ it("keeps a message whose sending fails after the composer moved on, and says so
 	const send = server.send;
 	server.send = async () => {
 		await server.hold;
-		throw new Error("refused.");
+		throw new ApiError(422, { error: "Refused." });
 	};
 	const release = holdSaves();
 	let done: Promise<void>;
@@ -452,7 +469,7 @@ it("keeps a message whose sending fails after the composer moved on, and says so
 	expect([...server.drafts.values()]).toEqual([expect.stringContaining("Message A")]);
 	// Not on B's window: a toast that names what happened.
 	expect(form.error).toBeNull();
-	expect(errors()).toEqual([{ kind: "error", message: "refused. The message was not sent. It is in Drafts." }]);
+	expect(errors()).toEqual([{ kind: "error", message: "Refused. The message was not sent. It is in Drafts." }]);
 	expect(toasts.filter((toast) => toast.kind === "success")).toEqual([]);
 });
 
@@ -529,7 +546,104 @@ it("sends the files again when a save had to make a new row", async () => {
 	server.drafts.clear();
 	await act(async () => form.setBody("<p>One, two</p>"));
 	await tick(3000);
-	await tick(3000);
 	expect(server.saved.at(-1)).toMatchObject({ replace_attachments: true, draft_id: [...server.drafts.keys()][0] });
 	expect(server.drafts.size).toBe(1);
+});
+
+const STORED = { filename: "a.txt", mimetype: "text/plain", size: 1, disposition: "attachment", id: "f1" };
+const loaded = { files: [{ id: "f1", file: new File(["x"], "a.txt") }], failed: [] };
+
+it("still loads a draft's files when it is opened again before they arrived", async () => {
+	const draft = { id: "draft-b", body: "<p>B</p>", date: "2026-12-23T08:00:00.000Z", attachments: [STORED] };
+	await moveOn(draft);
+	expect(form.isLoadingAttachments).toBe(true);
+	await moveOn({ ...draft });
+	await act(async () => files.load!(loaded));
+	expect(form.isLoadingAttachments).toBe(false);
+	expect(form.attachments).toHaveLength(1);
+	// And what is typed is saved.
+	server.drafts.set("draft-b", "<p>B</p>");
+	await act(async () => form.setBody("<p>B, edited</p>"));
+	await tick(3000);
+	expect([...server.drafts.values()]).toEqual(["<p>B, edited</p>"]);
+});
+
+it("does not hold up the next message when the files of the one before are still loading", async () => {
+	await moveOn({ id: "draft-b", body: "<p>B</p>", attachments: [STORED] });
+	const late = files.load!;
+	await moveOn();
+	expect(form.isLoadingAttachments).toBe(false);
+	await act(async () => late(loaded));
+	expect(form.attachments).toEqual([]);
+});
+
+it("takes over a stored copy that was changed elsewhere, but never over an edit made here", async () => {
+	const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+	await moveOn({ id: "draft-b", body: "<p>Old</p>", date: at(0) });
+	await moveOn({ id: "draft-b", body: "<p>From another tab</p>", date: at(1) });
+	expect(form.body).toContain("From another tab");
+	await act(async () => form.setBody("<p>From another tab, edited here</p>"));
+	await moveOn({ id: "draft-b", body: "<p>Changed again</p>", date: at(2) });
+	expect(form.body).toContain("edited here");
+	expect(toasts).toEqual([{ kind: "info", message: expect.stringContaining("changed somewhere else") }]);
+});
+
+it("does not send a draft a second time when it is opened again while it is being sent", async () => {
+	server.drafts.set("draft-a", "<p>A</p>");
+	const draft = { id: "draft-a", body: "<p>A</p>", date: "2026-12-23T08:00:00.000Z" };
+	await moveOn(draft);
+	const send = server.send;
+	let answer = () => {};
+	server.send = async (args) => {
+		await new Promise<void>((resolve) => (answer = resolve));
+		return send(args);
+	};
+	let closed = 0;
+	let done: Promise<void>;
+	await act(async () => void (done = form.handleSend(null, () => closed++)));
+	await moveOn();
+	await moveOn({ ...draft });
+	await act(async () => form.handleSend(null, () => closed++));
+	expect(form.error).toBe("This message is already being sent.");
+	await act(async () => answer());
+	await act(async () => done);
+	server.send = send;
+	expect(server.sent).toHaveLength(1);
+	// Its window, on a stored draft that is gone, closes with it.
+	expect(closed).toBe(1);
+	await act(async () => root.unmount());
+	await tick();
+	expect([...server.drafts.values()]).toEqual([]);
+});
+
+it("makes no copy of a message that is on its way when the composer moves on", async () => {
+	await write("Message A");
+	const release = holdSaves();
+	await tick(3000);
+	await write("Message A, more");
+	let done: Promise<void>;
+	await act(async () => void (done = form.handleSend(null, () => {})));
+	await moveOn();
+	await release();
+	await act(async () => done);
+	await tick();
+	// The autosave that was under way, and nothing after it.
+	expect(server.saved).toHaveLength(1);
+	expect([...server.drafts.values()]).toEqual([]);
+});
+
+it("says that it does not know when no answer came", async () => {
+	await write("Message A");
+	const send = server.send;
+	let fail = () => {};
+	server.send = () => new Promise((_, reject) => (fail = () => reject(new Error("The operation was aborted."))));
+	let done: Promise<void>;
+	await act(async () => void (done = form.handleSend(null, () => {})));
+	await moveOn();
+	await act(async () => fail());
+	await act(async () => done);
+	await tick();
+	server.send = send;
+	expect(errors()).toEqual([{ kind: "error", message: expect.stringMatching(/not known whether the message was sent/) }]);
+	expect([...server.drafts.values()]).toEqual([expect.stringContaining("Message A")]);
 });
