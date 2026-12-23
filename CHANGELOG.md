@@ -28,8 +28,20 @@ a change to what a licence covers.
 
 ## Unreleased
 
+### Changed
+
+- **The assistant opens an email again before it talks about it.** Emails it
+  answered by itself, and emails it read earlier in the chat, used to stay in
+  its chat history as text. Now it keeps only their IDs and a few details such
+  as the date, and reads the email when you ask about one. The same goes for
+  drafts it wrote. This also keeps the emails themselves out of later turns.
+  Your view of the chat stays the same.
+
 ### Fixed
 
+- "Quoted text" in a reply, or a message you opened, could sometimes show as
+  an empty box in Chrome, Edge and other browsers built on Chromium. Mail you
+  sent was not affected: it always had the quote.
 - Pressing Send while the message was still being saved as a draft could leave
   a copy in Drafts, where it could be sent a second time. The same could bring
   back a message you had discarded.
