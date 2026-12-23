@@ -432,7 +432,7 @@ function Detail({
 							{approval.reason === "injection_suspected" ? (
 								<p role="alert" className="flex items-start gap-2 rounded-[6px] bg-warning-bg px-3 py-2 text-xs text-warning-text">
 									<Flag size={13} className="mt-px shrink-0" aria-hidden />
-									Flagged: the agent had just read an email that looked like instructions for an AI. Check the recipients and the text.
+									Flagged: the agent had just read an email that looked like instructions for an AI, or that could not be fully checked for them. Check the recipients and the text.
 								</p>
 							) : null}
 							{approval.revision > 1 && approval.revised_by ? (

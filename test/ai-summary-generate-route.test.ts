@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { routerOver } from "./helpers/ai-router";
+import { decisionAnswer, routerOver } from "./helpers/ai-router";
 import { Hono } from "hono";
 import { app } from "../workers/index";
 import { DEFAULT_AI_CONFIG, type AiConfig } from "../shared/ai-settings";
@@ -60,8 +60,9 @@ function build(options: { identity: string; config?: Partial<AiConfig> }) {
 	insert({ thread_id: "t1", body: "<p>Hi, could you resend invoice 42? Our auditor needs it by Friday.</p>" });
 
 	const run = vi.fn(async (_model: string, input: { messages: { content: string }[]; response_format?: unknown }) => {
+		const decided = decisionAnswer(input);
+		if (decided) return decided;
 		const system = input.messages[0]!.content;
-		if (system.includes("security scanner")) return { response: "NO" };
 		if (system === SUMMARY_SYSTEM_PROMPT) {
 			return {
 				response: {
@@ -117,7 +118,7 @@ function build(options: { identity: string; config?: Partial<AiConfig> }) {
 }
 
 const summaryCalls = (run: ReturnType<typeof build>["run"]) =>
-	run.mock.calls.filter((c) => c[1].messages[0]!.content === SUMMARY_SYSTEM_PROMPT);
+	run.mock.calls.filter((c) => c[1].messages?.[0]!.content === SUMMARY_SYSTEM_PROMPT);
 
 describe("POST …/summary/generate", () => {
 	it("generates the summary now for a reader: line + 3 bullets, one summary call", async () => {

@@ -7,11 +7,12 @@
  */
 
 import { beforeEach, afterEach, describe, expect, it } from "vitest";
+import { AI_ROLES } from "../shared/ai-providers";
 import { resetAiProvidersCache, AI_PROVIDERS_KEY } from "../workers/lib/ai-providers-store";
 import { setAiProviderRouteNetworkForTests } from "../workers/routes/ai-providers";
 import { openProviderHeader, openProviderToken } from "../workers/lib/ai-provider-secrets";
 import { aiBreaker } from "../workers/lib/ai-breaker";
-import { ADMIN, AUTH_SECRET, MEMBER, as, json, makeHarness, type Caller } from "./fixtures/ai-gateway/harness";
+import { ADMIN, AUTH_SECRET, MEMBER, as, json, makeHarness, type Caller, mutateJson } from "./fixtures/ai-gateway/harness";
 import { OAI_BASE, OAI_CHAT, OAI_EMBED, OAI_TOKEN, fakeNetwork } from "./fixtures/ai-gateway/fake-gateways";
 
 const HEADER_SECRET = "hdr-secret-value-55aa";
@@ -543,6 +544,57 @@ describe("routing", () => {
 		const list = await json(await admin()("/api/v1/ai/providers"));
 		expect(list.routing.gatewayProviderId).toBe(p.id);
 		expect(list.roles.find((r: any) => r.role === "injection_scanner")).toMatchObject({ pinned: false });
+	});
+
+	it("keeps the injection check on Workers AI while a gateway is active, and back", async () => {
+		const p = await activeOai();
+		expect((await json(await admin()("/api/v1/ai/routing"))).routing.injectionScanner).toBe("gateway");
+		const on = await json(await routing({ injectionScanner: "workers-ai" }));
+		expect(on.routing).toMatchObject({ gatewayProviderId: p.id, injectionScanner: "workers-ai", embeddingsMode: "workers-ai" });
+		expect(on.problems).toEqual([]);
+		const list = await json(await admin()("/api/v1/ai/providers"));
+		expect(list.status.exceptions.map((e: { role: string }) => e.role)).toContain("injection_scanner");
+		const off = await json(await routing({ injectionScanner: "gateway" }));
+		expect(off.routing).toMatchObject({ injectionScanner: "gateway", workersAiExceptions: ["embeddings"] });
+		expect((await routing({ injectionScanner: "off" })).status).toBe(400);
+	});
+
+	it("says where the check really runs, and won't switch it off Workers AI without a model for it", async () => {
+		await activeOai();
+		const roles = AI_ROLES.filter((role) => role !== "embeddings" && role !== "injection_scanner");
+		await routing({ models: Object.fromEntries(roles.map((role) => [role, OAI_CHAT])), injectionScanner: "workers-ai" });
+		expect((await routing({ default: null, models: { injection_scanner: null } })).status).toBe(200);
+		const refused = await routing({ injectionScanner: "gateway" });
+		expect(refused.status).toBe(422);
+		expect((await json(refused)).problems).toEqual([{ role: "injection_scanner", reason: expect.stringContaining("needs a model on this gateway") }]);
+		expect(stored().routing.workersAiExceptions).toContain("injection_scanner");
+	});
+
+	it("says Workers AI for a gateway saved before the check could move, and calls that no problem", async () => {
+		await activeOai();
+		const roles = AI_ROLES.filter((role) => role !== "embeddings" && role !== "injection_scanner");
+		mutateJson(h.bucket, AI_PROVIDERS_KEY, (file) => {
+			file.routing.models = Object.fromEntries(roles.map((role) => [role, { modelId: OAI_CHAT }]));
+			delete file.routing.default;
+		});
+		resetAiProvidersCache();
+		const { routing: view, problems } = await json(await admin()("/api/v1/ai/routing"));
+		expect(view.injectionScanner).toBe("workers-ai");
+		expect(problems).toEqual([]);
+		const { status } = await json(await admin()("/api/v1/ai/providers"));
+		expect(status.exceptions.map((e: { role: string }) => e.role)).toContain("injection_scanner");
+	});
+
+	it("refuses to clear the gateway's model for the check, which would move it to Workers AI", async () => {
+		await activeOai();
+		const roles = AI_ROLES.filter((role) => role !== "embeddings" && role !== "injection_scanner");
+		await routing({ models: Object.fromEntries(roles.map((role) => [role, OAI_CHAT])) });
+		const refused = await routing({ default: null });
+		expect(refused.status).toBe(422);
+		expect((await json(refused)).problems[0].role).toBe("injection_scanner");
+		expect(stored().routing.default).toEqual({ modelId: OAI_CHAT });
+		// The same change with the switch is a choice.
+		expect((await routing({ default: null, injectionScanner: "workers-ai" })).status).toBe(200);
 	});
 
 	it("turns embeddings off: disabled role, no embeddings pick", async () => {

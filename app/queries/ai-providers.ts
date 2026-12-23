@@ -75,6 +75,8 @@ export interface RoutingView {
 	workersAiExceptions: string[];
 	disabledRoles: string[];
 	embeddingsMode: EmbeddingsMode;
+	/** Where the prompt-injection check runs while a gateway is active. */
+	injectionScanner: "gateway" | "workers-ai";
 }
 
 export interface WorkersAiRoleView {
@@ -83,7 +85,7 @@ export interface WorkersAiRoleView {
 	defaultModelId: string;
 	/** admin: picked in settings. env: `SUMMARY_MODEL`. default: built in. */
 	source: "admin" | "env" | "default";
-	/** The injection scanner: shown, never changeable. */
+	/** Shown, never changeable. */
 	locked: boolean;
 }
 
@@ -174,6 +176,7 @@ export interface RoutingPatch {
 	default?: string | null;
 	fallbackToWorkersAi?: boolean;
 	embeddings?: EmbeddingsMode;
+	injectionScanner?: "gateway" | "workers-ai";
 }
 
 // ── Client ─────────────────────────────────────────────────────────

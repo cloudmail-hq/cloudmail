@@ -351,19 +351,20 @@ func describeFlag(f *pflag.Flag) schemaFlag {
 
 // flagEnums maps flag names to their permitted values.
 var flagEnums = map[string][]string{
-	"output":        {"auto", "json", "ndjson", "table", "csv", "plain"},
-	"color":         {"auto", "always", "never"},
-	"fence":         {"auto", "always", "never"},
-	"direction":     {"asc", "desc"},
-	"sort":          {"date", "subject", "sender", "recipient", "read", "starred", "priority"},
-	"threaded-mode": {"reply", "forward"},
-	"match":         {"all", "any"},
-	"when":          {"received", "reply_received", "sent", "bounced", "opened", "followup_due"},
-	"wire":          {"anthropic", "openai"},
-	"auth":          {"bearer", "x-api-key", "api-key", "custom", "none"},
-	"fallback":      {"on", "off"},
-	"embeddings":    {"gateway", "workers-ai", "off"},
-	"check":         {"text", "json", "tools", "embed"},
+	"output":          {"auto", "json", "ndjson", "table", "csv", "plain"},
+	"color":           {"auto", "always", "never"},
+	"fence":           {"auto", "always", "never"},
+	"direction":       {"asc", "desc"},
+	"sort":            {"date", "subject", "sender", "recipient", "read", "starred", "priority"},
+	"threaded-mode":   {"reply", "forward"},
+	"match":           {"all", "any"},
+	"when":            {"received", "reply_received", "sent", "bounced", "opened", "followup_due"},
+	"wire":            {"anthropic", "openai"},
+	"auth":            {"bearer", "x-api-key", "api-key", "custom", "none"},
+	"fallback":        {"on", "off"},
+	"embeddings":      {"gateway", "workers-ai", "off"},
+	"injection-check": {"gateway", "workers-ai"},
+	"check":           {"text", "json", "tools", "embed"},
 }
 
 func schemaEnums() map[string][]string {

@@ -20,6 +20,7 @@
  * as React text nodes. Nothing here produces HTML.
  */
 
+import { cutText } from "./cut-text";
 import { splitQuotedBody } from "./quoted-text";
 import { htmlToTextLines } from "./html-text";
 import { headerValue, type StoredHeader } from "./headers";
@@ -152,7 +153,7 @@ export function cleanBodyForSummary(body: string | null | undefined): string {
 }
 
 function truncate(text: string, max: number): string {
-	return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+	return text.length > max ? `${cutText(text, max - 1).trimEnd()}…` : text;
 }
 
 export interface SummarySourceMessage {

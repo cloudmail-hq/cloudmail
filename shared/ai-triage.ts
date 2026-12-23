@@ -15,6 +15,7 @@
  *      injection scanner and a per-mailbox daily cap.
  */
 
+import { cutText } from "./cut-text";
 import { Folders } from "./folders";
 
 // ── Presets ────────────────────────────────────────────────────────
@@ -476,7 +477,7 @@ export function buildClassifyRequest(input: {
 		.filter(Boolean)
 		.join("\n\n");
 
-	const body = input.message.text.slice(0, CLASSIFY_MAX_CHARS);
+	const body = cutText(input.message.text, CLASSIFY_MAX_CHARS);
 	const fromLine = input.message.fromName
 		? `${input.message.fromName} <${input.message.from}>`
 		: input.message.from;

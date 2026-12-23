@@ -28,6 +28,20 @@ a change to what a licence covers.
 
 ## Unreleased
 
+### Security
+
+- **The check for hidden instructions in mail finds much more.** cloudmail
+  checks mail for text that tries to steer AI. That check now uses a model made
+  for such decisions, and it was tested on long messages and in several
+  languages. If you use your own AI gateway or chose a model for this check,
+  nothing changes until you switch: Settings → AI providers has the choice, and
+  System status tells you about it. If the new model can't be reached, the
+  earlier one stands in, and mail that agents send over MCP after reading a
+  message waits for your approval. No check finds everything, so keep approval
+  on for mail that agents send.
+- Automatic drafts and the assistant read at most 50,000 characters of a message
+  or conversation.
+
 ### Changed
 
 - **The assistant opens an email again before it talks about it.** Emails it
@@ -39,9 +53,12 @@ a change to what a licence covers.
 
 ### Fixed
 
-- "Quoted text" in a reply, or a message you opened, could sometimes show as
-  an empty box in Chrome, Edge and other browsers built on Chromium. Mail you
-  sent was not affected: it always had the quote.
+- `cloudmail draft list` shows your drafts again. It asked for a folder that does
+  not exist, so it always said there were none. `cloudmail schema` names the
+  folder correctly too.
+- "Quoted text" in a reply, or a message you opened, could sometimes show as an
+  empty box in Chrome, Edge and other browsers built on Chromium. Mail you sent
+  was not affected: it always had the quote.
 - Pressing Send while the message was still being saved as a draft could leave
   a copy in Drafts, where it could be sent a second time. The same could bring
   back a message you had discarded.

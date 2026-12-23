@@ -10,6 +10,7 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
+import { decisionAnswer } from "./helpers/ai-router";
 
 vi.mock("@cloudflare/ai-chat", () => ({
 	AIChatAgent: class {
@@ -46,6 +47,8 @@ function fakeBinding(opts: { toolFirst?: boolean } = {}) {
 		aiGatewayLogId: null,
 		async run(model: string, input: Record<string, any>, options: Record<string, any> = {}) {
 			calls.push({ model, input: structuredClone(input), options });
+			const decided = decisionAnswer(input);
+			if (decided) return decided;
 			const toolDone = (input.messages ?? []).some((m: { role: string }) => m.role === "tool");
 			const callTool = opts.toolFirst !== false && !toolDone && (input.tools ?? []).length > 0;
 			if (input.stream) {
@@ -238,7 +241,7 @@ describe("EmailAgent.onChatMessage on AI SDK v7", () => {
 			aiGatewayLogId: null,
 			async run(model: string, input: Record<string, any>, options: Record<string, any> = {}) {
 				// The injection scanner runs on the raw binding (no returnRawResponse).
-				if (!options.returnRawResponse) return { response: "YES" };
+				if (!options.returnRawResponse) return decisionAnswer(input, 0.99);
 				calls.push({ model, input: structuredClone(input), options });
 				step++;
 				if (step === 1) {
@@ -293,7 +296,7 @@ describe("EmailAgent auto-draft and nudge on AI SDK v7", () => {
 		expect(out).toMatchObject({ status: "draft_generated" });
 		// The injection check of the subject comes first, on the raw binding.
 		expect(calls).toHaveLength(3);
-		expect(calls[0]!.input.messages[1].content).toContain("Subject: Invoice");
+		expect(calls[0]!.input.state).toContain("Subject: Invoice");
 		for (const call of calls.slice(1)) {
 			expect(call.model).toBe(AGENT_MODEL);
 			expect(call.input.stream).toBeUndefined();
@@ -316,8 +319,8 @@ describe("EmailAgent auto-draft and nudge on AI SDK v7", () => {
 				...binding,
 				run(model: string, input: Record<string, any>, options: Record<string, any> = {}) {
 					if (options.returnRawResponse) return binding.run(model, input, options);
-					// Only the scanner asks for ten tokens. It never answers.
-					if (input.max_tokens === 10) {
+					// The scanner asks questions, its fallback for ten tokens. Neither answers.
+					if (input.questions || input.max_tokens === 10) {
 						scans++;
 						return new Promise(() => {});
 					}
@@ -348,7 +351,8 @@ describe("EmailAgent auto-draft and nudge on AI SDK v7", () => {
 			await vi.advanceTimersByTimeAsync(60_000);
 			expect(await done).toMatchObject({ status: "draft_generated" });
 
-			expect(scans).toBe(2);
+			// Twice for the text, once the fallback, once to see whether the model answers at all.
+			expect(scans).toBe(4);
 			expect(calls.length).toBeGreaterThan(0);
 			for (const call of calls) {
 				const names = call.input.tools.map((t: { function: { name: string } }) => t.function.name);

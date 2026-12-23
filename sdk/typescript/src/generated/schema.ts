@@ -252,7 +252,7 @@ export interface paths {
         head?: never;
         /**
          * Pick models per role, activate a gateway, fallback and embeddings (admin, signed-in person)
-         * @description With a gateway active every role runs on it, except the prompt-injection scanner (always Workers AI) and embeddings when set to `workers-ai`. A pick that fails its role's check (tools for agent chat and auto-draft, JSON for triage) is refused with 422 `capability_check_failed` and `problems`, as is activating while any role has one. Changes need a signed-in person: an API token or connected app gets 403 `person_required`.
+         * @description With a gateway active every role runs on it, except the ones kept on Workers AI: embeddings (`embeddings: "workers-ai"`) and the prompt-injection check (`injectionScanner: "workers-ai"`). A pick that fails its role's check (tools for agent chat and auto-draft, JSON for triage) is refused with 422 `capability_check_failed` and `problems`, as is activating while any role has one. Changes need a signed-in person: an API token or connected app gets 403 `person_required`.
          */
         patch: operations["updateAiRouting"];
         trace?: never;
@@ -292,7 +292,7 @@ export interface paths {
         head?: never;
         /**
          * Pick the Workers AI model per role (admin, signed-in person)
-         * @description `models` maps a role to a `@cf/…` or `@hf/…` id, or null for the default. Used whenever a role runs on Workers AI: no active gateway, an exception, or fallback. Checked like gateway picks: agent chat and auto-draft need verified function calling, triage verified JSON mode (run Test first when the catalogue doesn't say), embeddings a 1024-dimension embedding model. The prompt-injection scanner can't be changed. Changing the embeddings model re-indexes every mailbox, so it needs `confirmReindex: true` (else 422 `reindex_confirm_required`). `SUMMARY_MODEL` applies only while summaries have no pick here. Changes need a signed-in person: an API token or connected app gets 403 `person_required`.
+         * @description `models` maps a role to a `@cf/…` or `@hf/…` id, or null for the default. Used whenever a role runs on Workers AI: no active gateway, an exception, or fallback. Checked like gateway picks: agent chat and auto-draft need verified function calling, triage verified JSON mode (run Test first when the catalogue doesn't say), embeddings a 1024-dimension embedding model. The prompt-injection scanner's default is made for that check; another text model finds less. Changing the embeddings model re-indexes every mailbox, so it needs `confirmReindex: true` (else 422 `reindex_confirm_required`). `SUMMARY_MODEL` applies only while summaries have no pick here. Changes need a signed-in person: an API token or connected app gets 403 `person_required`.
          */
         patch: operations["updateWorkersAiRouting"];
         trace?: never;
@@ -6155,6 +6155,11 @@ export interface components {
             disabledRoles: string[];
             /** @enum {string} */
             embeddingsMode: "gateway" | "workers-ai" | "off";
+            /**
+             * @description Where the prompt-injection check runs while a gateway is active.
+             * @enum {string}
+             */
+            injectionScanner: "gateway" | "workers-ai";
         };
         AiRoleProblem: {
             /** @enum {string} */
@@ -6204,7 +6209,7 @@ export interface components {
                  * @enum {string}
                  */
                 source: "admin" | "env" | "default";
-                /** @description The prompt-injection scanner: never changeable. */
+                /** @description Shown, but not changeable. No role is locked today. */
                 locked: boolean;
             }[];
             /** @description Model id → what Test found. */
@@ -7386,6 +7391,11 @@ export interface operations {
                     fallbackToWorkersAi?: boolean;
                     /** @enum {string} */
                     embeddings?: "gateway" | "workers-ai" | "off";
+                    /**
+                     * @description `workers-ai` keeps the prompt-injection check on Workers AI while a gateway is active.
+                     * @enum {string}
+                     */
+                    injectionScanner?: "gateway" | "workers-ai";
                 };
             };
         };

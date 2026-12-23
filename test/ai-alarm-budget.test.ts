@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { routerOver } from "./helpers/ai-router";
+import { decisionAnswer, routerOver } from "./helpers/ai-router";
 import { mailboxSqlite } from "./helpers/mailbox-sqlite";
 import { AiWorkBudget } from "../workers/lib/ai-budget";
 import { enqueueSummary, pendingSummaryCount, processSummaryQueue } from "../workers/durableObject/summaries";
@@ -40,6 +40,8 @@ describe("alarm wall-clock budget, real queues", () => {
 		const clock = slowClock(5_000);
 		const run = vi.fn(async (_m: string, input: { messages: { content: string }[] }) => {
 			clock.tick();
+			const decided = decisionAnswer(input);
+			if (decided) return decided;
 			if (input.messages[0]!.content === SUMMARY_SYSTEM_PROMPT) {
 				return { response: { line: "Asks to resend an invoice", bullets: ["Resend the invoice", "By Friday", "Reply with the PDF"] } };
 			}

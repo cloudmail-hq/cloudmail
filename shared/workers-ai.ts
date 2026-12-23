@@ -48,13 +48,19 @@ export const AGENT_MODEL = "@cf/openai/gpt-oss-120b";
  */
 export const SUMMARY_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
 /**
- * The scanner's model. Its earlier models were both retired by Workers AI
- * (the `-fast` alias, then Llama 3.1 8B fp8 on 2026-11-20); a call to a retired
- * model throws, and the scanner fails closed, so auto-draft was skipped for
- * every message.
+ * The scanner's model: a decision model, which answers fixed questions with a
+ * probability instead of writing text. It finds far more than the chat model
+ * before it did, at about the same cost, and in less time.
  */
-export const INJECTION_SCANNER_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
-/** Yes/no needs no more than the scanner's model. */
+export const INJECTION_SCANNER_MODEL = "@cf/cloudflare/clef-2";
+/**
+ * Asked with a yes/no prompt when the scanner's model fails or is gone. It was
+ * the default until December 2026 and finds much less, so it is never a choice.
+ * Two models before it were retired by Workers AI; a call to a retired model
+ * throws, and without a fallback every message then counted as suspicious.
+ */
+export const INJECTION_FALLBACK_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
+/** A yes/no question about our own text. */
 export const EXPECTS_REPLY_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
 /**
  * The triage classifier. Llama 4 Scout was the default until December 2026: on real
@@ -82,6 +88,24 @@ export const WORKERS_AI_DEFAULTS: Readonly<Record<AiRole, string>> = {
 	daily_brief: AGENT_MODEL,
 	compose_assist: AGENT_MODEL,
 };
+
+/**
+ * Cloudflare's decision and extraction models. The catalogue lists them under
+ * Text Generation, but they can't write text, so no chat role can use them.
+ */
+export function isDecisionModel(id: string): boolean {
+	return /^@cf\/cloudflare\/(?:clef|clairic)(?:-|$)/.test(id);
+}
+
+/**
+ * The admin's pick for a role, or null for the default. The scanner's old
+ * default can only be stored by someone who chose the entry marked "(default)",
+ * so it means the default there, not that model.
+ */
+export function workersAiPick(role: AiRole, picks: Readonly<Record<string, string>> | null | undefined): string | null {
+	const picked = picks?.[role]?.trim() || null;
+	return role === "injection_scanner" && picked === INJECTION_FALLBACK_MODEL ? null : picked;
+}
 
 // ── Catalogue ──────────────────────────────────────────────────────
 
@@ -250,6 +274,7 @@ const p = (id: string, over: Partial<WorkersAiModel> & Pick<WorkersAiModel, "tas
 export const FALLBACK_CATALOGUE: readonly WorkersAiModel[] = [
 	p("@cf/baai/bge-m3", { task: "Text Embeddings", contextTokens: 60_000, dims: 1024, tools: { value: false, source: "provider" }, json: { value: false, source: "provider" } }),
 	p("@cf/baai/bge-large-en-v1.5", { task: "Text Embeddings", contextTokens: 512, dims: 1024, tools: { value: false, source: "provider" }, json: { value: false, source: "provider" } }),
+	p("@cf/cloudflare/clef-2", { task: "Text Generation", contextTokens: 65_536, json: { value: false, source: "provider" }, vision: true }),
 	p("@cf/meta/llama-3.3-70b-instruct-fp8-fast", { task: "Text Generation", contextTokens: 24_000, tools: { value: true, source: "provider" }, json: { value: true, source: "provider" } }),
 	p("@cf/meta/llama-4-scout-17b-16e-instruct", { task: "Text Generation", contextTokens: 131_000, tools: { value: true, source: "provider" }, json: { value: true, source: "provider" }, vision: true }),
 	p("@cf/openai/gpt-oss-120b", { task: "Text Generation", contextTokens: 128_000, tools: { value: true, source: "provider" }, json: { value: true, source: "hint" }, reasoning: true }),
@@ -325,6 +350,11 @@ export function checkWorkersAiPick(role: AiRole, ctx: WorkersAiPickContext): Gat
 		return { ok: true };
 	}
 	if (model.task !== "Text Generation") return { ok: false, reason: "Not a text generation model." };
+	if (role === "injection_scanner" && model.id === INJECTION_SCANNER_MODEL) return { ok: true };
+	if (isDecisionModel(model.id)) return { ok: false, reason: "This model answers fixed questions and can't write text." };
+	if (role === "injection_scanner" && model.id === INJECTION_FALLBACK_MODEL) {
+		return { ok: false, reason: "The check already falls back to this model when its own fails. On its own it finds much less." };
+	}
 	if (need === "tools") {
 		if (model.tools.value === false) return { ok: false, reason: "This model can't call tools." };
 		if (model.tools.value !== true || model.tools.source === "hint") {

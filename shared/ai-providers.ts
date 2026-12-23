@@ -27,7 +27,7 @@ export const AI_ROLES = [
 	"triage",
 	/** "Does this outbound message expect a reply?" yes/no. */
 	"followup_classifier",
-	/** Prompt-injection scan. Pinned to Workers AI in every configuration. */
+	/** Prompt-injection scan. */
 	"injection_scanner",
 	/** Removes agent artifacts from drafts before they are saved or sent. */
 	"draft_verifier",
@@ -205,7 +205,7 @@ export const AiRoutingSchema = z
 		default: ModelRefSchema.optional(),
 		/** Off by default. When on, a failed gateway call retries once on Workers AI. */
 		fallbackToWorkersAi: z.boolean().default(false),
-		/** Roles kept on Workers AI by admin choice. The scanner is always pinned regardless. */
+		/** Roles kept on Workers AI by admin choice while a gateway is active: `embeddings`, `injection_scanner`. */
 		workersAiExceptions: z.array(z.string()).default([]),
 		/**
 		 * Roles switched off by admin choice while a gateway is active. Only
@@ -237,7 +237,7 @@ export type WorkersAiTested = z.infer<typeof WorkersAiTestedSchema>;
  * The built-in provider's settings. `models` is the admin's per-role pick on
  * Workers AI (a role with no entry uses its default); the router uses it
  * whenever a role runs on Workers AI: no gateway, an exception, or fallback.
- * The injection scanner is never in it. `tested` keeps Test results by model.
+ * `tested` keeps Test results by model.
  */
 export const WorkersAiSettingsSchema = z
 	.object({
