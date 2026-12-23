@@ -1000,3 +1000,34 @@ it("keeps both texts when two saves of one draft wait at the same time", async (
 	await tick();
 	expect([...server.drafts.values()].sort()).toEqual(["<p>W, one</p>", "<p>W, two</p>"]);
 });
+
+it("says when an earlier version went out, and does not send a second one meanwhile", async () => {
+	const { startSending, draftSent, endSending } = await import("~/lib/draft-rows");
+	server.drafts.set("draft-e", "<p>E</p>");
+	await moveOn({ id: "draft-e", body: "<p>E</p>", date: new Date().toISOString() });
+	const reader = {};
+	startSending("draft-e", reader);
+	await act(async () => form.setBody("<p>E, and more</p>"));
+	await tick(3000);
+	await act(async () => form.handleSend(null, () => {}));
+	expect(form.error).toBe("This message is already being sent.");
+	expect(server.sent).toHaveLength(0);
+	server.drafts.delete("draft-e");
+	await act(async () => draftSent("draft-e", reader));
+	endSending(reader);
+	expect(form.error).toMatch(/^An earlier version of this message was sent/);
+	expect(form.body).toContain("and more");
+	expect(useUIStore.getState().isComposing).toBe(true);
+	// Sending the later version is the person's to decide.
+	await act(async () => form.handleSend(null, () => {}));
+	expect(server.sent).toHaveLength(1);
+});
+
+it("reads a draft again when it was stored during the read", async () => {
+	const { newestDraft, draftWritten } = await import("~/lib/draft-rows");
+	const read = vi.fn(async () => {
+		if (read.mock.calls.length === 1) draftWritten("draft-m");
+		return `copy ${read.mock.calls.length}`;
+	});
+	expect(await newestDraft("draft-m", read)).toBe("copy 2");
+});

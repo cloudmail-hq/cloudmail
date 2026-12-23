@@ -78,6 +78,8 @@ interface ComposeDraft {
 	 * save would leave the previous copy behind.
 	 */
 	id: string | undefined;
+	/** The draft it was in before, when that one was being sent and later words needed one of their own. */
+	earlier: string | undefined;
 	/** Every row a save of it wrote. */
 	written: Set<string>;
 	/** The number of the stored copy it has loaded or written last; see `draftVersion`. */
@@ -125,6 +127,7 @@ const newComposeDraft = (
 	mailboxId: string | undefined,
 ): ComposeDraft => ({
 	id: draftEmail?.id,
+	earlier: undefined,
 	version: draftEmail ? draftVersion(draftEmail.id) : 0,
 	dates: draftEmail?.date ? [draftEmail.date] : [],
 	saving: 0,
@@ -151,6 +154,7 @@ const newComposeDraft = (
 function keepNewerWords(own: ComposeDraft): void {
 	const { id } = own;
 	if (!id || (!isOpenElsewhere(id, own) && draftVersion(id) <= own.version && !isSendingDraft(id, own))) return;
+	if (isSendingDraft(id, own)) own.earlier = id;
 	own.id = undefined;
 	own.attachments = "";
 }
@@ -510,7 +514,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	/** Start sending what is on screen, unless it is being sent already. Returns null then. */
 	const beginSending = (): ComposeDraft | null => {
 		if (draft.submitting) return null;
-		if (draft.id && !startSending(draft.id, draft)) {
+		if ((draft.earlier && isSendingDraft(draft.earlier, draft)) || (draft.id && !startSending(draft.id, draft))) {
 			setError("This message is already being sent.");
 			return null;
 		}
@@ -535,6 +539,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 				draft: () => currentDraftRef.current,
 				// What was typed here and not saved yet is saved on closing.
 				sentElsewhere: () => useUIStore.getState().closeCompose(),
+				earlierSent: () => setError("An earlier version of this message was sent. What you wrote since is still here."),
 			}),
 		[],
 	);

@@ -12,9 +12,11 @@ import { saveSettled } from "~/lib/compose-flush";
 /** A composer that is on the page. */
 export interface OpenComposer {
 	/** The draft it has open. */
-	draft: () => { id: string | undefined };
+	draft: () => { id: string | undefined; earlier?: string };
 	/** That draft went out from somewhere else: its window has nothing left to show. */
 	sentElsewhere: () => void;
+	/** An earlier version of its message went out, from the draft it was first in. */
+	earlierSent: () => void;
 }
 
 const composers = new Set<OpenComposer>();
@@ -64,7 +66,10 @@ export function isSendingDraft(row: string, owner?: unknown): boolean {
 export function draftSent(row: string, owner: unknown): void {
 	sent.set(row, (sent.get(row) ?? 0) + 1);
 	for (const composer of [...composers]) {
-		if (composer.draft() !== owner && composer.draft().id === row) composer.sentElsewhere();
+		const draft = composer.draft();
+		if (draft === owner) continue;
+		if (draft.id === row) composer.sentElsewhere();
+		else if (draft.earlier === row) composer.earlierSent();
 	}
 }
 
@@ -122,8 +127,8 @@ export async function newestDraft<T>(row: string, read: () => Promise<T>): Promi
 		await saveSettled(save, until - Date.now());
 		if (saving.has(row) && Date.now() >= until) throw new Error("This draft is still being saved. Try again in a moment.");
 	}
-	const times = sent.get(row);
+	const known = [sent.get(row), draftVersion(row)];
 	const copy = await read();
-	// Sent while it was being read: whether it is still there is for the server to say.
-	return sent.get(row) === times ? copy : read();
+	// Sent or stored while it was being read: what is there now is for the server to say.
+	return sent.get(row) === known[0] && draftVersion(row) === known[1] ? copy : read();
 }
