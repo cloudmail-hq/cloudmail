@@ -326,7 +326,7 @@ describe("the sender is told, the way a failed send is shown", () => {
 	it("the other banners read as before", () => {
 		expect(deliveryNotice({ status: "failed", isDraft: true, error: "Mailbox full (E_DELIVERY_FAILED)" })).toEqual({
 			title: "Couldn't be sent",
-			body: "We tried several times and gave up. It's saved here as a draft.",
+			body: "It wasn't sent. It's saved here as a draft.",
 			detail: "Mailbox full (E_DELIVERY_FAILED)",
 			action: "Retry",
 		});
