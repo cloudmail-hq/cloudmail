@@ -28,6 +28,8 @@ a change to what a licence covers.
 
 ## Unreleased
 
+## 1.33.1 - 2026-12-23
+
 ### Security
 
 - **The check for hidden instructions in mail finds much more.** cloudmail
