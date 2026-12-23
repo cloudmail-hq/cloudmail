@@ -3747,7 +3747,7 @@ app.post(
 				// was not sent (more than a day late, or out of attempts) must not
 				// be reported in those words.
 				if (result.current === "failed") {
-					return c.json({ error: "This message was not sent. It is saved as a draft.", code: "not_sent" }, 409);
+					return c.json({ error: "This message was not sent. The reason is shown with it.", code: "not_sent" }, 409);
 				}
 				return c.json({ error: `Cannot send — already ${result.current}` }, 409);
 			case "deferred":

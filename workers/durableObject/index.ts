@@ -34,7 +34,7 @@ import {
 	type IdempotencyReleaseInput,
 } from "../lib/idempotency-store";
 import * as features from "./features";
-import { alarmRunCompleted, armAlarm, checkAlarmAtStart } from "./alarm";
+import { alarmRunCompleted, armAlarm, checkAlarmAtStart, keepAlarm } from "./alarm";
 import * as summaries from "./summaries";
 import * as semantic from "./semantic";
 import { semanticIndex } from "../lib/semantic";
@@ -4377,10 +4377,12 @@ export class MailboxDO extends DurableObject<Env> {
 		// would send or file mail that is about to be deleted. (A run already
 		// in progress when this begins finishes what it had claimed.)
 		this.#purging = true;
+		const giveBack = await keepAlarm(this.ctx);
 		try {
 			return await this.#purge();
 		} catch (e) {
 			// The mailbox still exists. Whatever it had waiting needs its alarm back.
+			await giveBack().catch(() => {});
 			await features.scheduleNextAlarm(this.ctx).catch(() => {});
 			throw e;
 		} finally {

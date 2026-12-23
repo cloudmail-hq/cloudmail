@@ -272,3 +272,16 @@ export function alarmRunCompleted(ctx: DurableObjectState): Promise<void> {
 		if ((await ctx.storage.get(ALARM_RESCUE_KEY)) !== undefined) await ctx.storage.delete(ALARM_RESCUE_KEY);
 	});
 }
+
+/**
+ * Remember the alarm that is set now, for work that clears it and may fail.
+ * The returned function sets it again. The alarm run itself is the only one
+ * that knows every kind of waiting work (imports and rule jobs too), so the
+ * alarm from before is the one to give back, not a deadline worked out anew.
+ */
+export async function keepAlarm(ctx: DurableObjectState): Promise<() => Promise<void>> {
+	const before = await ctx.storage.getAlarm().catch(() => null);
+	return async () => {
+		if (before !== null) await armAlarm(ctx, Math.max(before, Date.now() + STALE_ALARM_RERUN_MS));
+	};
+}

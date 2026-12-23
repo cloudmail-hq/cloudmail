@@ -894,6 +894,24 @@ describe("a delete that fails part-way", () => {
 		expect(s.statusOf("m1")).toBe("sent");
 		expect(s.sent).toHaveLength(1);
 	});
+
+	it("gives back the alarm it had, also for work that only the run itself knows of", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		// An import or a rule job: an alarm is set, and no deadline names it.
+		for (const [recorded, back] of [[START + 5 * MIN, START + 5 * MIN], [START - MIN, START + 1000]] as const) {
+			const s = makeStorage();
+			const mailbox = await s.start();
+			s.setRecordedAlarm(recorded);
+			const sql = s.ctx.storage.sql as unknown as { exec: (q: string, ...b: unknown[]) => unknown };
+			const real = sql.exec.bind(sql);
+			sql.exec = (q: string, ...b: unknown[]) => {
+				if (/FROM attachments/.test(q)) throw new Error("disk fault");
+				return real(q, ...b);
+			};
+			await expect(mailbox.purge()).rejects.toThrow("disk fault");
+			expect(s.getAlarm()).toBe(back);
+		}
+	});
 });
 
 describe("a mailbox with a healthy alarm is left alone at start", () => {
