@@ -780,24 +780,31 @@ it("counts an added file as an edit when the stored copy was changed elsewhere",
 	expect(toasts).toEqual([expect.objectContaining({ message: expect.stringContaining("changed somewhere else") })]);
 });
 
-it("keeps both versions when a send fails after its draft was opened again and edited", async () => {
-	server.drafts.set("draft-c", "<p>C</p>");
-	const draft = { id: "draft-c", body: "<p>C</p>", date: "2026-12-23T08:00:00.000Z" };
-	await moveOn(draft);
-	await act(async () => form.setBody("<p>C, first words</p>"));
-	const sending = holdSend();
-	let done: Promise<void>;
-	await act(async () => void (done = form.handleSend(null, () => {})));
-	await moveOn();
-	await moveOn({ ...draft });
-	await act(async () => form.setBody("<p>C, second words</p>"));
-	await tick(3000);
-	await sending.refuse(new ApiError(422, { error: "Refused." }));
-	await act(async () => done);
-	await tick();
-	expect([...server.drafts.values()].sort()).toEqual(["<p>C, first words</p>", "<p>C, second words</p>"]);
-	expect(errors()).toEqual([{ kind: "error", message: "Refused. The message was not sent. It is in Drafts." }]);
-});
+for (const saved of [true, false]) {
+	it(`keeps both versions when a send fails after its draft was opened again and edited (${saved ? "saved" : "not saved yet"})`, async () => {
+		const file = { id: "f1", file: new File(["x"], "a.txt"), name: "a.txt", size: 1, type: "text/plain" };
+		server.drafts.set("draft-c", "<p>C</p>");
+		const draft = { id: "draft-c", body: "<p>C</p>", date: new Date().toISOString(), attachments: [STORED] };
+		await moveOn(draft);
+		await act(async () => files.load!({ files: [file], failed: [] }));
+		await act(async () => form.setBody("<p>C, first words</p>"));
+		const sending = holdSend();
+		let done: Promise<void>;
+		await act(async () => void (done = form.handleSend(null, () => {})));
+		await moveOn();
+		await moveOn({ ...draft });
+		await act(async () => files.load!({ files: [file], failed: [] }));
+		await act(async () => form.setBody("<p>C, second words</p>"));
+		if (saved) await tick(3000);
+		await sending.refuse(new ApiError(422, { error: "Refused." }));
+		await act(async () => done);
+		await tick(3000);
+		expect([...server.drafts.values()].sort()).toEqual(["<p>C, first words</p>", "<p>C, second words</p>"]);
+		// The draft made for the message that failed has its file too.
+		expect(server.saved.find((draft) => draft.body.includes("first"))).toMatchObject({ draft_id: undefined, replace_attachments: true });
+		expect(errors()).toEqual([{ kind: "error", message: "Refused. The message was not sent. It is in Drafts." }]);
+	});
+}
 
 it("says so when the words of a failed send could not be saved, and saves them on Try again", async () => {
 	await write("Message A");
