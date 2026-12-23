@@ -1160,3 +1160,25 @@ it("goes on saving the next message while Save of the one before is still waitin
 	await act(async () => saving);
 	expect([...server.drafts.values()].sort()).toEqual([expect.stringContaining("Message A"), expect.stringContaining("Message B")]);
 });
+
+it("tries the files again on closing when they could not be stored with a draft made anew", async () => {
+	await write("One");
+	await act(async () => form.setAttachments([file] as never));
+	await tick(3000);
+	// Deleted in another tab, then edited here: the words make a new row, and the save of the files fails.
+	server.drafts.clear();
+	const save = server.save;
+	server.save = async (args) => {
+		if (server.drafts.size > 0) throw new Error("offline");
+		return save(args);
+	};
+	await act(async () => form.setBody("<p>One, two</p>"));
+	await tick(3000);
+	server.save = save;
+	const row = [...server.drafts.keys()][0];
+	const before = server.saved.length;
+	await leavePage();
+	expect(server.saved).toHaveLength(before + 1);
+	expect(server.saved.at(-1)).toMatchObject({ draft_id: row, replace_attachments: true });
+	expect(toasts.at(-1)).toMatchObject({ message: "Draft saved" });
+});

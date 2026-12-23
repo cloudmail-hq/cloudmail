@@ -924,8 +924,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		if (isLoadingAttachments) return;
 
 		const snapshot = JSON.stringify([to, cc, bcc, subject, body, quote?.html ?? ""]);
-		const attachmentsChanged =
-			attachmentsSignature(attachments) !== own.attachments;
+		const attachmentsChanged = own.needsFiles || attachmentsSignature(attachments) !== own.attachments;
 		if (snapshot === own.snapshot && !attachmentsChanged) return;
 
 		// Nothing worth keeping yet: no recipient, no subject, no prose. An
@@ -978,7 +977,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			dispatched: own.dispatched,
 			snapshot: JSON.stringify([to, cc, bcc, subject, body, quote?.html ?? ""]),
 			savedSnapshot: own.snapshot,
-			attachmentsChanged: attachmentsSignature(attachments) !== own.attachments,
+			// Files its row still lacks count too: that save failed, or this one brings them.
+			attachmentsChanged: own.needsFiles || attachmentsSignature(attachments) !== own.attachments,
 			hasContent:
 				to.trim() !== "" ||
 				subject.trim() !== "" ||
