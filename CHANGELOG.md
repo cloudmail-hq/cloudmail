@@ -61,8 +61,16 @@ a change to what a licence covers.
 
 ### Fixed
 
+- An image written with no space before its next attribute
+  (`src="cid:logo"alt="Logo"`) keeps its description in the reader.
 - The daily AI limit for labelling now counts an injection check that had to be
   asked a second time.
+
+### Changed
+
+- The library that finds a message's own images (parse5) and the build and test
+  tools (Vite, Vitest, PostCSS, Babel and others) move to versions with
+  published fixes, where a compatible one exists.
 
 ## 1.32.1 - 2026-12-23 [security]
 

@@ -51,6 +51,13 @@ describe("prepareEmailHtml", () => {
 		expect(html).toContain("attachments/att-1");
 	});
 
+	it("keeps the next attribute when no space separates it from a cid: src", () => {
+		const { html } = prepareEmailHtml('<img src="cid:logo@example.com"alt="Logo">', options);
+		expect(html).toContain("attachments/att-1");
+		expect(html).toContain('alt="Logo"');
+		expect(html).not.toContain("cid:");
+	});
+
 	it("leaves an unknown cid alone rather than pointing at nothing", () => {
 		const { html } = prepareEmailHtml('<img src="cid:missing@example.com">', {
 			...options,
