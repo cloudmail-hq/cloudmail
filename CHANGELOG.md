@@ -28,6 +28,24 @@ a change to what a licence covers.
 
 ## Unreleased
 
+### Fixed
+
+- Pressing Send while the message was still being saved as a draft could leave
+  a copy in Drafts, where it could be sent a second time. The same could bring
+  back a message you had discarded.
+- When you clicked Compose, or opened another draft, while still writing, the
+  words typed since the last automatic save were lost. They are now saved in
+  the draft you were writing.
+- If sending fails after you have moved on to another message, a notice says so
+  and that the message is in Drafts. Before, the error appeared in the window of
+  the other message.
+- Going to another page, such as Calendar, while writing now closes the message
+  and keeps it in Drafts. Before, it came back empty, or as it was before your
+  last changes.
+- Editing a draft again right after closing it opens it with your last changes.
+  Before, it could open an older version and save that over the newer one.
+- A draft that could not be saved offers "Try again" instead of losing the words.
+
 ## 1.33.1 - 2026-12-23
 
 ### Security
@@ -61,21 +79,6 @@ a change to what a licence covers.
 - "Quoted text" in a reply, or a message you opened, could sometimes show as an
   empty box in Chrome, Edge and other browsers built on Chromium. Mail you sent
   was not affected: it always had the quote.
-- Pressing Send while the message was still being saved as a draft could leave
-  a copy in Drafts, where it could be sent a second time. The same could bring
-  back a message you had discarded.
-- When you clicked Compose, or opened another draft, while still writing, the
-  words typed since the last automatic save were lost. They are now saved in
-  the draft you were writing.
-- If sending fails after you have moved on to another message, a notice says so
-  and that the message is in Drafts. Before, the error appeared in the window of
-  the other message.
-- Going to another page, such as Calendar, while writing now closes the message
-  and keeps it in Drafts. Before, it came back empty, or as it was before your
-  last changes.
-- Editing a draft again right after closing it opens it with your last changes.
-  Before, it could open an older version and save that over the newer one.
-- A draft that could not be saved offers "Try again" instead of losing the words.
 
 ## 1.33.0 - 2026-12-23
 
