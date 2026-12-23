@@ -28,6 +28,8 @@ a change to what a licence covers.
 
 ## Unreleased
 
+## 1.34.0 - 2026-12-25
+
 This release is about sending. Messages no longer go out twice or fail without
 you noticing.
 
