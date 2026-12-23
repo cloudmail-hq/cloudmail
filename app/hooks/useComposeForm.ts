@@ -113,6 +113,8 @@ interface ComposeDraft {
 	 * save would move the same bytes repeatedly while the user typed.
 	 */
 	attachments: string;
+	/** Its stored files while they are being fetched. Rejects or comes back short when some could not be. */
+	loading: Promise<AttachmentFile[]> | null;
 	/**
 	 * Set once the content has left as a real message, or was discarded. The
 	 * fields still differ from the last saved snapshot at that point, so without
@@ -142,6 +144,7 @@ const newComposeDraft = (
 	saves: Promise.resolve(),
 	snapshot: null,
 	attachments: "",
+	loading: null,
 	dispatched: false,
 });
 
@@ -149,14 +152,15 @@ const newComposeDraft = (
  * Right before a save writes: the stored draft may have been opened again
  * meanwhile, stored with other words, or be on its way out from the message
  * view, and is removed with it then. The words of `own` become a draft of their
- * own in those cases, so neither text replaces the other.
+ * own in those cases, so neither text replaces the other. Returns whether they do.
  */
-function keepNewerWords(own: ComposeDraft): void {
+function keepNewerWords(own: ComposeDraft): boolean {
 	const { id } = own;
-	if (!id || (!isOpenElsewhere(id, own) && draftVersion(id) <= own.version && !isSendingDraft(id, own))) return;
+	if (!id || (!isOpenElsewhere(id, own) && draftVersion(id) <= own.version && !isSendingDraft(id, own))) return false;
 	if (isSendingDraft(id, own)) own.earlier = id;
 	own.id = undefined;
 	own.attachments = "";
+	return true;
 }
 
 /**
@@ -677,7 +681,10 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		// Guards against a slow fetch landing in a composer the user has since
 		// pointed at a different message.
 		setIsLoadingAttachments(true);
-		void stageStoredAttachments(mailboxId, source.id, source.attachments)
+		const staged = stageStoredAttachments(mailboxId, source.id, source.attachments);
+		own.loading = staged.then(({ files }) => files);
+		own.loading.catch(() => {});
+		void staged
 			.then(({ files, failed }) => {
 				if (currentDraftRef.current !== own) {
 					// Superseded: release the object URLs we just created.
@@ -742,12 +749,13 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	 * Shared by the explicit Save button and autosave, so the two cannot drift on
 	 * which draft row they target.
 	 */
-	const persistDraftNow = useCallback(async function persistDraftNow(own: ComposeDraft): Promise<void> {
+	const persistDraftNow = useCallback(async function persistDraftNow(own: ComposeDraft, files: AttachmentFile[] | null): Promise<void> {
 		if (!own.mailboxId) return;
 
 		// Only ship files when the set actually changed. Encoding is the expensive
-		// part of a save, and autosave runs on a timer.
-		const signature = attachmentsSignature(attachments);
+		// part of a save, and autosave runs on a timer. Null: they were still being
+		// fetched when these words were typed, so the stored ones stay as they are.
+		const signature = files ? attachmentsSignature(files) : own.attachments;
 		const attachmentsChanged = signature !== own.attachments;
 
 		const replaces = own.id;
@@ -765,7 +773,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 				...(attachmentsChanged
 					? {
 							replace_attachments: true,
-							attachments: await prepareAttachmentsForApi(attachments),
+							attachments: await prepareAttachmentsForApi(files ?? []),
 						}
 					: {}),
 			},
@@ -783,12 +791,12 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		if (attachmentsChanged) own.attachments = signature;
 		if (currentDraftRef.current === own) setLastSavedAt(new Date());
 		// The row was gone, so this is a new one, and it has no files yet.
-		if (!attachmentsChanged && signature !== "" && replaces && result?.id && result.id !== replaces) {
+		if (!attachmentsChanged && replaces && result?.id && result.id !== replaces) {
+			const missing = files ?? (await own.loading?.catch(() => [])) ?? [];
 			own.attachments = "";
-			await persistDraftNow(own);
+			if (missing.length > 0) await persistDraftNow(own, missing);
 		}
 	}, [
-		attachments,
 		saveDraftMutation,
 		to,
 		cc,
@@ -809,10 +817,14 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		own.saving++;
 		const run = own.saves
 			.then(() => {
-				const write = () => {
-					if (own.gone) return Promise.resolve();
-					keepNewerWords(own);
-					return persistDraftNow(own);
+				const write = async () => {
+					if (own.gone) return;
+					const moved = keepNewerWords(own);
+					// A draft of its own needs the files too, once they are here.
+					const files = isLoadingAttachments ? (moved && (await own.loading?.catch(() => []))) || null : attachments;
+					// Their arrival counted them as stored, which they are in the other draft.
+					if (moved) own.attachments = "";
+					return persistDraftNow(own, files);
 				};
 				return own.id ? inTurn(own.id, write) : write();
 			})
@@ -825,7 +837,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		);
 		if (own.id) draftSaving(own.id, own.saves);
 		return run;
-	}, [persistDraftNow, draft]);
+	}, [persistDraftNow, draft, attachments, isLoadingAttachments]);
 
 	/** Wait for the saves under way, one that joins meanwhile (save on close) included. */
 	const settleSaves = async (own: ComposeDraft) => {

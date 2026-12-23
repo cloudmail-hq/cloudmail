@@ -1056,3 +1056,50 @@ it("does not take the older copy without a word when the save it waited for fail
 	// Asked again, the person knows.
 	expect(await newestDraft("draft-x", read)).toBe("older copy");
 });
+
+const file = { id: "f1", file: new File(["x"], "a.txt"), name: "a.txt", size: 1, type: "text/plain" };
+
+it("never empties a draft's files because its text was saved while they were loading", async () => {
+	for (const failFirst of [true, false]) {
+		const id = `draft-y-${failFirst}`;
+		server.saved.length = 0;
+		toasts.length = 0;
+		server.drafts.set(id, "<p>Y</p>");
+		useUIStore.setState({ isComposing: true });
+		await moveOn({ id, body: "<p>Y</p>", date: new Date().toISOString(), attachments: [STORED] });
+		const arrive = files.load!;
+		await act(async () => form.setBody("<p>Y, edited</p>"));
+		const release = holdSaves();
+		server.failSave = failFirst;
+		await leavePage();
+		// The files come after the composer has closed, before the save is answered or tried again.
+		await act(async () => arrive({ files: [file], failed: [] }));
+		await release();
+		await tick();
+		server.failSave = false;
+		if (failFirst) await act(async () => toasts.findLast((toast) => toast.action)!.action!.onClick(() => {}));
+		await tick();
+		expect(server.drafts.get(id)).toBe("<p>Y, edited</p>");
+		expect(server.saved.map((draft) => draft.replace_attachments)).toEqual(failFirst ? [undefined, undefined] : [undefined]);
+		await enterPage();
+		useUIStore.setState({ isComposing: true });
+		await enterPage();
+	}
+});
+
+it("gives words that need a draft of their own the files too, although they were still loading", async () => {
+	const { startSending, endSending } = await import("~/lib/draft-rows");
+	server.drafts.set("draft-z", "<p>Z</p>");
+	await moveOn({ id: "draft-z", body: "<p>Z</p>", date: new Date().toISOString(), attachments: [STORED] });
+	const arrive = files.load!;
+	const reader = {};
+	startSending("draft-z", reader);
+	await act(async () => form.setBody("<p>Z, and more</p>"));
+	await leavePage();
+	await act(async () => arrive({ files: [file], failed: [] }));
+	await tick();
+	endSending(reader);
+	expect(server.drafts.get("draft-z")).toBe("<p>Z</p>");
+	expect([...server.drafts.values()]).toContain("<p>Z, and more</p>");
+	expect(server.saved.at(-1)).toMatchObject({ replace_attachments: true, body: "<p>Z, and more</p>" });
+});

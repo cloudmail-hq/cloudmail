@@ -299,7 +299,9 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 	const sentFrom = useRef<typeof composeOptions | null>(null);
 	useLayoutEffect(() => {
 		if (isSending) return;
-		if (sentFrom.current === composeOptions) editorRef.current?.commands.focus();
+		// Only when nothing else has the focus: they may have gone on to the search field.
+		const free = !document.activeElement || document.activeElement === document.body;
+		if (free && sentFrom.current === composeOptions) editorRef.current?.commands.focus();
 		sentFrom.current = null;
 	}, [isSending, composeOptions]);
 

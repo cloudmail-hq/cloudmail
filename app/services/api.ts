@@ -174,9 +174,10 @@ export async function request<T>(
 
 		const contentType = res.headers.get("content-type") ?? "";
 		if (contentType.includes("application/json")) {
-			return res.json() as Promise<T>;
+			// Awaited here, so the time limit covers the body too.
+			return (await res.json()) as T;
 		}
-		return res.blob() as unknown as T;
+		return (await res.blob()) as unknown as T;
 	} finally {
 		clearTimeout(timeout);
 	}
