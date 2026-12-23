@@ -45,6 +45,12 @@ a change to what a licence covers.
 - Pressing Send while the message was still being saved as a draft could leave
   a copy in Drafts, where it could be sent a second time. The same could bring
   back a message you had discarded.
+- When you clicked Compose, or opened another draft, while still writing, the
+  words typed since the last automatic save were lost. They are now saved in
+  the draft you were writing.
+- If sending fails after you have moved on to another message, a notice says so
+  and that the message is in Drafts. Before, the error appeared in the window of
+  the other message.
 
 ## 1.33.0 - 2026-12-23
 
