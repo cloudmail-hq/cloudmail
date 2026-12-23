@@ -3743,6 +3743,12 @@ app.post(
 			case "sent":
 				return c.json({ status: "sent" });
 			case "already":
+				// The web app reads "already" as "it is on its way". A message that
+				// was not sent (more than a day late, or out of attempts) must not
+				// be reported in those words.
+				if (result.current === "failed") {
+					return c.json({ error: "This message was not sent. It is saved as a draft.", code: "not_sent" }, 409);
+				}
 				return c.json({ error: `Cannot send — already ${result.current}` }, 409);
 			case "deferred":
 				return c.json({ error: result.error }, 503);

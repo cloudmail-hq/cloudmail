@@ -204,6 +204,8 @@ A queued message answers `201`. With a token on a mailbox that holds agent sends
 
 [List scheduled sends](/docs/api/scheduled-sends/list-scheduled-sends) returns the queue. Each entry has `email_id`, `send_at`, `status` (`pending`, `sent` or `failed`), `attempts` and `last_error`.
 
+A scheduled message that is found still waiting more than a day after its send time is not sent. This happens only when scheduled sending was not running for that long; a message held back by the send cap is not affected, and a message queued with a `send_at` already in the past is sent at once, as before. Such a message is not sent: it moves to Drafts (or stays in the bin if it was there) with its text, recipients and attachments, its entry here becomes `failed` with a `last_error` that starts `Not sent: more than a day had passed`, and a `message.delivery_failed` event is sent with the same words in `data.detail.reason`. It does not go out later by itself. To send it after all, send it again as a new message.
+
 [Cancel a scheduled send](/docs/api/scheduled-sends/cancel-scheduled-send) stops a pending message and moves it to Drafts:
 
 ```bash

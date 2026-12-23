@@ -34,6 +34,7 @@ import {
 	type IdempotencyReleaseInput,
 } from "../lib/idempotency-store";
 import * as features from "./features";
+import { alarmRunCompleted, armAlarm, checkAlarmAtStart } from "./alarm";
 import * as summaries from "./summaries";
 import * as semantic from "./semantic";
 import { semanticIndex } from "../lib/semantic";
@@ -317,7 +318,30 @@ export class MailboxDO extends DurableObject<Env> {
 		super(state, env);
 		this.db = drizzle(this.ctx.storage, { schema });
 		applyMigrations(this.ctx.storage.sql, mailboxMigrations, this.ctx.storage);
+		this.#healAlarmAtStart();
 	}
+
+	/**
+	 * A recorded alarm that is long overdue may never run, and a mailbox with
+	 * work waiting and no alarm will not start by itself; until something new
+	 * is scheduled nothing would put either right. Checked once per start, off
+	 * the request path; it must never stop the mailbox from opening.
+	 * See ./alarm.ts.
+	 */
+	#healAlarmAtStart(): void {
+		try {
+			this.ctx.waitUntil(
+				checkAlarmAtStart(this.ctx, () => features.nextDeadline(this.ctx)).catch((e) =>
+					console.error("start: alarm check failed:", (e as Error).message),
+				),
+			);
+		} catch (e) {
+			console.error("start: alarm check failed:", (e as Error).message);
+		}
+	}
+
+	/** Set while {@link purge} runs; the alarm does nothing then. */
+	#purging = false;
 
 	/** Opening this object already ran pending migrations. Verify their receipts without reading mail. */
 	async verifiedSchemaVersion(): Promise<string | null> {
@@ -3689,6 +3713,7 @@ export class MailboxDO extends DurableObject<Env> {
 	 * others, and the alarm is always re-armed for whatever remains outstanding.
 	 */
 	async alarm(): Promise<void> {
+		if (this.#purging) return;
 		try {
 			features.processDueSnoozes(this.ctx);
 			// A snooze that ended put its message back in a folder.
@@ -3906,6 +3931,8 @@ export class MailboxDO extends DurableObject<Env> {
 		if (moreRetention) await this.#armRetentionContinuation();
 		if (triageMore) await summaries.armAlarmAt(this.ctx, Date.now() + triage.TRIAGE_DELAY_MS);
 		if (pushMore !== null) await summaries.armAlarmAt(this.ctx, pushMore);
+		// The run reached its end: timed work is running again. See ./alarm.ts.
+		await alarmRunCompleted(this.ctx);
 	}
 
 	// ── Retention ──────────────────────────────────────────────────
@@ -3929,9 +3956,7 @@ export class MailboxDO extends DurableObject<Env> {
 	/** Fire the alarm soon to continue a purge; never pushes back an earlier one. */
 	async #armRetentionContinuation(): Promise<void> {
 		await this.ctx.storage.put(RETENTION_PENDING_KEY, true);
-		const when = Date.now() + RETENTION_CONTINUE_MS;
-		const existing = await this.ctx.storage.getAlarm();
-		if (existing === null || when < existing) await this.ctx.storage.setAlarm(when);
+		await armAlarm(this.ctx, Date.now() + RETENTION_CONTINUE_MS);
 	}
 
 	/**
@@ -4347,6 +4372,28 @@ export class MailboxDO extends DurableObject<Env> {
 	 * the state a brand-new mailbox would be in, seeded folders included.
 	 */
 	async purge(): Promise<string[]> {
+		// No new alarm run may start while the mailbox is being emptied: the
+		// steps wait on other services, and an alarm that came due in between
+		// would send or file mail that is about to be deleted. (A run already
+		// in progress when this begins finishes what it had claimed.)
+		this.#purging = true;
+		try {
+			return await this.#purge();
+		} catch (e) {
+			// The mailbox still exists. Whatever it had waiting needs its alarm back.
+			await features.scheduleNextAlarm(this.ctx).catch(() => {});
+			throw e;
+		} finally {
+			this.#purging = false;
+		}
+	}
+
+	async #purge(): Promise<string[]> {
+		try {
+			await this.ctx.storage.deleteAlarm();
+		} catch (e) {
+			console.error("purge: deleteAlarm failed:", (e as Error).message);
+		}
 		// Vectors first: dropping the tables below bypasses the delete trigger
 		// that normally queues them, and afterwards nothing knows their ids.
 		// Covers mailbox delete, agent inbox expiry and account deletion, which

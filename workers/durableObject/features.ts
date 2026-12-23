@@ -27,7 +27,7 @@ import { buildOutgoingHeaders } from "../lib/email-helpers";
 import * as threading from "./threading";
 import { snippetSql } from "./derived";
 import { recomputeEngagement } from "./engagement";
-import { describeSendError } from "../../shared/send-errors";
+import { MISSED_SEND_ERROR, describeSendError } from "../../shared/send-errors";
 import { isUnconfirmedProviderError } from "../lib/provider-send";
 import { sendEmail } from "../email-sender";
 import { preSendOrThrow } from "../lib/pre-send";
@@ -35,6 +35,7 @@ import { trackOutgoingHtml, trackingBaseUrl } from "../lib/tracking-send";
 import { backgroundLocked } from "../lib/licence";
 import { trackingOptOutStore } from "../lib/tracking-opt-outs";
 import type { Env } from "../types";
+import { armAlarm } from "./alarm";
 import { SUMMARY_DEBOUNCE_MS, enqueueSummary } from "./summaries";
 
 /**
@@ -126,6 +127,23 @@ const SEND_BATCH_SIZE = 25;
  * (see `isUnconfirmedProviderError`) is never to risk a second copy.
  */
 const SENDING_STALE_MS = 10 * 60 * 1000;
+
+/**
+ * How long after its time a scheduled message may still go out.
+ *
+ * Two things must both be this old: the send time, and the moment the
+ * message was queued. Every hold and retry moves `send_at` forward (quota,
+ * licence, a failed attempt), so an old send time means nothing looked at
+ * the mailbox's queue for a day. And a message queued with a time already
+ * past (a held send approved after its time, a client that posts an old
+ * date) has always meant "send now"; it was queued a moment ago, so it has
+ * not missed anything. Mail written for one moment should not arrive
+ * unannounced days or weeks later, possibly beside a copy the sender has
+ * since sent by hand. It goes to Drafts with the reason instead, where
+ * sending it is one click.
+ */
+export const MISSED_SEND_MS = 24 * 60 * 60 * 1000;
+
 
 // ── Labels ─────────────────────────────────────────────────────────
 
@@ -711,16 +729,41 @@ export async function processDueScheduledSends(
 
 	settleStaleSendingClaims(ctx, now);
 
-	const due = ctx.storage.sql
+	// `created_at` is SQLite's own `datetime('now')` text; strftime reads that
+	// and ISO strings alike. A row with no readable creation time is judged by
+	// its send time alone.
+	const found = ctx.storage.sql
 		.exec(
-			`SELECT email_id, attempts FROM scheduled_sends
-			 WHERE status = 'pending' AND send_at <= ?1
-			 ORDER BY send_at ASC
-			 LIMIT ?2`,
+			`SELECT email_id, attempts, send_at,
+			        CAST(strftime('%s', created_at) AS INTEGER) * 1000 AS queued_ms
+			   FROM scheduled_sends
+			  WHERE status = 'pending' AND send_at <= ?1
+			  ORDER BY send_at ASC
+			  LIMIT ?2`,
 			now.toISOString(),
 			SEND_BATCH_SIZE,
 		)
-		.toArray() as { email_id: string; attempts: number }[];
+		.toArray() as { email_id: string; attempts: number; send_at: string; queued_ms: number | null }[];
+
+	// Before the licence and quota holds: those would move `send_at` forward
+	// and make a message that was missed look like one that is merely waiting.
+	const missedBeforeMs = now.getTime() - MISSED_SEND_MS;
+	const missedBefore = new Date(missedBeforeMs).toISOString();
+	const due: { email_id: string; attempts: number }[] = [];
+	for (const item of found) {
+		const queuedLongAgo = item.queued_ms === null || item.queued_ms <= missedBeforeMs;
+		if (item.send_at > missedBefore || !queuedLongAgo) {
+			due.push(item);
+			continue;
+		}
+		try {
+			returnMissedSendToDrafts(ctx, item.email_id, now);
+		} catch (e) {
+			// One message that cannot be moved must not hold up the others. It is
+			// not sent either: it stays out of this batch.
+			console.error(`scheduled send ${item.email_id}: could not move a missed message to Drafts:`, (e as Error).message);
+		}
+	}
 
 	if (due.length === 0) return;
 
@@ -763,6 +806,70 @@ export async function processDueScheduledSends(
 	for (const item of due) {
 		await attemptScheduledSend(ctx, env, item, { now });
 	}
+}
+
+/**
+ * A scheduled message found more than {@link MISSED_SEND_MS} after its time:
+ * not sent, flagged as failed with the reason, and moved to Drafts. The same
+ * end state as a send that used up its attempts.
+ *
+ * The flag is written wherever the message is, so it is never a silent
+ * failure and its reminder (if any) stops. It moves to Drafts from any folder
+ * but the bin: a message its sender threw away is not brought back. Its date
+ * becomes now, so it is at the top of Drafts and not weeks down the list.
+ */
+function returnMissedSendToDrafts(ctx: DurableObjectState, emailId: string, now: Date): void {
+	const moved: { reason: string | null } = { reason: null };
+	ctx.storage.transactionSync(() => {
+		const row = ctx.storage.sql
+			.exec(`SELECT last_error FROM scheduled_sends WHERE email_id = ?1 AND status = 'pending'`, emailId)
+			.toArray()[0] as { last_error: string | null } | undefined;
+		if (!row) return;
+		// An earlier failed attempt said why; keep it after the new reason.
+		const text = (row.last_error ? `${MISSED_SEND_ERROR} Before that: ${row.last_error}` : MISSED_SEND_ERROR).slice(0, 500);
+		// Guarded like a claim, so Send now pressed at the same moment wins or
+		// loses as a whole.
+		const taken = ctx.storage.sql.exec(
+			`UPDATE scheduled_sends SET status = 'failed', last_error = ?1, send_at = ?2
+			  WHERE email_id = ?3 AND status = 'pending'`,
+			text,
+			now.toISOString(),
+			emailId,
+		);
+		if (taken.rowsWritten === 0) return;
+		moved.reason = text;
+		ctx.storage.sql.exec(
+			`UPDATE emails SET delivery_status = 'failed', delivery_error = ?1 WHERE id = ?2`,
+			text.slice(0, DELIVERY_ERROR_MAX_LENGTH),
+			emailId,
+		);
+		ctx.storage.sql.exec(
+			`UPDATE emails SET folder_id = ?1, date = ?2 WHERE id = ?3 AND folder_id != ?4`,
+			Folders.DRAFT,
+			now.toISOString(),
+			emailId,
+			Folders.TRASH,
+		);
+		// In the bin it stays in the bin, but a restore must bring it back as a
+		// draft, not to Scheduled, where a message that is no longer queued
+		// could be neither cancelled nor sent.
+		ctx.storage.sql.exec(
+			`UPDATE emails SET trashed_from = ?1 WHERE id = ?2 AND folder_id = ?3`,
+			Folders.DRAFT,
+			emailId,
+			Folders.TRASH,
+		);
+	});
+	if (moved.reason === null) return;
+	console.warn(`scheduled send ${emailId} was more than a day late; moved to Drafts, not sent.`);
+	appendDeliveryEvent(ctx, {
+		emailId,
+		type: "failed",
+		source: "send",
+		errorCause: "internal",
+		errorDetail: moved.reason,
+		dedupeKey: `send:missed:${emailId}`,
+	});
 }
 
 /**
@@ -1078,7 +1185,15 @@ export async function sendScheduledSendNow(
 	 * treats as success.
 	 */
 	if (result.outcome === "claimed-elsewhere") {
-		return { status: "already", current: "sending" };
+		// Usually the alarm's claim (`sending`). It can also have settled the row
+		// meanwhile (sent, or not sent because it was more than a day late), so
+		// say what the row says now.
+		const current = ctx.storage.sql
+			.exec(`SELECT status FROM scheduled_sends WHERE email_id = ?`, emailId)
+			.toArray()[0] as { status: string } | undefined;
+		// Cancelled meanwhile: there is no queued message any more.
+		if (!current) return null;
+		return { status: "already", current: current.status };
 	}
 	return { status: "failed", error: result.error, exhausted: result.exhausted };
 }
@@ -2873,18 +2988,15 @@ export function nextDeadline(ctx: DurableObjectState): number | null {
  * A Durable Object has a single alarm, so snooze, scheduled send and follow-up
  * reminders share it.
  * An existing alarm is only replaced when the new deadline is strictly earlier,
- * so a far-future snooze cannot push back an imminent send.
+ * so a far-future snooze cannot push back an imminent send, or when it is long
+ * overdue and was not delivered (see ./alarm.ts).
  */
 export async function scheduleNextAlarm(ctx: DurableObjectState): Promise<void> {
 	const target = nextDeadline(ctx);
 	if (target === null) return;
 
 	// Never schedule in the past: the runtime would fire it immediately, looping.
-	const when = Math.max(target, Date.now() + 1000);
-	const existing = await ctx.storage.getAlarm();
-	if (existing === null || when < existing) {
-		await ctx.storage.setAlarm(when);
-	}
+	await armAlarm(ctx, Math.max(target, Date.now() + 1000));
 }
 
 // ── Helpers ────────────────────────────────────────────────────────

@@ -50,6 +50,10 @@ a change to what a licence covers.
   sequence now stops, and the copy in Sent says that it is not known whether it
   went out.
 - The same for a message that a rule forwards: it could go out up to four times.
+- Scheduled mail, snoozed mail and reminders start again by themselves if a
+  mailbox's timer got stuck.
+- A scheduled message found more than a day after its time is moved to Drafts
+  with a note instead of being sent late.
 
 ## 1.33.1 - 2026-12-23
 

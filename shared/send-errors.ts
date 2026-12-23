@@ -28,6 +28,20 @@ export type DeliveryStatusValue =
 	/** Accepted, then a remote server rejected it (DSN or provider verdict). */
 	| "bounced";
 
+/**
+ * The reason stored on a scheduled message that was found more than a day
+ * after its time and so was not sent (see `MISSED_SEND_MS` in the mailbox's
+ * send code). The same words reach the reading pane, the scheduled-send list
+ * (`last_error`) and the `message.delivery_failed` event (`data.detail.reason`).
+ */
+export const MISSED_SEND_ERROR =
+	"Not sent: more than a day had passed since its scheduled time when sending started again. It will not go out unless someone sends it.";
+
+/** Whether a stored delivery error is {@link MISSED_SEND_ERROR}. A prefix, so a shortened copy still matches. */
+export function isMissedSendError(error: string | null | undefined): boolean {
+	return typeof error === "string" && error.startsWith("Not sent: more than a day had passed since its scheduled time");
+}
+
 /** The two states that mean "this did not get there", which the UI flags. */
 export function isDeliveryProblem(status: string | null | undefined): status is "failed" | "bounced" {
 	return status === "failed" || status === "bounced";

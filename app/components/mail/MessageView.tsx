@@ -25,6 +25,7 @@ import { announce, errorMessage, showToast } from "~/lib/toast";
 import { draftSent, endSending, newestDraft, startSending } from "~/lib/draft-rows";
 import { assertStillDraft, draftReadError, useEditDraft } from "~/hooks/useEditDraft";
 import { CONFIRM_DELETE_FOREVER, confirmAction } from "~/lib/confirm";
+import { deliveryNotice } from "~/lib/delivery-notice";
 import {
 	loadAttachmentsForSend,
 	loadQuoteInlineParts,
@@ -497,6 +498,10 @@ export default function MessageView({
 	// `delivered` are progress, shown by the delivery timeline instead.
 	const deliveryStatus = isDeliveryProblem(email.delivery_status)
 		? email.delivery_status
+		: null;
+	// What the banner says, and whether it offers to reopen the draft.
+	const deliveryBanner = deliveryStatus
+		? deliveryNotice({ status: deliveryStatus, isDraft: draftIds.has(email.id), error: email.delivery_error })
 		: null;
 
 	/**
@@ -1311,7 +1316,7 @@ export default function MessageView({
 			  Polite rather than assertive because it is describing what is already on
 			  screen, not interrupting with something new.
 			*/}
-			{deliveryStatus && (
+			{deliveryStatus && deliveryBanner && (
 				<div
 					role="status"
 					aria-live="polite"
@@ -1324,17 +1329,9 @@ export default function MessageView({
 							aria-hidden
 						/>
 						<div className="min-w-0 flex-1">
-							<p className="text-[11px] font-semibold text-text-primary">
-								{deliveryStatus === "failed"
-									? "Couldn't be sent"
-									: "Delivery failed"}
-							</p>
+							<p className="text-[11px] font-semibold text-text-primary">{deliveryBanner.title}</p>
 							<p className="mt-1 text-[11px] font-light leading-snug text-text-secondary">
-								{deliveryStatus !== "failed"
-									? "The receiving server rejected this message."
-									: draftIds.has(email.id)
-										? "We tried several times and gave up. It's saved here as a draft."
-										: "The sending provider didn't accept this message, so it wasn't delivered."}
+								{deliveryBanner.body}
 							</p>
 							{/*
 							  The remote server's own words. Kept verbatim and unstyled
@@ -1343,26 +1340,24 @@ export default function MessageView({
 							  refused it, and a friendlier paraphrase would lose exactly
 							  the part that tells the user what to do next.
 							*/}
-							{email.delivery_error && (
+							{deliveryBanner.detail && (
 								<p className="mt-1 break-words text-[11px] font-light leading-snug text-text-tertiary">
-									{email.delivery_error}
+									{deliveryBanner.detail}
 								</p>
 							)}
 							{/*
-							  Retry only for `failed`, and only for a draft. A bounce was
-							  accepted and then refused downstream, so resending the same
-							  message to the same address just reproduces it; there is no
-							  draft to reopen either. Reopening the composer rather than
-							  firing a send straight off: the send failed for a reason, and
-							  the address is the most likely one.
+							  Only for a draft that was not sent (see ~/lib/delivery-notice).
+							  It reopens the composer rather than sending straight off: a
+							  failed send failed for a reason, and one that missed its time
+							  may no longer say what the sender means.
 							*/}
-							{deliveryStatus === "failed" && draftIds.has(email.id) && (
+							{deliveryBanner.action && (
 								<button
 									type="button"
 									onClick={() => handleEditDraft(email)}
 									className="mt-2 rounded-[6px] border border-border px-2 py-1 text-[11px] font-semibold text-text-primary hover:bg-bg-muted"
 								>
-									Retry
+									{deliveryBanner.action}
 								</button>
 							)}
 						</div>

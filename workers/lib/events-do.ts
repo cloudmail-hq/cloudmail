@@ -27,6 +27,7 @@ import {
 import { decodeGrant, grantHeader } from "./events";
 import { createRevalidator } from "./events-auth";
 import { webhookStub } from "./webhooks";
+import { alarmRunCompleted, armAlarm } from "../durableObject/alarm";
 
 /** Bytes an SSE stream may queue before the client counts as too slow. */
 const SSE_HIGH_WATER = 256 * 1024;
@@ -155,8 +156,13 @@ export class EventsDO extends DurableObject<Env> {
 		);
 	}
 
+	/**
+	 * Through the shared helper, not "set it when none is recorded": a recorded
+	 * time that is long overdue and was not delivered would otherwise stop the
+	 * heartbeat for good. See ../durableObject/alarm.ts.
+	 */
 	private async armHeartbeat(): Promise<void> {
-		if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + EPOCH_POLL_MS);
+		await armAlarm(this.ctx, Date.now() + EPOCH_POLL_MS);
 	}
 
 	/**
@@ -170,6 +176,7 @@ export class EventsDO extends DurableObject<Env> {
 		this.hub.tick(now);
 		this.hub.prune(now);
 		if (this.hub.hasConnections()) await this.ctx.storage.setAlarm(now + EPOCH_POLL_MS);
+		await alarmRunCompleted(this.ctx);
 	}
 
 	async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {

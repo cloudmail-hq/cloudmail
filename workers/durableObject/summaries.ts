@@ -50,6 +50,7 @@ import {
 import { DEFAULT_AI_CONFIG, type AiConfig } from "../../shared/ai-settings";
 import { SummaryRetryableError, summarizeThread } from "../lib/summarize";
 import type { AiHandle } from "../lib/ai-router";
+import { armAlarm } from "./alarm";
 import type { AiWorkBudget } from "../lib/ai-budget";
 
 /** Seconds between a message landing and its summary being generated. */
@@ -120,9 +121,7 @@ export function folderTriggersSummary(folder: string): boolean {
 
 /** Point the alarm at `when` unless one is already due sooner. */
 export async function armAlarmAt(ctx: DurableObjectState, when: number): Promise<void> {
-	const at = Math.max(when, Date.now() + 1000);
-	const existing = await ctx.storage.getAlarm();
-	if (existing === null || at < existing) await ctx.storage.setAlarm(at);
+	await armAlarm(ctx, Math.max(when, Date.now() + 1000));
 }
 
 /** Queue a conversation. Idempotent per thread; a live request outranks a backfill one. */
