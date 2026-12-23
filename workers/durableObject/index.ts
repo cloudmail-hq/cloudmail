@@ -245,6 +245,8 @@ interface EmailData {
 	 * Absent for everything that was not sent by this app.
 	 */
 	delivery_status?: "queued" | "sent" | null;
+	/** Stored before it is sent: its conversation's reminder waits for {@link MailboxDO.messageSent}. */
+	not_sent_yet?: boolean;
 	priority?: "high" | "low" | null;
 	/** Heuristic spam score at delivery; null when the message was never scored. */
 	spam_score?: number | null;
@@ -2905,6 +2907,23 @@ export class MailboxDO extends DurableObject<Env> {
 	}
 
 	/**
+	 * A person's sequence ended with a step whose outcome is not known. Kept by
+	 * itself, for good: the delivery history is thinned out after a while, and a
+	 * stopped sequence must not go on because of that.
+	 */
+	async stopSequence(enrollmentId: string) {
+		await this.ctx.storage.put(`sequence-stopped:${enrollmentId}`, Date.now());
+	}
+
+	/**
+	 * Asked before each step, so that a sequence stays stopped also when the write
+	 * in its own data failed. "It was sent" and later reports don't change it.
+	 */
+	async isSequenceStopped(enrollmentId: string): Promise<boolean> {
+		return (await this.ctx.storage.get(`sequence-stopped:${enrollmentId}`)) !== undefined;
+	}
+
+	/**
 	 * Record what actually happened when a message was handed to the provider.
 	 *
 	 * The send routes answer `202 {"status":"sent"}` and write the Sent copy
@@ -2920,14 +2939,18 @@ export class MailboxDO extends DurableObject<Env> {
 	 * cite, and therefore the one `findThreadByMessageIds` and `markBounced` must
 	 * match against.
 	 */
-	async sequenceHasUnclearStep(enrollmentId: string) {
-		return features.sequenceHasUnclearStep(this.ctx, enrollmentId);
-	}
-
 	async recordDelivery(emailId: string, outcome: features.DeliveryOutcome) {
 		const result = features.recordDelivery(this.ctx, emailId, outcome);
 		this.queueWebhookFlush();
 		return result;
+	}
+
+	/** A message stored with `not_sent_yet` went out, or may have: the reminder of its conversation starts over from it. */
+	async messageSent(id: string) {
+		const row = this.ctx.storage.sql.exec(`SELECT thread_id FROM emails WHERE id = ?`, id).toArray()[0] as { thread_id: string | null } | undefined;
+		if (row && followups.onEmailStored(this.ctx, { id, folder_id: Folders.SENT, thread_id: row.thread_id }) === "reset") {
+			await features.scheduleNextAlarm(this.ctx);
+		}
 	}
 
 	/**
@@ -4641,7 +4664,7 @@ export class MailboxDO extends DurableObject<Env> {
 
 		// An inbound reply cancels a follow-up reminder in its thread; replying
 		// again yourself restarts it. Never throws. See ./followups.ts.
-		if (followups.onEmailStored(this.ctx, {
+		if (!email.not_sent_yet && followups.onEmailStored(this.ctx, {
 			id: email.id,
 			folder_id: folderId,
 			thread_id: email.thread_id ?? null,

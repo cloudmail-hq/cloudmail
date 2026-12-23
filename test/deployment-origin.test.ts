@@ -222,7 +222,7 @@ describe("cron sends with no origin", () => {
 				idFromName: (n: string) => n,
 				get: () => ({
 					checkSendRateLimit: async () => null,
-					sequenceHasUnclearStep: async () => false, createEmail: async () => {},
+					isSequenceStopped: async () => false, createEmail: async () => {},
 					recordDelivery: async () => {},
 					getTrackingSettings: async () => ({ openTracking: true, clickTracking: true, attachmentTracking: false }),
 					getOrCreateTrackingSecret: async () => "tracking-secret",

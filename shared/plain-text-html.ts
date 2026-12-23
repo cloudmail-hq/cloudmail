@@ -42,6 +42,16 @@ export function isPlainTextBody(body: string | null | undefined): boolean {
 	return !!body && body.trim() !== "" && !CLOSING_TAG.test(body) && !VOID_TAG.test(body);
 }
 
+/**
+ * What a message is stored with, one column for both kinds. The kind is read
+ * from the body again when it is sent (`isPlainTextBody`), so HTML that has no
+ * closing tag to show for it ("Tom &amp; Jerry", "<p>Hi") gets one.
+ */
+export function storedBody(html: string | null | undefined, text: string | null | undefined): string {
+	if (!html) return text || "";
+	return isPlainTextBody(html) ? `<div>${html}</div>` : html;
+}
+
 function escapeHtml(text: string): string {
 	return text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 }

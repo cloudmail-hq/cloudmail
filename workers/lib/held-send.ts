@@ -36,6 +36,7 @@
 import { sendEmail } from "../email-sender";
 import { classifySendFailure, describeFailedSend, mayHaveBeenSent } from "./provider-send";
 import { Folders } from "../../shared/folders";
+import { storedBody } from "../../shared/plain-text-html";
 import { getMailboxStub, type DeliveryOutcomeInput } from "./email-helpers";
 import { storeAttachments } from "./attachments";
 import { sendWithCopy } from "./send-with-copy";
@@ -95,6 +96,8 @@ export interface ComposedMessage {
 	 * holds) follows the mailbox.
 	 */
 	track?: boolean | null;
+	/** False: an unclear outcome is only marked, nobody is asked (calendar mail). */
+	ask?: boolean;
 }
 
 /** A batch: one approval, several messages (template sends fan out per recipient). */
@@ -222,6 +225,7 @@ type DeliveryStub = TrackingStub & {
 	) => Promise<unknown>;
 	recordDelivery: (emailId: string, outcome: DeliveryOutcomeInput) => Promise<unknown>;
 	deleteEmail: (id: string, options: { permanent?: boolean }) => Promise<{ attachmentKeys?: string[] } | null>;
+	messageSent: (id: string) => Promise<unknown>;
 	markThreadRead: (threadId: string) => Promise<unknown>;
 	checkSendRateLimit: () => Promise<string | null>;
 };
@@ -261,7 +265,7 @@ export async function sendComposed(
 			recipient: joinList(m.to) ?? "",
 			cc: joinList(m.cc),
 			bcc: joinList(m.bcc),
-			body: m.html || m.text || "",
+			body: storedBody(m.html, m.text),
 			in_reply_to: m.row.inReplyTo,
 			email_references: m.row.references.length ? JSON.stringify(m.row.references) : null,
 			thread_id: m.row.threadId || emailId,
@@ -282,7 +286,7 @@ export async function sendComposed(
 				m.sendAt,
 				{ trackingBaseUrl: m.trackingBaseUrl, mailboxId: mailboxId.toLowerCase(), track: m.track ?? null },
 			);
-			if (m.markThreadRead) await stub.markThreadRead(m.markThreadRead);
+			await markRead(stub, m);
 			results.push({ emailId, providerMessageId: null, scheduled: true });
 			continue;
 		}
@@ -347,7 +351,7 @@ export async function sendComposed(
 				{
 					row: { ...rowBase, date: new Date().toISOString() },
 					attachments: raw.map((a) => ({ ...a, disposition: a.disposition ?? "attachment" })),
-					ask: batch.messages.length === 1 && m.kind !== "bulk",
+					ask: batch.messages.length === 1 && m.kind !== "bulk" && m.ask !== false,
 				},
 				() =>
 					sendEmail(env, {
@@ -378,15 +382,20 @@ export async function sendComposed(
 			// Sent could not be stored): that is a refusal, and can be tried again.
 			return { ok: false, kind: mayHaveBeenSent(e) ? "unconfirmed" : "rejected", error: describeFailedSend(e), sentSoFar: results.length };
 		}
-		// Accepted: nothing from here on may turn a sent message into a failure.
-		if (m.markThreadRead) {
-			await stub.markThreadRead(m.markThreadRead).catch((e: unknown) =>
-				console.error(`held send ${emailId} went out; its thread could not be marked read:`, (e as Error).message),
-			);
-		}
+		await markRead(stub, m);
 		results.push({ emailId, providerMessageId, scheduled: false });
 	}
 	return { ok: true, results };
+}
+
+/** Never throws: the message is out or queued, and nothing after that may turn it into a failure. */
+async function markRead(stub: DeliveryStub, m: ComposedMessage): Promise<void> {
+	if (!m.markThreadRead) return;
+	try {
+		await stub.markThreadRead(m.markThreadRead);
+	} catch (e) {
+		console.error("an approved message is out; its conversation could not be marked read:", (e as Error).message);
+	}
 }
 
 /** The stored headers with the sender's name in them, which is read from there when the message is sent again. */

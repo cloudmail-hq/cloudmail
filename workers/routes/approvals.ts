@@ -579,7 +579,8 @@ approvalRoutes.post(`${BASE}/:id/approve`, requireAnyCapability([...SEND]), asyn
 	if (!outcome.ok) {
 		// "Failed" would make someone send it a second time.
 		// Of several messages, one was clearly refused: nothing about that is unknown.
-		const unclear = outcome.approval?.status === "sent_unconfirmed" && !stoppedByRefusal(outcome.error);
+		// Decided before (409): that is what the answer is about.
+		const unclear = outcome.status === 502 && outcome.approval?.status === "sent_unconfirmed" && !stoppedByRefusal(outcome.error);
 		return c.json(
 			{
 				// Several messages, of which some went: how many is what matters.

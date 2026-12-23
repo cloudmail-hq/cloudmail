@@ -498,6 +498,7 @@ const deliveryStub = {
 	createScheduledEmail: vi.fn(async () => null),
 	recordDelivery: vi.fn(async () => null),
 	deleteEmail: vi.fn(async () => ({ attachmentKeys: [] })),
+	messageSent: vi.fn(async () => null),
 	markThreadRead: vi.fn(async () => null),
 	finishSendApproval: async (id: string, fence: string, o: approvals.FinishOutcome) => approvals.finishApproval(ctx, id, fence, o),
 	updatePendingSendApproval: async (id: string, u: Parameters<typeof approvals.updatePendingApproval>[2]) => approvals.updatePendingApproval(ctx, id, u),
@@ -588,6 +589,30 @@ describe("approveHeld", () => {
 		await approveHeld({ env, mailboxId: MB, id, approver: session(), enroll, deps: useDeps(env, provider()) });
 		const row = (deliveryStub.createEmail.mock.calls[0] as unknown as [string, { raw_headers: string }])[1];
 		expect(JSON.parse(row.raw_headers)).toContainEqual({ key: "from", value: `Acme Support <${MB}>` });
+	});
+
+	it("an approved invitation with no answer is only marked, like one sent directly", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const { env } = makeEnv({}, deliveryStub);
+		const id = await holdOne(env, draft({ ask: false }));
+		deliveryStub.recordDelivery.mockClear();
+		await approveHeld({ env, mailboxId: MB, id, approver: session(), enroll, deps: useDeps(env, provider(async () => Promise.reject(new Error("network timeout")))) });
+		expect(deliveryStub.recordDelivery).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ unconfirmed: true, ask: false }));
+	});
+
+	it("only the app's own words make a refusal, not the provider's", () => {
+		expect(stoppedByRefusal("1 of 3 sent, and the next one was refused: x")).toBe(true);
+		expect(stoppedByRefusal("1 of 3 sent, and one may have been. It said: and the next one was refused: x")).toBe(false);
+		expect(stoppedByRefusal(null)).toBe(false);
+	});
+
+	it("is sent or queued, also when its conversation can't be marked read", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		for (const sendAt of [undefined, new Date(Date.now() + 3_600_000).toISOString()]) {
+			const { env } = makeEnv({}, { ...deliveryStub, markThreadRead: async () => Promise.reject(new Error("RPC dropped")) });
+			const id = await holdOne(env, draft({ markThreadRead: "t1", ...(sendAt ? { sendAt } : {}) }));
+			expect(await approveHeld({ env, mailboxId: MB, id, approver: session(), enroll, deps: useDeps(env, provider()) })).toMatchObject({ ok: true });
+		}
 	});
 
 	it("several messages: how far it got, and nobody is asked about one of many", async () => {

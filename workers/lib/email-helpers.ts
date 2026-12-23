@@ -349,8 +349,6 @@ export interface DeliveryOutcomeInput {
 	unconfirmed?: boolean;
 	/** False: don't ask a person about it; see features.DeliveryOutcome. */
 	ask?: boolean;
-	/** The sequence that ends with this step; see features.DeliveryOutcome. */
-	sequenceEnrollmentId?: string;
 }
 
 export interface DeliveryRecorder {

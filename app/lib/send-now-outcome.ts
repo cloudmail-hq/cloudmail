@@ -72,8 +72,9 @@ export function approveNotice(error: unknown): Pick<ToastInit, "kind" | "message
 	const code = error instanceof ApiError ? error.body.code : undefined;
 	// The server's words: for several messages they say how far it got.
 	if (code === "send_unconfirmed") return { kind: "warning", message: errorMessage(error, UNCONFIRMED_SEND_NOTICE), durationMs: 0 };
-	// 502 and 503 are answers about this message; any other server error says nothing about it.
-	if (!(error instanceof ApiError) || (error.status >= 500 && error.status !== 502 && error.status !== 503)) {
+	// 502 and 503 with a reason are answers about this message. Without one they
+	// come from the network in between and say nothing about it, like any other server error.
+	if (!(error instanceof ApiError) || (error.status >= 500 && !((error.status === 502 || error.status === 503) && error.body.error))) {
 		return {
 			kind: "warning",
 			message: "The app got no answer, so it is not known yet whether the message was sent. Look at this approval again in a few minutes before you do anything.",

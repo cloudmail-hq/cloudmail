@@ -402,7 +402,7 @@ describe("every path refuses a suppressed recipient", () => {
 			AUTH_STORE: s.AUTH_STORE,
 			BUCKET: bucket,
 			UNSUBSCRIBE_SECRET: "x",
-			MAILBOX: { idFromName: (n: string) => n, get: () => ({ checkSendRateLimit: async () => null, sequenceHasUnclearStep: async () => false, createEmail: async () => {} }) },
+			MAILBOX: { idFromName: (n: string) => n, get: () => ({ checkSendRateLimit: async () => null, isSequenceStopped: async () => false, createEmail: async () => {} }) },
 			EMAIL: { send },
 		} as unknown as Env;
 		const result = await dispatchDueSequenceEmails(env);

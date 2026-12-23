@@ -21,7 +21,6 @@ import {
 	recomputeDeliveryStatus,
 	recordDelivery,
 	sendUnconfirmedAgain,
-	sequenceHasUnclearStep,
 	settleUnconfirmedFromVerdict,
 } from "../workers/durableObject/features";
 import { recordDelivery as recordDeliveryOutcome } from "../workers/lib/email-helpers";
@@ -681,17 +680,6 @@ describe("an unclear send without a schedule entry (from a phone, the API, or re
 		};
 		expect(await handedOverWith([{ key: "list-unsubscribe", value: "<https://mail.example.com/u/1>" }])).toBe(0);
 		expect(await handedOverWith([])).toBe(1);
-	});
-
-	it("a sequence stays stopped after its unclear step, also once somebody says that it was sent", async () => {
-		const box = justSent();
-		expect(sequenceHasUnclearStep(box.ctx, "enr-1")).toBe(false);
-		recordDelivery(box.ctx, "p1", { error: reason, unconfirmed: true, sequenceEnrollmentId: "enr-1" });
-		expect(sequenceHasUnclearStep(box.ctx, "enr-1")).toBe(true);
-		expect(markUnconfirmedSent(box.ctx, "p1")).toEqual({ status: "sent" });
-		expect(sequenceHasUnclearStep(box.ctx, "enr-1")).toBe(true);
-		// Someone else's, or the same person's new one, is not.
-		expect(sequenceHasUnclearStep(box.ctx, "enr-2")).toBe(false);
 	});
 
 	it("nobody is asked when the provider has already reported it, or about one of many alike", () => {

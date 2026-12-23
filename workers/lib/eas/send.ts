@@ -32,7 +32,7 @@ import { base64EncodedSize } from "../../../shared/limits";
 import { parseStoredMailboxSettings } from "../../../shared/mailbox-settings";
 import { parseMessageId, parseMessageIdList } from "../../../shared/message-ids";
 import { splitQuotedBody } from "../../../shared/quoted-text";
-import { htmlToEmailText, isPlainTextBody } from "../../../shared/plain-text-html";
+import { htmlToEmailText, isPlainTextBody, storedBody } from "../../../shared/plain-text-html";
 import { toBase64 } from "../../durableObject/features";
 import { sendEmail } from "../../email-sender";
 import { sanitizeAttachmentFilename, storeAttachments } from "../attachments";
@@ -405,7 +405,7 @@ export async function handleSend(ctx: EasContext, command: SendCommand, body: Ea
 				cc: ccStr,
 				bcc: bccStr,
 				date: sentAt,
-				body: html || text || "",
+				body: storedBody(html, text),
 				in_reply_to: isForward ? null : inReplyTo,
 				email_references: references.length ? JSON.stringify(references) : null,
 				thread_id: threadId || messageId,

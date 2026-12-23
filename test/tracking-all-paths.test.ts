@@ -12,6 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_MESSAGE_BYTES, estimateMessageBytes, isMessageWithinLimit } from "../shared/limits";
+import { storedBody as bodyToStore } from "../shared/plain-text-html";
 import { resetNoOriginWarning } from "../workers/lib/deployment-origin";
 import { applyMigrations, mailboxMigrations } from "../workers/durableObject/migrations";
 import {
@@ -191,17 +192,19 @@ describe("scheduled delivery (UI sends, undo window, schedule_send)", () => {
 		expect(sent[0].html).toBeUndefined();
 	});
 
-	it("sends loose HTML as HTML: an entity, or a paragraph left open", async () => {
-		for (const [i, body] of ["Tom &amp; Jerry", "<p>Hi", "caf&eacute;"].entries()) {
+	it("sends loose HTML as HTML, and text as it was written", async () => {
+		for (const [i, html] of ["Tom &amp; Jerry", "<p>Hi", "caf&eacute;"].entries()) {
 			const { env, sent } = fakeEnv();
-			queue(`local-loose-${i}`, body);
+			queue(`local-loose-${i}`, bodyToStore(html, null));
 			await deliver(env);
-			expect(sent[0].html).toContain(body);
+			expect(sent[0].html).toContain(html);
 		}
 		const { env, sent } = fakeEnv();
-		queue("local-plain", "AT&T, Q&A; see <Grace>");
+		queue("local-plain", bodyToStore(null, "a &amp; b\nsee <Grace>"));
 		await deliver(env);
 		expect(sent[0].html).toBeUndefined();
+		expect(sent[0].text).toBe("a &amp; b\nsee <Grace>");
+		expect(bodyToStore("<p>Hi</p>", "Hi")).toBe("<p>Hi</p>");
 	});
 
 	it("respects the mailbox's toggles", async () => {

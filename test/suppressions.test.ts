@@ -41,7 +41,7 @@ function harness(options: { sendError?: Error & { code?: string } } = {}) {
 	const sent: any[] = [];
 	const deliveries: any[] = [];
 	const stub = {
-		sequenceHasUnclearStep: async () => false, createEmail: async () => {},
+		isSequenceStopped: async () => false, createEmail: async () => {},
 		recordDelivery: async (id: string, outcome: unknown) => {
 			deliveries.push({ id, outcome });
 		},

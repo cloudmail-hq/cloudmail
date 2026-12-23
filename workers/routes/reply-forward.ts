@@ -20,6 +20,7 @@ import { SendEmailRequestSchema, sendBodyParts } from "../lib/schemas";
 import type { HoldPayload } from "../lib/agent-send-gate";
 import { listOf } from "../lib/held-send";
 import { Folders } from "../../shared/folders";
+import { storedBody } from "../../shared/plain-text-html";
 import { canDo, sendAttributionFor } from "../lib/authz";
 import type { MailboxContext } from "../lib/mailbox";
 import { senderAddressesFor } from "./domains";
@@ -241,7 +242,7 @@ async function handleThreadedSend(c: AppContext, mode: SendMode) {
 			cc: ccStr,
 			bcc: bccStr,
 			date: sentAt,
-			body: html || text || "",
+			body: storedBody(html, text),
 			in_reply_to: originalMsgId,
 			email_references: JSON.stringify(references),
 			thread_id,

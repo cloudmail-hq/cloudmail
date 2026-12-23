@@ -584,6 +584,7 @@ describe("toolForwardEmail", () => {
 				createEmail,
 				recordDelivery,
 				deleteEmail,
+				messageSent: async () => undefined,
 			},
 			{ EMAIL: { send }, BUCKET: r2, AI: passthroughAI },
 		);

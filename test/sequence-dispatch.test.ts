@@ -69,6 +69,7 @@ function harness(options: { sendThrows?: Error; /** Only for this recipient. */ 
 	const sent: any[] = [];
 	const attempts: any[] = [];
 	const recorded: [string, unknown][] = [];
+	const stopped = new Set<string>();
 	const created: { folder: string; email: any }[] = [];
 
 	const stub = {
@@ -76,8 +77,9 @@ function harness(options: { sendThrows?: Error; /** Only for this recipient. */ 
 			created.push({ folder, email });
 		},
 		recordDelivery: async (id: string, outcome: unknown) => void recorded.push([id, outcome]),
-		// As the mailbox's ledger answers it (tested on the real one in unconfirmed-sends.test.ts).
-		sequenceHasUnclearStep: async (id: string) => recorded.some(([, o]) => (o as { sequenceEnrollmentId?: string }).sequenceEnrollmentId === id),
+		// As the mailbox keeps it (tested on the real one in alarm-stale-mailbox.test.ts).
+		stopSequence: async (id: string) => void stopped.add(id),
+		isSequenceStopped: async (id: string) => stopped.has(id),
 	};
 
 	const env = {
@@ -394,7 +396,7 @@ describe("failure isolation", () => {
 		// Its copy in Sent says what is known, and what happened to the sequence.
 		expect(h.recorded).toContainEqual([
 			h.created[0]!.email.id,
-			{ error: expect.stringMatching(/^It is not known whether this message was sent.* This person's sequence has stopped\.$/), unconfirmed: true, sequenceEnrollmentId: "enr-1" },
+			{ error: expect.stringMatching(/^It is not known whether this message was sent.* This person's sequence has stopped\.$/), unconfirmed: true },
 		]);
 	});
 

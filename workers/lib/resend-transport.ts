@@ -29,6 +29,7 @@ import {
 	ProviderSendError,
 	backoffMs,
 	fetchWithTimeout,
+	textInTime,
 	formatAddress,
 	formatAddressList,
 	newSendTag,
@@ -223,7 +224,7 @@ export class ResendTransport implements MailTransport {
 			}
 			let body: Record<string, unknown> = {};
 			try {
-				const text = await res.text();
+				const text = await textInTime(res, Math.max(1000, endsAt - providerSendDeps.now()));
 				body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
 			} catch {
 				body = {};

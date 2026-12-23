@@ -60,7 +60,7 @@ describe("List-Id", () => {
 			BUCKET: bucket,
 			UNSUBSCRIBE_SECRET: "s",
 			APP_URL: "https://mailer.example.com",
-			MAILBOX: { idFromName: (n: string) => n, get: () => ({ checkSendRateLimit: async () => null, sequenceHasUnclearStep: async () => false, createEmail: async (_f: string, e: { raw_headers: string }) => void stored.push(e), recordDelivery: async () => {} }) },
+			MAILBOX: { idFromName: (n: string) => n, get: () => ({ checkSendRateLimit: async () => null, isSequenceStopped: async () => false, createEmail: async (_f: string, e: { raw_headers: string }) => void stored.push(e), recordDelivery: async () => {} }) },
 			EMAIL: { send: async (m: unknown) => (sent.push(m), { messageId: "p" }) },
 		} as unknown as Env;
 		expect((await dispatchDueSequenceEmails(env)).sent).toBe(1);

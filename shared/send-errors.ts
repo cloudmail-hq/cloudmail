@@ -54,7 +54,7 @@ export const STOPPED_BY_REFUSAL = "and the next one was refused:";
 
 /** Whether such an approval ended with a clear refusal, so that nothing about it is unknown. */
 export function stoppedByRefusal(reason: string | null | undefined): boolean {
-	return typeof reason === "string" && /^\d+ of \d+ sent, /.test(reason) && reason.includes(STOPPED_BY_REFUSAL);
+	return typeof reason === "string" && reason.replace(/^\d+ of \d+ sent, /, "\0").startsWith(`\0${STOPPED_BY_REFUSAL}`);
 }
 
 /** The two states that mean "this did not get there", which the UI flags. */

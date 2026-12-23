@@ -103,6 +103,7 @@ async function sendCalendarMessage(input: SendCalendarInput): Promise<CalendarSe
 				trackingBaseUrl: input.trackingBaseUrl ?? null,
 				// An invitation is not marketing: never tracked.
 				track: false,
+				ask: false,
 			},
 		],
 	};

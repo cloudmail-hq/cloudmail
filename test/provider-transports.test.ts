@@ -437,6 +437,16 @@ describe("Resend classification, retry and idempotency", () => {
 		expect(clock).toBeLessThanOrEqual(24_500);
 	});
 
+	it("an answer that starts and doesn't end is no answer", async () => {
+		providerSendDeps.timeoutMs = 20;
+		const total = providerSendDeps.totalMs;
+		providerSendDeps.totalMs = 1020;
+		resendTransportDeps.fetchImpl = (async () => new Response(new ReadableStream({ start() {} }), { status: 200 })) as never;
+		const err = await r().send(msg).catch((e) => e);
+		providerSendDeps.totalMs = total;
+		expect(err.code).toBe("E_RESEND_UNCONFIRMED");
+	});
+
 	it("a refusal after a try that got no answer is unconfirmed: the first one may have been taken", async () => {
 		const refused: Answer = { status: 401, body: { name: "validation_error" } };
 		for (const [first, code] of [

@@ -281,7 +281,7 @@ async function dispatchOne(
 	const stub = env.MAILBOX.get(env.MAILBOX.idFromName(fromAddress));
 	// A sequence ends with a step whose outcome is not known, whatever became of
 	// the write that should have stopped it. Only a person starts one again.
-	if (await (stub as any).sequenceHasUnclearStep(enrollment.id)) {
+	if (await (stub as any).isSequenceStopped(enrollment.id)) {
 		await sequences.cancelEnrollment(env.BUCKET, enrollment.id);
 		return "skipped";
 	}
@@ -356,9 +356,12 @@ async function dispatchOne(
 		 */
 		if (mayHaveBeenSent(e)) {
 			console.error(`sequence dispatch: ${pending.id} (step ${pending.stepOrder}) has no clear answer; the sequence stops:`, (e as Error).message);
-			// The sequence first: that one write also keeps this step from going out
-			// again, since a step of a stopped sequence is never sent. If it fails,
-			// the mailbox's record below stops the sequence at its next step.
+			// The sequence first, in two places that don't fail together: a step of a
+			// stopped sequence is never sent, so either one also keeps this step from
+			// going out again.
+			await twice(() => (stub as any).stopSequence(enrollment.id)).catch((err) =>
+				console.error(`sequence dispatch: could not note in the mailbox that ${enrollment.id} ends:`, (err as Error).message),
+			);
 			await twice(() => sequences.cancelEnrollment(env.BUCKET, enrollment.id)).catch((err) =>
 				console.error(`sequence dispatch: could not stop enrollment ${enrollment.id} yet:`, (err as Error).message),
 			);
@@ -367,7 +370,6 @@ async function dispatchOne(
 			);
 			await recordDelivery(stub as unknown as DeliveryRecorder, messageId, {
 				error: `${describeFailedSend(e)} This person's sequence has stopped.`,
-				sequenceEnrollmentId: enrollment.id,
 				unconfirmed: true,
 			});
 			return "unclear";

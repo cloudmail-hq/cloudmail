@@ -102,6 +102,7 @@ function build(opts: { tracking?: boolean; /** What the mail service does with a
 		updatePendingSendApproval: async (id: string, u: never) => approvalsDo.updatePendingApproval(ctx, id, u),
 		recordDelivery: async (_id: string, outcome: unknown) => void deliveries.push(outcome),
 		deleteEmail: async () => ({ attachmentKeys: [] }),
+		messageSent: async () => null,
 		markThreadRead: async () => null,
 		createScheduledEmail: async () => null,
 		rejectSendApproval: async (id: string, o: never) => approvalsDo.rejectApproval(ctx, id, o),
@@ -518,6 +519,9 @@ describe("approvals routes", () => {
 			const body = (await res.json()) as { code?: string };
 			expect(body).toMatchObject(answer);
 			if (send === refuse) expect(body.code).toBeUndefined();
+			// Pressed again: decided already, and nothing about that is unknown.
+			const again = (await (await h.request(`${BASE}/${approvalsDo.listApprovals(h.ctx, { status: "all" })[0]!.id}/approve`, post({}, { cookie }))).json()) as { code?: string };
+			expect(again.code).not.toBe("send_unconfirmed");
 		}
 	});
 

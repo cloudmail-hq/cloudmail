@@ -887,6 +887,39 @@ describe("a repeat of a request finds what became of its message", () => {
 	});
 });
 
+describe("a sequence that ended with an unclear step", () => {
+	it("stays stopped: after a restart, after \"It was sent\", and when the delivery history is thinned out", async () => {
+		const s = makeStorage();
+		const mailbox = await s.start();
+		expect(await mailbox.isSequenceStopped("enr-1")).toBe(false);
+		await mailbox.stopSequence("enr-1");
+		s.addScheduled("m1", START, "unconfirmed");
+		s.db.exec(`UPDATE emails SET delivery_status = 'queued', folder_id = 'sent'`);
+		expect(await mailbox.markUnconfirmedSent("m1")).toEqual({ status: "sent" });
+		s.db.exec(`DELETE FROM delivery_events`);
+		const again = await s.start();
+		expect(await again.isSequenceStopped("enr-1")).toBe(true);
+		// Somebody else's, or the same person's new one, is not.
+		expect(await again.isSequenceStopped("enr-2")).toBe(false);
+	});
+});
+
+describe("a message stored before it is sent", () => {
+	it("leaves its conversation's reminder alone until it went out", async () => {
+		const s = makeStorage();
+		const mailbox = await s.start();
+		s.addScheduled("m1", START - MIN, "sent");
+		s.db.exec(`UPDATE emails SET folder_id = 'sent'`);
+		s.db.prepare(`INSERT INTO followups (email_id, thread_id, followup_at, followup_mode, status, duration_seconds, created_at, updated_at) VALUES ('m1', 'm1', ?, 'no_reply', 'pending', 86400, ?, ?)`).run(new Date(START + 60 * MIN).toISOString(), new Date(START).toISOString(), new Date(START).toISOString());
+		const watched = () => s.db.prepare(`SELECT email_id FROM followups`).all();
+		const reply = { id: "m2", subject: "Re: Hi", sender: "ada@example.com", recipient: "grace@example.org", date: new Date(START).toISOString(), body: "<p>Hi</p>", thread_id: "m1", delivery_status: "queued", not_sent_yet: true };
+		await mailbox.createEmail("sent", reply as never, []);
+		expect(watched()).toEqual([{ email_id: "m1" }]);
+		await mailbox.messageSent("m2");
+		expect(watched()).toEqual([{ email_id: "m2" }]);
+	});
+});
+
 describe("a mailbox that is being deleted", () => {
 	it("does not send its overdue mail while it is emptied, and works again afterwards", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});

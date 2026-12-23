@@ -29,6 +29,7 @@ function mailbox() {
 			for (const f of files) box.db.prepare(`INSERT INTO attachments (id, email_id, filename, mimetype, size) VALUES (?, ?, ?, ?, ?)`).run(f.id, e.id as string, f.filename, f.mimetype, f.size);
 		},
 		recordDelivery: async (id: string, outcome: Parameters<typeof recordDelivery>[2]) => recordDelivery(box.ctx, id, outcome),
+		messageSent: vi.fn(async () => undefined),
 		deleteEmail: async (id: string, options: { permanent?: boolean }) => deleteOrTrash(box.ctx, [id], options),
 	};
 	const row = () => box.db.prepare(`SELECT folder_id, delivery_status, delivery_error, message_id, provider_message_id FROM emails WHERE id = 'm1'`).get() as Record<string, string | null> | undefined;
@@ -45,6 +46,13 @@ describe("a message with its copy stored first", () => {
 		expect(m.row()).toMatchObject({ delivery_status: "sent", message_id: "p1@example.net", provider_message_id: "ses-1", delivery_error: null });
 		expect(m.box.db.prepare(`SELECT event_type FROM delivery_events`).all()).toEqual([{ event_type: "sent" }]);
 		expect(m.blobs.size).toBe(1);
+		expect(m.stub.messageSent).toHaveBeenCalledWith("m1");
+	});
+
+	it("is sent, whatever fails afterwards", async () => {
+		const m = mailbox();
+		const broken = { ...m.stub, messageSent: undefined as never, recordDelivery: async () => Promise.reject(new Error("RPC dropped")) };
+		await expect(sendWithCopy(m.env, broken, m.copy, async () => ({ messageId: "<p1@example.net>" }))).resolves.toMatchObject({ messageId: "<p1@example.net>" });
 	});
 
 	it("is sent, not under way for ever, when the service accepts it without an id", async () => {
@@ -80,6 +88,16 @@ describe("a message with its copy stored first", () => {
 		await expect(sendWithCopy(m.env, m.stub, m.copy, async () => Promise.reject(refused))).rejects.toBe(refused);
 		expect(m.row()).toBeUndefined();
 		expect(m.blobs.size).toBe(0);
+		// The conversation's reminder is not touched.
+		expect(m.stub.messageSent).not.toHaveBeenCalled();
+	});
+
+	it("says that it was refused when the copy can't be taken out", async () => {
+		const m = mailbox();
+		const refused = markHandedOver(Object.assign(new Error("Sender address not allowed"), { code: "E_SENDER_NOT_VERIFIED" }));
+		await expect(sendWithCopy(m.env, { ...m.stub, deleteEmail: async () => Promise.reject(new Error("RPC dropped")) }, m.copy, async () => Promise.reject(refused))).rejects.toBe(refused);
+		expect(m.row()).toMatchObject({ delivery_status: "failed", delivery_error: expect.stringContaining("E_SENDER_NOT_VERIFIED") });
+		expect(countUnconfirmedSends(m.box.ctx)).toBe(0);
 	});
 
 	it("is not sent when its copy can't be stored", async () => {
@@ -87,5 +105,6 @@ describe("a message with its copy stored first", () => {
 		const send = vi.fn();
 		await expect(sendWithCopy(m.env, { ...m.stub, createEmail: async () => Promise.reject(new Error("SQLITE_FULL")) }, m.copy, send)).rejects.toThrow("SQLITE_FULL");
 		expect(send).not.toHaveBeenCalled();
+		expect(m.blobs.size).toBe(0);
 	});
 });

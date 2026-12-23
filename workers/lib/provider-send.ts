@@ -195,6 +195,21 @@ export async function fetchWithTimeout(
 	}
 }
 
+/** A response's text, or a rejection when it doesn't end in time: the abort above covers only its start. */
+export async function textInTime(res: Response, timeoutMs = providerSendDeps.timeoutMs): Promise<string> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			res.text(),
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new DOMException("The answer did not end in time", "TimeoutError")), timeoutMs);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 // -- addresses ---------------------------------------------------------------------
 
 const ASCII_PRINTABLE = /^[ -~]*$/;

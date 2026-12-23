@@ -1843,22 +1843,6 @@ export interface DeliveryOutcome {
 	 * again could replace a newer one.
 	 */
 	ask?: boolean;
-	/** Set on an unclear sequence step: whose sequence ends with it. See {@link sequenceHasUnclearStep}. */
-	sequenceEnrollmentId?: string;
-}
-
-/** HTML that no closing tag gives away: an entity, or a paragraph left open. */
-const LOOSE_HTML = /&(?:#\d+|#x[\da-f]+|lt|gt|[a-z][a-z\d]{2,7});|<(?:p|div|span|table|ul|ol|li|h[1-6]|a|b|i|strong|em|body|html)(?:\s[^<>]*)?>/i;
-
-const unclearStepKey = (enrollmentId: string) => `sequence-unclear:${enrollmentId}`;
-
-/**
- * Whether a step of this person's sequence ever ended without a clear answer.
- * Asked before each step: the sequence stays stopped also when the write that
- * stops it failed. "It was sent" and later reports don't change it.
- */
-export function sequenceHasUnclearStep(ctx: DurableObjectState, enrollmentId: string): boolean {
-	return ctx.storage.sql.exec(`SELECT 1 FROM delivery_events WHERE dedupe_key = ?1`, unclearStepKey(enrollmentId)).toArray().length > 0;
 }
 
 /**
@@ -1942,7 +1926,6 @@ export function recordDelivery(
 				errorCause: "unconfirmed",
 				errorDetail: outcome.error,
 				metadata: { unconfirmed: true },
-				...(outcome.sequenceEnrollmentId ? { dedupeKey: unclearStepKey(outcome.sequenceEnrollmentId) } : {}),
 			});
 			if (outcome.ask !== false) askAboutUnconfirmed(ctx, emailId, outcome.error);
 			return;
@@ -3013,7 +2996,7 @@ async function deliverScheduledEmail(
 		((ctx.id as { name?: string } | undefined)?.name?.toLowerCase() || null);
 	// A message written as plain text goes out as that alone: as HTML its lines
 	// would run together, and anything in angle brackets would vanish.
-	const plain = isPlainTextBody(email.body) && !LOOSE_HTML.test(email.body ?? "");
+	const plain = isPlainTextBody(email.body);
 	const text = plain ? (email.body ?? "") : htmlToEmailText(email.body);
 	const html = plain
 		? ""

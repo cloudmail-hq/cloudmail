@@ -236,7 +236,7 @@ import {
 import * as templates from "./lib/templates";
 import { sendRuleTemplateReply } from "./lib/rule-reply";
 import * as sequences from "./lib/sequences";
-import { bodyAsHtml } from "../shared/plain-text-html";
+import { bodyAsHtml, storedBody } from "../shared/plain-text-html";
 import { MARKDOWN_MAX_CHARS, markdownToEmailHtml } from "../shared/markdown-email";
 import {
 	APP_NAME_MAX_LENGTH,
@@ -2633,7 +2633,7 @@ app.post("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 		id: messageId, subject, sender: fromEmail, recipient: toStr,
 		cc: cc ? (Array.isArray(cc) ? cc.join(", ") : cc).toLowerCase() : null,
 		bcc: bcc ? (Array.isArray(bcc) ? bcc.join(", ") : bcc).toLowerCase() : null,
-		date: new Date().toISOString(), body: html || text || "",
+		date: new Date().toISOString(), body: storedBody(html, text),
 		in_reply_to: in_reply_to || null, email_references: references ? JSON.stringify(references) : null,
 		thread_id: thread_id || in_reply_to || messageId, message_id: outgoingMessageId,
 		// Handed to the provider below, inside `waitUntil`; `recordDelivery`
@@ -3668,7 +3668,7 @@ app.post("/api/v1/mailboxes/:mailboxId/scheduled-sends", async (c: AppContext) =
 			cc: cc ? (Array.isArray(cc) ? cc.join(", ") : cc).toLowerCase() : null,
 			bcc: bcc ? (Array.isArray(bcc) ? bcc.join(", ") : bcc).toLowerCase() : null,
 			date: sendAtIso,
-			body: html || text || "",
+			body: storedBody(html, text),
 			in_reply_to: replyMsgId,
 			email_references:
 				replyReferences.length > 0 ? JSON.stringify(replyReferences) : null,

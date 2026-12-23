@@ -30,6 +30,7 @@ import {
 	ProviderSendError,
 	backoffMs,
 	fetchWithTimeout,
+	textInTime,
 	formatAddress,
 	formatAddressList,
 	newSendTag,
@@ -247,7 +248,7 @@ export class SesTransport implements MailTransport {
 			}
 			let text = "";
 			try {
-				text = await res.text();
+				text = await textInTime(res);
 			} catch {
 				throw fail("E_SES_UNCONFIRMED", "Amazon SES's answer couldn't be read; the message may have been sent.", res.status);
 			}
