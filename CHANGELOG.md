@@ -28,6 +28,12 @@ a change to what a licence covers.
 
 ## Unreleased
 
+### Fixed
+
+- "Quoted text" in a reply, or a message you opened, could sometimes show as
+  an empty box in Chrome, Edge and other browsers built on Chromium. Mail you
+  sent was not affected: it always had the quote.
+
 ## 1.33.0 - 2026-12-23
 
 ### Added
