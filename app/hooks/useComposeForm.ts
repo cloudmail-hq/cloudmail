@@ -819,7 +819,10 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			.finally(() => {
 				own.saving--;
 			});
-		own.saves = run.catch(() => {});
+		own.saves = run.then(
+			() => true,
+			() => false,
+		);
 		if (own.id) draftSaving(own.id, own.saves);
 		return run;
 	}, [persistDraftNow, draft]);

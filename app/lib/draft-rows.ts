@@ -22,8 +22,8 @@ export interface OpenComposer {
 const composers = new Set<OpenComposer>();
 /** Drafts being sent, and by whom. */
 const sending = new Map<string, unknown>();
-/** The save under way for a draft. Never rejects. */
-const saving = new Map<string, Promise<unknown>>();
+/** The save under way for a draft, and whether it went well. Never rejects. */
+const saving = new Map<string, Promise<boolean>>();
 /** How often a draft was sent from this tab. */
 const sent = new Map<string, number>();
 /** How often this tab has stored a draft. */
@@ -73,9 +73,12 @@ export function draftSent(row: string, owner: unknown): void {
 	}
 }
 
-/** A save of `row` has started. */
+/** A save of `row` has started. It fails by rejecting, or by resolving to false. */
 export function draftSaving(row: string, save: Promise<unknown>): void {
-	const quiet = save.catch(() => {});
+	const quiet = save.then(
+		(done) => done !== false,
+		() => false,
+	);
 	saving.set(row, quiet);
 	void quiet.then(() => {
 		if (saving.get(row) === quiet) saving.delete(row);
@@ -123,10 +126,14 @@ const SAVE_WAIT_MS = 10_000;
  */
 export async function newestDraft<T>(row: string, read: () => Promise<T>): Promise<T> {
 	const until = Date.now() + SAVE_WAIT_MS;
+	let saved = true;
 	for (let save = saving.get(row); save; save = saving.get(row)) {
 		await saveSettled(save, until - Date.now());
 		if (saving.has(row) && Date.now() >= until) throw new Error("This draft is still being saved. Try again in a moment.");
+		saved = await save;
 	}
+	// The stored copy is from before those words, and the person may not know.
+	if (!saved) throw new Error("The last changes to this draft could not be saved, so the stored one is older. Try again to use that one.");
 	const known = [sent.get(row), draftVersion(row)];
 	const copy = await read();
 	// Sent or stored while it was being read: what is there now is for the server to say.

@@ -1039,3 +1039,20 @@ it("reads a draft again when it was stored during the read", async () => {
 	});
 	expect(await newestDraft("draft-m", read)).toBe("copy 2");
 });
+
+it("does not take the older copy without a word when the save it waited for failed", async () => {
+	const { newestDraft } = await import("~/lib/draft-rows");
+	server.drafts.set("draft-x", "<p>X</p>");
+	await moveOn({ id: "draft-x", body: "<p>X</p>", date: new Date().toISOString() });
+	await act(async () => form.setBody("<p>X, edited</p>"));
+	const release = holdSaves();
+	server.failSave = true;
+	await tick(3000);
+	const read = vi.fn(async () => "older copy");
+	const refused = expect(newestDraft("draft-x", read)).rejects.toThrow("could not be saved");
+	await release();
+	await refused;
+	expect(read).not.toHaveBeenCalled();
+	// Asked again, the person knows.
+	expect(await newestDraft("draft-x", read)).toBe("older copy");
+});
