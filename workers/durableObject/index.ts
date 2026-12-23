@@ -2754,16 +2754,17 @@ export class MailboxDO extends DurableObject<Env> {
 	 */
 	/**
 	 * When the message `id` was queued to be sent, and for when; null when there
-	 * is no message by this id. A cancelled one is still there, as a draft, and
-	 * counts as queued long ago: it can't be answered with, nor made again.
+	 * is no message by this id. One that was stopped (Undo) is still there, as a
+	 * draft: a repeat of the request must not send it after all.
 	 */
-	async queuedSend(id: string): Promise<{ sendAt: string; queuedAt: number } | null> {
+	async queuedSend(id: string): Promise<{ sendAt: string; queuedAt: number; stopped?: boolean } | null> {
 		const row = this.ctx.storage.sql
 			.exec(`SELECT send_at, created_at FROM scheduled_sends WHERE email_id = ?`, id)
 			.toArray()[0] as { send_at: string; created_at: string } | undefined;
 		if (row) return { sendAt: row.send_at, queuedAt: Date.parse(`${row.created_at.replace(" ", "T")}Z`) };
-		const exists = this.ctx.storage.sql.exec(`SELECT 1 AS x FROM emails WHERE id = ?`, id).toArray().length > 0;
-		return exists ? { sendAt: "", queuedAt: 0 } : null;
+		const email = this.ctx.storage.sql.exec(`SELECT date FROM emails WHERE id = ?`, id).toArray()[0] as { date: string | null } | undefined;
+		if (!email) return null;
+		return { sendAt: "", queuedAt: Date.parse(email.date ?? "") || 0, stopped: true };
 	}
 
 	async createScheduledEmail(

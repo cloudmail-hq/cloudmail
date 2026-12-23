@@ -3496,6 +3496,23 @@ app.post("/api/v1/mailboxes/:mailboxId/scheduled-sends", async (c: AppContext) =
 		: Date.now() + schedule.delay_seconds! * 1000;
 	if (Number.isNaN(sendAtMs)) return c.json({ error: "Invalid 'send_at' timestamp" }, 400);
 
+	/**
+	 * A repeat of a request that queued the message and was then cut off, before
+	 * its answer could be kept for the repeat: the message is there, so it is
+	 * answered again and not queued a second time. Before the checks below: what
+	 * they say may have changed since, and the message is accepted.
+	 */
+	const repeatId = c.var.idempotentId;
+	const queued = repeatId ? await c.var.mailboxStub.queuedSend(repeatId) : null;
+	if (repeatId && queued && Date.now() - queued.queuedAt < IDEMPOTENCY_TTL_MS) {
+		if (queued.stopped) {
+			return c.json({ error: "This message was stopped before it was sent. To send it, send it again as a new message.", code: "send_cancelled" }, 409);
+		}
+		const superseded_draft = await supersedeDraft(c, repeatId, schedule.supersedes_draft_id);
+		c.header(IDEMPOTENT_REPLAYED_HEADER, "true");
+		return c.json({ id: repeatId, status: "scheduled", send_at: queued.sendAt, superseded_draft }, 201);
+	}
+
 	let toStr: string, fromEmail: string, fromDomain: string;
 	try {
 		({ toStr, fromEmail, fromDomain } = validateSender(
@@ -3516,19 +3533,6 @@ app.post("/api/v1/mailboxes/:mailboxId/scheduled-sends", async (c: AppContext) =
 	{
 		const rejected = await sendRejectionFor(c.env, fromEmail, { to, cc, bcc, html, text, attachments });
 		if (rejected) return c.json(rejected.body, rejected.status);
-	}
-
-	/**
-	 * A repeat of a request that queued the message and was then cut off, before
-	 * its answer could be kept for the repeat: the message is there, so it is
-	 * answered again and not queued a second time.
-	 */
-	const repeatId = c.var.idempotentId;
-	const queued = repeatId ? await c.var.mailboxStub.queuedSend(repeatId) : null;
-	if (repeatId && queued && Date.now() - queued.queuedAt < IDEMPOTENCY_TTL_MS) {
-		const superseded_draft = await supersedeDraft(c, repeatId, schedule.supersedes_draft_id);
-		c.header(IDEMPOTENT_REPLAYED_HEADER, "true");
-		return c.json({ id: repeatId, status: "scheduled", send_at: queued.sendAt, superseded_draft }, 201);
 	}
 
 	const { messageId, outgoingMessageId } = generateMessageId(fromDomain, queued ? undefined : repeatId);

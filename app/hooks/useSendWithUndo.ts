@@ -61,6 +61,12 @@ interface SendWithUndoArgs {
 	 * obvious response was to press Send again and queue a second copy.
 	 */
 	supersedesDraftId?: string;
+	/**
+	 * What this message is written in, the same at every press of Send: an
+	 * unanswered send is repeated only from there. The composer's own object,
+	 * since its row can still change; else the stored draft.
+	 */
+	draft?: unknown;
 }
 
 /**
@@ -168,6 +174,7 @@ export function useSendWithUndo() {
 		replyToEmailId,
 		threadedMode,
 		supersedesDraftId,
+		draft = supersedesDraftId,
 	}: SendWithUndoArgs): Promise<{ id: string; /** The draft the server was told to remove. */ replaced: string | undefined }> {
 		/**
 		 * Read once, then used for both the schedule and the countdown.
@@ -185,6 +192,7 @@ export function useSendWithUndo() {
 		// The draft is not part of what makes it the same message: a late autosave
 		// may have given it one between two presses.
 		const { key, request } = attempts.begin(
+			draft,
 			JSON.stringify([mailboxId, email, replyToEmailId, threadedMode]),
 			() => ({
 				...email,
@@ -198,9 +206,9 @@ export function useSendWithUndo() {
 		let result: Awaited<ReturnType<typeof scheduleEmail.mutateAsync>>;
 		try {
 			result = await scheduleEmail.mutateAsync({ mailboxId, email: request, idempotencyKey: key });
-			attempts.end();
+			attempts.end(draft, key);
 		} catch (error) {
-			attempts.end(error);
+			attempts.end(draft, key, error);
 			throw error;
 		}
 

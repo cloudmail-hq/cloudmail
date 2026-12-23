@@ -130,10 +130,14 @@ export function useFailedSends(mailboxId: string | undefined, expected: number) 
 /** End the notice for one of them. The message stays in Drafts. */
 export function useDismissFailedSend() {
 	const invalidate = useInvalidateScheduleData();
+	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: ({ mailboxId, emailId }: { mailboxId: string; emailId: string }) => api.cancelScheduledSend(mailboxId, emailId),
 		onError: () => showToast({ kind: "error", message: "That could not be dismissed. Try again." }),
-		onSettled: (_data, _error, { mailboxId }) => invalidate(mailboxId),
+		onSettled: (_data, _error, { mailboxId }) => {
+			invalidate(mailboxId);
+			qc.invalidateQueries({ queryKey: ["mailbox-state", mailboxId] });
+		},
 	});
 }
 

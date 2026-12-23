@@ -482,13 +482,12 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	const fromEmail = useMemo(() => {
 		if (!currentMailbox) return "";
 		if (fromChoice && fromOptions.includes(fromChoice)) return fromChoice;
-		const source =
-			composeOptions.mode === "new"
-				? composeOptions.draftEmail
-					? // A reopened draft: keep the address it was written from, when
-						// that is still one of ours.
-						{ recipient: composeOptions.draftEmail.sender }
-					: null
+		// A reopened draft, a reply too: keep the address it was written from,
+		// when that is still one of ours.
+		const source = composeOptions.draftEmail
+			? { recipient: composeOptions.draftEmail.sender }
+			: composeOptions.mode === "new"
+				? null
 				: composeOptions.originalEmail;
 		return pickDefaultFrom(currentMailbox.email, aliases, source);
 	}, [currentMailbox, fromChoice, fromOptions, aliases, composeOptions]);
@@ -1166,7 +1165,14 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	};
 
 	/** Report a send that failed. The message may no longer be on screen: then say where it is. */
-	const sendFailed = (own: ComposeDraft, error: unknown, fallback: string) => {
+	const sendFailed = (
+		own: ComposeDraft,
+		error: unknown,
+		fallback: string,
+		// The same message pressed again is the same request (see SendAttempts), so
+		// that is safe, and tells what became of this one.
+		noAnswer = "The app got no answer, so it is not known whether the message was sent. Press Send again: it goes out only once.",
+	) => {
 		const answer = error instanceof ApiError ? error : null;
 		const message =
 			answer?.body.code === "idempotency_request_in_progress"
@@ -1174,9 +1180,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 				: (error instanceof Error ? error.message : null) || fallback;
 		if (own.requested && !(answer && answer.status < 500)) own.unanswered = true;
 		if (onScreen(own)) {
-			// No answer at all. The same message pressed again is the same request
-			// (see SendAttempts), so that is safe, and tells what became of this one.
-			const said = own.unanswered && !answer ? "The app got no answer, so it is not known whether the message was sent. Press Send again: it goes out only once." : message;
+			const said = own.unanswered && !answer ? noAnswer : message;
 			setError(said);
 			showToast({ kind: "error", message: said });
 			return;
@@ -1281,7 +1285,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 				isReply || isForward ? { reply_to_email_id: originalId, threaded_mode: isForward ? "forward" : "reply" } : {};
 			const send_at = sendAt.toISOString();
 			// As in useSendWithUndo: pressed again without an answer, it is the same request.
-			const { key, request } = scheduleAttempts.begin(JSON.stringify([mailboxId, outgoing, threading, send_at]), () => ({
+			const { key, request } = scheduleAttempts.begin(own, JSON.stringify([mailboxId, outgoing, threading, send_at]), () => ({
 				...outgoing,
 				...threading,
 				...(draftId ? { supersedes_draft_id: draftId } : {}),
@@ -1291,12 +1295,12 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			let notice: ReturnType<typeof repeatedSendNotice> = null;
 			try {
 				const result = await scheduleEmailMutation.mutateAsync({ mailboxId, email: request, idempotencyKey: key });
-				scheduleAttempts.end();
+				scheduleAttempts.end(own, key);
 				if (result.replayed) {
 					notice = repeatedSendNotice(await (api.getEmail(mailboxId, result.id) as Promise<Email>).catch(() => null));
 				}
 			} catch (error) {
-				scheduleAttempts.end(error);
+				scheduleAttempts.end(own, key, error);
 				throw error;
 			}
 
@@ -1309,7 +1313,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			showToast(notice ?? { kind: "success", message: `Scheduled for ${formatComposeDate(sendAt.toISOString())}` });
 			closeSent(own, row, onClose);
 		} catch (err: unknown) {
-			sendFailed(own, err, "Failed to schedule email.");
+			sendFailed(own, err, "Failed to schedule email.", "The app got no answer, so it is not known whether the message was scheduled. Look in Scheduled before you send it.");
 		} finally {
 			endSending(own);
 		}
@@ -1366,6 +1370,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			own.requested = true;
 			const { replaced } = await sendWithUndo({
 				mailboxId,
+				draft: own,
 				email: emailData,
 				...(isReply || isForward
 					? {

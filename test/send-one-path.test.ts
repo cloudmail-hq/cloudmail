@@ -238,10 +238,11 @@ it("says what became of a message that did not go out at once", async () => {
 for (const undo of [true, false]) {
 	it(`sends once when the answer is lost and Send is pressed again (undo ${undo ? "on" : "off"})`, async () => {
 		await mount(undo);
-		await pressUnanswered("<p>One</p>");
+		const draft = {};
+		await pressUnanswered("<p>One</p>", { draft });
 		expect(server.queue).toHaveLength(1);
-		// A late autosave gave the message a draft meanwhile: still the same message.
-		const result = await press("<p>One</p>", { supersedesDraftId: "late" });
+		// A late autosave gave the message a row meanwhile: still the same message.
+		const result = await press("<p>One</p>", { draft, supersedesDraftId: "late" });
 		expect(server.queue).toHaveLength(1);
 		expect(result).toEqual({ id: "q1", replaced: undefined });
 		// Its half minute is over, so with the delay on it goes out now too.

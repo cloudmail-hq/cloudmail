@@ -147,6 +147,8 @@ export function classifyResendResponse(status: number, name: string, message: st
 	if (status === 422 && name === "invalid_attachment") {
 		return { kind: "rejected", code: "E_RESEND_INVALID_ATTACHMENT", message: `Resend refused an attachment${detail}` };
 	}
+	// It gave up waiting for the request. The key makes another try safe.
+	if (status === 408) return { kind: "retry", retryAfterMs: ra };
 	if (status >= 400) {
 		return { kind: "rejected", code: "E_RESEND_REJECTED", message: `Resend refused the message (${status}${name ? `, ${name}` : ""})${detail}` };
 	}

@@ -2095,7 +2095,7 @@ export interface paths {
         put?: never;
         /**
          * Queue a message (also how Undo Send works)
-         * @description Same body as sending, plus exactly one of `send_at` or `delay_seconds`. `reply_to_email_id` derives threading server-side. Held for approval: an API token or OAuth app on a mailbox whose `agentSend.mode` is `approve` (the default), or one without `mail:send:auto` on an `auto` mailbox, gets 202 `{status:"pending_approval", approval_id, approval_url}` and nothing is sent until a person approves it. `draft_only` refuses with 403. Browser sessions are never held. A held message keeps its send time and is queued on approval. A queued message keeps one body, and delivery sends it as the HTML part with a plain-text part made from it. A `text` part you give is not kept.
+         * @description Same body as sending, plus exactly one of `send_at` or `delay_seconds`. `reply_to_email_id` derives threading server-side. Held for approval: an API token or OAuth app on a mailbox whose `agentSend.mode` is `approve` (the default), or one without `mail:send:auto` on an `auto` mailbox, gets 202 `{status:"pending_approval", approval_id, approval_url}` and nothing is sent until a person approves it. `draft_only` refuses with 403. Browser sessions are never held. A held message keeps its send time and is queued on approval. A queued message keeps one body, and delivery sends it as the HTML part with a plain-text part made from it. A `text` part you give is not kept. 409 `send_cancelled`: a repeat with the same `Idempotency-Key`, and the message was stopped meanwhile (undone, or cancelled); it is not sent.
          */
         post: operations["scheduleSend"];
         delete?: never;

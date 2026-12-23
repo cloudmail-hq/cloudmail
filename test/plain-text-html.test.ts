@@ -141,6 +141,15 @@ describe("htmlToEmailText", () => {
 		expect(htmlToEmailText('<ol start="2"><li><p>x</p><ul><li><p>y</p></li></ul></li><li><p>z</p></li></ol>')).toBe("2. x\n  - y\n3. z");
 	});
 
+	it("converts thousands of lists at once, and lists beside and inside each other", () => {
+		expect(htmlToEmailText("<ul><li>a</li></ul><ol><li>b<ul><li>c</li></ul></li></ol><UL><li>d</li></UL>")).toBe("- a\n\n1. b\n  - c\n\n- d");
+		const started = performance.now();
+		const text = htmlToEmailText("<ul><li>x</li></ul>".repeat(20_000));
+		expect(text.match(/- x/g)).toHaveLength(20_000);
+		// One at a time took more than ten seconds.
+		expect(performance.now() - started).toBeLessThan(3000);
+	});
+
 	it("keeps <br> line breaks and is empty for empty input", () => {
 		expect(htmlToEmailText("<p>a<br>b</p>")).toBe("a\nb");
 		expect(htmlToEmailText("")).toBe("");

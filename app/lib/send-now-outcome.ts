@@ -59,6 +59,10 @@ export function repeatedSendNotice(
 	if (email.folder_id === Folders.DRAFT) {
 		return { kind: "error", message: ["The message was not sent. It is in Drafts.", email.delivery_error].filter(Boolean).join(" "), durationMs: 0 };
 	}
+	// Moved on from Drafts since, to the bin for example.
+	if (email.delivery_status === "failed" || email.delivery_status === "bounced") {
+		return { kind: "error", message: ["The message did not arrive.", email.delivery_error].filter(Boolean).join(" "), durationMs: 0 };
+	}
 	if (email.delivery_status === "queued") return { kind: "warning", message: UNCONFIRMED_SEND_NOTICE, durationMs: 0 };
 	return { kind: "success", message: "Message sent." };
 }

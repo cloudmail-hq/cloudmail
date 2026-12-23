@@ -18,19 +18,26 @@ function refusedForGood(error: unknown): boolean {
 }
 
 export class SendAttempts<Request> {
-	#open: { message: string; key: string; request: Request } | null = null;
+	/** By draft: two drafts with the same words are two messages. */
+	#open = new Map<unknown, { message: string; key: string; request: Request }>();
 
 	/**
-	 * The request to make for `message`: the one already tried, when that send of
-	 * the same message has not been answered, else a new one.
+	 * The request to make for `message`, written in `draft`: the one already
+	 * tried, when that send of the same message has not been answered, else a new
+	 * one. Tell {@link end} its key.
 	 */
-	begin(message: string, make: () => Request): { key: string; request: Request } {
-		if (this.#open?.message !== message) this.#open = { message, key: crypto.randomUUID(), request: make() };
-		return this.#open;
+	begin(draft: unknown, message: string, make: () => Request): { key: string; request: Request } {
+		let open = this.#open.get(draft);
+		if (open?.message !== message) {
+			open = { message, key: crypto.randomUUID(), request: make() };
+			this.#open.set(draft, open);
+		}
+		return open;
 	}
 
-	/** The send was answered, or failed with `error`. Without a clear answer it stays open. */
-	end(error?: unknown): void {
-		if (error === undefined || refusedForGood(error)) this.#open = null;
+	/** That send was answered, or failed with `error`. Without a clear answer it stays open. */
+	end(draft: unknown, key: string, error?: unknown): void {
+		if (this.#open.get(draft)?.key !== key) return;
+		if (error === undefined || refusedForGood(error)) this.#open.delete(draft);
 	}
 }

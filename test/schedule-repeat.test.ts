@@ -14,13 +14,19 @@ import {
 	completeIdempotent,
 	releaseIdempotent,
 } from "../workers/lib/idempotency-store";
+import { sendRejectionFor } from "../workers/lib/email-helpers";
 import { ADMIN, SUPPORT, as, json, makeHarness } from "./fixtures/ai-gateway/harness";
+
+vi.mock("../workers/lib/email-helpers", async (original) => {
+	const real = await original<typeof import("../workers/lib/email-helpers")>();
+	return { ...real, sendRejectionFor: vi.fn(real.sendRejectionFor) };
+});
 
 const URL = `/api/v1/mailboxes/${encodeURIComponent(SUPPORT)}/scheduled-sends`;
 const HOUR = 3_600_000;
 
 let h: ReturnType<typeof makeHarness>;
-let rows: Map<string, { sendAt: string; queuedAt: number }>;
+let rows: Map<string, { sendAt: string; queuedAt: number; stopped?: boolean }>;
 let failing: Set<string>;
 let destroyed: string[];
 
@@ -86,6 +92,33 @@ it("queues one message for one key, also when the first request was cut off befo
 	expect(await json(again)).toMatchObject({ id, send_at, status: "scheduled", superseded_draft: true });
 	expect(rows.size).toBe(1);
 	expect(destroyed).toEqual(["d1", "d1"]);
+});
+
+/** Queue once, with the answer lost; then `change` something, and repeat it three minutes later. */
+async function repeatAfter(change: (id: string) => void) {
+	failing.add("idempotencyComplete");
+	const { id } = (await json(await queue("k1"))) as { id: string };
+	change(id);
+	vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3 * 60_000 });
+	const again = await queue("k1");
+	vi.useRealTimers();
+	return { id, again };
+}
+
+it("a message that was stopped meanwhile is not sent after all by a repeat of its request", async () => {
+	const { again } = await repeatAfter((id) => rows.set(id, { sendAt: "", queuedAt: Date.now(), stopped: true }));
+	expect(again.status).toBe(409);
+	expect(await json(again)).toMatchObject({ code: "send_cancelled" });
+	expect(rows.size).toBe(1);
+});
+
+it("a repeat finds its message before the checks of a new one, which may have changed", async () => {
+	const refuse = { status: 400, body: { error: "This domain can't send now." } } as never;
+	const { id, again } = await repeatAfter(() => vi.mocked(sendRejectionFor).mockResolvedValueOnce(refuse));
+	expect(again.status).toBe(201);
+	expect(await json(again)).toMatchObject({ id });
+	// A new message does meet them.
+	expect((await queue("k2")).status).toBe(400);
 });
 
 it("queues again for another key, another message, no key, or the same key a day later", async () => {

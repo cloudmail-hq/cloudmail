@@ -6,7 +6,7 @@
 
 import { useState } from "react";
 import { MailWarning } from "lucide-react";
-import FailedSendsNotice, { FailedSendRow } from "~/components/mail/FailedSendsNotice";
+import FailedSendsNotice, { FailedSendRow, LoadAgain } from "~/components/mail/FailedSendsNotice";
 import UnconfirmedSendsNotice, { UnconfirmedSendRow } from "~/components/mail/UnconfirmedSendsNotice";
 import { useFailedSends, useUnconfirmedSends } from "~/queries/scheduled-sends";
 
@@ -36,8 +36,10 @@ export function bothHeadline(failed: number, unconfirmed: number): string {
 }
 
 function Both({ mailboxId, failed, unconfirmed, onDismissed }: Props) {
-	const refused = useFailedSends(mailboxId, failed).data ?? [];
-	const unclear = useUnconfirmedSends(mailboxId, unconfirmed).data ?? [];
+	const refusedList = useFailedSends(mailboxId, failed);
+	const unclearList = useUnconfirmedSends(mailboxId, unconfirmed);
+	const refused = refusedList.data ?? [];
+	const unclear = unclearList.data ?? [];
 	const [open, setOpen] = useState(false);
 
 	return (
@@ -53,12 +55,14 @@ function Both({ mailboxId, failed, unconfirmed, onDismissed }: Props) {
 				<div className="mt-2 max-h-[50vh] space-y-3 overflow-y-auto">
 					<section className="space-y-2">
 						<h2 className="text-xs font-semibold">Not sent. In Drafts.</h2>
+						{refusedList.isError && refused.length === 0 && <LoadAgain loading={refusedList.isFetching} onClick={() => void refusedList.refetch()} />}
 						{refused.map((send) => (
 							<FailedSendRow key={send.email_id} mailboxId={mailboxId} send={send} onDismissed={onDismissed} />
 						))}
 					</section>
 					<section className="space-y-2 border-t border-border pt-2">
 						<h2 className="text-xs font-semibold">We don't know if these were sent. Check with the recipients before you send them again.</h2>
+						{unclearList.isError && unclear.length === 0 && <LoadAgain loading={unclearList.isFetching} onClick={() => void unclearList.refetch()} />}
 						{unclear.map((send) => (
 							<UnconfirmedSendRow key={send.email_id} mailboxId={mailboxId} send={send} showSubject />
 						))}

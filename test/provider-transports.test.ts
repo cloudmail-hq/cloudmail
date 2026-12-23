@@ -438,6 +438,8 @@ describe("Resend classification, retry and idempotency", () => {
 		expect(classifyResendResponse(401, "validation_error", "", null)).toMatchObject({ kind: "rejected", code: "E_RESEND_INVALID_KEY" });
 		expect(classifyResendResponse(403, "validation_error", "domain not verified", null)).toMatchObject({ kind: "rejected", code: "E_RESEND_FORBIDDEN" });
 		expect(classifyResendResponse(422, "invalid_attachment", "", null)).toMatchObject({ kind: "rejected", code: "E_RESEND_INVALID_ATTACHMENT" });
+		// It gave up waiting for the request: tried again, and not known if that goes on.
+		expect(classifyResendResponse(408, "", "", null)).toMatchObject({ kind: "retry" });
 		expect(classifyResendResponse(422, "missing_required_field", "", null)).toMatchObject({ kind: "rejected", code: "E_RESEND_REJECTED" });
 		expect(classifySendFailure(new ProviderSendError("E_RESEND_REJECTED", "x", "resend", "t"))).toBe("rejected");
 	});
