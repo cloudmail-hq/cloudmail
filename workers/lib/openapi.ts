@@ -1425,7 +1425,10 @@ const schemas: Record<string, SchemaObject> = {
 		{
 			email_id: str(),
 			send_at: str(),
-			status: strEnum(["pending", "sent", "failed"]),
+			status: strEnum(["pending", "sending", "sent", "failed", "unconfirmed"], {
+				description:
+					"`unconfirmed`: the mail provider gave no clear answer, so it is not known whether the message was sent. It is not sent again automatically; a person decides in the app.",
+			}),
 			attempts: int(),
 			last_error: nullable(str()),
 			subject: nullable(str()),
@@ -2219,6 +2222,9 @@ const PATH_PARAM_DESCRIPTIONS: Record<string, string> = {
 	briefId: "Brief id, from GET /api/v1/me/brief.",
 	domain: "Sending domain, e.g. example.com.",
 };
+
+const UNCONFIRMED_PERSON =
+	" Only a signed-in person who may send from the mailbox: an API token or connected app gets 403 `person_required`, so that a message of unknown outcome is never sent again by a program.";
 
 const q = (name: string, schema: SchemaObject, description?: string): ParameterObject => ({
 	name,
@@ -4669,6 +4675,13 @@ const routes: RouteDef[] = [
 		tag: "Scheduled sends",
 		summary: "Queued outbound messages",
 		capability: ["read"],
+		query: [
+			q(
+				"status",
+				strEnum(["unconfirmed"]),
+				"`unconfirmed`: only sends whose outcome is not known and that have had no delivery verdict since (at most 100, newest first). Omit for every entry.",
+			),
+		],
 		responses: { 200: json(arr(ref("ScheduledSend"))) },
 	},
 	{
@@ -4722,9 +4735,39 @@ const routes: RouteDef[] = [
 		operationId: "sendScheduledNow",
 		tag: "Scheduled sends",
 		summary: "Send a queued message immediately",
+		description:
+			"409: the message is already being sent or has gone. 503: over the send cap, it stays queued. 502: delivery failed (it is retried, or saved to Drafts), or with `code: send_unconfirmed` the provider gave no clear answer: the message may have been sent, so do not send it again automatically.",
 		capability: SEND,
 		responses: { 200: json(ref("Status")) },
-		errors: [409, 503],
+		errors: [409, 502, 503],
+	},
+	{
+		method: "POST",
+		path: `${MB}/scheduled-sends/:emailId/send-again`,
+		operationId: "sendUnconfirmedAgain",
+		tag: "Scheduled sends",
+		summary: "Send an unconfirmed message once more (signed-in person)",
+		description:
+			"For a message whose status is `unconfirmed` and that has had no delivery verdict since. `attempts` is the entry's `attempts` as listed: the stored message is sent again as it is, once, and any other request made from the same listing answers 409 `already_handled`. 502 `send_unconfirmed`: no clear answer again. 502 `send_refused`: the provider refused, nothing was sent, the message is still unconfirmed." +
+			UNCONFIRMED_PERSON,
+		capability: SEND,
+		body: obj({ attempts: int({ minimum: 0, description: "The entry's `attempts` as listed." }) }, ["attempts"], { additionalProperties: false }),
+		responses: { 200: json(ref("Status")) },
+		errors: [409, 502, 503],
+	},
+	{
+		method: "POST",
+		path: `${MB}/scheduled-sends/:emailId/mark-sent`,
+		operationId: "markUnconfirmedSent",
+		tag: "Scheduled sends",
+		summary: "Record that an unconfirmed message did arrive (signed-in person)",
+		description:
+			"For a message whose status is `unconfirmed`. It becomes `sent`. `attempts` is the entry's `attempts` as listed; 409 `already_handled` when someone has acted on it since." +
+			UNCONFIRMED_PERSON,
+		capability: SEND,
+		body: obj({ attempts: int({ minimum: 0, description: "The entry's `attempts` as listed." }) }, ["attempts"], { additionalProperties: false }),
+		responses: { 200: json(ref("Status")) },
+		errors: [409],
 	},
 
 	// ---- Senders

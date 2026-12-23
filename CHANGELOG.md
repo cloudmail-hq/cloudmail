@@ -28,6 +28,18 @@ a change to what a licence covers.
 
 ## Unreleased
 
+### Added
+
+- **A notice when it is not known whether a message was sent.** If the mail
+  service gives no clear answer, a scheduled message, or one sent after the undo
+  delay, is no longer sent again by itself: it could arrive twice. The mailbox
+  says "We don't know if this message was sent" and offers "Send again" and "It
+  was sent". Older messages that never got an answer show it too.
+- Webhooks: a new event, `message.delivery_unconfirmed`, for these messages.
+  Don't send again automatically when you get it. An endpoint hears it only after
+  you add it. Webhook settings point out the endpoints that listen for failed
+  sends but not for this one, with a button that adds it.
+
 ### Fixed
 
 - Pressing Send while the message was still being saved as a draft could leave
@@ -54,6 +66,9 @@ a change to what a licence covers.
   mailbox's timer got stuck.
 - A scheduled message found more than a day after its time is moved to Drafts
   with a note instead of being sent late.
+- Resend and Amazon SES: a bounce reported before the send had finished is no
+  longer shown as sent. When Resend doesn't answer and then refuses a second
+  try, the message counts as unknown, not as not sent.
 
 ## 1.33.1 - 2026-12-23
 

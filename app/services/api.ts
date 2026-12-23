@@ -1513,6 +1513,27 @@ const api = {
 			`/api/v1/mailboxes/${mailboxId}/scheduled-sends/${emailId}/send-now`,
 			{},
 		),
+	/**
+	 * The two answers to "we don't know if this message was sent". Both end
+	 * the notice; 409 means someone else (another device, a second click) got
+	 * there first.
+	 */
+	/** `attempts`: the count the notice showed, so a second request from the same view loses. */
+	sendUnconfirmedAgain: (mailboxId: string, emailId: string, attempts: number) =>
+		post<{ status: string }>(
+			`/api/v1/mailboxes/${mailboxId}/scheduled-sends/${emailId}/send-again`,
+			{ attempts },
+		),
+	markUnconfirmedSent: (mailboxId: string, emailId: string, attempts: number) =>
+		post<{ status: string }>(
+			`/api/v1/mailboxes/${mailboxId}/scheduled-sends/${emailId}/mark-sent`,
+			{ attempts },
+		),
+	/** Only the sends still waiting for a person; a short list, unlike the full schedule history. */
+	listUnconfirmedSends: (mailboxId: string, opts?: { signal?: AbortSignal }) =>
+		get<ScheduledSend[]>(`/api/v1/mailboxes/${mailboxId}/scheduled-sends?status=unconfirmed`, {
+			signal: opts?.signal,
+		}),
 
 	// Bulk actions
 	/**
@@ -1579,6 +1600,8 @@ const api = {
 			version: number;
 			inboxUnread: number;
 			inboxUnreadHighPriority: number;
+			/** Sends with no clear answer that nobody has dealt with yet. Absent from an older server. */
+			sendsUnconfirmed?: number;
 		}>(`/api/v1/mailboxes/${mailboxId}/state`),
 
 	// Filter rules. Applied as mail arrives, so ordering is meaningful and the

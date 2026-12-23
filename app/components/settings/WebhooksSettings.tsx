@@ -55,9 +55,12 @@ import { ApiError } from "~/services/api";
 import type { WebhookDelivery, WebhookEndpoint, WebhookInput } from "~/services/webhooks-api";
 import { retryToast } from "./webhook-retry-toast";
 import {
+	UNCONFIRMED_EVENT_HINT,
 	WEBHOOK_EVENT_LABELS,
 	WEBHOOK_EVENT_TYPES,
+	lacksUnconfirmedEvent,
 	validateWebhookUrl,
+	withUnconfirmedEvent,
 	type WebhookEventType,
 } from "shared/webhooks";
 import {
@@ -273,6 +276,15 @@ function WebhookRow({
 		}
 	}
 
+	async function addUnconfirmedEvent() {
+		try {
+			await update.mutateAsync({ id: hook.id, patch: { events: withUnconfirmedEvent(hook.events) } });
+			toast.success("Event added");
+		} catch (e) {
+			toast.error(errorMessage(e, "Couldn't add the event."));
+		}
+	}
+
 	const pills = (
 		<>
 			{hook.enabled ? (
@@ -324,6 +336,20 @@ function WebhookRow({
 							<li className="whitespace-nowrap">Last success {formatRelativeTime(hook.lastSuccessAt)}</li>
 						) : null}
 					</ul>
+					{lacksUnconfirmedEvent(hook.events) ? (
+						<p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-secondary">
+							<span>{UNCONFIRMED_EVENT_HINT}</span>
+							<button
+								type="button"
+								onClick={() => void addUnconfirmedEvent()}
+								disabled={update.isPending}
+								className="inline-flex items-center gap-1 rounded-[6px] font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet/50 disabled:opacity-60 max-sm:min-h-11"
+							>
+								{update.isPending ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Plus size={12} aria-hidden />}
+								Add "{WEBHOOK_EVENT_LABELS["message.delivery_unconfirmed"].label}"
+							</button>
+						</p>
+					) : null}
 					{hook.disabledReason ? (
 						<p className="mt-2 flex items-start gap-1.5 text-xs text-warning-text">
 							<AlertTriangle size={13} className="mt-px shrink-0" aria-hidden />

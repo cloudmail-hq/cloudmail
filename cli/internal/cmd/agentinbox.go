@@ -239,7 +239,8 @@ func agentInboxColumns() []output.Column {
 func newEventsCommand(a *App) *cobra.Command {
 	c := group("events", "The realtime event stream", `
 Events are the same JSON payloads webhooks receive (message.received, message.sent,
-message.delivery_failed, message.bounced, message.opened, message.clicked), pushed
+message.delivery_failed, message.delivery_unconfirmed, message.bounced, message.opened,
+message.clicked), pushed
 over a WebSocket as they happen. Only mailboxes you can read are delivered, and the
 token needs mail:read. Events are kept for 24 hours; --since <id> replays what you
 missed.`,

@@ -173,8 +173,10 @@ curl -i "{{BASE_URL}}/api/v1/mailboxes/support@example.com/state" \
 ```
 
 ```json
-{ "version": 1841, "inboxUnread": 3, "inboxUnreadHighPriority": 1 }
+{ "version": 1841, "inboxUnread": 3, "inboxUnreadHighPriority": 1, "sendsUnconfirmed": 0 }
 ```
+
+`sendsUnconfirmed` counts sends from this mailbox whose outcome is not known and that nobody has dealt with yet; see [Sending mail](/docs/guides/sending-mail).
 
 `version` goes up on every write to the mailbox's messages: new mail, a send, a move, a read flag. Keep the last value you saw. When it changes, fetch the lists you care about again.
 
@@ -183,7 +185,7 @@ The response carries an `ETag`. Send it back as `If-None-Match` and an unchanged
 ```bash
 curl -i "{{BASE_URL}}/api/v1/mailboxes/support@example.com/state" \
   -H "Authorization: Bearer $CLOUDMAIL_TOKEN" \
-  -H 'If-None-Match: W/"s1841-3-1"'
+  -H 'If-None-Match: W/"s1841-3-1-0"'
 ```
 
 Polling counts against the API rate limit; see [Rate limits](/docs/rate-limits). If you want to be told about new mail instead of asking, use [Webhooks](/docs/guides/webhooks) or the [realtime event stream](/docs/guides/realtime-events).

@@ -25,6 +25,7 @@ import { announce, errorMessage, showToast } from "~/lib/toast";
 import { draftSent, endSending, newestDraft, startSending } from "~/lib/draft-rows";
 import { assertStillDraft, draftReadError, useEditDraft } from "~/hooks/useEditDraft";
 import { CONFIRM_DELETE_FOREVER, confirmAction } from "~/lib/confirm";
+import UnconfirmedSendsNotice from "~/components/mail/UnconfirmedSendsNotice";
 import { deliveryNotice } from "~/lib/delivery-notice";
 import {
 	loadAttachmentsForSend,
@@ -1316,6 +1317,15 @@ export default function MessageView({
 			  Polite rather than assertive because it is describing what is already on
 			  screen, not interrupting with something new.
 			*/}
+			{/*
+			  A send with no clear answer from the provider: still `queued`, with
+			  the reason stored. The notice finds it among the mailbox's
+			  unconfirmed sends and offers "Send again" and "It was sent"; for a
+			  message that is not one of them it renders nothing.
+			*/}
+			{email.delivery_status === "queued" && email.delivery_error && (
+				<UnconfirmedSendsNotice mailboxId={mailboxId} count={1} emailId={email.id} />
+			)}
 			{deliveryStatus && deliveryBanner && (
 				<div
 					role="status"

@@ -163,6 +163,8 @@ export const OPERATIONS = {
 	scheduleSend: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/scheduled-sends" },
 	cancelScheduledSend: { method: "DELETE", path: "/api/v1/mailboxes/{mailboxId}/scheduled-sends/{emailId}" },
 	sendScheduledNow: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/scheduled-sends/{emailId}/send-now" },
+	sendUnconfirmedAgain: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/scheduled-sends/{emailId}/send-again" },
+	markUnconfirmedSent: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/scheduled-sends/{emailId}/mark-sent" },
 	listBlockedSenders: { method: "GET", path: "/api/v1/mailboxes/{mailboxId}/blocked-senders" },
 	blockSender: { method: "POST", path: "/api/v1/mailboxes/{mailboxId}/blocked-senders" },
 	unblockSender: { method: "DELETE", path: "/api/v1/mailboxes/{mailboxId}/blocked-senders/{blockId}" },

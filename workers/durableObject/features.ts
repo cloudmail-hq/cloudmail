@@ -27,8 +27,8 @@ import { buildOutgoingHeaders } from "../lib/email-helpers";
 import * as threading from "./threading";
 import { snippetSql } from "./derived";
 import { recomputeEngagement } from "./engagement";
-import { MISSED_SEND_ERROR, describeSendError } from "../../shared/send-errors";
-import { isUnconfirmedProviderError } from "../lib/provider-send";
+import { MISSED_SEND_ERROR } from "../../shared/send-errors";
+import { describeFailedSend, mayHaveBeenSent } from "../lib/provider-send";
 import { sendEmail } from "../email-sender";
 import { preSendOrThrow } from "../lib/pre-send";
 import { trackOutgoingHtml, trackingBaseUrl } from "../lib/tracking-send";
@@ -144,6 +144,8 @@ const SENDING_STALE_MS = 10 * 60 * 1000;
  */
 export const MISSED_SEND_MS = 24 * 60 * 60 * 1000;
 
+/** Starts the stored reason when a person's "Send again" was refused; the first attempt is still unknown. */
+export const SEND_AGAIN_REFUSED_PREFIX = "Sending it again was refused, so nothing more went out. It is still not known whether the first attempt was sent. The sending service answered:";
 
 // ── Labels ─────────────────────────────────────────────────────────
 
@@ -774,7 +776,12 @@ export async function processDueScheduledSends(
 		const retryAt = new Date(now.getTime() + RETRY_INTERVAL_MS).toISOString();
 		ctx.storage.transactionSync(() => {
 			for (const item of due) {
-				ctx.storage.sql.exec(`UPDATE scheduled_sends SET send_at = ? WHERE email_id = ?`, retryAt, item.email_id);
+				ctx.storage.sql.exec(
+					`UPDATE scheduled_sends SET send_at = ?1 WHERE email_id = ?2 AND status = 'pending' AND send_at <= ?3`,
+					retryAt,
+					item.email_id,
+					now.toISOString(),
+				);
 			}
 		});
 		console.log(`scheduled send held: licence required; ${due.length} message(s) retry at ${retryAt}`);
@@ -792,10 +799,13 @@ export async function processDueScheduledSends(
 			console.log(`scheduled send deferred: ${limitError}; retrying at ${retryAt}`);
 			ctx.storage.transactionSync(() => {
 				for (const item of due) {
+					// Only a message still waiting and due: Send now may have taken
+					// this one, or put it back for a later retry, while this run waited.
 					ctx.storage.sql.exec(
-						`UPDATE scheduled_sends SET send_at = ? WHERE email_id = ?`,
+						`UPDATE scheduled_sends SET send_at = ?1 WHERE email_id = ?2 AND status = 'pending' AND send_at <= ?3`,
 						retryAt,
 						item.email_id,
+						now.toISOString(),
 					);
 				}
 			});
@@ -804,7 +814,7 @@ export async function processDueScheduledSends(
 	}
 
 	for (const item of due) {
-		await attemptScheduledSend(ctx, env, item, { now });
+		await attemptScheduledSend(ctx, env, item, { now, dueBy: now });
 	}
 }
 
@@ -913,6 +923,9 @@ function settleStaleSendingClaims(ctx: DurableObjectState, now: Date): void {
 			.toArray()[0]?.delivery_status as string | null | undefined;
 		if (status == null || status === "queued") {
 			recordDelivery(ctx, email_id, { error: message, unconfirmed: true });
+		} else {
+			// The message already has its answer, so there is nothing left to ask a person.
+			settleUnconfirmedFromVerdict(ctx, email_id);
 		}
 		console.error(`scheduled send ${email_id} was left mid-delivery; marked unconfirmed.`);
 	}
@@ -938,12 +951,42 @@ async function attemptScheduledSend(
 	ctx: DurableObjectState,
 	env: Env,
 	item: { email_id: string; attempts: number },
-	options: { now?: Date } = {},
+	options: {
+		now?: Date;
+		/**
+		 * Take the message only if it is due by this time. The alarm passes the
+		 * time it listed its batch at: while it waited, Send now may have been
+		 * refused on this message and put it back for a later retry, and the
+		 * alarm's list is then out of date. Send now itself passes nothing: it
+		 * sends ahead of time on purpose.
+		 */
+		dueBy?: Date;
+		/**
+		 * A person asked for an unconfirmed message to be sent again
+		 * ({@link sendUnconfirmedAgain}). The claim is taken from `unconfirmed`
+		 * instead of `pending`, and a refusal puts the message back as
+		 * unconfirmed rather than in the retry queue: the first attempt's
+		 * outcome is still unknown, and the person is told about the refusal.
+		 */
+		again?: boolean;
+		/**
+		 * With `again`: the number of attempts the person's screen showed. The
+		 * claim is taken only if that is still the count, so a second request
+		 * made from the same view (a double click, another device) loses even
+		 * when the first one has already ended and left the message unconfirmed
+		 * once more.
+		 */
+		expectAttempts?: number;
+	} = {},
 ): Promise<
 	| { outcome: "sent" }
 	| { outcome: "vanished" }
 	| { outcome: "claimed-elsewhere" }
 	| { outcome: "failed"; error: string; exhausted: boolean }
+	/** The provider gave no clear answer. Settled; never retried by the app. */
+	| { outcome: "unconfirmed"; error: string }
+	/** `again` only: the provider refused the second try. Still unconfirmed. */
+	| { outcome: "refused"; error: string }
 > {
 	/**
 	 * Claim the row before doing anything external (Codex P1).
@@ -972,14 +1015,30 @@ async function attemptScheduledSend(
 	// time forward with it).
 	const wall = new Date();
 	const claimedAt = options.now && options.now > wall ? options.now : wall;
+	// The claim's own time, to the millisecond, is what later writes match on:
+	// "still sending" alone could be someone else's claim on the same message
+	// (a person pressing Send again after this attempt was given up on).
+	const stamp = claimedAt.toISOString();
+	// Sending again (`again`) is only for a message that still has no verdict,
+	// and only from the state the person saw (`expectAttempts`).
 	const claimed = ctx.storage.sql.exec(
 		`UPDATE scheduled_sends
 		    SET status = 'sending', send_at = ?2
-		  WHERE email_id = ?1 AND status = 'pending'`,
+		  WHERE email_id = ?1 AND status = ?4 AND (?3 IS NULL OR send_at <= ?3)
+		    AND (?5 IS NULL OR attempts = ?5)
+		    AND (?4 != 'unconfirmed' OR EXISTS (SELECT 1 FROM emails e WHERE e.id = ?1 AND e.delivery_status = 'queued'))`,
 		item.email_id,
-		claimedAt.toISOString(),
+		stamp,
+		options.dueBy ? options.dueBy.toISOString() : null,
+		options.again ? "unconfirmed" : "pending",
+		options.again && options.expectAttempts !== undefined ? options.expectAttempts : null,
 	);
 	if (claimed.rowsWritten === 0) return { outcome: "claimed-elsewhere" };
+	// The count as it stands now, not as the caller read it before waiting.
+	const attemptsSoFar =
+		(ctx.storage.sql.exec(`SELECT attempts FROM scheduled_sends WHERE email_id = ?`, item.email_id).toArray()[0] as
+			| { attempts: number }
+			| undefined)?.attempts ?? item.attempts;
 	// Arm the stale-claim deadline now: if the isolate ends during delivery,
 	// nothing after this point runs, and a Send now claim would otherwise wait
 	// until the message's original send time to be recovered.
@@ -1006,15 +1065,31 @@ async function attemptScheduledSend(
 		return { outcome: "vanished" };
 	}
 
+	let failure: unknown = null;
+	let threw = false;
+	let ownId: string | null = null;
 	try {
-		await deliverScheduledEmail(ctx, env, email);
+		ownId = await deliverScheduledEmail(ctx, env, email);
+	} catch (e) {
+		failure = e;
+		threw = true;
+	}
 
+	if (!threw) {
+		// Outside the `try` on purpose: the message has gone out. If recording
+		// that fails, the claim is left as it is and a later run settles it as
+		// unconfirmed; treating it as a failed send would queue a second copy.
 		ctx.storage.transactionSync(() => {
+			// From `unconfirmed` too: a slow delivery whose claim a later run had
+			// already settled turned out to be accepted, which is better news.
+			// That settlement counted this attempt already.
 			ctx.storage.sql.exec(
 				`UPDATE scheduled_sends
-				 SET status = 'sent', attempts = attempts + 1, last_error = NULL
-				 WHERE email_id = ?`,
+				    SET attempts = attempts + CASE WHEN status = 'sending' THEN 1 ELSE 0 END,
+				        status = 'sent', last_error = NULL
+				  WHERE email_id = ?1 AND status IN ('sending', 'unconfirmed') AND send_at = ?2`,
 				item.email_id,
+				stamp,
 			);
 			// The failure marks are cleared here, not only on the retry path: a
 			// message that failed twice and went out on the third attempt is
@@ -1030,6 +1105,9 @@ async function attemptScheduledSend(
 				item.email_id,
 			);
 		});
+		// What the provider reported about this very hand-over while its answer
+		// was still out: that is later news than "accepted".
+		if (ownId) settleFromLedger(ctx, item.email_id, ownId);
 		// Delivered mail is now in Sent: a reply in a thread with a reminder
 		// restarts its clock, exactly as an immediate send does in createEmail.
 		followups.onEmailStored(ctx, {
@@ -1041,52 +1119,132 @@ async function attemptScheduledSend(
 		// The alarm that drains the queue is re-armed by the caller.
 		queueSummaryAfterSend(ctx, email.id);
 		return { outcome: "sent" };
-	} catch (e) {
-		const message = describeSendError(e);
-		if (isUnconfirmedProviderError(e)) {
-			// SES or Resend may have sent it. A retry could deliver it twice, so the
-			// schedule stops here. The row moves to Sent, still `queued`, and the
-			// provider's events (matched by the `cm_send` tag, which is this row's
-			// id) settle the status.
-			ctx.storage.transactionSync(() => {
-				ctx.storage.sql.exec(
-					`UPDATE scheduled_sends SET status = 'unconfirmed', attempts = attempts + 1, last_error = ?1
-					  WHERE email_id = ?2`,
-					message.slice(0, 500),
-					item.email_id,
-				);
-				ctx.storage.sql.exec(
-					`UPDATE emails SET folder_id = ?1, read = 1, date = ?2 WHERE id = ?3`,
-					Folders.SENT,
-					new Date().toISOString(),
-					item.email_id,
-				);
-			});
-			recordDelivery(ctx, item.email_id, { error: message, unconfirmed: true });
-			console.error(`scheduled send ${item.email_id} unconfirmed; not retrying:`, message);
-			return { outcome: "failed", error: message, exhausted: true };
-		}
-		const attempts = item.attempts + 1;
-		const exhausted = attempts >= MAX_SEND_ATTEMPTS;
+	}
 
-		console.error(
-			`scheduled send failed for ${item.email_id} (attempt ${attempts}):`,
-			message,
-		);
-
+	const e = failure;
+	// Another attempt at this message was accepted while this one was failing
+	// (a slow first delivery that came through after a person had pressed
+	// Send again), or the provider has since reported it. That acceptance
+	// stands: this failure must not put the message back among the unknown.
+	//
+	// A reported bounce or rejection is an answer too, and nothing here is left
+	// to ask a person: the message was handed over, once, and did not arrive.
+	// Before the hand-over the status is empty, so a verdict can only be one
+	// that came during it.
+	const verdict = ctx.storage.sql
+		.exec(`SELECT delivery_status AS s FROM emails WHERE id = ?1 AND delivery_status IN ('sent', 'delivered', 'bounced', 'failed')`, item.email_id)
+		.toArray()[0]?.s as string | undefined;
+	if (verdict) {
+		let kept = false;
 		ctx.storage.transactionSync(() => {
+			const written = ctx.storage.sql.exec(
+				`UPDATE scheduled_sends SET status = ?3, last_error = CASE WHEN ?3 = 'failed' THEN last_error ELSE NULL END
+				  WHERE email_id = ?1 AND status = 'sending' AND send_at = ?2`,
+				item.email_id,
+				stamp,
+				verdict === "failed" ? "failed" : "sent",
+			);
+			kept = written.rowsWritten > 0;
+			if (!kept) return;
+			// When it was the provider's report that said so, the message is
+			// still in Scheduled. Only out of Scheduled: a folder the user chose
+			// since stands.
 			ctx.storage.sql.exec(
-				`UPDATE scheduled_sends
-				 SET attempts = ?1, last_error = ?2, status = ?3, send_at = ?4
-				 WHERE email_id = ?5`,
-				attempts,
+				`UPDATE emails SET folder_id = ?1, read = 1, date = ?2 WHERE id = ?3 AND folder_id = ?4`,
+				Folders.SENT,
+				new Date().toISOString(),
+				item.email_id,
+				Folders.SCHEDULED,
+			);
+		});
+		// Not "sent" for a bounce that was reported while a second try was under
+		// way: whether that one went out is not what the report is about.
+		if (!kept || verdict === "failed" || (options.again && verdict === "bounced")) return { outcome: "claimed-elsewhere" };
+		// As after an ordinary send: reminders on the conversation, and its summary.
+		followups.onEmailStored(ctx, { id: item.email_id, folder_id: Folders.SENT, thread_id: email.thread_id ?? null });
+		queueSummaryAfterSend(ctx, email.id);
+		return { outcome: "sent" };
+	}
+	// Unclear only when the provider was actually called and did not clearly
+	// refuse. An error from the preparation (an attachment that could not be
+	// loaded, a send rule, a suppressed recipient) is not a send, whatever its
+	// code, and is retried like any refusal.
+	const unclear = mayHaveBeenSent(e);
+	const message = describeFailedSend(e);
+
+	if (unclear) {
+		// It may have been sent. A retry could deliver it twice, so the
+		// schedule stops here and a person decides. The row moves to Sent,
+		// still `queued`. For SES and Resend the provider's events (matched by
+		// the `cm_send` tag, which is this row's id) settle the status.
+		let settled = false;
+		ctx.storage.transactionSync(() => {
+			const written = ctx.storage.sql.exec(
+				`UPDATE scheduled_sends SET status = 'unconfirmed', attempts = attempts + 1, last_error = ?1
+				  WHERE email_id = ?2 AND status = 'sending' AND send_at = ?3`,
 				message.slice(0, 500),
-				exhausted ? "failed" : "pending",
-				exhausted
-					? new Date().toISOString()
-					: new Date(Date.now() + attempts * RETRY_INTERVAL_MS).toISOString(),
+				item.email_id,
+				stamp,
+			);
+			// Already settled by a later run while this delivery was slow.
+			if (written.rowsWritten === 0) return;
+			settled = true;
+			ctx.storage.sql.exec(
+				`UPDATE emails SET folder_id = ?1, read = 1, date = ?2 WHERE id = ?3`,
+				Folders.SENT,
+				new Date().toISOString(),
 				item.email_id,
 			);
+		});
+		if (!settled) return { outcome: "claimed-elsewhere" };
+		recordDelivery(ctx, item.email_id, { error: message, unconfirmed: true });
+		console.error(`scheduled send ${item.email_id} unconfirmed; not retrying:`, message);
+		return { outcome: "unconfirmed", error: message };
+	}
+
+	if (options.again) {
+		// A clear refusal of the second try. Nothing new went out, and what
+		// became of the first try is still unknown: back to unconfirmed, with
+		// its earlier reason, for the person to decide again.
+		const back = ctx.storage.sql.exec(
+			`UPDATE scheduled_sends SET status = 'unconfirmed', attempts = attempts + 1, last_error = ?3
+			  WHERE email_id = ?1 AND status = 'sending' AND send_at = ?2`,
+			item.email_id,
+			stamp,
+			`${SEND_AGAIN_REFUSED_PREFIX} ${message}`.slice(0, 500),
+		);
+		if (back.rowsWritten === 0) return { outcome: "claimed-elsewhere" };
+		console.error(`scheduled send ${item.email_id}: sending again was refused:`, message);
+		return { outcome: "refused", error: message };
+	}
+
+	const attempts = attemptsSoFar + 1;
+	const exhausted = attempts >= MAX_SEND_ATTEMPTS;
+
+	console.error(
+		`scheduled send failed for ${item.email_id} (attempt ${attempts}):`,
+		message,
+	);
+
+	// Only while this attempt still holds its claim.
+	let recorded = false;
+	let lateRefusal = false;
+	ctx.storage.transactionSync(() => {
+		const written = ctx.storage.sql.exec(
+			`UPDATE scheduled_sends
+			 SET attempts = ?1, last_error = ?2, status = ?3, send_at = ?4
+			 WHERE email_id = ?5 AND status = 'sending' AND send_at = ?6`,
+			attempts,
+			message.slice(0, 500),
+			exhausted ? "failed" : "pending",
+			exhausted
+				? new Date().toISOString()
+				: new Date(Date.now() + attempts * RETRY_INTERVAL_MS).toISOString(),
+			item.email_id,
+			stamp,
+		);
+		if (written.rowsWritten > 0) {
+			recorded = true;
 			if (exhausted) {
 				ctx.storage.sql.exec(
 					`UPDATE emails
@@ -1097,23 +1255,62 @@ async function attemptScheduledSend(
 					item.email_id,
 				);
 			}
-		});
-		// The give-up is a delivery outcome like any other, so it goes in the
-		// ledger: the timeline shows it, and the webhook flush turns it into
-		// `message.delivery_failed`. Only on the final attempt; a retry pending
-		// is not a failure yet. Outside the transaction because it never throws.
-		if (exhausted) {
-			appendDeliveryEvent(ctx, {
-				emailId: item.email_id,
-				type: "failed",
-				source: "send",
-				errorCause: "internal",
-				errorDetail: message,
-				dedupeKey: `send:failed:${item.email_id}:${attempts}`,
-			});
+			return;
 		}
-		return { outcome: "failed", error: message, exhausted };
+		// This delivery was so slow that a later run settled its claim as
+		// unconfirmed, and nobody has acted on that yet (the claim time is
+		// unchanged). Now there is a clear answer: it was not sent. That is
+		// better than "we don't know", so it is recorded; it is not put back in
+		// the queue, since the message has been shown to a person as unconfirmed.
+		const late = ctx.storage.sql.exec(
+			`UPDATE scheduled_sends SET status = 'failed', last_error = ?1
+			  WHERE email_id = ?2 AND status = 'unconfirmed' AND send_at = ?3`,
+			message.slice(0, 500),
+			item.email_id,
+			stamp,
+		);
+		if (late.rowsWritten === 0) return;
+		lateRefusal = true;
+		// Out of Sent only: if the person has filed it elsewhere since, that stands.
+		ctx.storage.sql.exec(
+			`UPDATE emails SET delivery_status = 'failed', delivery_error = ?1 WHERE id = ?2`,
+			message.slice(0, DELIVERY_ERROR_MAX_LENGTH),
+			item.email_id,
+		);
+		ctx.storage.sql.exec(
+			`UPDATE emails SET folder_id = ?1 WHERE id = ?2 AND folder_id = ?3`,
+			Folders.DRAFT,
+			item.email_id,
+			Folders.SENT,
+		);
+	});
+	if (lateRefusal) {
+		appendDeliveryEvent(ctx, {
+			emailId: item.email_id,
+			type: "failed",
+			source: "send",
+			errorCause: "internal",
+			errorDetail: message,
+			dedupeKey: `send:failed:${item.email_id}:late`,
+		});
+		return { outcome: "failed", error: message, exhausted: true };
 	}
+	// The give-up is a delivery outcome like any other, so it goes in the
+	// ledger: the timeline shows it, and the webhook flush turns it into
+	// `message.delivery_failed`. Only on the final attempt; a retry pending
+	// is not a failure yet. Outside the transaction because it never throws.
+	if (!recorded) return { outcome: "claimed-elsewhere" };
+	if (exhausted) {
+		appendDeliveryEvent(ctx, {
+			emailId: item.email_id,
+			type: "failed",
+			source: "send",
+			errorCause: "internal",
+			errorDetail: message,
+			dedupeKey: `send:failed:${item.email_id}:${attempts}`,
+		});
+	}
+	return { outcome: "failed", error: message, exhausted };
 }
 
 /**
@@ -1147,6 +1344,8 @@ export async function sendScheduledSendNow(
 	| { status: "already"; current: string }
 	| { status: "deferred"; error: string }
 	| { status: "failed"; error: string; exhausted: boolean }
+	/** The provider gave no clear answer: it may have gone out. Not retried. */
+	| { status: "unconfirmed"; error: string }
 	| null
 > {
 	const row = ctx.storage.sql
@@ -1195,7 +1394,179 @@ export async function sendScheduledSendNow(
 		if (!current) return null;
 		return { status: "already", current: current.status };
 	}
+	if (result.outcome === "unconfirmed") return { status: "unconfirmed", error: result.error };
+	// `refused` belongs to sending again and cannot come back from here.
+	if (result.outcome === "refused") return { status: "failed", error: result.error, exhausted: false };
 	return { status: "failed", error: result.error, exhausted: result.exhausted };
+}
+
+// ── Sends whose outcome is not known ───────────────────────────────
+
+/**
+ * How many of this mailbox's sends ended without a clear answer and are
+ * still waiting for a person to decide. Part of the `/state` poll, so it is
+ * one indexed count.
+ */
+export function countUnconfirmedSends(ctx: DurableObjectState): number {
+	try {
+		const row = ctx.storage.sql
+			.exec(
+				`SELECT COUNT(*) AS n FROM scheduled_sends s
+				   JOIN emails e ON e.id = s.email_id
+				  WHERE s.status = 'unconfirmed' AND e.delivery_status = 'queued'`,
+			)
+			.toArray()[0] as { n: number } | undefined;
+		return Number(row?.n ?? 0);
+	} catch {
+		return 0;
+	}
+}
+
+/** Most the notice lists at once; the count says how many there are. */
+export const UNCONFIRMED_LIST_LIMIT = 100;
+
+/**
+ * The sends the count is about, newest first: unconfirmed, and still with no
+ * verdict on the message itself. A send the provider has since reported as
+ * delivered or bounced is no longer unknown, whatever its schedule row says.
+ */
+export function listUnconfirmedSends(ctx: DurableObjectState) {
+	return ctx.storage.sql
+		.exec(
+			`SELECT s.email_id, s.send_at, s.status, s.attempts, s.last_error,
+				e.subject, e.sender, e.recipient, e.cc, e.bcc,
+				${snippetSql("e")} AS snippet
+			 FROM scheduled_sends s
+			 JOIN emails e ON e.id = s.email_id
+			 WHERE s.status = 'unconfirmed' AND e.delivery_status = 'queued'
+			 ORDER BY s.send_at DESC
+			 LIMIT ?1`,
+			UNCONFIRMED_LIST_LIMIT,
+		)
+		.toArray() as Record<string, unknown>[];
+}
+
+/**
+ * A verdict has arrived for a message whose send was unconfirmed (the
+ * provider reported it delivered, bounced or failed). The schedule row
+ * follows, so the list an API client reads agrees with the message. Called
+ * wherever a verdict is written; the count and the "Send again" claim check
+ * the message itself and do not depend on this having run.
+ */
+export function settleUnconfirmedFromVerdict(ctx: DurableObjectState, emailId: string): void {
+	try {
+		ctx.storage.sql.exec(
+			`UPDATE scheduled_sends
+			    SET status = CASE WHEN (SELECT delivery_status FROM emails WHERE id = ?1) = 'failed' THEN 'failed' ELSE 'sent' END
+			  WHERE email_id = ?1 AND status = 'unconfirmed'
+			    AND (SELECT delivery_status FROM emails WHERE id = ?1) IN ('sent', 'delivered', 'bounced', 'failed')`,
+			emailId,
+		);
+	} catch (e) {
+		console.error("settling an unconfirmed send from its verdict failed:", (e as Error).message);
+	}
+}
+
+/**
+ * Send an unconfirmed message once more, because a person said so.
+ *
+ * Exactly once, however often it is asked: the claim is one statement that
+ * only moves a row out of `unconfirmed`, so of two requests at the same
+ * moment (a double click, two devices) the first sends and the second is
+ * told it is already being dealt with. The stored message goes out as it is.
+ *
+ * If the answer is unclear again the message is unconfirmed again; if the
+ * provider refuses, nothing went out and it stays unconfirmed.
+ */
+export async function sendUnconfirmedAgain(
+	ctx: DurableObjectState,
+	env: Env,
+	emailId: string,
+	options: {
+		checkRateLimit?: () => Promise<string | null>;
+		licenceLocked?: (env: Env) => Promise<boolean>;
+		/** The attempt count the person's screen showed; see `attemptScheduledSend`. */
+		expectAttempts?: number;
+	} = {},
+): Promise<
+	| { status: "sent" }
+	| { status: "already"; current: string }
+	| { status: "deferred"; error: string }
+	| { status: "unconfirmed"; error: string }
+	| { status: "refused"; error: string }
+	| null
+> {
+	const read = () =>
+		ctx.storage.sql.exec(`SELECT status, attempts FROM scheduled_sends WHERE email_id = ?`, emailId).toArray()[0] as
+			| { status: string; attempts: number }
+			| undefined;
+	// A verdict may have arrived since the notice was drawn.
+	settleUnconfirmedFromVerdict(ctx, emailId);
+	const row = read();
+	if (!row) return null;
+	if (row.status !== "unconfirmed") return { status: "already", current: row.status };
+	// Someone has acted on it since this person's screen was drawn.
+	if (options.expectAttempts !== undefined && row.attempts !== options.expectAttempts) {
+		return { status: "already", current: row.status };
+	}
+
+	if (await (options.licenceLocked ?? backgroundLocked)(env)) {
+		return { status: "deferred", error: "This deployment needs an active licence." };
+	}
+	if (options.checkRateLimit) {
+		const limitError = await options.checkRateLimit();
+		if (limitError) return { status: "deferred", error: limitError };
+	}
+
+	const result = await attemptScheduledSend(
+		ctx,
+		env,
+		{ email_id: emailId, attempts: row.attempts },
+		{ again: true, expectAttempts: options.expectAttempts ?? row.attempts },
+	);
+	if (result.outcome === "vanished") return null;
+	if (result.outcome === "sent") return { status: "sent" };
+	if (result.outcome === "unconfirmed") return { status: "unconfirmed", error: result.error };
+	if (result.outcome === "refused") return { status: "refused", error: result.error };
+	// Someone else got there first: another "Send again", or "It was sent".
+	return { status: "already", current: read()?.status ?? "sent" };
+}
+
+/**
+ * A person says an unconfirmed message did arrive. Recorded as sent; the
+ * notice ends. Only from `unconfirmed`, so it cannot overtake a "Send again"
+ * that is in flight.
+ */
+export function markUnconfirmedSent(
+	ctx: DurableObjectState,
+	emailId: string,
+	expectAttempts?: number,
+): { status: "sent" } | { status: "already"; current: string } | null {
+	let outcome: { status: "sent" } | { status: "already"; current: string } | null = null;
+	settleUnconfirmedFromVerdict(ctx, emailId);
+	ctx.storage.transactionSync(() => {
+		const written = ctx.storage.sql.exec(
+			`UPDATE scheduled_sends SET status = 'sent', last_error = NULL
+			  WHERE email_id = ?1 AND status = 'unconfirmed' AND (?2 IS NULL OR attempts = ?2)`,
+			emailId,
+			expectAttempts ?? null,
+		);
+		if (written.rowsWritten === 0) {
+			const row = ctx.storage.sql.exec(`SELECT status FROM scheduled_sends WHERE email_id = ?`, emailId).toArray()[0] as
+				| { status: string }
+				| undefined;
+			outcome = row ? { status: "already", current: row.status } : null;
+			return;
+		}
+		// Only the "not known" mark is lifted. A verdict that has arrived since
+		// (delivered, bounced) is the better information and stays.
+		ctx.storage.sql.exec(
+			`UPDATE emails SET delivery_status = 'sent', delivery_error = NULL WHERE id = ?1 AND delivery_status = 'queued'`,
+			emailId,
+		);
+		outcome = { status: "sent" };
+	});
+	return outcome;
 }
 
 /**
@@ -1416,8 +1787,13 @@ export function recordDelivery(
 		const ownId = outcome.providerId?.trim() || null;
 		if (providerId) {
 			ctx.storage.sql.exec(
+				// A report can be faster than this answer, and carry the Message-ID the
+				// recipient sees. Resend's answer has none, only its own id, so that
+				// one stays. (The id minted here starts with the row's own.)
 				`UPDATE emails
-				    SET message_id = ?1, delivery_status = 'sent', delivery_error = NULL,
+				    SET message_id = CASE WHEN provider_message_id = ?3 AND instr(message_id, '@') > 0
+				                           AND ltrim(message_id, '<') NOT LIKE ?2 || '@%' THEN message_id ELSE ?1 END,
+				        delivery_status = 'sent', delivery_error = NULL,
 				        provider_message_id = COALESCE(?3, provider_message_id)
 				  WHERE id = ?2`,
 				providerId,
@@ -1436,6 +1812,7 @@ export function recordDelivery(
 				source: "send",
 				providerMessageId: ownId ?? providerId,
 			});
+			if (ownId) settleFromLedger(ctx, emailId, ownId);
 			return;
 		}
 		if (outcome.error && outcome.unconfirmed) {
@@ -1645,6 +2022,7 @@ export function recomputeDeliveryStatus(
 				emailId,
 			);
 		}
+		settleUnconfirmedFromVerdict(ctx, emailId);
 	} catch (e) {
 		console.error(
 			"recomputeDeliveryStatus failed for",
@@ -1799,14 +2177,20 @@ function findRowForProviderEvent(
 	const tag = event.sendTag?.trim();
 	if (tag && /^[A-Za-z0-9_-]{1,64}$/.test(tag)) {
 		// Only a row this mailbox sent (it has a send-side ledger event or sits in
-		// Sent), never an inbound message whose id happens to match.
+		// Sent), never an inbound message whose id happens to match. A scheduled
+		// send that is being handed over right now is one too: it is still in
+		// Scheduled with nothing in the ledger, and the provider can report it
+		// before its answer to the hand-over is back. Dropping that report would
+		// leave an accepted message looking unknown.
 		const row = ctx.storage.sql
 			.exec(
 				`SELECT e.id AS id, e.provider_message_id AS provider_message_id, e.delivery_status AS delivery_status
 				   FROM emails e
 				  WHERE e.id = ?1
-				    AND (e.folder_id = ?2 OR EXISTS (
-				          SELECT 1 FROM delivery_events de WHERE de.email_id = e.id AND de.source = 'send'))`,
+				    AND (e.folder_id = ?2
+				         OR EXISTS (SELECT 1 FROM delivery_events de WHERE de.email_id = e.id AND de.source = 'send')
+				         OR EXISTS (SELECT 1 FROM scheduled_sends s
+				                     WHERE s.email_id = e.id AND s.status IN ('sending', 'unconfirmed')))`,
 				tag,
 				Folders.SENT,
 			)
@@ -1897,18 +2281,24 @@ export function applyProviderEvents(
 /**
  * The coarse status from the ledger: the latest terminal event wins (bounced
  * stays `bounced`, which the UI tells apart from `failed`); with none, a
- * provider-confirmed `sent` moves a `queued` (or unconfirmed) row to `sent`.
+ * provider-confirmed `sent` moves a `queued` (or unconfirmed) row to `sent`. A
+ * complaint does too: only someone who got the message can complain about it.
+ *
+ * `providerId`: count only reports about that hand-over, not those about an
+ * earlier attempt at the same message.
  */
-function settleFromLedger(ctx: DurableObjectState, emailId: string): void {
+function settleFromLedger(ctx: DurableObjectState, emailId: string, providerId: string | null = null): void {
 	const placeholders = TERMINAL_EVENT_TYPES.map((_, i) => `?${i + 2}`).join(",");
 	const latest = ctx.storage.sql
 		.exec(
 			`SELECT event_type, error_detail FROM delivery_events
 			  WHERE email_id = ?1 AND event_type IN (${placeholders})
+			    AND (?${TERMINAL_EVENT_TYPES.length + 2} IS NULL OR (source <> 'send' AND provider_message_id = ?${TERMINAL_EVENT_TYPES.length + 2}))
 			  ORDER BY occurred_at DESC, CASE event_type WHEN 'delivered' THEN 1 ELSE 0 END ASC, id DESC
 			  LIMIT 1`,
 			emailId,
 			...TERMINAL_EVENT_TYPES,
+			providerId,
 		)
 		.toArray()[0] as { event_type: string; error_detail: string | null } | undefined;
 	if (latest) {
@@ -1926,11 +2316,12 @@ function settleFromLedger(ctx: DurableObjectState, emailId: string): void {
 				emailId,
 			);
 		}
+		settleUnconfirmedFromVerdict(ctx, emailId);
 		return;
 	}
 	const sent = ctx.storage.sql
 		.exec(
-			`SELECT 1 AS x FROM delivery_events WHERE email_id = ?1 AND event_type IN ('sent', 'soft_bounced') AND source <> 'send' LIMIT 1`,
+			`SELECT 1 AS x FROM delivery_events WHERE email_id = ?1 AND event_type IN ('sent', 'soft_bounced', 'complained') AND source <> 'send' LIMIT 1`,
 			emailId,
 		)
 		.toArray().length > 0;
@@ -1940,6 +2331,7 @@ function settleFromLedger(ctx: DurableObjectState, emailId: string): void {
 			  WHERE id = ?1 AND (delivery_status IS NULL OR delivery_status = 'queued')`,
 			emailId,
 		);
+		settleUnconfirmedFromVerdict(ctx, emailId);
 	}
 }
 
@@ -2398,11 +2790,12 @@ export function senderWithDisplayName(
 }
 
 /** Send one scheduled message, rehydrating its attachments from R2. */
+/** Hands the message over. Returns the provider's own id for it, when it gave one. */
 async function deliverScheduledEmail(
 	ctx: DurableObjectState,
 	env: Env,
 	email: ScheduledEmailRow,
-): Promise<void> {
+): Promise<string | null> {
 	const recipients = splitAddressList(email.recipient);
 	if (recipients.length === 0) throw new Error("scheduled email has no recipient");
 
@@ -2539,6 +2932,7 @@ async function deliverScheduledEmail(
 	// Called directly rather than through the route helper: this runs inside the
 	// Durable Object, so it already has the storage context.
 	recordDelivery(ctx, email.id, { providerMessageId, providerId: ownId });
+	return ownId?.trim() || null;
 }
 
 /**

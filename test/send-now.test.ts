@@ -22,6 +22,17 @@ import {
 	sendScheduledSendNow,
 } from "../workers/durableObject/features";
 import type { Env } from "../workers/types";
+import { describeSendError } from "../shared/send-errors";
+
+/**
+ * A clear refusal by the sending binding: the message was not taken, so the
+ * app may try again. A plain Error with no code is an unclear answer instead,
+ * which is never retried (see scheduled-send-unclear-outcome.test.ts).
+ */
+const refusal = (text: string) => Object.assign(new Error(text), { code: "E_SENDER_NOT_VERIFIED" });
+/** What the app stores and reports for {@link refusal}, whatever its text. */
+const REFUSED = describeSendError(refusal("refused"));
+
 
 /**
  * Adapter over `node:sqlite` for the slice of `SqlStorage` these paths use.
@@ -72,7 +83,7 @@ function fakeEnv(options: { fail?: string } = {}) {
 	const env = {
 		EMAIL: {
 			send: async (message: Record<string, unknown>) => {
-				if (options.fail) throw new Error(options.fail);
+				if (options.fail) throw refusal(options.fail);
 				sent.push(message);
 				return { messageId: "provider-id" };
 			},
@@ -293,7 +304,7 @@ describe("sendScheduledSendNow", () => {
 
 		expect(result).toEqual({
 			status: "failed",
-			error: "451 try again later",
+			error: REFUSED,
 			exhausted: false,
 		});
 		// No banner on a message that is still going to be tried again.
@@ -316,12 +327,12 @@ describe("sendScheduledSendNow", () => {
 
 		expect(result).toEqual({
 			status: "failed",
-			error: "550 mailbox unavailable",
+			error: REFUSED,
 			exhausted: true,
 		});
 		const email = readEmail("msg-7");
 		expect(email.folder_id).toBe("draft");
 		expect(email.delivery_status).toBe("failed");
-		expect(email.delivery_error).toBe("550 mailbox unavailable");
+		expect(email.delivery_error).toBe(REFUSED);
 	});
 });

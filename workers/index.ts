@@ -129,6 +129,7 @@ import { agentInboxRoutes } from "./routes/agent-inboxes";
 import { forgetAgentInboxForMailbox } from "./lib/agent-inboxes";
 import { eventsRoutes } from "./routes/events";
 import { stateResponse } from "./lib/mailbox-state";
+import { UNCONFIRMED_SEND_NOTICE } from "../shared/send-errors";
 import { timed, timedMiddleware } from "./lib/server-timing";
 import { describeAuthority } from "./lib/token-authority";
 import {
@@ -799,6 +800,9 @@ app.on(
  */
 const requireSend = requireAnyCapability(["sendAs", "sendOnBehalf"]);
 
+/** The answer for a send whose provider gave no clear reply. Never worded as a failure. */
+const SEND_UNCONFIRMED = { error: UNCONFIRMED_SEND_NOTICE, code: "send_unconfirmed" };
+
 app.on(
 	["POST"],
 	[
@@ -834,7 +838,12 @@ app.on(
  */
 app.on(
 	["POST"],
-	"/api/v1/mailboxes/:mailboxId/scheduled-sends/:emailId/send-now",
+	[
+		"/api/v1/mailboxes/:mailboxId/scheduled-sends/:emailId/send-now",
+		// Deciding about a send whose outcome is not known is sending too.
+		"/api/v1/mailboxes/:mailboxId/scheduled-sends/:emailId/send-again",
+		"/api/v1/mailboxes/:mailboxId/scheduled-sends/:emailId/mark-sent",
+	],
 	requireSend,
 );
 
@@ -3391,9 +3400,12 @@ app.put("/api/v1/mailboxes/:mailboxId/emails/:id/priority", async (c: AppContext
 
 // -- Scheduled send / undo send -------------------------------------
 
-app.get("/api/v1/mailboxes/:mailboxId/scheduled-sends", async (c: AppContext) =>
-	c.json(await c.var.mailboxStub.listScheduledSends()),
-);
+app.get("/api/v1/mailboxes/:mailboxId/scheduled-sends", async (c: AppContext) => {
+	// `?status=unconfirmed`: only the sends still waiting for a person, which
+	// is what the app's notice asks for. Without it, every entry, as before.
+	if (c.req.query("status") === "unconfirmed") return c.json(await c.var.mailboxStub.listUnconfirmedSends());
+	return c.json(await c.var.mailboxStub.listScheduledSends());
+});
 
 /**
  * Queue an outbound message for later delivery.
@@ -3743,6 +3755,8 @@ app.post(
 			case "sent":
 				return c.json({ status: "sent" });
 			case "already":
+				// Settled meanwhile without a clear answer: not "already sent".
+				if (result.current === "unconfirmed") return c.json(SEND_UNCONFIRMED, 502);
 				// The web app reads "already" as "it is on its way". A message that
 				// was not sent (more than a day late, or out of attempts) must not
 				// be reported in those words.
@@ -3752,6 +3766,10 @@ app.post(
 				return c.json({ error: `Cannot send — already ${result.current}` }, 409);
 			case "deferred":
 				return c.json({ error: result.error }, 503);
+			case "unconfirmed":
+				// Not "failed": it may have gone out, and a caller told it failed
+				// would send it again.
+				return c.json({ ...SEND_UNCONFIRMED, detail: result.error }, 502);
 			default:
 				return c.json(
 					{
@@ -3764,6 +3782,74 @@ app.post(
 		}
 	},
 );
+
+/**
+ * The two things a person can do about a send whose outcome is not known
+ * (`status: unconfirmed`): send it once more, or say it did arrive.
+ *
+ * For a signed-in person only; anything else gets 403 `person_required`:
+ * "the app never sends it again by itself" has to include programs acting
+ * through it. An agent sees the state in the scheduled-send
+ * list and in `message.delivery_unconfirmed`, and can write a new message
+ * through the normal path, with its normal approval.
+ */
+const UNCONFIRMED_PERSON_REQUIRED = {
+	error: "Only a signed-in person can decide what happens to a message that may or may not have been sent, not an API token or connected app.",
+	code: "person_required",
+};
+
+/**
+ * A signed-in person: a session of this app, a user signed in through
+ * Cloudflare Access, or local development. Named by what is allowed, so
+ * anything else is refused.
+ */
+function requirePersonForUnconfirmed(c: AppContext): Response | null {
+	const method = c.var.authMethod ?? c.var.principal.credential?.method ?? "access";
+	const person =
+		method === "session" ||
+		method === "dev" ||
+		(method === "access" && (c.var.principal.identity?.kind ?? c.var.accessIdentity?.kind) === "user");
+	return person ? null : c.json(UNCONFIRMED_PERSON_REQUIRED, 403);
+}
+
+/**
+ * Both actions name the state they were decided on: the attempt count the
+ * person's screen showed. If it has moved, someone else acted first.
+ */
+const UnconfirmedActionBody = z.object({ attempts: z.number().int().min(0).max(1000) }).strict();
+
+app.post("/api/v1/mailboxes/:mailboxId/scheduled-sends/:emailId/send-again", async (c: AppContext) => {
+	const refused = requirePersonForUnconfirmed(c);
+	if (refused) return refused;
+	const { attempts } = UnconfirmedActionBody.parse(await c.req.json().catch(() => ({})));
+	const result = await c.var.mailboxStub.sendUnconfirmedAgain(c.req.param("emailId")!, attempts);
+	if (!result) return c.json({ error: "Scheduled send not found" }, 404);
+	switch (result.status) {
+		case "sent":
+			return c.json({ status: "sent" });
+		case "already":
+			// Someone else acted first (another device, a second click).
+			return c.json({ error: "This message has already been dealt with.", code: "already_handled", status: result.current }, 409);
+		case "deferred":
+			return c.json({ error: result.error }, 503);
+		case "unconfirmed":
+			return c.json({ ...SEND_UNCONFIRMED, detail: result.error }, 502);
+		default:
+			return c.json({ error: `The message was not sent again: ${result.error}`, code: "send_refused" }, 502);
+	}
+});
+
+app.post("/api/v1/mailboxes/:mailboxId/scheduled-sends/:emailId/mark-sent", async (c: AppContext) => {
+	const refused = requirePersonForUnconfirmed(c);
+	if (refused) return refused;
+	const { attempts } = UnconfirmedActionBody.parse(await c.req.json().catch(() => ({})));
+	const result = await c.var.mailboxStub.markUnconfirmedSent(c.req.param("emailId")!, attempts);
+	if (!result) return c.json({ error: "Scheduled send not found" }, 404);
+	if (result.status === "already") {
+		return c.json({ error: "This message has already been dealt with.", code: "already_handled", status: result.current }, 409);
+	}
+	return c.json({ status: "sent" });
+});
 
 // -- Blocked senders ------------------------------------------------
 

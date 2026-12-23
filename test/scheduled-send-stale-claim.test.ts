@@ -113,7 +113,10 @@ describe("interrupted scheduled send", () => {
 	it("keeps a provider acceptance recorded after the claim", async () => {
 		db.exec(`UPDATE emails SET delivery_status='sent' WHERE id='m1'`);
 		await processDueScheduledSends(ctx, env, { now: new Date("2026-08-18T10:00:00.000Z"), licenceLocked: async () => false });
-		expect(row().status).toBe("unconfirmed");
+		// The message already has its answer, so the schedule entry follows it:
+		// "unconfirmed" there would put up a notice asking a person to decide
+		// about a message that is known to have been accepted.
+		expect(row().status).toBe("sent");
 		const email = db.prepare(`SELECT delivery_status, delivery_error FROM emails WHERE id='m1'`).get();
 		expect(email).toEqual({ delivery_status: "sent", delivery_error: null });
 	});

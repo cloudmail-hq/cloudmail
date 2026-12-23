@@ -2130,8 +2130,51 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Send a queued message immediately */
+        /**
+         * Send a queued message immediately
+         * @description 409: the message is already being sent or has gone. 503: over the send cap, it stays queued. 502: delivery failed (it is retried, or saved to Drafts), or with `code: send_unconfirmed` the provider gave no clear answer: the message may have been sent, so do not send it again automatically.
+         */
         post: operations["sendScheduledNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mailboxes/{mailboxId}/scheduled-sends/{emailId}/send-again": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send an unconfirmed message once more (signed-in person)
+         * @description For a message whose status is `unconfirmed` and that has had no delivery verdict since. `attempts` is the entry's `attempts` as listed: the stored message is sent again as it is, once, and any other request made from the same listing answers 409 `already_handled`. 502 `send_unconfirmed`: no clear answer again. 502 `send_refused`: the provider refused, nothing was sent, the message is still unconfirmed. Only a signed-in person who may send from the mailbox: an API token or connected app gets 403 `person_required`, so that a message of unknown outcome is never sent again by a program.
+         */
+        post: operations["sendUnconfirmedAgain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mailboxes/{mailboxId}/scheduled-sends/{emailId}/mark-sent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record that an unconfirmed message did arrive (signed-in person)
+         * @description For a message whose status is `unconfirmed`. It becomes `sent`. `attempts` is the entry's `attempts` as listed; 409 `already_handled` when someone has acted on it since. Only a signed-in person who may send from the mailbox: an API token or connected app gets 403 `person_required`, so that a message of unknown outcome is never sent again by a program.
+         */
+        post: operations["markUnconfirmedSent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4238,7 +4281,7 @@ export interface components {
              * @description Public https:// endpoint.
              */
             url?: string;
-            events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
+            events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.delivery_unconfirmed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
             /** @description null means every mailbox (administrators only). */
             mailboxes?: string[] | null;
             enabled?: boolean;
@@ -4288,7 +4331,7 @@ export interface components {
             endpointId?: string;
             eventId?: string;
             /** @enum {string} */
-            eventType?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded";
+            eventType?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.delivery_unconfirmed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded";
             /** Format: email */
             mailbox?: string;
             /** @enum {string} */
@@ -5595,8 +5638,11 @@ export interface components {
         ScheduledSend: {
             email_id: string;
             send_at: string;
-            /** @enum {string} */
-            status: "pending" | "sent" | "failed";
+            /**
+             * @description `unconfirmed`: the mail provider gave no clear answer, so it is not known whether the message was sent. It is not sent again automatically; a person decides in the app.
+             * @enum {string}
+             */
+            status: "pending" | "sending" | "sent" | "failed" | "unconfirmed";
             attempts?: number;
             last_error?: string | null;
             subject?: string | null;
@@ -11827,7 +11873,10 @@ export interface operations {
     };
     listScheduledSends: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `unconfirmed`: only sends whose outcome is not known and that have had no delivery verdict since (at most 100, newest first). Omit for every entry. */
+                status?: "unconfirmed";
+            };
             header?: never;
             path: {
                 /** @description Mailbox address, e.g. support@example.com (URL-encoded). */
@@ -11977,7 +12026,84 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["IdempotencyConflict"];
+            502: components["responses"]["BadGateway"];
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    sendUnconfirmedAgain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Mailbox address, e.g. support@example.com (URL-encoded). */
+                mailboxId: string;
+                /** @description Message id. */
+                emailId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The entry's `attempts` as listed. */
+                    attempts: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Status"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            502: components["responses"]["BadGateway"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    markUnconfirmedSent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Mailbox address, e.g. support@example.com (URL-encoded). */
+                mailboxId: string;
+                /** @description Message id. */
+                emailId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The entry's `attempts` as listed. */
+                    attempts: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Status"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listBlockedSenders: {
@@ -15537,7 +15663,7 @@ export interface operations {
                     "application/json": {
                         events?: {
                             /** @enum {string} */
-                            type?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded";
+                            type?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.delivery_unconfirmed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded";
                             label?: string;
                             hint?: string;
                         }[];
@@ -16041,7 +16167,7 @@ export interface operations {
                      * @description https only; private and internal hosts are refused.
                      */
                     url: string;
-                    events: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
+                    events: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.delivery_unconfirmed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
                     /** @description Omit or null for every mailbox (administrators only). */
                     mailboxes?: string[] | null;
                     enabled?: boolean;
@@ -16173,7 +16299,7 @@ export interface operations {
                     name?: string;
                     /** Format: uri */
                     url?: string;
-                    events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
+                    events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.delivery_unconfirmed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
                     mailboxes?: string[] | null;
                     enabled?: boolean;
                 };
@@ -16242,7 +16368,7 @@ export interface operations {
                     name?: string;
                     /** Format: uri */
                     url?: string;
-                    events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
+                    events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.delivery_unconfirmed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
                     mailboxes?: string[] | null;
                     enabled?: boolean;
                 };
@@ -16852,7 +16978,7 @@ export interface operations {
                         webhook?: {
                             id?: string;
                             url?: string;
-                            events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
+                            events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.delivery_unconfirmed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
                             /** @description whsec_…, shown once. */
                             secret?: string | null;
                         } | null;
@@ -17042,7 +17168,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         error?: string;
-                        events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
+                        events?: ("message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.delivery_unconfirmed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded")[];
                     };
                 };
             };
@@ -17058,7 +17184,7 @@ export interface operations {
                 /** @description Repeatable. Only these mailboxes (must be readable). */
                 mailbox?: string;
                 /** @description Repeatable. Only these event types. */
-                event?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded";
+                event?: "message.received" | "message.reply_received" | "message.sent" | "message.delivery_failed" | "message.delivery_unconfirmed" | "message.bounced" | "message.opened" | "message.clicked" | "followup.due" | "deliverability.warning" | "usage.budget_exceeded";
             };
             header?: never;
             path?: never;

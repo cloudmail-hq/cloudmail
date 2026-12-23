@@ -14,6 +14,8 @@
 
 export interface EngagementFields {
 	delivery_status?: string | null;
+	/** Set on a `queued` row only when the provider gave no clear answer. */
+	delivery_error?: string | null;
 	opened_at?: string | null;
 	last_opened_at?: string | null;
 	open_count?: number | null;
@@ -25,6 +27,8 @@ export interface EngagementFields {
 /** The single state the row indicator draws, most advanced first. */
 export type OutboundState =
 	| "queued"
+	/** Handed to the provider, which gave no clear answer: it may or may not have gone out. */
+	| "unconfirmed"
 	| "sent"
 	| "delivered"
 	| "opened"
@@ -52,7 +56,10 @@ export function outboundState(row: EngagementFields): OutboundState {
 	if ((row.click_count ?? 0) > 0) return "clicked";
 	if ((row.open_count ?? 0) > 0) return "opened";
 	if (status === "delivered") return "delivered";
-	if (status === "queued") return "queued";
+	// Still `queued`, but with a stored reason: the send ended without a clear
+	// answer. Showing it as "Sending" would be wrong for good, since nothing
+	// more is going to happen until a person decides.
+	if (status === "queued") return row.delivery_error ? "unconfirmed" : "queued";
 	return "sent";
 }
 
@@ -79,6 +86,7 @@ export function relativeAgo(iso: string | null | undefined, now: number = Date.n
 
 const STATE_LABEL: Record<OutboundState, string> = {
 	queued: "Sending",
+	unconfirmed: "Not confirmed: we don't know if this was sent",
 	sent: "Sent",
 	delivered: "Delivered",
 	opened: "Opened",
@@ -136,9 +144,11 @@ export function outboundStatusLine(
 	const parts: string[] = [
 		row.delivery_status === "delivered"
 			? "Delivered"
-			: row.delivery_status === "queued"
-				? "Sending"
-				: "Sent",
+			: state === "unconfirmed"
+				? "Not confirmed"
+				: row.delivery_status === "queued"
+					? "Sending"
+					: "Sent",
 	];
 	// Facts before timestamps: on a narrow screen the line truncates from the
 	// end, and "clicked 1 link" matters more than when the last open was.

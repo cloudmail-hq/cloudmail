@@ -42,6 +42,13 @@ export function isMissedSendError(error: string | null | undefined): boolean {
 	return typeof error === "string" && error.startsWith("Not sent: more than a day had passed since its scheduled time");
 }
 
+/**
+ * What a person is told about a send whose provider gave no clear answer.
+ * The same words in the app's notice, the API's error for Send now and the
+ * documentation.
+ */
+export const UNCONFIRMED_SEND_NOTICE = "We don't know if this message was sent. Check with the recipient before you send it again.";
+
 /** The two states that mean "this did not get there", which the UI flags. */
 export function isDeliveryProblem(status: string | null | undefined): status is "failed" | "bounced" {
 	return status === "failed" || status === "bounced";
@@ -56,6 +63,9 @@ const FRIENDLY: Record<string, string> = {
 	E_SENDER_NOT_VERIFIED: "This sending address isn't verified with Cloudflare Email Service yet.",
 	E_SENDER_DOMAIN_NOT_AVAILABLE:
 		"This domain isn't set up for sending in Cloudflare Email Service. Onboard it in the Cloudflare dashboard.",
+	E_SENDER_DOMAIN_NOT_CONFIGURED:
+		"This domain has no sending setup in Cloudflare Email Service. Add it under Email Sending in the Cloudflare dashboard.",
+	E_EMAIL_SENDING_NOT_READY: "Cloudflare is still setting up sending for this domain. Try again in a few minutes.",
 	E_RECIPIENT_NOT_ALLOWED:
 		"Cloudflare only sends to this account's own verified addresses on the Workers Free plan. Upgrade to Workers Paid, or send through Resend or Amazon SES in Settings → Domains → Sending.",
 	E_RECIPIENT_PLAN_RESTRICTED:

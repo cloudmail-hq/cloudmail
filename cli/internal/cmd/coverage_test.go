@@ -407,6 +407,8 @@ var operationExclusions = map[string]string{
 	"deleteFollowup":             "REST alias of cancelFollowup, which `followup cancel` calls",
 	"replaceWebhookFields":       "PUT alias of updateWebhook (PATCH), which `webhook update` calls",
 	"rsvpInvitation":             "the server requires a signed-in browser session (person_required)",
+	"sendUnconfirmedAgain":       "the server requires a signed-in browser session (person_required)",
+	"markUnconfirmedSent":        "the server requires a signed-in browser session (person_required)",
 	"getInvitationAnswer":        "the web invitation card's own state; `calendar get` shows the attendee statuses",
 	"suggestRecipients":          "address-field suggestions for the web composer; `contact list` and `contact directory` search the same data",
 }

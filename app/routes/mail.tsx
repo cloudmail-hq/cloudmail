@@ -19,6 +19,7 @@ import MailSidebar from "~/components/mail/MailSidebar";
 import ShortcutHelp from "~/components/mail/ShortcutHelp";
 import { useKeyboardShortcuts } from "~/hooks/useKeyboardShortcuts";
 import { useMailboxLiveUpdates } from "~/hooks/useMailboxLiveUpdates";
+import UnconfirmedSendsNotice from "~/components/mail/UnconfirmedSendsNotice";
 import { useMailUrlSync } from "~/hooks/useMailUrlSync";
 import { useUIStore } from "~/hooks/useUIStore";
 import { cn } from "~/lib/utils";
@@ -86,7 +87,7 @@ export default function MailRoute() {
 	// the reader on a phone. See `useMailUrlSync`.
 	useMailUrlSync();
 
-	const { stalled } = useMailboxLiveUpdates(mailboxId, {
+	const { stalled, sendsUnconfirmed } = useMailboxLiveUpdates(mailboxId, {
 		mailboxLabel: mailboxId,
 	});
 
@@ -146,6 +147,8 @@ export default function MailRoute() {
 			  window is the right width and there is no editorial reason to cap it.
 			*/}
 			<div className="flex min-h-0 w-full flex-1 flex-col">
+				{/* Sends whose outcome is not known; stays until someone decides. */}
+				<UnconfirmedSendsNotice mailboxId={mailboxId} count={sendsUnconfirmed} />
 				{/*
 				  What is left of the workspace toolbar: one button, on the widths that
 				  need it.

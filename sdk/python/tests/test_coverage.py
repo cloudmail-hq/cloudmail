@@ -52,6 +52,9 @@ EXCLUDED = {
     "updateAiProviderModels": "person only (403 person_required for tokens and OAuth apps)",
     "updateAiRouting": "person only (403 person_required for tokens and OAuth apps)",
     "updateWorkersAiRouting": "person only (403 person_required for tokens and OAuth apps)",
+    # What to do about a send of unknown outcome is decided by a person in the app.
+    "sendUnconfirmedAgain": "person only (403 person_required for tokens and OAuth apps)",
+    "markUnconfirmedSent": "person only (403 person_required for tokens and OAuth apps)",
     # The WebSocket stream; Python follows events over SSE (events.iter_sse).
     "streamEvents": "WebSocket transport; the Python client uses the SSE stream (events.iter_sse) instead",
 }

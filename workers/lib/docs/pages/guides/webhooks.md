@@ -13,6 +13,7 @@ Managing webhooks needs a token with the `webhooks:manage` scope (or `admin`). A
 | `message.received` | Inbound mail was stored in a mailbox. Mail filed to Spam is included with `data.spam: true`. Mail from blocked senders is not sent. |
 | `message.sent` | The mail provider accepted an outgoing message. |
 | `message.delivery_failed` | The send was refused or failed before reaching the recipient's server. |
+| `message.delivery_unconfirmed` | We don't know if it was sent: the mail provider gave no clear answer. Don't send again automatically. `data.detail.reason` says what the provider answered. See [Sending mail](/docs/guides/sending-mail). |
 | `message.bounced` | The recipient's server permanently rejected the message. |
 | `message.opened` | The tracking pixel was loaded. |
 | `message.clicked` | A tracked link was followed. `data.detail.url` names it. |
@@ -20,6 +21,8 @@ Managing webhooks needs a token with the `webhooks:manage` scope (or `admin`). A
 | `usage.budget_exceeded` | The projected monthly AI or email cost passed the budget an administrator set. Sent once per month per kind. |
 
 [List event types](/docs/api/webhooks/list-webhook-events) returns this list and the retry policy, so you do not have to hardcode either.
+
+An endpoint gets only the events it lists. `message.delivery_unconfirmed` is not a failure, so an endpoint that lists `message.delivery_failed` and not this event hears nothing of such a send. Webhook settings show a line on that endpoint with a button that adds the event.
 
 ## Create an endpoint
 

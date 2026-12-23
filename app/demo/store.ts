@@ -753,6 +753,7 @@ export class DemoStore {
 			version: box.version,
 			inboxUnread: unread.length,
 			inboxUnreadHighPriority: unread.filter((e) => e.priority === "high").length,
+			sendsUnconfirmed: 0,
 		};
 	}
 

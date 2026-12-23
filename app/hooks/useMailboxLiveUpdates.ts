@@ -54,6 +54,8 @@ export interface LiveUpdatesState {
 	/** Server version we last saw, or null before the first successful poll. */
 	version: number | null;
 	inboxUnread: number;
+	/** Sends with no clear answer, waiting for a person. Drives the notice. */
+	sendsUnconfirmed: number;
 	/** Whether the last poll failed; the UI can show a quiet "reconnecting". */
 	stalled: boolean;
 	/** Force a poll now, e.g. from a Refresh button. */
@@ -75,6 +77,7 @@ export function useMailboxLiveUpdates(
 	const queryClient = useQueryClient();
 	const [version, setVersion] = useState<number | null>(null);
 	const [inboxUnread, setInboxUnread] = useState(0);
+	const [sendsUnconfirmed, setSendsUnconfirmed] = useState(0);
 	const [stalled, setStalled] = useState(false);
 
 	// Held in refs so the polling loop can compare against the previous sample
@@ -120,6 +123,7 @@ export function useMailboxLiveUpdates(
 			highPriorityRef.current = state.inboxUnreadHighPriority;
 			setVersion(state.version);
 			setInboxUnread(state.inboxUnread);
+			setSendsUnconfirmed(state.sendsUnconfirmed ?? 0);
 
 			// First sample only establishes a baseline: acting on it would refetch
 			// everything immediately after the page already loaded it.
@@ -133,6 +137,9 @@ export function useMailboxLiveUpdates(
 			queryClient.invalidateQueries({
 				queryKey: queryKeys.folders.list(mailboxId),
 			});
+			// The notice for sends of unknown outcome: one may have been dealt
+			// with on another device and another added, with the count unchanged.
+			queryClient.invalidateQueries({ queryKey: queryKeys.scheduledSends.list(mailboxId) });
 			queryClient.invalidateQueries({ queryKey: ["labels", mailboxId] });
 
 			const preferences = notificationsRef.current;
@@ -235,6 +242,7 @@ export function useMailboxLiveUpdates(
 	return {
 		version,
 		inboxUnread,
+		sendsUnconfirmed,
 		stalled,
 		checkNow: () => {
 			void poll();

@@ -2800,6 +2800,29 @@ export class MailboxDO extends DurableObject<Env> {
 		}
 	}
 
+	/** A person asks for an unconfirmed message to be sent once more. See features.sendUnconfirmedAgain. */
+	async sendUnconfirmedAgain(emailId: string, expectAttempts?: number) {
+		try {
+			return await features.sendUnconfirmedAgain(this.ctx, this.env, emailId, {
+				checkRateLimit: () => this.checkSendRateLimit(),
+				expectAttempts,
+			});
+		} finally {
+			this.queueWebhookFlush();
+			await features.scheduleNextAlarm(this.ctx).catch(() => {});
+		}
+	}
+
+	/** A person says an unconfirmed message did arrive. See features.markUnconfirmedSent. */
+	async markUnconfirmedSent(emailId: string, expectAttempts?: number) {
+		return features.markUnconfirmedSent(this.ctx, emailId, expectAttempts);
+	}
+
+	/** Sends with no clear answer and no verdict since: what the app's notice lists. */
+	async listUnconfirmedSends() {
+		return features.listUnconfirmedSends(this.ctx);
+	}
+
 	/** A feedback-loop complaint about a message this mailbox sent. See features.recordComplaint. */
 	async recordComplaint(
 		originalMessageId: string | null,
@@ -3106,6 +3129,9 @@ export class MailboxDO extends DurableObject<Env> {
 			version: version ?? 0,
 			inboxUnread: counts.n,
 			inboxUnreadHighPriority: counts.high,
+			// Sends with no clear answer that a person has not dealt with yet; the
+			// app shows a notice while this is above zero. One indexed count.
+			sendsUnconfirmed: features.countUnconfirmedSends(this.ctx),
 		};
 	}
 

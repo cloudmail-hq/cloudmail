@@ -202,7 +202,9 @@ curl -X POST "{{BASE_URL}}/api/v1/mailboxes/support@example.com/scheduled-sends"
 
 A queued message answers `201`. With a token on a mailbox that holds agent sends, it answers `202` `pending_approval` instead; the message keeps its send time and is queued when a person approves it. The per-message limits are checked when you queue it, not when it goes out.
 
-[List scheduled sends](/docs/api/scheduled-sends/list-scheduled-sends) returns the queue. Each entry has `email_id`, `send_at`, `status` (`pending`, `sent` or `failed`), `attempts` and `last_error`.
+[List scheduled sends](/docs/api/scheduled-sends/list-scheduled-sends) returns the queue. Each entry has `email_id`, `send_at`, `status` (`pending`, `sending`, `sent`, `failed` or `unconfirmed`), `attempts` and `last_error`.
+
+**When it is not known whether a message was sent.** If the mail provider answers a send with anything other than a clear yes or a clear refusal (a dropped connection, a timeout, an internal error), the message may or may not have gone out. It is not sent again automatically, because that could deliver it twice. Its entry becomes `unconfirmed` with what the provider answered in `last_error`, the message is in Sent, and a `message.delivery_unconfirmed` event is sent. A clear refusal is still retried, up to three attempts. `GET …/scheduled-sends?status=unconfirmed` lists only these, and the mailbox state's `sendsUnconfirmed` counts them; one that the provider later reports as delivered or bounced drops out of both. In the app, a signed-in person sees a notice and chooses "Send again" or "It was sent"; those two actions are not available to API tokens or connected apps. A program that wants the message sent regardless writes a new one through the normal path, after checking with the recipient where it matters.
 
 A scheduled message that is found still waiting more than a day after its send time is not sent. This happens only when scheduled sending was not running for that long; a message held back by the send cap is not affected, and a message queued with a `send_at` already in the past is sent at once, as before. Such a message is not sent: it moves to Drafts (or stays in the bin if it was there) with its text, recipients and attachments, its entry here becomes `failed` with a `last_error` that starts `Not sent: more than a day had passed`, and a `message.delivery_failed` event is sent with the same words in `data.detail.reason`. It does not go out later by itself. To send it after all, send it again as a new message.
 
@@ -215,7 +217,7 @@ curl -X DELETE "{{BASE_URL}}/api/v1/mailboxes/support@example.com/scheduled-send
 
 It answers `{"status": "cancelled"}`, or `409` when the message has already gone.
 
-[Send now](/docs/api/scheduled-sends/send-scheduled-now) skips the rest of the wait and answers `{"status": "sent"}`. It answers `409` if the message already went, `503` if the mailbox is over its send cap (the message stays queued), and `502` if delivery failed.
+[Send now](/docs/api/scheduled-sends/send-scheduled-now) skips the rest of the wait and answers `{"status": "sent"}`. It answers `409` if the message already went, `503` if the mailbox is over its send cap (the message stays queued), and `502` if delivery failed. A `502` with `code: send_unconfirmed` means the provider gave no clear answer: the message may have been sent, so do not send it again automatically.
 
 **Undo send.** To give yourself a window to take a message back, queue it with a short `delay_seconds`, such as 30, and cancel it inside that window.
 

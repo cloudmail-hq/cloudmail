@@ -59,6 +59,7 @@ const REPLY_RECEIVED: WebhookEventType = "message.reply_received";
 const LEDGER_TYPES: readonly WebhookEventType[] = [
 	"message.sent",
 	"message.delivery_failed",
+	"message.delivery_unconfirmed",
 	"message.bounced",
 	"message.opened",
 	"message.clicked",

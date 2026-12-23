@@ -338,7 +338,8 @@ export interface Signature {
 export interface ScheduledSend {
 	email_id: string;
 	send_at: string;
-	status: "pending" | "sent" | "failed";
+	/** `unconfirmed`: the provider gave no clear answer; a person decides (see UnconfirmedSendsNotice). */
+	status: "pending" | "sending" | "sent" | "failed" | "unconfirmed";
 	attempts: number;
 	last_error: string | null;
 	subject: string | null;

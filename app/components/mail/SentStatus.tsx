@@ -11,7 +11,7 @@
  * too. "Opened" is never called "Read": an image load is not proof of reading.
  */
 
-import { Check, CheckCheck, Clock, Eye, Link2 } from "lucide-react";
+import { AlertTriangle, Check, CheckCheck, Clock, Eye, Link2 } from "lucide-react";
 import {
 	OPENED_CAVEAT,
 	outboundState,
@@ -49,6 +49,7 @@ export function SentStatusIcon({
 			)}
 		>
 			{state === "queued" && <Clock size={14} strokeWidth={2} aria-hidden />}
+			{state === "unconfirmed" && <AlertTriangle size={13} strokeWidth={2} className="text-warning-text" aria-hidden />}
 			{state === "sent" && <Check size={14} strokeWidth={2} aria-hidden />}
 			{(state === "delivered" || engaged) && (
 				<CheckCheck size={15} strokeWidth={2} aria-hidden />

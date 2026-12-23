@@ -399,7 +399,7 @@ export async function flushLedgerToWebhooks(
 		const wantedByAddress = new Map<string, Set<WebhookEventType>>();
 
 		for (const row of rows) {
-			const type = webhookTypeForLedgerEvent(row.event_type);
+			const type = webhookTypeForLedgerEvent(row.event_type, row.error_cause);
 			if (!type) continue;
 			if (!summaries.has(row.email_id)) summaries.set(row.email_id, emailSummaryFor(ctx, row.email_id));
 			const summary = summaries.get(row.email_id);

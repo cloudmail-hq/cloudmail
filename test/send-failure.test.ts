@@ -21,6 +21,17 @@ import {
 	processDueScheduledSends,
 } from "../workers/durableObject/features";
 import type { Env } from "../workers/types";
+import { describeSendError } from "../shared/send-errors";
+
+/**
+ * A clear refusal by the sending binding: the message was not taken, so the
+ * app may try again. A plain Error with no code is an unclear answer instead,
+ * which is never retried (see scheduled-send-unclear-outcome.test.ts).
+ */
+const refusal = (text: string) => Object.assign(new Error(text), { code: "E_SENDER_NOT_VERIFIED" });
+/** What the app stores and reports for {@link refusal}, whatever its text. */
+const REFUSED = describeSendError(refusal("refused"));
+
 
 /**
  * Adapter over `node:sqlite` for the slice of `SqlStorage` these paths use.
@@ -67,11 +78,12 @@ function sqlStorage(db: DatabaseSync): DurableObjectState {
  * and a missing blob is handled by `deliverScheduledEmail` without failing the
  * send, so it cannot be mistaken for the failure being tested.
  */
-function fakeEnv(options: { fail?: string } = {}): Env {
+function fakeEnv(options: { fail?: string; unclear?: boolean } = {}): Env {
 	return {
 		EMAIL: {
 			send: async () => {
-				if (options.fail) throw new Error(options.fail);
+				// A refusal unless the test asks for an answer that leaves it open.
+				if (options.fail) throw options.unclear ? new Error(options.fail) : refusal(options.fail);
 				return { messageId: "provider-id" };
 			},
 		},
@@ -204,7 +216,7 @@ describe("processDueScheduledSends: delivery ledger", () => {
 			now: new Date("2026-08-18T09:05:00.000Z"),
 		});
 		spy.mockRestore();
-		expect(ledger("led-1")).toEqual([{ event_type: "failed", error_detail: "550 mailbox unavailable" }]);
+		expect(ledger("led-1")).toEqual([{ event_type: "failed", error_detail: REFUSED }]);
 	});
 
 	it("records nothing while retries remain", async () => {
@@ -235,7 +247,7 @@ describe("processDueScheduledSends: exhausted attempts", () => {
 		expect(email.folder_id).toBe("draft");
 		// The new part: the draft now says why it is back.
 		expect(email.delivery_status).toBe("failed");
-		expect(email.delivery_error).toBe("550 mailbox unavailable");
+		expect(email.delivery_error).toBe(REFUSED);
 	});
 
 	it("leaves the status unset while retries remain", async () => {
@@ -260,7 +272,7 @@ describe("processDueScheduledSends: exhausted attempts", () => {
 			.get("msg-2") as { status: string; attempts: number; last_error: string };
 		expect(schedule.status).toBe("pending");
 		expect(schedule.attempts).toBe(1);
-		expect(schedule.last_error).toBe("451 try again later");
+		expect(schedule.last_error).toBe(REFUSED);
 	});
 
 	it("truncates a long provider error to the column's cap", async () => {
@@ -269,10 +281,24 @@ describe("processDueScheduledSends: exhausted attempts", () => {
 		seedScheduled("msg-3", { attempts: 2 });
 		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
 
-		await processDueScheduledSends(ctx, fakeEnv({ fail: "x".repeat(900) }), {
+		// Long free-form text reaches the column from a failure with no code:
+		// here, storage failing while an attachment is loaded, before the
+		// provider is called. (A coded refusal is stored as a short sentence.)
+		db.prepare(`INSERT INTO attachments (id, email_id, filename, mimetype, size) VALUES ('att-3', 'msg-3', 'a.pdf', 'application/pdf', 1)`).run();
+		const env = {
+			...fakeEnv(),
+			BUCKET: {
+				get: async () => {
+					throw new Error("x".repeat(900));
+				},
+			},
+		} as unknown as Env;
+		await processDueScheduledSends(ctx, env, {
 			now: new Date("2026-08-18T09:05:00.000Z"),
 		});
 		spy.mockRestore();
+
+		expect(readEmail("msg-3").folder_id).toBe("draft");
 
 		expect(readEmail("msg-3").delivery_error?.length).toBe(500);
 	});

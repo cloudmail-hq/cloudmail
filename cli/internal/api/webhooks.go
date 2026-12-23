@@ -13,6 +13,7 @@ var WebhookEvents = []string{
 	"message.received",
 	"message.sent",
 	"message.delivery_failed",
+	"message.delivery_unconfirmed",
 	"message.bounced",
 	"message.opened",
 	"message.clicked",

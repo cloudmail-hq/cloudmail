@@ -28,6 +28,17 @@ import {
 	sendScheduledSendNow,
 } from "../workers/durableObject/features";
 import type { Env } from "../workers/types";
+import { describeSendError } from "../shared/send-errors";
+
+/**
+ * A clear refusal by the sending binding: the message was not taken, so the
+ * app may try again. A plain Error with no code is an unclear answer instead,
+ * which is never retried (see scheduled-send-unclear-outcome.test.ts).
+ */
+const refusal = (text: string) => Object.assign(new Error(text), { code: "E_SENDER_NOT_VERIFIED" });
+/** What the app stores and reports for {@link refusal}, whatever its text. */
+const REFUSED = describeSendError(refusal("refused"));
+
 
 /** Adapter over `node:sqlite`, reporting a REAL `rowsWritten` (the claim reads it). */
 function sqlStorage(db: DatabaseSync): DurableObjectState {
@@ -235,7 +246,7 @@ describe("Send now interleaved with the alarm", () => {
 		const env = {
 			EMAIL: {
 				send: async () => {
-					throw new Error("451 try again later");
+					throw refusal("451 try again later");
 				},
 			},
 			BUCKET: { get: async () => null },
