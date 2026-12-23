@@ -8,9 +8,10 @@ copy, read [upgrade.md](upgrade.md) instead.
 A release is a tag `vX.Y.Z` on `main`. `release.yml` makes that tag, and the
 GitHub Release, on the first push to `main` that changes the `version` in
 `package.json` (with its `## X.Y.Z - YYYY-MM-DD` entry in CHANGELOG.md).
-Every deployment's **cloudmail update** workflow runs daily at 06:41 UTC. It
-takes the newest tag that matches `vX.Y.Z` exactly, and copies that opted
-into automatic merging deploy it the same morning.
+Every deployment's **cloudmail update** workflow is set for 06:41 UTC daily,
+though GitHub often starts it hours later. It takes the newest tag that
+matches `vX.Y.Z` exactly, and copies that opted into automatic merging deploy
+it the same day.
 
 So merging a version bump to `main` is the same as shipping to every customer
 within a day. That is why `main` only takes a version bump from a release
@@ -110,11 +111,15 @@ purpose, with `node scripts/release-check.mjs --seal`).
    GitHub refuses the merge if the head moved, so a change that mailer has
    not run can't slip in. `release.yml` then tags `vX.Y.Z`, publishes the
    GitHub Release and builds the CLI, and customers take it at the next
-   06:41 UTC run.
+   daily run.
 
-   **Timing:** promote before 03:00 UTC, so the tag and the GitHub Release
-   are in place well before the customer run. Between 03:00 and 06:41 UTC,
-   hold the release until that day's run has finished, then promote.
+   **Timing:** the customer run is set for 06:41 UTC, but GitHub starts
+   scheduled workflows late, by hours: from 17 to 22 December 2026 mailer's
+   run started between 12:44 and 16:09 UTC. Promote before about 08:30 UTC, so
+   the tag and the GitHub Release are in place hours before the run, or after
+   mailer's own scheduled run of that day has finished. In between, customers
+   could get the release within minutes of the tag. If a serious problem shows
+   up before the run starts, tag a fixed version first.
 
 6. **Confirm.** The published tag's tree matches what mailer runs. In a
    fresh clone (the candidate clone has a local tag of the same name):

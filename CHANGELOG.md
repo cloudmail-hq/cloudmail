@@ -28,6 +28,12 @@ a change to what a licence covers.
 
 ## Unreleased
 
+### Fixed
+
+- Pressing Send while the message was still being saved as a draft could leave
+  a copy in Drafts, where it could be sent a second time. The same could bring
+  back a message you had discarded.
+
 ## 1.33.0 - 2026-12-23
 
 ### Added
