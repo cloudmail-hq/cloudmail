@@ -2755,7 +2755,7 @@ export class MailboxDO extends DurableObject<Env> {
 	/**
 	 * When the message `id` was queued to be sent, and for when; null when there
 	 * is no message by this id. One that was stopped (Undo) is still there, in
-	 * Drafts or wherever it was put since: a repeat of the request must not send
+	 * Drafts or wherever it was put since (a sent one keeps its entry): a repeat of the request must not send
 	 * it after all. One in Scheduled without its entry was never stopped; nothing
 	 * would send it, so it gets its entry back.
 	 */
@@ -2773,7 +2773,6 @@ export class MailboxDO extends DurableObject<Env> {
 			await features.scheduleNextAlarm(this.ctx);
 			return { sendAt, queuedAt: Date.now() };
 		}
-		if (email.folder_id === Folders.SENT) return { sendAt: email.date ?? "", queuedAt: at };
 		return { sendAt: "", queuedAt: at, stopped: true };
 	}
 

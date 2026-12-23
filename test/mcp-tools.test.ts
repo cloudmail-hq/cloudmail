@@ -573,7 +573,8 @@ describe("toolForwardEmail", () => {
 	function forwardEnv() {
 		const send = vi.fn(async () => ({ messageId: "provider-1" }));
 		const createEmail = vi.fn(async () => undefined);
-		const appendDeliveryEvent = vi.fn(async () => undefined);
+		const recordDelivery = vi.fn(async () => undefined);
+		const deleteEmail = vi.fn(async () => ({ attachmentKeys: ["attachments/gone"] }));
 		const r2 = bucket({ "attachments/orig/att1/report.csv": "a,b\n1,2" });
 		const env = envWith(
 			{
@@ -581,15 +582,16 @@ describe("toolForwardEmail", () => {
 				getEmailByRef: async (ref: string) => (ref === "orig" ? original : null),
 				getEmail: async () => original,
 				createEmail,
-				appendDeliveryEvent,
+				recordDelivery,
+				deleteEmail,
 			},
 			{ EMAIL: { send }, BUCKET: r2, AI: passthroughAI },
 		);
-		return { env, send, createEmail, r2 };
+		return { env, send, createEmail, recordDelivery, deleteEmail, r2 };
 	}
 
 	it("sends a threaded forward with safe attachments and stores it in Sent", async () => {
-		const { env, send, createEmail, r2 } = forwardEnv();
+		const { env, send, createEmail, recordDelivery, r2 } = forwardEnv();
 		const result = await toolForwardEmail(env, MB, { emailId: "orig", to: "bob@example.com" });
 
 		expect(result).toMatchObject({ status: "sent" });
@@ -605,9 +607,33 @@ describe("toolForwardEmail", () => {
 
 		const [folder, row] = createEmail.mock.calls[0]! as unknown as [string, Record<string, unknown>];
 		expect(folder).toBe(Folders.SENT);
-		expect(row).toMatchObject({ thread_id: "t1", message_id: "provider-1", in_reply_to: "m1@example.com" });
+		// Stored before the send, and then told what became of it.
+		expect(createEmail.mock.invocationCallOrder[0]!).toBeLessThan(send.mock.invocationCallOrder[0]!);
+		expect(row).toMatchObject({ thread_id: "t1", delivery_status: "queued", in_reply_to: "m1@example.com" });
+		expect(recordDelivery).toHaveBeenCalledWith(row.id, expect.objectContaining({ providerMessageId: "provider-1" }));
 		// A copy of the forwarded attachment is stored under the new message.
 		expect([...r2.store.keys()].some((k) => k.startsWith(`attachments/${row.id}/`))).toBe(true);
+	});
+
+	it("no clear answer: the copy stays in Sent, a person is asked, and the agent is told to ask too", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const { env, send, createEmail, recordDelivery, deleteEmail } = forwardEnv();
+		send.mockRejectedValueOnce(new Error("Network connection lost."));
+		expect(await toolForwardEmail(env, MB, { emailId: "orig", to: "bob@example.com" })).toEqual({
+			error: "We don't know if this message was sent. Don't send it again without asking the person.",
+		});
+		expect(createEmail).toHaveBeenCalledTimes(1);
+		expect(recordDelivery).toHaveBeenCalledWith(expect.any(String), { error: expect.stringMatching(/^It is not known/), unconfirmed: true });
+		expect(deleteEmail).not.toHaveBeenCalled();
+	});
+
+	it("a clear refusal: no copy is left, and the agent hears why", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const { env, send, recordDelivery, deleteEmail } = forwardEnv();
+		send.mockRejectedValueOnce(Object.assign(new Error("Sender address not allowed"), { code: "E_SENDER_NOT_VERIFIED" }));
+		expect(await toolForwardEmail(env, MB, { emailId: "orig", to: "bob@example.com" })).toEqual({ error: expect.stringMatching(/^Failed to forward email: .*E_SENDER_NOT_VERIFIED/) });
+		expect(recordDelivery).not.toHaveBeenCalled();
+		expect(deleteEmail).toHaveBeenCalledWith(expect.any(String), { permanent: true });
 	});
 
 	it("can leave attachments out", async () => {

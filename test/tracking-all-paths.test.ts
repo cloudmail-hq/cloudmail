@@ -191,6 +191,19 @@ describe("scheduled delivery (UI sends, undo window, schedule_send)", () => {
 		expect(sent[0].html).toBeUndefined();
 	});
 
+	it("sends loose HTML as HTML: an entity, or a paragraph left open", async () => {
+		for (const [i, body] of ["Tom &amp; Jerry", "<p>Hi", "caf&eacute;"].entries()) {
+			const { env, sent } = fakeEnv();
+			queue(`local-loose-${i}`, body);
+			await deliver(env);
+			expect(sent[0].html).toContain(body);
+		}
+		const { env, sent } = fakeEnv();
+		queue("local-plain", "AT&T, Q&A; see <Grace>");
+		await deliver(env);
+		expect(sent[0].html).toBeUndefined();
+	});
+
 	it("respects the mailbox's toggles", async () => {
 		const { env, sent } = fakeEnv();
 		updateTrackingSettings(ctx, { openTracking: false, clickTracking: false });

@@ -201,6 +201,18 @@ describe("every send path goes through the pre-send gate", () => {
 		for (const site of bulk) expect(site.scope).toMatch(/kind: "bulk"/);
 	});
 
+	it("template mail and calendar mail are never asked about one by one", () => {
+		// Many alike, or an old answer that would replace a newer one. The other
+		// callers are tested by what they do.
+		const after = (file: string, marker: string) => {
+			const text = SOURCES.find((s) => s.file === file)!.text;
+			return text.slice(text.indexOf(marker));
+		};
+		expect(after("workers/routes/suppressions.ts", "sendEmail(")).toMatch(/recordDelivery\(stub, messageId, \{ thrown: e, ask: false \}\)/);
+		expect(after("workers/lib/calendar-mail.ts", "sendEmail(")).toMatch(/recordDelivery\(stub, messageId, \{ thrown: e, ask: false \}\)/);
+		expect(after("workers/lib/tools.ts", "export async function toolSendEmail")).toMatch(/ask: !params\.bulk/);
+	});
+
 	it("the MCP send_template path is gated as bulk with unsubscribe headers", () => {
 		const tools = SOURCES.find((s) => s.file === "workers/lib/tools.ts")!.text;
 		const sendTemplate = tools.slice(tools.indexOf("export async function toolSendTemplate"));

@@ -17,7 +17,16 @@ A release heading can carry two flags:
 <!--
 Format, read by scripts/release-notes.mjs and the licence server's release
 feed. Each release is "## X.Y.Z - YYYY-MM-DD", then optional " [security]" and
-" [manual]". Changes waiting for a release go under "## Unreleased
+" [manual]". Changes waiting for a release go under "## Unreleased", always
+the first heading. A release pull request (branch release/X.Y.Z) bumps
+"version" in package.json and renames them to the release's entry, after the
+code ran on our own deployment; on merge, release.yml tags the repository and
+publishes the GitHub Release. See docs/releasing.md. Patch: fixes only. Minor: new
+features, nothing a customer must do. Major: something a customer must do, or
+a change to what a licence covers.
+-->
+
+## Unreleased
 
 This release is about sending. Messages no longer go out twice or fail without
 you noticing.
@@ -29,7 +38,8 @@ you noticing.
   delay, is no longer sent again by itself: it could arrive twice. The mailbox
   says "We don't know if this message was sent" and offers "Send again" and "It
   was sent". Older messages that never got an answer show it too, and so do
-  messages sent from a phone, over the API, or by approving an agent's draft.
+  messages sent from a phone, over the API, by an agent, or by approving an
+  agent's draft.
 - **A notice when a message couldn't be sent.** When a message is refused after
   you have closed it, the mailbox shows the reason and a button that opens the
   draft. Before, only a small icon in Drafts told you.
@@ -57,6 +67,10 @@ you noticing.
   not known has `delivery_status: queued` with the reason in `delivery_error`,
   and an `unconfirmed` entry in `GET …/scheduled-sends`. With Cloudflare sending
   it was `failed` before.
+- **API: a repeat of a request to queue a message**, with the same
+  `Idempotency-Key`, never sends a message that was undone or cancelled
+  meanwhile. It gets the first answer again or, when that was lost, 409
+  `send_cancelled`.
 - **API: approving a held message** answers 502 with `code: send_unconfirmed`
   when it is not known whether it was sent. The approval ends as
   `sent_unconfirmed`, as before.
@@ -93,6 +107,8 @@ you noticing.
     never came.
   - When the connection drops while you press Send, pressing it again sends the
     message once, not twice, and tells you what became of the first try.
+  - A reply that failed and is opened again from Drafts keeps the address it was
+    written from. Before, it changed to the mailbox's own address.
   - If sending fails after you have moved on to another message, a notice says so
     and that the message is in Drafts. Before, the error appeared in the window
     of the other message.
@@ -108,7 +124,8 @@ you noticing.
   mailbox's timer got stuck.
 - Approving an agent's message tells you when it is not known whether it was
   sent. Before, it could say "Try sending again", and with Cloudflare sending no
-  copy was in Sent.
+  copy was in Sent. The same for a message that an agent sends by itself: it is
+  now in Sent before the mail service is asked.
 - Resend and Amazon SES: a bounce reported before the send had finished is no
   longer shown as sent. When Resend doesn't answer and then refuses a second
   try, the message counts as unknown, not as not sent.

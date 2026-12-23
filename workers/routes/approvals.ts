@@ -22,7 +22,7 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { APPROVAL_STATUSES, type ApprovalStatus } from "../../shared/agent-send-policy";
-import { UNCONFIRMED_SEND_NOTICE } from "../../shared/send-errors";
+import { UNCONFIRMED_SEND_NOTICE, stoppedByRefusal } from "../../shared/send-errors";
 import type { ApprovalRecord } from "../durableObject/approvals";
 import type { ApiTokenInfo } from "../auth/types";
 import { approvalPath, approveHeld, loadPolicy, editHeld, rejectHeld, reviseHeld, revisionRecipientRefusal, type EnrollExecutor } from "../lib/agent-send-gate";
@@ -578,7 +578,8 @@ approvalRoutes.post(`${BASE}/:id/approve`, requireAnyCapability([...SEND]), asyn
 	const outcome = await approving;
 	if (!outcome.ok) {
 		// "Failed" would make someone send it a second time.
-		const unclear = outcome.approval?.status === "sent_unconfirmed";
+		// Of several messages, one was clearly refused: nothing about that is unknown.
+		const unclear = outcome.approval?.status === "sent_unconfirmed" && !stoppedByRefusal(outcome.error);
 		return c.json(
 			{
 				// Several messages, of which some went: how many is what matters.

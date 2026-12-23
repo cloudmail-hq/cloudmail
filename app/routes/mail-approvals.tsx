@@ -36,6 +36,7 @@ import { useApproval, useApprovals, useApproveSend, useEditSend, useRejectSend, 
 import { useThreadReplies } from "~/queries/emails";
 import { formatListDate } from "shared/dates";
 import { Folders } from "shared/folders";
+import { stoppedByRefusal } from "shared/send-errors";
 import type { HeldMessage, SendApproval, SendApprovalStatus } from "~/services/api";
 
 /** One word for the list row and the band: how the held message relates to mail. */
@@ -445,7 +446,9 @@ function Detail({
 							{approval.status === "sent_unconfirmed" ? (
 								<p role="alert" className="flex items-start gap-2 rounded-[6px] bg-warning-bg px-3 py-2 text-xs text-warning-text">
 									<AlertTriangle size={13} className="mt-px shrink-0" aria-hidden />
-									Not confirmed: the provider may have delivered it. It won't be sent again by itself. Check with the recipient before you send it again.
+									{stoppedByRefusal(approval.error)
+										? "Not all of these messages were sent. The rest won't be sent by themselves."
+										: "Not confirmed: the provider may have delivered it. It won't be sent again by itself. Check with the recipient before you send it again."}
 								</p>
 							) : null}
 							{approval.error && approval.status === "sent_unconfirmed" ? (

@@ -88,3 +88,12 @@ describe("release flow", () => {
 		expect(problems(buried)).not.toEqual([]);
 	});
 });
+
+it.skipIf(copy)("the changelog keeps its instructions whole, and its headings come after them", () => {
+	// An edit that looks for "## Unreleased" finds the mention in the instructions first.
+	expect(changelog).toContain('go under "## Unreleased", always\nthe first heading.');
+	const [instructions, ...lists] = changelog.split(/^-->$/m);
+	expect(instructions).toContain("<!--");
+	expect(lists).toHaveLength(1);
+	expect(lists[0]!.trimStart()).toMatch(/^## /);
+});

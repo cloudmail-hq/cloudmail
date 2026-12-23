@@ -36,9 +36,9 @@
 import { sendEmail } from "../email-sender";
 import { classifySendFailure, describeFailedSend, mayHaveBeenSent } from "./provider-send";
 import { Folders } from "../../shared/folders";
-import { bareMessageId } from "../../shared/message-ids";
-import { getMailboxStub } from "./email-helpers";
+import { getMailboxStub, type DeliveryOutcomeInput } from "./email-helpers";
 import { storeAttachments } from "./attachments";
+import { sendWithCopy } from "./send-with-copy";
 import { trackOutgoingHtml, type TrackingStub } from "./tracking-send";
 import { trackingOptOutStore } from "./tracking-opt-outs";
 import { preSend, type SendActor } from "./pre-send";
@@ -220,7 +220,8 @@ type DeliveryStub = TrackingStub & {
 		sendAtIso: string,
 		tracking?: { trackingBaseUrl?: string | null; mailboxId?: string | null; track?: boolean | null },
 	) => Promise<unknown>;
-	recordDelivery: (emailId: string, outcome: { providerMessageId?: string; providerId?: string; error?: string; unconfirmed?: boolean }) => Promise<unknown>;
+	recordDelivery: (emailId: string, outcome: DeliveryOutcomeInput) => Promise<unknown>;
+	deleteEmail: (id: string, options: { permanent?: boolean }) => Promise<{ attachmentKeys?: string[] } | null>;
 	markThreadRead: (threadId: string) => Promise<unknown>;
 	checkSendRateLimit: () => Promise<string | null>;
 };
@@ -237,8 +238,7 @@ function joinList(list: string[] | undefined): string | null {
 /**
  * Send (or queue) held messages exactly as composed.
  *
- * The Sent row is written only after the provider accepts, with the provider's
- * id. Messages in a batch go one at a time; on a failure the rest are not
+ * The copy in Sent is stored first; see ./send-with-copy.ts. Messages in a batch go one at a time; on a failure the rest are not
  * attempted, and `sentSoFar` says how many went.
  */
 export async function sendComposed(
@@ -340,81 +340,49 @@ export async function sendComposed(
 		});
 
 		let providerMessageId: string;
-		let ownId: string | undefined;
 		try {
-			({ messageId: providerMessageId, providerMessageId: ownId } = await sendEmail(env, {
-				sendTag: emailId,
-				to: m.to,
-				...(m.cc?.length ? { cc: m.cc } : {}),
-				...(m.bcc?.length ? { bcc: m.bcc } : {}),
-				from: m.from,
-				subject: m.subject,
-				...(outgoingHtml ?? m.html ? { html: outgoingHtml ?? m.html } : {}),
-				...(m.text ? { text: m.text } : {}),
-				...(raw.length
-					? {
-							attachments: raw.map((a) => ({
-								content: a.content,
-								filename: a.filename,
-								type: a.type,
-								disposition: (a.disposition === "inline" ? "inline" : "attachment") as "inline" | "attachment",
-								...(a.contentId ? { contentId: a.contentId } : {}),
-							})),
-						}
-					: {}),
-				...(m.headers && Object.keys(m.headers).length ? { headers: m.headers } : {}),
-			}, gate.clearance));
-		} catch (e) {
-			// Not a send when the provider was never called (an attachment that could
-			// not be loaded, a rule): that is a refusal, and can be tried again.
-			const kind = mayHaveBeenSent(e) ? "unconfirmed" : "rejected";
-			if (kind === "unconfirmed") {
-				// It may have been sent. Store the Sent row as still in flight, so
-				// the message isn't lost from Sent if it did go out, the mailbox asks
-				// about it, and the events of SES or Resend (matched by the `cm_send`
-				// tag, which is this row's id) can settle it. Never retried.
-				try {
-					const stored = await storeAttachments(
-						env.BUCKET,
-						emailId,
-						raw.map((a) => ({ ...a, disposition: a.disposition ?? "attachment" })),
-					);
-					await stub.createEmail(
-						Folders.SENT,
-						{ ...rowBase, date: new Date().toISOString(), message_id: null, delivery_status: "queued" },
-						stored,
-					);
-					await stub.recordDelivery(emailId, { error: describeFailedSend(e), unconfirmed: true, ...(batch.messages.length > 1 || m.kind === "bulk" ? { ask: false } : {}) });
-				} catch (bookkeeping) {
-					console.error(`held send ${emailId} is unconfirmed and bookkeeping failed:`, (bookkeeping as Error).message);
-				}
-			}
-			return { ok: false, kind, error: describeFailedSend(e), sentSoFar: results.length };
-		}
-
-		// Accepted. Everything below is bookkeeping and must not turn a sent
-		// message into a failure.
-		try {
-			const stored = await storeAttachments(
-				env.BUCKET,
-				emailId,
-				raw.map((a) => ({ ...a, disposition: a.disposition ?? "attachment" })),
-			);
-			await stub.createEmail(
-				Folders.SENT,
+			({ messageId: providerMessageId } = await sendWithCopy(
+				env,
+				stub,
 				{
-					...rowBase,
-					date: new Date().toISOString(),
-					message_id: bareMessageId(providerMessageId),
-					provider_message_id: ownId ?? null,
-					delivery_status: "sent",
+					row: { ...rowBase, date: new Date().toISOString() },
+					attachments: raw.map((a) => ({ ...a, disposition: a.disposition ?? "attachment" })),
+					ask: batch.messages.length === 1 && m.kind !== "bulk",
 				},
-				stored,
-			);
-			await stub.recordDelivery(emailId, { providerMessageId, ...(ownId ? { providerId: ownId } : {}) });
-			if (m.markThreadRead) await stub.markThreadRead(m.markThreadRead);
+				() =>
+					sendEmail(env, {
+						sendTag: emailId,
+						to: m.to,
+						...(m.cc?.length ? { cc: m.cc } : {}),
+						...(m.bcc?.length ? { bcc: m.bcc } : {}),
+						from: m.from,
+						subject: m.subject,
+						...(outgoingHtml ?? m.html ? { html: outgoingHtml ?? m.html } : {}),
+						...(m.text ? { text: m.text } : {}),
+						...(raw.length
+							? {
+									attachments: raw.map((a) => ({
+										content: a.content,
+										filename: a.filename,
+										type: a.type,
+										disposition: (a.disposition === "inline" ? "inline" : "attachment") as "inline" | "attachment",
+										...(a.contentId ? { contentId: a.contentId } : {}),
+									})),
+								}
+							: {}),
+						...(m.headers && Object.keys(m.headers).length ? { headers: m.headers } : {}),
+					}, gate.clearance),
+			));
 		} catch (e) {
-			console.error(`held send ${emailId} went out but bookkeeping failed:`, (e as Error).message);
+			// Not a send when the provider was never called (a rule, the copy for
+			// Sent could not be stored): that is a refusal, and can be tried again.
+			return { ok: false, kind: mayHaveBeenSent(e) ? "unconfirmed" : "rejected", error: describeFailedSend(e), sentSoFar: results.length };
+		}
+		// Accepted: nothing from here on may turn a sent message into a failure.
+		if (m.markThreadRead) {
+			await stub.markThreadRead(m.markThreadRead).catch((e: unknown) =>
+				console.error(`held send ${emailId} went out; its thread could not be marked read:`, (e as Error).message),
+			);
 		}
 		results.push({ emailId, providerMessageId, scheduled: false });
 	}

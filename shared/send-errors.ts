@@ -49,6 +49,14 @@ export function isMissedSendError(error: string | null | undefined): boolean {
  */
 export const UNCONFIRMED_SEND_NOTICE = "We don't know if this message was sent. Check with the recipient before you send it again.";
 
+/** In the reason of an approval for several messages that ended at one the mail service refused. */
+export const STOPPED_BY_REFUSAL = "and the next one was refused:";
+
+/** Whether such an approval ended with a clear refusal, so that nothing about it is unknown. */
+export function stoppedByRefusal(reason: string | null | undefined): boolean {
+	return typeof reason === "string" && /^\d+ of \d+ sent, /.test(reason) && reason.includes(STOPPED_BY_REFUSAL);
+}
+
 /** The two states that mean "this did not get there", which the UI flags. */
 export function isDeliveryProblem(status: string | null | undefined): status is "failed" | "bounced" {
 	return status === "failed" || status === "bounced";

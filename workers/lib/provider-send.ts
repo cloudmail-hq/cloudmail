@@ -165,6 +165,13 @@ export const providerSendDeps = {
 	timeoutMs: 15_000,
 	/** At most this many retries after the first attempt. */
 	maxRetries: 2,
+	/**
+	 * All attempts together. Many sends run after the answer to the browser, and
+	 * Cloudflare ends such work after 30 seconds: what became of the message has
+	 * to be written down before that.
+	 */
+	totalMs: 24_000,
+	now: () => Date.now(),
 };
 
 /** Full-jitter backoff: `random() * min(cap, base * 2^n)` (AWS retry guidance). */
@@ -172,14 +179,15 @@ export function backoffMs(retry: number, baseMs = 1000, capMs = 20_000): number 
 	return Math.floor(providerSendDeps.random() * Math.min(capMs, baseMs * 2 ** retry));
 }
 
-/** `fetch` with an abort after `providerSendDeps.timeoutMs`. Rejects with an AbortError on timeout. */
+/** `fetch` with an abort after `timeoutMs`. Rejects with an AbortError on timeout. */
 export async function fetchWithTimeout(
 	fetchImpl: typeof fetch,
 	input: Request | string,
 	init: RequestInit = {},
+	timeoutMs = providerSendDeps.timeoutMs,
 ): Promise<Response> {
 	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), providerSendDeps.timeoutMs);
+	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	try {
 		return await fetchImpl(input, { ...init, signal: controller.signal });
 	} finally {

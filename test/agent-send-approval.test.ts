@@ -42,6 +42,7 @@ import { toolSendEmail } from "../workers/lib/tools";
 import type { Env } from "../workers/types";
 import { authStoreBinding, sqliteAuthStore } from "./helpers/suppression-store";
 import { prepareOutgoingHtml } from "../shared/outgoing-html";
+import { stoppedByRefusal } from "../shared/send-errors";
 
 const MB = "support@example.net";
 
@@ -496,13 +497,14 @@ const deliveryStub = {
 	createEmail: vi.fn(async () => null),
 	createScheduledEmail: vi.fn(async () => null),
 	recordDelivery: vi.fn(async () => null),
+	deleteEmail: vi.fn(async () => ({ attachmentKeys: [] })),
 	markThreadRead: vi.fn(async () => null),
 	finishSendApproval: async (id: string, fence: string, o: approvals.FinishOutcome) => approvals.finishApproval(ctx, id, fence, o),
 	updatePendingSendApproval: async (id: string, u: Parameters<typeof approvals.updatePendingApproval>[2]) => approvals.updatePendingApproval(ctx, id, u),
 };
 
-async function holdOne(env: Env, d: ComposedDraft = draft()) {
-	const r = await gate(env, tokenActor(), { draft: d });
+async function holdOne(env: Env, d: ComposedDraft | ComposedDraft[] = draft()) {
+	const r = await gate(env, tokenActor(), Array.isArray(d) ? { draft: { ...d[0]!, to: d.flatMap((x) => x.to) }, payload: { composed: d } } : { draft: d });
 	return String(refusalBody(r as never).approval_id);
 }
 
@@ -577,6 +579,39 @@ describe("approveHeld", () => {
 		expect(deliveryStub.createEmail).toHaveBeenCalledWith("sent", expect.objectContaining({ delivery_status: "queued" }), []);
 		expect(deliveryStub.recordDelivery).toHaveBeenCalledWith(expect.any(String), { error: expect.stringMatching(/^It is not known/), unconfirmed: true });
 		expect(outcome).toMatchObject({ ok: false, error: expect.not.stringMatching(/try sending again/i) });
+	});
+
+	it("keeps the sender's name with the copy, for a second send", async () => {
+		const { env } = makeEnv({}, deliveryStub);
+		const id = await holdOne(env, draft({ from: { email: MB, name: "Acme Support" } }));
+		deliveryStub.createEmail.mockClear();
+		await approveHeld({ env, mailboxId: MB, id, approver: session(), enroll, deps: useDeps(env, provider()) });
+		const row = (deliveryStub.createEmail.mock.calls[0] as unknown as [string, { raw_headers: string }])[1];
+		expect(JSON.parse(row.raw_headers)).toContainEqual({ key: "from", value: `Acme Support <${MB}>` });
+	});
+
+	it("several messages: how far it got, and nobody is asked about one of many", async () => {
+		const three = ["a", "b", "c"].map((n) => draft({ to: [`${n}@example.org`] }));
+		for (const [fail, reason, unknown] of [
+			[() => new Error("network timeout"), /^1 of 3 sent, and one may have been\. It is not known.* The other 1 was not tried\.$/, true],
+			[() => Object.assign(new Error("sender not verified"), { code: "E_SENDER_NOT_VERIFIED" }), /^1 of 3 sent, and the next one was refused: .*E_SENDER_NOT_VERIFIED.* The other 1 was not tried\.$/, false],
+		] as const) {
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			const { env } = makeEnv({}, deliveryStub);
+			const id = await holdOne(env, three);
+			deliveryStub.recordDelivery.mockClear();
+			let n = 0;
+			const send = provider(async () => {
+				if (++n === 2) throw fail();
+				return { messageId: `p${n}` };
+			});
+			const outcome = await approveHeld({ env, mailboxId: MB, id, approver: session(), enroll, deps: useDeps(env, send) });
+			expect(outcome).toMatchObject({ ok: false, error: expect.stringMatching(reason) });
+			// Only the first of these leaves something unknown.
+			expect(stoppedByRefusal((outcome as { error: string }).error)).toBe(!unknown);
+			expect(deliveryStub.recordDelivery.mock.calls.at(-1)?.[1 as never]).toEqual(unknown ? { error: expect.stringMatching(/^It is not known/), unconfirmed: true, ask: false } : { providerMessageId: "p1" });
+			expect(send).toHaveBeenCalledTimes(2);
+		}
 	});
 
 	it("a crash after the claim leaves it sending, shown as unconfirmed once stale, never retryable", async () => {

@@ -27,6 +27,7 @@ import {
 	type ApprovalKind,
 } from "../../shared/agent-send-policy";
 import { parseStoredMailboxSettings } from "../../shared/mailbox-settings";
+import { STOPPED_BY_REFUSAL } from "../../shared/send-errors";
 import { agentInboxKey, decideAgentSendPolicy, isAgentSendMode as isInboxSendMode, stricterSendMode } from "../../shared/agent-inboxes";
 import type { ApprovalRecord, ApprovalReviser, ClaimOutcome, FinishOutcome } from "../durableObject/approvals";
 import { newApprovalId } from "../durableObject/approvals";
@@ -323,7 +324,7 @@ function batchStopped(sent: { kind: "rejected" | "unconfirmed"; error: string; s
 	const rest = left > 0 ? ` The other ${left} ${left === 1 ? "was" : "were"} not tried.` : "";
 	return sent.kind === "unconfirmed"
 		? `${sent.sentSoFar} of ${total} sent, and one may have been. ${sent.error}${rest}`
-		: `${sent.sentSoFar} of ${total} sent, and the next one was refused: ${sent.error}${rest}`;
+		: `${sent.sentSoFar} of ${total} sent, ${STOPPED_BY_REFUSAL} ${sent.error}${rest}`;
 }
 
 export async function rejectHeld(input: {

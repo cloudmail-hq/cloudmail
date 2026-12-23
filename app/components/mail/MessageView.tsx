@@ -412,11 +412,13 @@ export default function MessageView({
 	 */
 	const unsubscribeHref = useMemo(() => {
 		for (const message of messages) {
+			// On our own bulk mail the link is the recipient's, not the reader's.
+			if (isOutboundFrom(message.sender, mailboxId)) continue;
 			const parsed = parseUnsubscribe(message.raw_headers);
 			if (parsed) return parsed.url ?? parsed.mailto;
 		}
 		return undefined;
-	}, [messages]);
+	}, [messages, mailboxId]);
 
 	/**
 	 * Whether this conversation is muted.

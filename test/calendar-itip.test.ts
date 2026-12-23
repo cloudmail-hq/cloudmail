@@ -4,7 +4,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-const sent = vi.hoisted(() => ({ messages: [] as Record<string, unknown>[], failAt: null as number | null }));
+const sent = vi.hoisted(() => ({ messages: [] as Record<string, unknown>[], failAt: null as number | null, noAnswer: false }));
 vi.mock("../workers/email-sender", () => ({
 	sendEmail: async (_via: unknown, params: Record<string, unknown>) => {
 		// `failAt`: the provider refuses the nth send from now (1 = the next one).
@@ -12,6 +12,7 @@ vi.mock("../workers/email-sender", () => ({
 			sent.failAt = null;
 			throw Object.assign(new Error("Provider refused the message"), { code: "E_PROVIDER_REJECTED" });
 		}
+		if (sent.noAnswer) throw markHandedOver(new Error("Network connection lost."));
 		sent.messages.push(params);
 		return { messageId: `provider-${sent.messages.length}@example.com` };
 	},
@@ -34,6 +35,7 @@ import { buildCalendarObject } from "../shared/calendar-events";
 import { eventsOf, parseCalendarEvent, parseICalendar, prop, props, unfoldLines } from "../shared/icalendar";
 import * as cal from "../workers/durableObject/calendar";
 import { applyInboundReplies, sendInvitations, sendRsvp, type CalendarMailStub } from "../workers/lib/calendar-mail";
+import { markHandedOver } from "../workers/lib/provider-send";
 import { layoutDay, onDay, presetFor, rruleFor, viewRange } from "../app/lib/calendar-view";
 import type { Env } from "../workers/types";
 import { mailboxSqlite } from "./helpers/mailbox-sqlite";
@@ -442,6 +444,17 @@ describe("review fixes (fourth round)", () => {
 });
 
 describe("review fixes (fifth round)", () => {
+	it("a send with no clear answer is only marked: sent again, an old answer could replace a newer one", async () => {
+		const box = mailboxSqlite();
+		const s = stub(box);
+		const outcomes: unknown[] = [];
+		s.recordDelivery = async (_id: string, outcome: unknown) => void outcomes.push(outcome);
+		sent.noAnswer = true;
+		await sendRsvp({ env, stub: s, mailboxId: ME, actor, invitation: INVITE, status: "ACCEPTED", original, now: NOW });
+		sent.noAnswer = false;
+		expect(outcomes).toEqual([{ error: expect.stringMatching(/^It is not known/), unconfirmed: true, ask: false }]);
+	});
+
 	it("a refused send is reported, and the answer is not stored", async () => {
 		sent.messages.length = 0;
 		const box = mailboxSqlite();

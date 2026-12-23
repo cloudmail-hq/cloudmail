@@ -856,15 +856,15 @@ describe("a repeat of a request finds what became of its message", () => {
 		expect(s.sent).toHaveLength(1);
 	});
 
-	it("stopped, in Drafts or in the bin since: said so, and not sent", async () => {
+	it("stopped, in Drafts or moved elsewhere since: said so, and not sent", async () => {
 		const s = makeStorage();
 		const mailbox = await s.start();
-		for (const id of ["m1", "m2"]) {
+		for (const id of ["m1", "m2", "m3"]) {
 			s.addScheduled(id, START + 10 * MIN);
 			expect(await mailbox.cancelScheduledSend(id)).toMatchObject({ cancelled: true });
 		}
-		s.db.exec(`UPDATE emails SET folder_id = 'trash' WHERE id = 'm2'`);
-		for (const id of ["m1", "m2"]) expect(await mailbox.queuedSend(id)).toMatchObject({ stopped: true });
+		s.db.exec(`UPDATE emails SET folder_id = 'trash' WHERE id = 'm2'; UPDATE emails SET folder_id = 'sent' WHERE id = 'm3'`);
+		for (const id of ["m1", "m2", "m3"]) expect(await mailbox.queuedSend(id)).toMatchObject({ stopped: true });
 		await s.drain();
 		expect(s.sent).toHaveLength(0);
 		expect(await mailbox.queuedSend("never")).toBeNull();

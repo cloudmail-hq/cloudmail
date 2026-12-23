@@ -1847,6 +1847,9 @@ export interface DeliveryOutcome {
 	sequenceEnrollmentId?: string;
 }
 
+/** HTML that no closing tag gives away: an entity, or a paragraph left open. */
+const LOOSE_HTML = /&(?:#\d+|#x[\da-f]+|lt|gt|[a-z][a-z\d]{2,7});|<(?:p|div|span|table|ul|ol|li|h[1-6]|a|b|i|strong|em|body|html)(?:\s[^<>]*)?>/i;
+
 const unclearStepKey = (enrollmentId: string) => `sequence-unclear:${enrollmentId}`;
 
 /**
@@ -1885,18 +1888,19 @@ export function recordDelivery(
 	try {
 		const providerId = outcome.providerMessageId?.trim().replace(/^<|>$/g, "");
 		const ownId = outcome.providerId?.trim() || null;
-		if (providerId) {
+		// Accepted, also when the service gave no id with it (an empty one).
+		if (providerId || (outcome.providerMessageId !== undefined && !outcome.error)) {
 			ctx.storage.sql.exec(
 				// A report can be faster than this answer, and carry the Message-ID the
 				// recipient sees. Resend's answer has none, only its own id, so that
 				// one stays. (The id minted here starts with the row's own.)
 				`UPDATE emails
 				    SET message_id = CASE WHEN provider_message_id = ?3 AND instr(message_id, '@') > 0
-				                           AND ltrim(message_id, '<') NOT LIKE ?2 || '@%' THEN message_id ELSE ?1 END,
+				                           AND ltrim(message_id, '<') NOT LIKE ?2 || '@%' THEN message_id ELSE COALESCE(?1, message_id) END,
 				        delivery_status = 'sent', delivery_error = NULL,
 				        provider_message_id = COALESCE(?3, provider_message_id)
 				  WHERE id = ?2`,
-				providerId,
+				providerId || null,
 				emailId,
 				ownId,
 			);
@@ -1910,7 +1914,7 @@ export function recordDelivery(
 				emailId,
 				type: "sent",
 				source: "send",
-				providerMessageId: ownId ?? providerId,
+				providerMessageId: ownId ?? (providerId || null),
 			});
 			if (ownId) settleFromLedger(ctx, emailId, ownId);
 			return;
@@ -3009,7 +3013,7 @@ async function deliverScheduledEmail(
 		((ctx.id as { name?: string } | undefined)?.name?.toLowerCase() || null);
 	// A message written as plain text goes out as that alone: as HTML its lines
 	// would run together, and anything in angle brackets would vanish.
-	const plain = isPlainTextBody(email.body);
+	const plain = isPlainTextBody(email.body) && !LOOSE_HTML.test(email.body ?? "");
 	const text = plain ? (email.body ?? "") : htmlToEmailText(email.body);
 	const html = plain
 		? ""

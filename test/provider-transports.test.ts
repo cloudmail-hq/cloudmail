@@ -412,6 +412,31 @@ describe("Resend classification, retry and idempotency", () => {
 		}
 	});
 
+	it("ends in time for its outcome to be written down, however slow Resend is", async () => {
+		// Cloudflare stops work after the answer to the browser at 30 seconds.
+		const real = { now: providerSendDeps.now, sleep: providerSendDeps.sleep };
+		let clock = 0;
+		providerSendDeps.now = () => clock;
+		providerSendDeps.sleep = async (ms) => void (clock += ms);
+		const waits: number[] = [];
+		const timeout = vi.spyOn(globalThis, "setTimeout");
+		let calls = 0;
+		resendTransportDeps.fetchImpl = (async () => {
+			calls++;
+			const allowed = Number(timeout.mock.calls.at(-1)?.[1]);
+			waits.push(allowed);
+			clock += allowed;
+			throw new DOMException("aborted", "AbortError");
+		}) as never;
+		const err = await r().send(msg).catch((e) => e);
+		timeout.mockRestore();
+		Object.assign(providerSendDeps, real);
+		expect(err.code).toBe("E_RESEND_UNCONFIRMED");
+		expect(calls).toBe(2);
+		expect(waits[0]).toBe(15_000);
+		expect(clock).toBeLessThanOrEqual(24_500);
+	});
+
 	it("a refusal after a try that got no answer is unconfirmed: the first one may have been taken", async () => {
 		const refused: Answer = { status: 401, body: { name: "validation_error" } };
 		for (const [first, code] of [
