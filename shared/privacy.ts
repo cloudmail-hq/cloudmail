@@ -226,6 +226,8 @@ export function buildPrivacyNotice(
 		aiModel?: string;
 		/** The active bring-your-own AI gateway's host, when one is configured. */
 		aiGatewayHost?: string | null;
+		/** The prompt-injection check stays on Workers AI while that gateway is active. */
+		scanOnWorkersAi?: boolean;
 	},
 ): NoticeSection[] {
 	const controller = settings.controllerName || `The operator of ${context.appName}`;
@@ -269,7 +271,7 @@ export function buildPrivacyNotice(
 			heading: "AI processing",
 			paragraphs: context.aiGatewayHost
 				? [
-						`AI features run on an AI provider the operator chose, at ${context.aiGatewayHost}. Mail is sent there only to answer the request in front of it. Screening for prompt injection runs on Cloudflare Workers AI.`,
+						`AI features run on an AI provider the operator chose, at ${context.aiGatewayHost}. Mail is sent there only to answer the request in front of it.${context.scanOnWorkersAi ? " Screening for prompt injection runs on Cloudflare Workers AI." : ""}`,
 					]
 				: [
 						`AI features run on ${model}, inside Cloudflare's network. Mail is sent to the model only to answer the request in front of it. It is not used to train models.`,

@@ -240,3 +240,13 @@ describe("policy", () => {
 		expect(text).toContain("Trash: 30 days");
 	});
 });
+
+describe("the notice and the injection check", () => {
+	const ai = (context: { aiGatewayHost?: string; scanOnWorkersAi?: boolean }) =>
+		buildPrivacyNotice(normalizePrivacySettings(null), { appName: "Mail", ...context }).find((s) => s.heading === "AI processing")!.paragraphs.join(" ");
+
+	it("names Workers AI for the check only when it runs there", () => {
+		expect(ai({ aiGatewayHost: "ai.example.com", scanOnWorkersAi: true })).toContain("Screening for prompt injection runs on Cloudflare Workers AI.");
+		expect(ai({ aiGatewayHost: "ai.example.com", scanOnWorkersAi: false })).not.toContain("Screening");
+	});
+});

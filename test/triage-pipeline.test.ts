@@ -18,12 +18,13 @@
 
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { decisionAnswer } from "./helpers/ai-router";
 import { applyMigrations, mailboxMigrations } from "../workers/durableObject/migrations";
 import * as triage from "../workers/durableObject/triage";
 import * as features from "../workers/durableObject/features";
 import { drainTriageQueue, runBackfillStep, runPostIngest, triageMessageFromRow, type TriageStub } from "../workers/lib/triage";
 import { decideInboundScreening } from "../workers/lib/inbound-triage";
-import { TRIAGE_MODEL } from "../workers/lib/ai";
+import { resetScannerState, TRIAGE_MODEL } from "../workers/lib/ai";
 import { defaultMailboxSettings, type ResolvedMailboxSettings } from "../shared/mailbox-settings";
 import { BACKFILL_MAX_MESSAGES } from "../shared/ai-triage";
 
@@ -63,6 +64,7 @@ let db: DatabaseSync;
 let ctx: DurableObjectState;
 
 beforeEach(() => {
+	resetScannerState();
 	db = new DatabaseSync(":memory:");
 	db.exec("PRAGMA foreign_keys = ON");
 	ctx = sqlStorage(db);
@@ -133,7 +135,8 @@ function fakeAi(
 	const run = vi.fn(async (model: string, input: Record<string, any>) => {
 		if (opts.throws) throw new Error("AI down");
 		// Only the classifier asks for JSON; the scanner wants YES or NO.
-		if (!isTriageCall(model, input)) return { response: opts.injection ? "YES" : "NO" };
+		const decided = decisionAnswer(input, opts.injection ? 0.99 : 0.01);
+		if (decided) return decided;
 		const keys: string[] = input.response_format?.json_schema?.properties?.labels?.items?.enum ?? [];
 		return {
 			response: {
@@ -315,15 +318,15 @@ describe("daily caps", () => {
 			const stalled = async (id: string, cap: number) => {
 				const ai = stalling();
 				const done = run(id, ai.env, settings({ dailyAiCap: cap }));
-				await vi.advanceTimersByTimeAsync(6_000);
+				await vi.advanceTimersByTimeAsync(4_000);
 				expect(await done).toBe("classified");
 				expect(ai.run).toHaveBeenCalledTimes(3);
 			};
 			await stalled("a", 200);
 			expect(triage.aiUsageToday(ctx)).toBe(3);
-			// At the limit the message still finishes, and nothing more fits.
+			// At the limit the message still finishes, its extra call is recorded, and nothing more fits.
 			await stalled("b", 5);
-			expect(triage.aiUsageToday(ctx)).toBe(5);
+			expect(triage.aiUsageToday(ctx)).toBe(6);
 			expect(await run("c", fakeAi().env, settings({ dailyAiCap: 5 }))).toBe("capped");
 		} finally {
 			vi.useRealTimers();
@@ -395,8 +398,10 @@ describe("backfill bounds", () => {
 		expect(step).toEqual({ processed: 0, classified: 0, remaining: 10, capped: false });
 		// Behind the rest, and never given up on while nothing gets an answer.
 		expect(triage.backfillCandidates(ctx, 10).slice(-3).map((r) => r.id)).toEqual(["f0", "f1", "f2"]);
-		expect(ai.run).toHaveBeenCalledTimes(3);
-		expect(triage.aiUsageToday(ctx)).toBe(6);
+		// The first message finds out that the model is down (4 calls), the others only try it (2 each).
+		expect(ai.run).toHaveBeenCalledTimes(8);
+		// Two reserved for each, and the extra ones: 3, 1 and 1.
+		expect(triage.aiUsageToday(ctx)).toBe(11);
 	});
 
 	it("does not start every step with a message that always fails", async () => {
@@ -409,7 +414,7 @@ describe("backfill bounds", () => {
 		const env = {
 			AI: {
 				run: async (model: string, input: Record<string, any>) => {
-					if (JSON.stringify(input.messages).includes("poison")) {
+					if (JSON.stringify(input).includes("poison")) {
 						poisoned++;
 						throw new Error("too long");
 					}
@@ -425,7 +430,8 @@ describe("backfill bounds", () => {
 		expect(await runBackfillStep(env, stubFor(ctx), settings(), 10)).toMatchObject({ processed: 3, remaining: 0 });
 		spy.mockRestore();
 		expect(stateOf("p0")).toBe("failed");
-		expect(poisoned).toBe(2);
+		// Two tries, each twice by the scanner and once by its fallback.
+		expect(poisoned).toBe(6);
 		expect(labelsOf("p0")).toEqual([]);
 	});
 
@@ -435,7 +441,7 @@ describe("backfill bounds", () => {
 		db.exec(`UPDATE emails SET body = '<p>poison poison poison</p>' WHERE id IN ('q0', 'q1', 'q2')`);
 		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
 		const ok = fakeAi();
-		const env = { AI: { run: async (m: string, i: Record<string, any>) => { if (JSON.stringify(i.messages).includes("poison")) throw new Error("no"); return ok.run(m, i); } } as unknown as Ai };
+		const env = { AI: { run: async (m: string, i: Record<string, any>) => { if (JSON.stringify(i).includes("poison")) throw new Error("no"); return ok.run(m, i); } } as unknown as Ai };
 		expect(await runBackfillStep(env, stubFor(ctx), settings(), 10)).toMatchObject({ processed: 0, remaining: 6 });
 		expect(await runBackfillStep(env, stubFor(ctx), settings(), 3)).toMatchObject({ processed: 3, remaining: 3 });
 		spy.mockRestore();
@@ -453,7 +459,7 @@ describe("backfill bounds", () => {
 			AI: {
 				run: async (model: string, input: Record<string, any>) => {
 					// Every second message is an attack, which only the scanner has to say.
-					if (!isTriageCall(model, input)) return { response: ++scans % 2 ? "NO" : "YES" };
+					if (!isTriageCall(model, input)) return decisionAnswer(input, ++scans % 2 ? 0.01 : 0.99);
 					if (!classifierUp) throw new Error("down");
 					return ok.run(model, input);
 				},
@@ -479,8 +485,8 @@ describe("backfill bounds", () => {
 		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
 		const ok = fakeAi();
 		let scans = 0;
-		// Two of every three messages fail.
-		const env = { AI: { run: async (m: string, i: Record<string, any>) => { if (!isTriageCall(m, i) && ++scans % 3) throw new Error("busy"); return ok.run(m, i); } } as unknown as Ai };
+		// Two of every three messages are refused (3030), which is not asked again.
+		const env = { AI: { run: async (m: string, i: Record<string, any>) => { if (i.questions && !i.state.includes("November")) scans++; if (!isTriageCall(m, i) && scans % 3) throw new Error("3030: refused"); return ok.run(m, i); } } as unknown as Ai };
 		expect(await runBackfillStep(env, stubFor(ctx), settings(), 9)).toMatchObject({ processed: 3, remaining: 6 });
 		spy.mockRestore();
 	});
@@ -491,8 +497,7 @@ describe("backfill bounds", () => {
 		db.prepare("UPDATE emails SET body = ? WHERE id = 'long'").run(`<p>${"word ".repeat(200_000)}</p>`);
 		const ai = fakeAi();
 		expect(await run("long", ai.env)).toBe("classified");
-		const scan = ai.run.mock.calls.find((c) => !isTriageCall(c[0], c[1]))![1] as { messages: { role: string; content: string }[] };
-		const checked = scan.messages.find((m) => m.role === "user")!.content;
+		const checked = ai.run.mock.calls.find((c) => !isTriageCall(c[0], c[1]))![1].state as string;
 		// The start of the body, below the sender and subject lines.
 		expect(checked).toMatch(/^From: .*\nSubject: .*\n\nword word/);
 		expect(checked.length).toBeLessThan(3200);
@@ -764,7 +769,7 @@ describe("post-ingest queue (shared alarm job with summaries)", () => {
 		const run = vi.fn(async (model: string, input: Record<string, any>) => {
 			if (isTriageCall(model, input)) return { response: { labels: input.response_format.json_schema.properties.labels.items.enum.slice(0, 1) } };
 			if (!scannerUp) throw new Error("scanner down");
-			return { response: "NO" };
+			return decisionAnswer(input);
 		});
 		const env = { AI: { run } as unknown as Ai };
 		await drainTriageQueue(env, stubFor(ctx), queue(), settings());
@@ -789,7 +794,7 @@ describe("post-ingest queue (shared alarm job with summaries)", () => {
 		// Scanner passes, classifier throws: model_failed.
 		const run = vi.fn(async (model: string, input: Record<string, any>) => {
 			if (isTriageCall(model, input)) throw new Error("down");
-			return { response: "NO" };
+			return decisionAnswer(input);
 		});
 		const env = { AI: { run } as unknown as Ai };
 		for (let i = 0; i < triage.TRIAGE_MAX_ATTEMPTS; i++) {

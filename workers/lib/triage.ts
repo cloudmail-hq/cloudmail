@@ -267,14 +267,15 @@ export async function runPostIngest(
 		const user = request?.user ?? "";
 
 		const ai = aiFor(env, { feature: "triage" });
-		let secondCalls = 0;
-		const scan = await scanPromptInjection(ai, request?.untrusted, () => secondCalls++);
+		let extraCalls = 0;
+		const scan = await scanPromptInjection(ai, request?.untrusted, () => extraCalls++);
 		// Only known now. The message goes on either way: its calls are made.
-		if (secondCalls > 0) {
+		if (extraCalls > 0) {
 			try {
-				await stub.consumeAiBudget(settings.triage.dailyAiCap, secondCalls);
+				// Recorded even when it goes over the limit.
+				await stub.consumeAiBudget(Number.MAX_SAFE_INTEGER, extraCalls);
 			} catch (e) {
-				console.warn(`Second injection check not counted for ${message.id}:`, (e as Error).message);
+				console.warn(`Extra injection check not counted for ${message.id}:`, (e as Error).message);
 			}
 		}
 		if (scan === "error") {

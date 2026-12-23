@@ -16,6 +16,7 @@
 import { z } from "zod";
 import { jsonSchema, tool } from "ai";
 import type { AiProvider, AiRole, CatalogModel } from "../../shared/ai-providers";
+import { isDecisionModel } from "../../shared/workers-ai";
 import { describeGatewayError } from "./ai-gateway-fetch";
 import { probeModel, resolveModel, type ProviderFactory, type ResolvedModel } from "./ai-router";
 import type { Env } from "../types";
@@ -69,7 +70,20 @@ export async function runWorkersAiProbes(
 	modelId: string,
 	checks: readonly ProbeCheck[],
 ): Promise<ProbeResult[]> {
+	if (isDecisionModel(modelId)) return [await probeDecision(await resolveModel(env, "injection_scanner", { config: null, workersAiModel: modelId }))];
 	return runChecks(checks, (check) => resolveModel(env, roleForCheck(check), { config: null, workersAiModel: modelId }), []);
+}
+
+/** A decision model has one call style. Its answer counts as the `text` check. */
+async function probeDecision(m: ResolvedModel): Promise<ProbeResult> {
+	const started = Date.now();
+	try {
+		await m.decide!({ state: "The invoice is attached.", questions: { probe: "Does this text mention an invoice?" }, timeoutMs: 15_000, secondCallAfterMs: 15_000 });
+		return { check: "text", ok: true, ms: Date.now() - started };
+	} catch (e) {
+		const d = describeGatewayError(e, []);
+		return { check: "text", ok: false, ms: Date.now() - started, error: d.status ? `HTTP ${d.status}: ${d.message}` : d.message };
+	}
 }
 
 async function runChecks(

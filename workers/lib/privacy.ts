@@ -12,18 +12,20 @@ import {
 	type PrivacySettings,
 } from "../../shared/privacy";
 import { getBranding } from "./branding";
+import { scansOnWorkersAi } from "../../shared/ai-gateway";
 import { getAiProvidersFile } from "./ai-providers-store";
 import { escapeHtml } from "./email-helpers";
 
 export const PRIVACY_KEY = "privacy/settings.json";
 
-/** The active AI gateway's host, for the notice: mail goes there when one is set. */
-export async function activeGatewayHost(bucket: R2Bucket): Promise<string | null> {
+/** The active AI gateway, for the notice: mail goes there when one is set. */
+export async function activeGateway(bucket: R2Bucket): Promise<{ host: string; scanOnWorkersAi: boolean } | null> {
 	try {
 		const file = await getAiProvidersFile(bucket);
 		const id = file?.routing.gatewayProviderId;
 		const p = id ? file!.providers.find((x) => x.id === id && x.enabled) : undefined;
-		return p ? new URL(p.baseUrl).host : null;
+		if (!p) return null;
+		return { host: new URL(p.baseUrl).host, scanOnWorkersAi: scansOnWorkersAi(file!.routing) };
 	} catch {
 		return null;
 	}
@@ -53,12 +55,12 @@ export async function putPrivacySettings(bucket: R2Bucket, settings: PrivacySett
  * for a crawler. Everything interpolated is escaped.
  */
 export async function renderPrivacyPage(bucket: R2Bucket): Promise<Response> {
-	const [settings, branding, aiGatewayHost] = await Promise.all([
+	const [settings, branding, gateway] = await Promise.all([
 		getPrivacySettings(bucket),
 		getBranding(bucket).catch(() => ({ appName: "cloudmail" })),
-		activeGatewayHost(bucket),
+		activeGateway(bucket),
 	]);
-	const sections = buildPrivacyNotice(settings, { appName: branding.appName, aiGatewayHost });
+	const sections = buildPrivacyNotice(settings, { appName: branding.appName, aiGatewayHost: gateway?.host, scanOnWorkersAi: gateway?.scanOnWorkersAi });
 	const updated = settings.updatedAt
 		? new Date(settings.updatedAt).toISOString().slice(0, 10)
 		: null;

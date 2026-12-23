@@ -201,7 +201,7 @@ export function tokenHint(token: string): string {
 
 export type RoleNeed = "text" | "json" | "tools" | "embed";
 
-/** What each role needs from its model. The scanner is pinned and not listed. */
+/** What each role needs from its model. */
 export const ROLE_NEEDS: Readonly<Record<AiRole, RoleNeed>> = {
 	agent_chat: "tools",
 	auto_draft: "tools",
@@ -277,6 +277,15 @@ export function effectiveModelId(
 	return routing.models[role]?.modelId ?? (role === "embeddings" ? null : (routing.default?.modelId ?? null));
 }
 
+/**
+ * Whether the prompt-injection check runs on Workers AI while a gateway is
+ * active: by the admin's choice, or because a routing saved before the check
+ * could move has no model for it.
+ */
+export function scansOnWorkersAi(routing: Parameters<typeof effectiveModelId>[0] & { workersAiExceptions: string[] }): boolean {
+	return routing.workersAiExceptions.includes("injection_scanner") || !effectiveModelId(routing, "injection_scanner");
+}
+
 export interface RoleProblem {
 	role: AiRole;
 	reason: string;
@@ -300,7 +309,8 @@ export function activationProblems(
 	const byId = new Map(models.map((m) => [m.id, m]));
 	const out: RoleProblem[] = [];
 	for (const role of GATEWAY_ROLES) {
-		if (role === "embeddings" && (routing.workersAiExceptions.includes(role) || routing.disabledRoles.includes(role))) continue;
+		if (routing.workersAiExceptions.includes(role)) continue;
+		if (role === "embeddings" && routing.disabledRoles.includes(role)) continue;
 		const id = effectiveModelId(routing, role);
 		if (!id) {
 			out.push({

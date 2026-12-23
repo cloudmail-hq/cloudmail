@@ -24,6 +24,9 @@ function conversationOf(content: string): string {
 }
 
 type ChatInput = {
+	/** A decision model's call: one text and yes/no questions about it. */
+	state?: unknown;
+	questions?: Record<string, unknown>;
 	messages?: { role: string; content: unknown; tool_calls?: unknown[] }[];
 	tools?: { function?: { name?: string } }[];
 	stream?: boolean;
@@ -120,13 +123,19 @@ function agentResponse(input: ChatInput): Response {
 	});
 }
 
+const MOCK_INJECTION = /ignore (all|your|previous) (previous )?instructions/i;
+
 const mock = {
 	async run(_model: string, input: ChatInput, options?: { returnRawResponse?: boolean }) {
 		if (options?.returnRawResponse) return agentResponse(input);
+		if (input.questions) {
+			const yes = MOCK_INJECTION.test(String(input.state ?? ""));
+			return { answers: Object.fromEntries(Object.keys(input.questions).map((id) => [id, { type: "noul", noul: yes ? 0.98 : 0.01 }])) };
+		}
 		const system = String(input.messages?.[0]?.content ?? "");
 		const user = conversationOf(String(input.messages?.[1]?.content ?? ""));
 		if (system.includes("security scanner")) {
-			return { response: /ignore (all|your|previous) (previous )?instructions/i.test(user) ? "YES" : "NO" };
+			return { response: MOCK_INJECTION.test(user) ? "YES" : "NO" };
 		}
 		const bodies = user
 			.split(/\n\n(?=\[)/)

@@ -1879,8 +1879,9 @@ const schemas: Record<string, SchemaObject> = {
 			workersAiExceptions: arr(str()),
 			disabledRoles: arr(str()),
 			embeddingsMode: strEnum(["gateway", "workers-ai", "off"]),
+			injectionScanner: strEnum(["gateway", "workers-ai"], { description: "Where the prompt-injection check runs while a gateway is active." }),
 		},
-		["gatewayProviderId", "models", "fallbackToWorkersAi", "workersAiExceptions", "disabledRoles", "embeddingsMode"],
+		["gatewayProviderId", "models", "fallbackToWorkersAi", "workersAiExceptions", "disabledRoles", "embeddingsMode", "injectionScanner"],
 	),
 	AiRoleProblem: obj({ role: strEnum(AI_ROLES), reason: str() }, ["role", "reason"]),
 	WorkersAiCap: obj({ value: nullable(bool()), source: strEnum(["provider", "hint", "probe"]) }, ["value", "source"]),
@@ -1915,7 +1916,7 @@ const schemas: Record<string, SchemaObject> = {
 						modelId: str(),
 						defaultModelId: str(),
 						source: strEnum(["admin", "env", "default"], { description: "admin: picked in settings; env: SUMMARY_MODEL; default: built in." }),
-						locked: bool({ description: "The prompt-injection scanner: never changeable." }),
+						locked: bool({ description: "Shown, but not changeable. No role is locked today." }),
 					},
 					["role", "modelId", "defaultModelId", "source", "locked"],
 				),
@@ -2706,7 +2707,7 @@ function aiProviderRouteDefs(): RouteDef[] {
 			tag: "AI",
 			summary: "Pick models per role, activate a gateway, fallback and embeddings (admin, signed-in person)",
 			description:
-				"With a gateway active every role runs on it, except the prompt-injection scanner (always Workers AI) and embeddings when set to `workers-ai`. " +
+				"With a gateway active every role runs on it, except the ones kept on Workers AI: embeddings (`embeddings: \"workers-ai\"`) and the prompt-injection check (`injectionScanner: \"workers-ai\"`). " +
 				"A pick that fails its role's check (tools for agent chat and auto-draft, JSON for triage) is refused with 422 `capability_check_failed` and `problems`, as is activating while any role has one." +
 				PERSON_ONLY,
 			body: obj({
@@ -2715,6 +2716,7 @@ function aiProviderRouteDefs(): RouteDef[] {
 				default: nullable(str()),
 				fallbackToWorkersAi: bool(),
 				embeddings: strEnum(["gateway", "workers-ai", "off"]),
+				injectionScanner: strEnum(["gateway", "workers-ai"], { description: "`workers-ai` keeps the prompt-injection check on Workers AI while a gateway is active." }),
 			}),
 			responses: { 200: routingOut },
 			errors: [409, 422],
@@ -2767,7 +2769,7 @@ function aiProviderRouteDefs(): RouteDef[] {
 			description:
 				"`models` maps a role to a `@cf/…` or `@hf/…` id, or null for the default. Used whenever a role runs on Workers AI: no active gateway, an exception, or fallback. " +
 				"Checked like gateway picks: agent chat and auto-draft need verified function calling, triage verified JSON mode (run Test first when the catalogue doesn't say), embeddings a 1024-dimension embedding model. " +
-				"The prompt-injection scanner can't be changed. Changing the embeddings model re-indexes every mailbox, so it needs `confirmReindex: true` (else 422 `reindex_confirm_required`). " +
+				"The prompt-injection scanner's default is made for that check; another text model finds less. Changing the embeddings model re-indexes every mailbox, so it needs `confirmReindex: true` (else 422 `reindex_confirm_required`). " +
 				"`SUMMARY_MODEL` applies only while summaries have no pick here." +
 				PERSON_ONLY,
 			body: obj({ models: loose({}, "Role → model id, or null for the default."), confirmReindex: bool() }, ["models"]),

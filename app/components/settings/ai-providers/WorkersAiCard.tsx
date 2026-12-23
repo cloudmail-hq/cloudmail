@@ -270,6 +270,9 @@ function RoleRow({
 					) : null}
 					{row.locked ? null : <Badges model={model} need={ROLE_NEEDS[row.role]} />}
 					{row.locked ? <p className="text-xs text-text-secondary">Always this model. Not configurable.</p> : null}
+					{row.role === "injection_scanner" && row.modelId !== row.defaultModelId ? (
+						<p className="text-xs text-text-secondary">The default model is made for this check and finds more. Reset to use it.</p>
+					) : null}
 					{row.source === "env" ? <p className="text-xs text-text-tertiary">Set by SUMMARY_MODEL.</p> : null}
 					{unlisted ? (
 						<p className="flex flex-col items-start gap-0.5 text-xs text-warning-text sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-2">

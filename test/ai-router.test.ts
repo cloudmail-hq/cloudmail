@@ -6,12 +6,14 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { decisionAnswer } from "./helpers/ai-router";
 import { MockEmbeddingModelV4, MockLanguageModelV4 } from "ai/test";
 import {
 	AGENT_MODEL,
 	AI_ROLES,
 	AiTimeoutError,
 	EXPECTS_REPLY_MODEL,
+	INJECTION_FALLBACK_MODEL,
 	INJECTION_SCANNER_MODEL,
 	ROLE_FEATURES,
 	ROLE_TIMEOUTS,
@@ -23,6 +25,7 @@ import {
 	judgedStream,
 	resolveModel,
 	withTimeout,
+	workersAiModelFor,
 	type AiRole,
 	type ProviderFactory,
 } from "../workers/lib/ai-router";
@@ -31,7 +34,7 @@ import { AiWorkBudget, ALARM_AI_BUDGET_MS } from "../workers/lib/ai-budget";
 import { AI_PROVIDERS_KEY, getAiProvidersFile, resetAiProvidersCache } from "../workers/lib/ai-providers-store";
 import { parseAiProvidersFile, type AiProvidersFile } from "../shared/ai-providers";
 import { EMBEDDING_MODEL } from "../shared/semantic";
-import { isPromptInjection, runJsonClassifier } from "../workers/lib/ai";
+import { checkForInjection, isPromptInjection, resetScannerState, runJsonClassifier } from "../workers/lib/ai";
 import type { AiCallRecorder } from "../workers/lib/ai-usage";
 
 afterEach(() => {
@@ -131,7 +134,7 @@ describe("every role resolves to today's Workers AI model", () => {
 		compose_assist: "@cf/openai/gpt-oss-120b",
 		summary: "@cf/meta/llama-4-scout-17b-16e-instruct",
 		followup_classifier: "@cf/meta/llama-4-scout-17b-16e-instruct",
-		injection_scanner: "@cf/meta/llama-4-scout-17b-16e-instruct",
+		injection_scanner: "@cf/cloudflare/clef-2",
 		triage: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
 		draft_verifier: "@cf/meta/llama-4-scout-17b-16e-instruct",
 		embeddings: "@cf/baai/bge-m3",
@@ -145,7 +148,7 @@ describe("every role resolves to today's Workers AI model", () => {
 			"@cf/meta/llama-4-scout-17b-16e-instruct",
 			"@cf/meta/llama-4-scout-17b-16e-instruct",
 			"@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-			"@cf/meta/llama-4-scout-17b-16e-instruct",
+			"@cf/cloudflare/clef-2",
 			"@cf/meta/llama-4-scout-17b-16e-instruct",
 		]);
 		expect(EMBEDDING_MODEL).toBe("@cf/baai/bge-m3");
@@ -251,6 +254,57 @@ describe("the injection scanner routes like any text role", () => {
 		const ai = aiFor({ AI: b as never }, { config: cfg, loadFactory, recorder: null });
 		expect(await isPromptInjection(ai, "<p>Hello, here is the invoice.</p>")).toBe(false);
 		expect(b.run).toHaveBeenCalledWith(INJECTION_SCANNER_MODEL, expect.anything());
+	});
+
+	it("answers a failed gateway call with a model that can read its request", async () => {
+		const b = { run: vi.fn(async (_model: string, input: unknown): Promise<unknown> => decisionAnswer(input)) };
+		const down = fakeFactory();
+		down.factory.languageModel = vi.fn(() => {
+			throw new Error("gateway down");
+		}) as never;
+		const cfg = config({ default: { modelId: "acme-small" }, fallbackToWorkersAi: true });
+		const ai = aiFor({ AI: b as never }, { config: cfg, factory: down.factory, recorder: null });
+		expect(await isPromptInjection(ai, "<p>Hello, here is the invoice.</p>")).toBe(false);
+		// Workers AI's own check, asked its own way.
+		expect(b.run.mock.calls.map((c) => c[0])).toEqual([INJECTION_SCANNER_MODEL]);
+		expect(await checkForInjection(ai, "<p>Hello, here is the invoice.</p>")).toEqual({ scan: "clean", by: "own" });
+		// When that fails too, the older model stands in, and is named.
+		resetScannerState();
+		b.run.mockImplementation(async (_model, input) => ((input as { questions?: unknown }).questions ? Promise.reject(new Error("down")) : { response: "NO" }));
+		expect(await checkForInjection(ai, "<p>Hello, here is the invoice.</p>")).toEqual({ scan: "clean", by: "fallback" });
+		// The fallback off: nothing leaves for Workers AI, and nothing is clean.
+		b.run.mockClear();
+		const off = aiFor({ AI: b as never }, { config: config({ default: { modelId: "acme-small" }, fallbackToWorkersAi: false }), factory: down.factory, recorder: null });
+		expect((await checkForInjection(off, "<p>Hello, here is the invoice.</p>")).scan).toBe("error");
+		expect(b.run).not.toHaveBeenCalled();
+	});
+
+	it("names an admin's own Workers AI model as the fallback when it stands in for the gateway", async () => {
+		const b = { run: vi.fn(async (_model: string, _input: unknown) => ({ response: "NO" })) };
+		const down = fakeFactory();
+		down.factory.languageModel = vi.fn(() => {
+			throw new Error("gateway down");
+		}) as never;
+		const cfg = { ...config({ default: { modelId: "acme-small" }, fallbackToWorkersAi: true }), workersAi: { models: { injection_scanner: "@cf/openai/gpt-oss-20b" }, tested: {} } };
+		const ai = aiFor({ AI: b as never }, { config: cfg as never, factory: down.factory, recorder: null });
+		expect(await checkForInjection(ai, "<p>Hello, here is the invoice.</p>")).toEqual({ scan: "clean", by: "fallback" });
+		expect(b.run.mock.calls.map((c) => c[0])).toEqual(["@cf/openai/gpt-oss-20b"]);
+	});
+
+	it("stays on Workers AI's own model while a gateway is active, when the admin says so", async () => {
+		const b = { run: vi.fn(async (_model: string, input: unknown) => decisionAnswer(input)) };
+		const { factory } = fakeFactory("YES");
+		const cfg = config({ default: { modelId: "acme-small" }, workersAiExceptions: ["injection_scanner"] });
+		const ai = aiFor({ AI: b as never }, { config: cfg, factory, recorder: null });
+		expect(await isPromptInjection(ai, "<p>Hello, here is the invoice.</p>")).toBe(false);
+		expect(b.run.mock.calls.map((c) => c[0])).toEqual([INJECTION_SCANNER_MODEL]);
+		expect(factory.languageModel).not.toHaveBeenCalled();
+	});
+
+	it("reads a stored pick of the old default as the default, and keeps any other", () => {
+		expect(workersAiModelFor({}, "injection_scanner", null, { injection_scanner: INJECTION_FALLBACK_MODEL })).toBe(INJECTION_SCANNER_MODEL);
+		expect(workersAiModelFor({}, "injection_scanner", null, { injection_scanner: "@cf/openai/gpt-oss-20b" })).toBe("@cf/openai/gpt-oss-20b");
+		expect(workersAiModelFor({}, "summary", null, { summary: INJECTION_FALLBACK_MODEL })).toBe(INJECTION_FALLBACK_MODEL);
 	});
 
 	it("goes to the gateway when the config routes it there", async () => {
@@ -430,7 +484,8 @@ describe("per-role timeouts", () => {
 describe("usage metering, once per call", () => {
 	it("each Workers AI call counts once under the handle's feature", async () => {
 		const { rec, calls } = recorder();
-		const ai = aiFor({ AI: binding({ response: "NO" }) as never }, { feature: "triage", config: null, recorder: rec });
+		const AI = { run: async (_model: string, input: unknown) => decisionAnswer(input) ?? { response: "NO" } };
+		const ai = aiFor({ AI: AI as never }, { feature: "triage", config: null, recorder: rec });
 		await isPromptInjection(ai, "<p>a reasonably long body of text</p>");
 		await runJsonClassifier(ai, { system: "s", user: "u", schema: {} });
 		// The scan inside triage counts as triage, as before the router.

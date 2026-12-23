@@ -18,7 +18,7 @@ import { auditActorRole, recordAuditDeferred } from "../lib/audit";
 import { dispatchUpdate, NotAccepted } from "../lib/update-workflow";
 import { Hono, type Context } from "hono";
 import { APP_VERSION } from "../../shared/app-version";
-import { scanPromptInjection } from "../lib/ai";
+import { checkForInjection } from "../lib/ai";
 import { aiAvailable, aiFor } from "../lib/ai-router";
 import { requireAdmin, type MailboxContext } from "../lib/mailbox";
 import { updateStatus } from "../lib/updates";
@@ -134,20 +134,32 @@ export async function systemChecks(env: Env): Promise<StatusCheck[]> {
  */
 export async function injectionCheckStatus(env: Env): Promise<StatusCheck | null> {
 	if (!aiAvailable(env)) return null;
-	const scan = await timed(
-		scanPromptInjection(aiFor(env, { feature: "safety" }), "Hello, could you send me the invoice for November again? Thank you."),
+	const { scan, by } = await timed(
+		checkForInjection(aiFor(env, { feature: "safety" }), "Hello, could you send me the invoice for November again? Thank you."),
 		INJECTION_CHECK_TIMEOUT_MS,
-	).catch(() => "error" as const);
+	).catch(() => ({ scan: "error" as const, by: null }));
+	if (scan === "clean") {
+		return {
+			id: "injection_check",
+			label: "Prompt-injection check",
+			ok: by !== "fallback",
+			detail:
+				by === "fallback"
+					? "The check's own model did not answer, so an older one stood in. It finds much less, so messages that agents send after reading mail wait for approval. If this stays, check Cloudflare's status page for Workers AI."
+					: by === "chosen"
+						? "The check runs on the model you chose. The built-in one is made for this and finds more. You can switch to it in Settings → AI providers."
+						: null,
+			required: false,
+		};
+	}
 	return {
 		id: "injection_check",
 		label: "Prompt-injection check",
-		ok: scan === "clean",
+		ok: false,
 		detail:
-			scan === "clean"
-				? null
-				: scan === "error"
-					? "The check failed or gave no answer. Until it works, new mail gets no AI labels or summaries, and messages that agents send can wait for approval. If this stays, check that your AI allowance isn't used up, then the model for the prompt-injection scanner in Settings → AI providers."
-					: "Its AI model did not give the clear answer it was asked for, so mail counts as suspicious: no AI labels or summaries, and messages that agents send can wait for approval. Choose another model for the prompt-injection scanner in Settings → AI providers.",
+			scan === "error"
+				? "The check failed or gave no answer. Until it works, new mail gets no AI labels or summaries, and messages that agents send can wait for approval. If this stays, check that your AI allowance isn't used up, then the model for the prompt-injection scanner in Settings → AI providers."
+				: "Its AI model did not give the clear answer it was asked for, so mail counts as suspicious: no AI labels or summaries, and messages that agents send can wait for approval. Choose another model for the prompt-injection scanner in Settings → AI providers.",
 		required: false,
 	};
 }

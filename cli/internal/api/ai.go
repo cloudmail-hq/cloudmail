@@ -15,7 +15,7 @@ import (
 // signed-in browser session; an API token gets 403 with code person_required.
 
 // AIRoles is the role vocabulary, kept in step with AI_ROLES in
-// shared/ai-providers.ts. injection_scanner is listed but never routable.
+// shared/ai-providers.ts.
 var AIRoles = []string{
 	"agent_chat", "auto_draft", "nudge", "summary", "triage",
 	"followup_classifier", "injection_scanner", "draft_verifier",
@@ -128,6 +128,8 @@ type AIRouting struct {
 	WorkersAIExceptions []string              `json:"workersAiExceptions"`
 	DisabledRoles       []string              `json:"disabledRoles"`
 	EmbeddingsMode      string                `json:"embeddingsMode"`
+	// InjectionScanner is where the prompt-injection check runs: gateway or workers-ai.
+	InjectionScanner string `json:"injectionScanner,omitempty"`
 }
 
 // AIRoleInfo describes a role and the capability it needs.
@@ -204,6 +206,7 @@ type AIRoutingPatch struct {
 	Default           *string
 	Fallback          *bool
 	Embeddings        string
+	InjectionScanner  string
 }
 
 func (p AIRoutingPatch) body() map[string]any {
@@ -222,6 +225,9 @@ func (p AIRoutingPatch) body() map[string]any {
 	}
 	if p.Embeddings != "" {
 		b["embeddings"] = p.Embeddings
+	}
+	if p.InjectionScanner != "" {
+		b["injectionScanner"] = p.InjectionScanner
 	}
 	return b
 }
@@ -413,7 +419,7 @@ func (c *Client) PatchAIRouting(ctx context.Context, p AIRoutingPatch) (*AIRouti
 	body := p.body()
 	if len(body) == 0 {
 		return nil, fail.Usagef("nothing to change").
-			WithRemediation("pass role=model pairs, --default, --fallback or --embeddings")
+			WithRemediation("pass role=model pairs, --default, --fallback, --embeddings or --injection-check")
 	}
 	note := "changes which models AI features use. " + aiPersonNote
 	if p.SetGateway {

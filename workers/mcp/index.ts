@@ -145,7 +145,7 @@ import { endAgentInbox, getAgentInbox, listAgentInboxes, viewsOf } from "../lib/
 import { createAgentInbox } from "../lib/agent-inbox-create";
 import { AGENT_INBOX_MAX_TTL_HOURS, AGENT_SEND_MODES } from "../../shared/agent-inboxes";
 import { auditActorRole, credentialDetail, recordAudit } from "../lib/audit";
-import { isPromptInjection } from "../lib/ai";
+import { checkForInjection } from "../lib/ai";
 import { aiFor } from "../lib/ai-router";
 import type { SendActor } from "../lib/pre-send";
 import { markUntrustedEmail, markUntrustedRows, markUntrustedThread, randomBoundary, untrustedTextOf, wrapUntrusted } from "../../shared/untrusted-content";
@@ -759,9 +759,10 @@ export class EmailMCP extends McpAgent<Env> {
 		/** Scan mail an MCP read returns; a trip holds this session's sends for a while. */
 		const scanForInjection = async (text: string): Promise<boolean> => {
 			if (!text || text.trim().length < 10) return false;
-			const tripped = await isPromptInjection(aiFor(env, { feature: "safety" }), text);
-			if (tripped) this.markInjection();
-			return tripped;
+			const { scan, by } = await checkForInjection(aiFor(env, { feature: "safety" }), text);
+			// What only the weaker fallback passed is not enough to send on.
+			if (scan !== "clean" || by === "fallback") this.markInjection();
+			return scan !== "clean";
 		};
 
 		/**
@@ -1046,7 +1047,7 @@ export class EmailMCP extends McpAgent<Env> {
 				mailboxId: mailboxParam,
 				emailId: emailIdParam,
 				include_body: includeBodyParam,
-				max_chars: z.number().int().min(500).max(200_000).default(20_000).describe("Cap on body_text length (default 20000); body_truncated is set when hit"),
+				max_chars: z.number().int().min(500).max(200_000).default(20_000).describe("Cap on body_text length (default 20000); body_truncated is set when hit. Above about 175,000 bytes of text can't be checked for injection, so sends are then held"),
 			},
 			ANNOTATIONS.readOnly,
 			async ({ mailboxId, emailId, include_body, max_chars }, extra) => {
@@ -1071,7 +1072,7 @@ export class EmailMCP extends McpAgent<Env> {
 				mailboxId: mailboxParam,
 				threadId: z.string().min(1).describe("thread_id from any email row"),
 				include_body: includeBodyParam,
-				max_chars: z.number().int().min(1_000).max(400_000).default(40_000).describe("Total body_text budget across the thread (default 40000)"),
+				max_chars: z.number().int().min(1_000).max(400_000).default(40_000).describe("Total body_text budget across the thread (default 40000). Above about 175,000 bytes of text can't be checked for injection, so sends are then held"),
 			},
 			ANNOTATIONS.readOnly,
 			async ({ mailboxId, threadId, include_body, max_chars }, extra) => {
@@ -2460,7 +2461,7 @@ export class EmailMCP extends McpAgent<Env> {
 			{
 				mailboxId: mailboxParam,
 				approval_id: z.string().regex(/^apr_[0-9a-f]{20}$/).describe("approval_id from a pending_approval result or list_pending_sends"),
-				max_chars: z.number().int().min(500).max(200_000).default(20_000).describe("Cap on body_text length (default 20000)"),
+				max_chars: z.number().int().min(500).max(200_000).default(20_000).describe("Cap on body_text length (default 20000). Above about 175,000 bytes of text can't be checked for injection, so sends are then held"),
 			},
 			ANNOTATIONS.readOnly,
 			async ({ mailboxId, approval_id, max_chars }, extra) => {

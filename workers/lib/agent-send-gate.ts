@@ -181,7 +181,7 @@ async function hold(
 		reason: input.reason,
 		message:
 			input.reason === "injection_suspected"
-				? "Not sent yet. Content read in this session looked like it contained instructions, so this waits for the user's approval. Give the user approval_url to review it; do not retry."
+				? "Not sent yet. Mail read in this session looked like it contained instructions, or could not be fully checked for them, so this waits for the user's approval. Give the user approval_url to review it; do not retry."
 				: "Not sent yet. This mailbox requires the user to approve agent sends. Give the user approval_url: it opens this message in its conversation, where they approve or reject it. Do not retry or send it another way.",
 	};
 }

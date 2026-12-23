@@ -21,7 +21,7 @@ Only a signed-in person can change the mode, in the app under Mailbox settings, 
 Two more rules apply in every mode except `draft_only`:
 
 - A mailbox has a **skip-approval list** of addresses and domains. A send where every recipient is on the list goes straight out, even in `approve` mode.
-- A send that follows a read the injection detector flagged is always held, whatever the mode. Its `reason` is `injection_suspected`.
+- When an agent opens an email or a conversation, cloudmail checks it for text that tries to steer AI. A send that follows a read that was flagged, or could not be fully checked, is held for approval, in `auto` mode too. Its `reason` is `injection_suspected`. No check catches everything, so keep approval on.
 
 ## Check what will happen
 

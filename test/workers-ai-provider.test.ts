@@ -14,6 +14,7 @@ import {
 	FALLBACK_CATALOGUE,
 	WORKERS_AI_DEFAULTS,
 	checkWorkersAiPick,
+	INJECTION_FALLBACK_MODEL,
 	contextLabel,
 	filterByTask,
 	modelsForRole,
@@ -202,6 +203,14 @@ describe("picking a Workers AI model for a role", () => {
 
 	it("lets the admin pick the injection scanner's model like any text role", () => {
 		expect(pick("injection_scanner", "@cf/acme/chat-1.0")).toEqual({ ok: true });
+	});
+
+	it("keeps decision models for the scanner, and only the one it was measured with", () => {
+		const verdict = (role: Parameters<typeof checkWorkersAiPick>[0], id: string) => checkWorkersAiPick(role, { model: unlistedModel(id, role), current: WORKERS_AI_DEFAULTS[role] });
+		expect(verdict("injection_scanner", "@cf/cloudflare/clef-2")).toEqual({ ok: true });
+		for (const id of ["@cf/cloudflare/clef-flash", "@cf/cloudflare/clef", "@cf/cloudflare/clairic-flash"]) expect(verdict("injection_scanner", id), id).toMatchObject({ ok: false, reason: expect.stringMatching(/can't write text/) });
+		expect(verdict("summary", "@cf/cloudflare/clef-2")).toMatchObject({ ok: false, reason: expect.stringMatching(/can't write text/) });
+		expect(verdict("injection_scanner", INJECTION_FALLBACK_MODEL)).toMatchObject({ ok: false, reason: expect.stringMatching(/already falls back/) });
 	});
 
 	it("embeddings: only the index's size, and a change needs the re-index confirmation", () => {
@@ -404,6 +413,15 @@ describe("settings routes", () => {
 			modelId: "@cf/acme/env-summary",
 			source: "env",
 		});
+	});
+
+	it("never stores the scanner's default, which an earlier version would ask to chat", async () => {
+		expect((await route({ injection_scanner: "@cf/acme/chat-1.0" })).status).toBe(200);
+		expect(stored()!.workersAi.models.injection_scanner).toBe("@cf/acme/chat-1.0");
+		const res = await route({ injection_scanner: WORKERS_AI_DEFAULTS.injection_scanner });
+		expect(res.status).toBe(200);
+		expect(stored()!.workersAi.models.injection_scanner).toBeUndefined();
+		expect((await json(res)).workersAi.roles.find((r: { role: string }) => r.role === "injection_scanner")).toMatchObject({ modelId: "@cf/cloudflare/clef-2", source: "default" });
 	});
 
 	it("saves a valid pick additively in ai/providers.json, audits it, and the router uses it", async () => {

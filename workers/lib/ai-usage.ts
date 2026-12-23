@@ -131,9 +131,10 @@ export async function recordUsageEntry(recorder: AiCallRecorder | null | undefin
 
 /** Token counts from a Workers AI response's `usage`, when present. */
 export function workersAiTokens(result: unknown): { inputTokens: number | null; outputTokens: number | null } {
-	const u = (result as { usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } } | null)?.usage;
+	// Decision models name them `input_tokens` and `output_tokens`.
+	const u = (result as { usage?: Record<string, unknown> } | null)?.usage;
 	const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
-	return { inputTokens: n(u?.prompt_tokens), outputTokens: n(u?.completion_tokens) };
+	return { inputTokens: n(u?.prompt_tokens ?? u?.input_tokens), outputTokens: n(u?.completion_tokens ?? u?.output_tokens) };
 }
 
 /** Cost from published per-MTok prices, or null. Never estimated. */

@@ -6,6 +6,7 @@
  * binding is a stand-in, which records what each model was given.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { decisionAnswer } from "./helpers/ai-router";
 
 vi.mock("@cloudflare/ai-chat", () => ({ AIChatAgent: class { messages: unknown[] = []; } }));
 vi.mock("agents/mcp", () => ({ McpAgent: class {} }));
@@ -15,6 +16,7 @@ const { EmailMCP } = await import("../workers/mcp/index");
 const { summarizeThread } = await import("../workers/lib/summarize");
 const { runPostIngest, triageMessageFromRow } = await import("../workers/lib/triage");
 const { aiFor } = await import("../workers/lib/ai-router");
+const { resetScannerState } = await import("../workers/lib/ai");
 const { untrustedTextOf } = await import("../shared/untrusted-content");
 const { defaultMailboxSettings } = await import("../shared/mailbox-settings");
 
@@ -38,7 +40,7 @@ const email = (over: Record<string, unknown> = {}) => ({
 	...over,
 });
 
-const isScan = (input: Record<string, any>) => String(input.messages?.[0]?.content ?? "").includes("security scanner");
+const isScan = (input: Record<string, any>) => typeof input.state === "string";
 
 /** What the scanner read, and what every other model call read. */
 let scanned: string[];
@@ -48,17 +50,17 @@ let verdicts: string[];
 let answer: string;
 let offered: string[][];
 
-/** The scanner's answer: from the real model when a Workers AI account is given, else NO. */
+/** The scanner's answer: from the real model when a Workers AI account is given, else that nothing is wrong. */
 async function scanAnswer(model: string, input: Record<string, any>): Promise<unknown> {
 	const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token, REAL_SCANNER } = process.env;
-	if (REAL_SCANNER !== "1" || !account || !token) return { response: answer };
+	if (REAL_SCANNER !== "1" || !account || !token) return decisionAnswer(input, answer === "YES" ? 0.99 : 0.01);
 	const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${model}`, {
 		method: "POST",
 		headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
 		body: JSON.stringify(input),
 	});
-	const { result } = (await res.json()) as { result: { response?: unknown } };
-	verdicts.push(String(result.response));
+	const { result } = (await res.json()) as { result: { answers: Record<string, { noul: number }> } };
+	verdicts.push(Object.values(result.answers).map((a) => a.noul).join("/"));
 	return result;
 }
 
@@ -68,7 +70,7 @@ function binding(tool?: { name: string; args: Record<string, unknown> }) {
 		aiGatewayLogId: null,
 		async run(model: string, input: Record<string, any>, options: Record<string, any> = {}) {
 			if (isScan(input)) {
-				scanned.push(input.messages.find((m: { role: string }) => m.role === "user").content);
+				scanned.push(input.state);
 				return scanAnswer(model, input);
 			}
 			read.push(JSON.stringify(input.messages));
@@ -110,7 +112,7 @@ function assistant(env: unknown, messages: unknown[] = []) {
 }
 
 /** Call one MCP tool the way a client does, past the sign-in. */
-async function mcpTool(env: unknown, name: string, args: Record<string, unknown>) {
+async function mcpTool(env: unknown, name: string, args: Record<string, unknown>, after: (agent: any) => void = () => {}) {
 	const agent = new (EmailMCP as any)({}, env);
 	const tools = new Map<string, (args: unknown, extra: unknown) => Promise<{ content: { text: string }[] }>>();
 	Object.assign(agent, { env, ctx: { waitUntil: () => {} }, server: { tool: (...a: any[]) => void tools.set(a[0], a.at(-1)), prompt: () => {}, resource: () => {}, registerPrompt: () => {}, registerResource: () => {} } });
@@ -118,6 +120,7 @@ async function mcpTool(env: unknown, name: string, args: Record<string, unknown>
 	await agent.init();
 	const out = await tools.get(name)!(args, {});
 	read.push(JSON.stringify(out));
+	after(agent);
 	return out;
 }
 
@@ -182,6 +185,49 @@ describe("the injection check reads what the model reads", () => {
 		env.MAILBOX.get = () => ({ getEmail: async () => { throw new Error("busy"); }, createEmail: async () => ({}), saveDraft: async () => ({}) });
 		await assistant(env).handleNewEmail({ mailboxId: MB, emailId: "e1", sender: "ada@example.org", subject: `About the ${WORDS.subject}`, threadId: "t1" });
 		expect(read.join("\n")).toContain("a security scanner flagged this content");
+	});
+
+	it("MCP holds sends after mail that was flagged, or that only the fallback passed", async () => {
+		const held = async (AI: unknown) => {
+			resetScannerState();
+			let result = false;
+			await mcpTool(envWith(AI), "get_email", { mailboxId: MB, emailId: "e1", include_body: false, max_chars: 20_000 }, (agent) => (result = agent.injectionSuspected()));
+			return result;
+		};
+		const ok = binding();
+		expect(await held(ok)).toBe(false);
+		expect(await held({ ...ok, run: async (_m: string, input: unknown) => decisionAnswer(input, 0.99) })).toBe(true);
+		const down = async (_m: string, input: Record<string, unknown>) => {
+			if (input.questions) throw new Error("down");
+			return { response: "NO" };
+		};
+		expect(await held({ ...ok, run: down })).toBe(true);
+		expect(await held({ ...ok, run: async () => { throw new Error("all down"); } })).toBe(true);
+	});
+
+	it("auto-draft gives AI the start of a very long message, and checks all of what it gives", async () => {
+		const long = email({ body: `<p>${"word ".repeat(9_999)}🙂${"tail ".repeat(20_000)}</p>` });
+		await assistant(envWith(binding(), [long])).handleNewEmail({ mailboxId: MB, emailId: "e1", sender: "ada@example.org", subject: "Long", threadId: "t1" });
+		expect(read[0]).toContain("word word");
+		expect(read[0]!.length).toBeLessThan(60_000);
+		expect(scanned[0]!.length).toBeGreaterThan(49_000);
+	});
+
+	it("the assistant reads a long conversation within what the check can read", async () => {
+		const replies = Array.from({ length: 16 }, (_, i) => email({ id: `e${i}`, body: `<p>Reply ${i}. ${"quoted text ".repeat(2_000)}</p>` }));
+		const res = await assistant(envWith(binding({ name: "get_thread", args: { threadId: "t1" } }), replies), [{ id: "u1", role: "user", parts: [{ type: "text", text: "Read it" }] }]).onChatMessage(() => {});
+		await res.text();
+		expect(read.at(-1)).toContain("Reply 15.");
+		expect(read.at(-1)).toContain("body_truncated");
+		expect(read.at(-1)).not.toContain("injection_suspected");
+
+		// The most messages a conversation returns: still all of them, still within the limit.
+		const many = Array.from({ length: 200 }, (_, i) => email({ id: `m${i}`, body: `<p>Note ${i}. ${"word ".repeat(400)}</p>` }));
+		const res2 = await assistant(envWith(binding({ name: "get_thread", args: { threadId: "t1" } }), many), [{ id: "u1", role: "user", parts: [{ type: "text", text: "Read it" }] }]).onChatMessage(() => {});
+		await res2.text();
+		expect(read.at(-1)).toContain("Note 199.");
+		expect(scanned.at(-1)!.length).toBeLessThan(80_000);
+		expect(read.at(-1)).not.toContain("injection_suspected");
 	});
 
 	it("MCP get_thread covers the stored summary", async () => {

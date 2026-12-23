@@ -48,9 +48,12 @@ export function RoutingCard({ provider, data }: { provider: ProviderView; data: 
 	const focusInBar = useRef(false);
 
 	const isActive = data.routing.gatewayProviderId === provider.id;
-	const rows = data.roles.filter((r) => !r.pinned);
+	const scanOnWorkersAi = data.routing.injectionScanner === "workers-ai";
+	const rows = data.roles.filter((r) => !r.pinned && !(scanOnWorkersAi && r.role === "injection_scanner"));
 	const pinned = data.roles.filter((r) => r.pinned);
-	const roleIds = data.roles.map((r) => r.role);
+	// The check has its own switch below: on Workers AI it needs no model here.
+	const roleIds = data.roles.map((r) => r.role).filter((role) => !(scanOnWorkersAi && role === "injection_scanner"));
+	const exceptions = [data.routing.embeddingsMode === "gateway" ? null : "embeddings", scanOnWorkersAi ? "the prompt-injection check" : null].filter(Boolean).join(" and ");
 	const chatModels = modelsForNeed(provider.models, "text");
 	const embedModels = modelsForNeed(provider.models, "embed");
 	const showEmbedChoice = needsEmbeddingsChoice(provider.models, provider.wire);
@@ -107,6 +110,16 @@ export function RoutingCard({ provider, data }: { provider: ProviderView; data: 
 		}
 	}
 
+	async function setScan(on: boolean) {
+		try {
+			await save.mutateAsync({ injectionScanner: on ? "workers-ai" : "gateway" });
+		} catch (e) {
+			const problem = routingProblemsFrom(e)?.[0];
+			if (problem) return void toast.error(problem.reason);
+			toast.error(errorMessage(e, "Couldn't save that."));
+		}
+	}
+
 	return (
 		<SettingsCard>
 		<div className="space-y-4">
@@ -121,7 +134,7 @@ export function RoutingCard({ provider, data }: { provider: ProviderView; data: 
 				open={confirmSwitch}
 				onOpenChange={(o) => !o && setConfirmSwitch(false)}
 				title={`Switch to ${provider.label}?`}
-				description={`Every AI feature${data.routing.embeddingsMode === "gateway" ? "" : " except embeddings"} sends mail content to ${hostOf(provider.baseUrl)}. You can switch back any time.`}
+				description={`Every AI feature${exceptions ? ` except ${exceptions}` : ""} sends mail content to ${hostOf(provider.baseUrl)}. You can switch back any time.`}
 				confirmLabel="Switch"
 				destructive={false}
 				pending={save.isPending}
@@ -263,6 +276,19 @@ export function RoutingCard({ provider, data }: { provider: ProviderView; data: 
 					</div>
 				</div>
 			) : null}
+
+			<SwitchRow
+				title="Prompt-injection check on Workers AI"
+				checked={scanOnWorkersAi}
+				onChange={(on) => void setScan(on)}
+				disabled={save.isPending || dirty}
+			>
+				<p className="mt-1 text-xs text-text-secondary">
+					Workers AI has a model made for this check, and it finds more than a chat model. When on, the text of
+					messages is sent to Workers AI to be checked.
+				</p>
+				{dirty ? <p className="mt-1 text-xs text-text-tertiary">Save routing first.</p> : null}
+			</SwitchRow>
 
 			<SwitchRow
 				title="Fall back to Workers AI"
