@@ -283,7 +283,7 @@ export async function approveHeld(input: ApproveInput): Promise<ApproveOutcome> 
 			// Ambiguous, or part of a batch already went: never retry.
 			outcome = {
 				status: "sent_unconfirmed",
-				error: sent.sentSoFar > 0 ? `${sent.sentSoFar} of ${payload.batch.messages.length} sent, then: ${sent.error}` : sent.error,
+				error: batchStopped(sent, payload.batch.messages.length),
 			};
 		}
 	} else {
@@ -314,6 +314,16 @@ export async function approveHeld(input: ApproveInput): Promise<ApproveOutcome> 
 
 	if (outcome.status === "sent") return { ok: true, approval: finished ?? claim.approval, result: outcome.result };
 	return { ok: false, status: 502, error: outcome.error, approval: finished };
+}
+
+/** Why a release ended without a clear answer; for several messages, how far it got. */
+function batchStopped(sent: { kind: "rejected" | "unconfirmed"; error: string; sentSoFar: number }, total: number): string {
+	if (total === 1) return sent.error;
+	const left = total - sent.sentSoFar - 1;
+	const rest = left > 0 ? ` The other ${left} ${left === 1 ? "was" : "were"} not tried.` : "";
+	return sent.kind === "unconfirmed"
+		? `${sent.sentSoFar} of ${total} sent, and one may have been. ${sent.error}${rest}`
+		: `${sent.sentSoFar} of ${total} sent, and the next one was refused: ${sent.error}${rest}`;
 }
 
 export async function rejectHeld(input: {

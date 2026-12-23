@@ -162,7 +162,7 @@ async function sendCalendarMessage(input: SendCalendarInput): Promise<CalendarSe
 		await recordDelivery(stub, messageId, { sent: result });
 	} catch (e) {
 		console.error("Calendar message delivery failed:", (e as Error).message);
-		await recordDelivery(stub, messageId, { thrown: e });
+		await recordDelivery(stub, messageId, { thrown: e, ask: false });
 		// A provider that may still deliver it (a timeout) leaves it in flight,
 		// as the Sent row says; a refusal is not a send.
 		if (!isUnconfirmedProviderError(e)) {

@@ -22,6 +22,7 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { APPROVAL_STATUSES, type ApprovalStatus } from "../../shared/agent-send-policy";
+import { UNCONFIRMED_SEND_NOTICE } from "../../shared/send-errors";
 import type { ApprovalRecord } from "../durableObject/approvals";
 import type { ApiTokenInfo } from "../auth/types";
 import { approvalPath, approveHeld, loadPolicy, editHeld, rejectHeld, reviseHeld, revisionRecipientRefusal, type EnrollExecutor } from "../lib/agent-send-gate";
@@ -561,7 +562,7 @@ approvalRoutes.post(`${BASE}/:id/approve`, requireAnyCapability([...SEND]), asyn
 	const refused = await decisionRefusal(c, row);
 	if (refused) return refused;
 	const body = ApproveBody.parse((await c.req.json().catch(() => null)) ?? {});
-	const outcome = await approveHeld({
+	const approving = approveHeld({
 		env: c.env,
 		mailboxId: mailboxOf(c),
 		id: row.id,
@@ -571,8 +572,22 @@ approvalRoutes.post(`${BASE}/:id/approve`, requireAnyCapability([...SEND]), asyn
 		waitUntil: waitUntilOf(c),
 		expectedRevision: body.revision ?? null,
 	});
+	// To its end also when the browser goes away: cut off in the middle, nobody
+	// would learn whether the message went out.
+	waitUntilOf(c)?.(approving.catch(() => {}));
+	const outcome = await approving;
 	if (!outcome.ok) {
-		return c.json({ error: outcome.error, ...(outcome.approval ? { approval: await presentFor(c, outcome.approval) } : {}) }, outcome.status);
+		// "Failed" would make someone send it a second time.
+		const unclear = outcome.approval?.status === "sent_unconfirmed";
+		return c.json(
+			{
+				// Several messages, of which some went: how many is what matters.
+				error: unclear && !/^\d+ of \d+ sent/.test(outcome.error) ? UNCONFIRMED_SEND_NOTICE : outcome.error,
+				...(unclear ? { code: "send_unconfirmed", detail: outcome.error } : {}),
+				...(outcome.approval ? { approval: await presentFor(c, outcome.approval) } : {}),
+			},
+			outcome.status,
+		);
 	}
 	return c.json({ approval: await presentWithDelivery(c, outcome.approval), result: outcome.result });
 });

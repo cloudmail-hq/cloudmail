@@ -186,7 +186,9 @@ describe("scheduled delivery (UI sends, undo window, schedule_send)", () => {
 		const { env, sent } = fakeEnv();
 		queue("local-5", "Just text, no markup.\nhttps://example.net");
 		await deliver(env);
-		expect(sent[0].html).toBe("Just text, no markup.\nhttps://example.net");
+		// As written, and as plain text only: as HTML its lines would run together.
+		expect(sent[0].text).toBe("Just text, no markup.\nhttps://example.net");
+		expect(sent[0].html).toBeUndefined();
 	});
 
 	it("respects the mailbox's toggles", async () => {

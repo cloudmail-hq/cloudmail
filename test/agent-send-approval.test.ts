@@ -565,6 +565,20 @@ describe("approveHeld", () => {
 		expect(send).toHaveBeenCalledTimes(1);
 	});
 
+	it("an ambiguous error leaves the copy in Sent, marked for a person to decide, whoever provides the sending", async () => {
+		const { env } = makeEnv({}, deliveryStub);
+		const id = await holdOne(env);
+		deliveryStub.createEmail.mockClear();
+		deliveryStub.recordDelivery.mockClear();
+		const send = provider(async () => {
+			throw Object.assign(new Error("Internal service error"), { code: "E_INTERNAL_SERVER_ERROR" });
+		});
+		const outcome = await approveHeld({ env, mailboxId: MB, id, approver: session(), enroll, deps: useDeps(env, send) });
+		expect(deliveryStub.createEmail).toHaveBeenCalledWith("sent", expect.objectContaining({ delivery_status: "queued" }), []);
+		expect(deliveryStub.recordDelivery).toHaveBeenCalledWith(expect.any(String), { error: expect.stringMatching(/^It is not known/), unconfirmed: true });
+		expect(outcome).toMatchObject({ ok: false, error: expect.not.stringMatching(/try sending again/i) });
+	});
+
 	it("a crash after the claim leaves it sending, shown as unconfirmed once stale, never retryable", async () => {
 		const { env } = makeEnv({}, deliveryStub);
 		const id = await holdOne(env);

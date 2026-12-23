@@ -66,3 +66,19 @@ export function repeatedSendNotice(
 	if (email.delivery_status === "queued") return { kind: "warning", message: UNCONFIRMED_SEND_NOTICE, durationMs: 0 };
 	return { kind: "success", message: "Message sent." };
 }
+
+/** What to tell whoever pressed Approve when the answer was not "sent". They may have left the page by then. */
+export function approveNotice(error: unknown): Pick<ToastInit, "kind" | "message" | "durationMs"> {
+	const code = error instanceof ApiError ? error.body.code : undefined;
+	// The server's words: for several messages they say how far it got.
+	if (code === "send_unconfirmed") return { kind: "warning", message: errorMessage(error, UNCONFIRMED_SEND_NOTICE), durationMs: 0 };
+	// 502 and 503 are answers about this message; any other server error says nothing about it.
+	if (!(error instanceof ApiError) || (error.status >= 500 && error.status !== 502 && error.status !== 503)) {
+		return {
+			kind: "warning",
+			message: "The app got no answer, so it is not known yet whether the message was sent. Look at this approval again in a few minutes before you do anything.",
+			durationMs: 0,
+		};
+	}
+	return { kind: "error", message: errorMessage(error, "Could not send it."), durationMs: 0 };
+}

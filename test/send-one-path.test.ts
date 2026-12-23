@@ -42,7 +42,7 @@ const { act, createElement: h } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { DIRECT_SEND_FALLBACK_SECONDS, useSendWithUndo } = await import("~/hooks/useSendWithUndo");
 const { ApiError } = await import("~/services/api");
-const { sendNowNotice } = await import("~/lib/send-now-outcome");
+const { approveNotice, sendNowNotice } = await import("~/lib/send-now-outcome");
 const { DEFAULT_PREFERENCES } = await import("~/queries/preferences");
 const { queryKeys } = await import("~/queries/keys");
 
@@ -301,4 +301,13 @@ it("asks again after a refusal that can change, with nothing replayed", async ()
 	expect(server.queue).toHaveLength(0);
 	await press("<p>One</p>");
 	expect(server.queue).toHaveLength(1);
+});
+
+it("tells whoever approved a held message the truth, in words that stay", () => {
+	expect(approveNotice(new ApiError(502, { error: UNCONFIRMED_SEND_NOTICE, code: "send_unconfirmed" }))).toEqual({ kind: "warning", message: UNCONFIRMED_SEND_NOTICE, durationMs: 0 });
+	expect(approveNotice(new ApiError(502, { error: "2 of 5 sent, and one may have been.", code: "send_unconfirmed" }))).toMatchObject({ message: "2 of 5 sent, and one may have been." });
+	expect(approveNotice(new ApiError(502, { error: "The provider refused it." }))).toEqual({ kind: "error", message: "The provider refused it.", durationMs: 0 });
+	for (const none of [new TypeError("Failed to fetch"), new ApiError(500, { error: "Internal server error" })]) {
+		expect(approveNotice(none)).toMatchObject({ kind: "warning", message: expect.stringMatching(/not known yet whether the message was sent/), durationMs: 0 });
+	}
 });

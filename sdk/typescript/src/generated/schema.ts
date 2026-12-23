@@ -2631,7 +2631,7 @@ export interface paths {
         put?: never;
         /**
          * Approve and send a held message exactly as stored, at most once
-         * @description Sends the stored message (what GET shows); edit first with PATCH. Pass `revision` (from GET) so an approve after the requester revised it is refused with 409 instead of sending text you did not see. A second approve returns 409 and sends nothing. Deciding needs a signed-in browser session, or an API token with `approvals:manage` that is not the requester or in its lineage (403 `self_approval`); OAuth apps can never decide (403 `person_required`). A provider refusal before acceptance is `failed` (retryable); an ambiguous error is `sent_unconfirmed` (502, final).
+         * @description Sends the stored message (what GET shows); edit first with PATCH. Pass `revision` (from GET) so an approve after the requester revised it is refused with 409 instead of sending text you did not see. A second approve returns 409 and sends nothing. Deciding needs a signed-in browser session, or an API token with `approvals:manage` that is not the requester or in its lineage (403 `self_approval`); OAuth apps can never decide (403 `person_required`). A provider refusal before acceptance is `failed` (retryable); an ambiguous error is `sent_unconfirmed` (502, final). 502 with `code: send_unconfirmed`: the provider gave no clear answer, so the message may have been sent; don't send it again.
          */
         post: operations["approveSendApproval"];
         delete?: never;

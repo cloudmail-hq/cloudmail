@@ -14,11 +14,12 @@ import { WEBHOOK_EVENT_LABELS, WEBHOOK_EVENT_TYPES, webhookTypeForLedgerEvent } 
 import {
 	applyProviderEvents,
 	countUnconfirmedSends,
+	listScheduledSends,
 	listUnconfirmedSends,
 	markUnconfirmedSent,
 	processDueScheduledSends,
 	recomputeDeliveryStatus,
-	recordDelivery as recordDeliveryInMailbox,
+	recordDelivery,
 	sendUnconfirmedAgain,
 	settleUnconfirmedFromVerdict,
 } from "../workers/durableObject/features";
@@ -496,7 +497,7 @@ describe("the provider reports the message while it is still being handed over",
 				)
 				.run(iso(Date.now()));
 			expect(applyProviderEvents(box.ctx, [report(type, `ses:${type}`)]).matched).toBe(1);
-			recordDeliveryInMailbox(box.ctx, "m1", { error: "It is not known whether this message was sent.", unconfirmed: true });
+			recordDelivery(box.ctx, "m1", { error: "It is not known whether this message was sent.", unconfirmed: true });
 			expect(box.db.prepare(`SELECT delivery_status FROM emails`).get()).toEqual({ delivery_status: type });
 			expect(box.db.prepare(`SELECT COUNT(*) AS n FROM delivery_events WHERE error_cause = 'unconfirmed'`).get()).toEqual({ n: 0 });
 		}
@@ -606,6 +607,92 @@ describe("a send that is not scheduled (the undo window off, a reply, the API)",
 		await recordDeliveryOutcome(stub as never, "m2", { thrown: markHandedOver(refusal()) });
 		await recordDeliveryOutcome(stub as never, "m3", { thrown: new Error("Network connection lost.") });
 		expect(recorded.map((o) => (o as { unconfirmed?: boolean }).unconfirmed === true)).toEqual([true, false, false]);
+		// Not "try sending again": that is the one thing nobody should do.
+		await recordDeliveryOutcome(stub as never, "m4", { thrown: markHandedOver(Object.assign(new Error("Internal service error"), { code: "E_INTERNAL_SERVER_ERROR" })) });
+		expect(recorded.at(-1)).toMatchObject({ error: expect.not.stringMatching(/try sending again/i) });
+		expect(recorded.at(-1)).toMatchObject({ error: expect.stringMatching(/^It is not known whether this message was sent/) });
+	});
+});
+
+describe("an unclear send without a schedule entry (from a phone, the API, or released from approval)", () => {
+	/** A message that was just stored in Sent and handed over. */
+	function justSent() {
+		const box = mailboxSqlite();
+		Object.assign(box.ctx.storage, { get: async () => undefined, put: async () => {}, delete: async () => false });
+		box.db
+			.prepare(
+				`INSERT INTO emails (id, folder_id, subject, sender, recipient, date, body, message_id, thread_id, delivery_status)
+				 VALUES ('p1', 'sent', 'From my phone', 'ada@example.com', 'grace@example.org', ?, '<p>x</p>', 'p1@example.com', 'p1', 'queued')`,
+			)
+			.run(iso(Date.now()));
+		return box;
+	}
+	const reason = "It is not known whether this message was sent, so it was not tried again. The sending service gave no answer.";
+
+	it("waits for a person like a scheduled one: counted, listed, and sent again only when asked", async () => {
+		const box = justSent();
+		recordDelivery(box.ctx, "p1", { error: reason, unconfirmed: true });
+		// Told a second time, it is still one.
+		recordDelivery(box.ctx, "p1", { error: reason, unconfirmed: true });
+		expect(countUnconfirmedSends(box.ctx)).toBe(1);
+		expect(listUnconfirmedSends(box.ctx)).toEqual([expect.objectContaining({ email_id: "p1", subject: "From my phone", attempts: 1, last_error: reason })]);
+
+		const ok = envWith(async () => ({ messageId: "<p2@example.com>" }));
+		await processDueScheduledSends(box.ctx, ok.env, { now: new Date(Date.now() + 60 * MIN), ...unlocked });
+		expect(ok.handedOver).toEqual([]);
+		expect(await sendUnconfirmedAgain(box.ctx, ok.env, "p1", { ...unlocked, expectAttempts: 1 })).toMatchObject({ status: "sent" });
+		expect(ok.handedOver).toHaveLength(1);
+		expect(countUnconfirmedSends(box.ctx)).toBe(0);
+	});
+
+	it("sent again, it is the message as it was: plain text stays plain, without tracking, and a sequence step stays bulk mail", async () => {
+		const sentAgain = async (body: string, headers: object[] = []) => {
+			const box = justSent();
+			box.db.prepare(`UPDATE emails SET body = ?, raw_headers = ? WHERE id = 'p1'`).run(body, JSON.stringify([{ key: "from", value: "Ada <ada@example.com>" }, ...headers]));
+			recordDelivery(box.ctx, "p1", { error: reason, unconfirmed: true });
+			expect(box.db.prepare(`SELECT track FROM scheduled_sends WHERE email_id = 'p1'`).get()).toMatchObject({ track: 0 });
+			const messages: Record<string, unknown>[] = [];
+			const env = { EMAIL: { send: async (m: Record<string, unknown>) => (messages.push(m), { messageId: "<again@example.com>" }) }, BUCKET: { get: async () => null } } as unknown as Env;
+			await sendUnconfirmedAgain(box.ctx, env, "p1", unlocked);
+			return messages[0]!;
+		};
+		const plain = await sentAgain("Hello <Grace>,\n\nfirst line\nsecond line");
+		expect(plain).toMatchObject({ text: "Hello <Grace>,\n\nfirst line\nsecond line", from: { email: "ada@example.com", name: "Ada" } });
+		expect(plain.html).toBeUndefined();
+
+		const step = await sentAgain("<p>Step one</p>", [
+			{ key: "list-unsubscribe", value: "<https://mail.example.com/u/1>" },
+			{ key: "list-unsubscribe-post", value: "List-Unsubscribe=One-Click" },
+		]);
+		expect(step).toMatchObject({ html: expect.stringContaining("Step one"), headers: { "List-Unsubscribe": "<https://mail.example.com/u/1>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } });
+	});
+
+	it("a sequence step isn't sent again to someone who has unsubscribed since; a personal message is", async () => {
+		const unsubscribed = { address: "grace@example.org", scope: "global", reason: "unsubscribe", source: "test", createdAt: 1 };
+		const AUTH_STORE = { idFromName: (n: string) => n, get: () => ({ findSuppressions: async () => [unsubscribed], isBulkPaused: async () => ({ paused: false, reason: null }) }) };
+		const handedOverWith = async (headers: object[]) => {
+			const box = justSent();
+			box.db.prepare(`UPDATE emails SET raw_headers = ? WHERE id = 'p1'`).run(JSON.stringify(headers));
+			recordDelivery(box.ctx, "p1", { error: reason, unconfirmed: true });
+			const ok = envWith(async () => ({ messageId: "<again@example.com>" }));
+			await sendUnconfirmedAgain(box.ctx, { ...ok.env, AUTH_STORE } as unknown as Env, "p1", unlocked);
+			return ok.handedOver.length;
+		};
+		expect(await handedOverWith([{ key: "list-unsubscribe", value: "<https://mail.example.com/u/1>" }])).toBe(0);
+		expect(await handedOverWith([])).toBe(1);
+	});
+
+	it("nobody is asked when the provider has already reported it, or about one of many alike", () => {
+		const reported = justSent();
+		applyProviderEvents(reported.ctx, [{ type: "delivered", source: "ses", providerId: "s1", sendTag: "p1", recipient: "grace@example.org", occurredAt: iso(Date.now()), dedupeKey: "d" }]);
+		recordDelivery(reported.ctx, "p1", { error: reason, unconfirmed: true });
+		expect(listScheduledSends(reported.ctx)).toEqual([]);
+
+		const bulk = justSent();
+		recordDelivery(bulk.ctx, "p1", { error: reason, unconfirmed: true, ask: false });
+		expect(listScheduledSends(bulk.ctx)).toEqual([]);
+		// It is still marked, and still its own event.
+		expect(bulk.db.prepare(`SELECT delivery_status, delivery_error FROM emails WHERE id = 'p1'`).get()).toMatchObject({ delivery_status: "queued", delivery_error: reason });
 	});
 });
 

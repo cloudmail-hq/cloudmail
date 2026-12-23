@@ -347,6 +347,8 @@ export interface DeliveryOutcomeInput {
 	error?: string;
 	/** The provider may have sent it; see features.DeliveryOutcome. */
 	unconfirmed?: boolean;
+	/** False: don't ask a person about it; see features.DeliveryOutcome. */
+	ask?: boolean;
 }
 
 export interface DeliveryRecorder {
@@ -374,7 +376,7 @@ export interface DeliveryRecorder {
 export async function recordDelivery(
 	stub: DeliveryRecorder,
 	emailId: string,
-	outcome: DeliveryOutcomeInput | { thrown: unknown } | { sent: TransportSendResult },
+	outcome: DeliveryOutcomeInput | { thrown: unknown; ask?: boolean } | { sent: TransportSendResult },
 ): Promise<void> {
 	let resolved: DeliveryOutcomeInput;
 	if ("thrown" in outcome) {
@@ -385,7 +387,7 @@ export async function recordDelivery(
 		// second send. The same test the scheduled path uses.
 		resolved = {
 			error: describeFailedSend(outcome.thrown),
-			...(mayHaveBeenSent(outcome.thrown) ? { unconfirmed: true } : {}),
+			...(mayHaveBeenSent(outcome.thrown) ? { unconfirmed: true, ...(outcome.ask === false ? { ask: false } : {}) } : {}),
 		};
 	} else if ("sent" in outcome) {
 		resolved = {

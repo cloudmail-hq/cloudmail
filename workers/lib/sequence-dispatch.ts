@@ -300,6 +300,7 @@ async function dispatchOne(
 				{ key: "to", value: enrollment.personEmail },
 				{ key: "subject", value: rendered.subject },
 				{ key: "date", value: now },
+				...Object.entries(headers).map(([key, value]) => ({ key: key.toLowerCase(), value })),
 				// No `message-id`: this row is written BEFORE the send, and
 				// `recordDelivery` writes the provider's real id to the `message_id`
 				// COLUMN afterwards. An entry here would outrank that column in the

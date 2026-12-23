@@ -34,10 +34,9 @@
  */
 
 import { sendEmail } from "../email-sender";
-import { classifySendFailure, isUnconfirmedProviderError } from "./provider-send";
+import { classifySendFailure, describeFailedSend, mayHaveBeenSent } from "./provider-send";
 import { Folders } from "../../shared/folders";
 import { bareMessageId } from "../../shared/message-ids";
-import { describeSendError } from "../../shared/send-errors";
 import { getMailboxStub } from "./email-helpers";
 import { storeAttachments } from "./attachments";
 import { trackOutgoingHtml, type TrackingStub } from "./tracking-send";
@@ -266,7 +265,7 @@ export async function sendComposed(
 			in_reply_to: m.row.inReplyTo,
 			email_references: m.row.references.length ? JSON.stringify(m.row.references) : null,
 			thread_id: m.row.threadId || emailId,
-			raw_headers: m.row.rawHeaders,
+			raw_headers: withFromHeader(m.row.rawHeaders, m.from),
 		};
 		const raw = await loadAttachments(env.BUCKET, m.attachments).catch((e) => e as Error);
 		if (raw instanceof Error) {
@@ -366,12 +365,14 @@ export async function sendComposed(
 				...(m.headers && Object.keys(m.headers).length ? { headers: m.headers } : {}),
 			}, gate.clearance));
 		} catch (e) {
-			const kind = classifySendFailure(e);
-			if (kind === "unconfirmed" && isUnconfirmedProviderError(e)) {
-				// SES or Resend may have sent it. Store the Sent row as still in
-				// flight so the provider's events (matched by the `cm_send` tag, which
-				// is this row's id) can settle it, and so the message isn't lost from
-				// Sent if it did go out. Never retried.
+			// Not a send when the provider was never called (an attachment that could
+			// not be loaded, a rule): that is a refusal, and can be tried again.
+			const kind = mayHaveBeenSent(e) ? "unconfirmed" : "rejected";
+			if (kind === "unconfirmed") {
+				// It may have been sent. Store the Sent row as still in flight, so
+				// the message isn't lost from Sent if it did go out, the mailbox asks
+				// about it, and the events of SES or Resend (matched by the `cm_send`
+				// tag, which is this row's id) can settle it. Never retried.
 				try {
 					const stored = await storeAttachments(
 						env.BUCKET,
@@ -383,12 +384,12 @@ export async function sendComposed(
 						{ ...rowBase, date: new Date().toISOString(), message_id: null, delivery_status: "queued" },
 						stored,
 					);
-					await stub.recordDelivery(emailId, { error: describeSendError(e), unconfirmed: true });
+					await stub.recordDelivery(emailId, { error: describeFailedSend(e), unconfirmed: true, ...(batch.messages.length > 1 || m.kind === "bulk" ? { ask: false } : {}) });
 				} catch (bookkeeping) {
 					console.error(`held send ${emailId} is unconfirmed and bookkeeping failed:`, (bookkeeping as Error).message);
 				}
 			}
-			return { ok: false, kind, error: describeSendError(e), sentSoFar: results.length };
+			return { ok: false, kind, error: describeFailedSend(e), sentSoFar: results.length };
 		}
 
 		// Accepted. Everything below is bookkeeping and must not turn a sent
@@ -418,6 +419,19 @@ export async function sendComposed(
 		results.push({ emailId, providerMessageId, scheduled: false });
 	}
 	return { ok: true, results };
+}
+
+/** The stored headers with the sender's name in them, which is read from there when the message is sent again. */
+function withFromHeader(rawHeaders: string | null | undefined, from: string | { email: string; name?: string | null }): string {
+	let headers: { key?: string; value?: string }[] = [];
+	try {
+		const parsed = JSON.parse(rawHeaders || "[]");
+		if (Array.isArray(parsed)) headers = parsed;
+	} catch {
+		// Unreadable: start over with the sender alone.
+	}
+	if (headers.some((h) => h?.key?.toLowerCase() === "from")) return JSON.stringify(headers);
+	return JSON.stringify([{ key: "from", value: typeof from === "string" || !from.name ? (typeof from === "string" ? from : from.email) : `${from.name} <${from.email}>` }, ...headers]);
 }
 
 /** A short plain-text preview of a batch, for lists and the audit log. */

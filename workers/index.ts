@@ -2697,7 +2697,7 @@ app.post("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 			})
 			.catch(async (e) => {
 				console.error("Deferred email delivery failed:", (e as Error).message);
-				await recordDelivery(stub, messageId, { thrown: e });
+				await recordDelivery(stub, messageId, { thrown: e, ...(bulk ? { ask: false } : {}) });
 				await noteProviderSuppression(c.env, [toStr, ...[cc, bcc].flat()].join(",").split(","), e);
 			}),
 	);

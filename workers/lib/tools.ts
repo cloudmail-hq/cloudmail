@@ -40,6 +40,7 @@ import {
 } from "./ai";
 import { aiFor } from "./ai-router";
 import { describeSendError } from "../../shared/send-errors";
+import { mayHaveBeenSent } from "./provider-send";
 import { bareMessageId } from "../../shared/message-ids";
 import { redactSecrets } from "../../shared/redact-secrets";
 import { replyRecipients } from "../../shared/headers";
@@ -696,6 +697,16 @@ async function agentGate(
 
 // ── send_reply ─────────────────────────────────────────────────────
 
+/**
+ * What a model reads when a send threw. "Failed ... try again" would make it
+ * send a second copy of a message that may be out already.
+ */
+function sendFailure(what: string, error: unknown): string {
+	return mayHaveBeenSent(error)
+		? "We don't know if this message was sent. Don't send it again without asking the person."
+		: `Failed to ${what}: ${describeSendError(error)}`;
+}
+
 export async function toolSendReply(
 	env: Env,
 	mailboxId: string,
@@ -826,7 +837,7 @@ export async function toolSendReply(
 		}, gate.clearance));
 	} catch (e) {
 		console.error("Email send failed:", (e as Error).message);
-		return { error: `Failed to send reply: ${describeSendError(e)}` };
+		return { error: sendFailure("send reply", e) };
 	}
 
 	await stub.createEmail(
@@ -1045,7 +1056,7 @@ export async function toolSendEmail(
 		}, gate.clearance));
 	} catch (e) {
 		console.error("Email send failed:", (e as Error).message);
-		return { error: `Failed to send email: ${describeSendError(e)}` };
+		return { error: sendFailure("send email", e) };
 	}
 
 	await stub.createEmail(
@@ -1971,7 +1982,7 @@ export async function toolForwardEmail(
 		}, gate.clearance));
 	} catch (e) {
 		console.error("Forward send failed:", (e as Error).message);
-		return { error: `Failed to forward email: ${describeSendError(e)}` };
+		return { error: sendFailure("forward email", e) };
 	}
 
 	const stored = await storeAttachments(env.BUCKET, messageId, attachments);
