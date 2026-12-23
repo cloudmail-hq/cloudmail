@@ -69,7 +69,7 @@ it("does not open when another message, mailbox or page took its place meanwhile
 	expect(opened()).toBeUndefined();
 
 	answer = click();
-	act(() => useUIStore.getState().startCompose({ mode: "new", originalEmail: null }));
+	act(() => useUIStore.getState().startCompose({ mode: "reply", originalEmail: null }));
 	await answer();
 	expect(opened()).toBeUndefined();
 
