@@ -389,13 +389,12 @@ const DARK = {
  *
  * ## Why the height is measured on a wrapper
  *
- * `srcdoc` is assigned imperatively, and reassigned whenever the caller's inputs
- * change — the resolved theme settles after first paint, so that is the common
- * case, not an edge one. A document replaced that way can report
- * `body.scrollHeight === 0` while still painting its content perfectly well: the
- * body ends up with no layout box of its own. Measuring a wrapper sidesteps it,
- * because a normal block's height is its content's height whatever the body is
- * doing. Falling back to `documentElement.scrollHeight` is not an option either
+ * A body can report `scrollHeight === 0` while its content paints perfectly
+ * well. Measuring a wrapper sidesteps it, because a normal block's height is its
+ * content's height whatever the body is doing. (A document that replaces another
+ * before it has loaded has no layout at all in Chromium, which no measurement
+ * here can help: `EmailIframe` gives each document its own frame for that.)
+ * Falling back to `documentElement.scrollHeight` is not an option either
  * — that is the viewport height here, which would pin the frame to whatever it
  * already is.
  *
