@@ -28,6 +28,8 @@ a change to what a licence covers.
 
 ## Unreleased
 
+## 1.33.0 - 2026-12-23
+
 ### Added
 
 - **Open a GitHub issue from an email.** A new integration, GitHub Issues,
