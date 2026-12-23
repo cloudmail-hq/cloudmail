@@ -10,7 +10,17 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { showToast } from "~/lib/toast";
+import { showToast, type ToastAction } from "~/lib/toast";
+import {
+	addComposer,
+	draftSaving,
+	draftSent,
+	draftWritten,
+	draftWrittenAt,
+	endSending as endSendingDrafts,
+	isOpenElsewhere,
+	startSending,
+} from "~/lib/draft-rows";
 import { SAVE_SETTLE_MS, saveSettled, shouldFlushDraftOnClose } from "~/lib/compose-flush";
 import {
 	buildQuotedReplyBlock,
@@ -68,8 +78,8 @@ interface ComposeDraft {
 	id: string | undefined;
 	/** Every row a save of it wrote. */
 	written: Set<string>;
-	/** When the stored copy was written, as far as this composer knows. */
-	storedAt: string;
+	/** The dates of the stored copies this record has loaded or written, newest last. */
+	dates: string[];
 	/** Saves asked for and not answered yet. */
 	saving: number;
 	/**
@@ -83,6 +93,8 @@ interface ComposeDraft {
 	threadId: string | undefined;
 	/** Send, Schedule or Discard was pressed: only the first of them counts. */
 	submitting: boolean;
+	/** The request to send it has left, so it may go out whatever comes back. */
+	requested: boolean;
 	/** It was sent or discarded: saves still waiting their turn have nothing left to keep. */
 	gone: boolean;
 	/** Its saves, one after another. Never rejects. */
@@ -109,13 +121,14 @@ const newComposeDraft = (
 	mailboxId: string | undefined,
 ): ComposeDraft => ({
 	id: draftEmail?.id,
-	storedAt: draftEmail?.date ?? "",
+	dates: draftEmail?.date ? [draftEmail.date] : [],
 	saving: 0,
 	rescue: null,
 	mailboxId,
 	inReplyTo: originalEmail?.id || draftEmail?.in_reply_to || undefined,
 	threadId: originalEmail?.thread_id || draftEmail?.thread_id || undefined,
 	submitting: false,
+	requested: false,
 	gone: false,
 	written: new Set(),
 	saves: Promise.resolve(),
@@ -476,36 +489,57 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	}, []);
 	/** Whether `own` is still what the person has open. */
 	const onScreen = (own: ComposeDraft) => mountedRef.current && currentDraftRef.current === own;
-	/** The stored drafts being sent. One can be opened again meanwhile, and must not go out twice. */
-	const sendingRowsRef = useRef(new Set<string>());
 	/** Start sending what is on screen, unless it is being sent already. Returns null then. */
 	const beginSending = (): ComposeDraft | null => {
 		if (draft.submitting) return null;
-		if (draft.id && sendingRowsRef.current.has(draft.id)) {
+		if (draft.id && !startSending(draft.id, draft)) {
 			setError("This message is already being sent.");
 			return null;
 		}
 		draft.submitting = true;
-		if (draft.id) sendingRowsRef.current.add(draft.id);
+		draft.requested = false;
 		setSendingDraft(draft);
 		return draft;
 	};
-	const endSending = (own: ComposeDraft, row: string | undefined) => {
+	const endSending = (own: ComposeDraft) => {
 		own.submitting = false;
-		for (const id of [row, own.id]) if (id) sendingRowsRef.current.delete(id);
+		endSendingDrafts(own);
 		setSendingDraft((current) => (current === own ? null : current));
 	};
-	/**
-	 * It was sent: close its window. Also one the same draft was opened in again
-	 * meanwhile, whose stored copy is gone now; what was changed there is saved
-	 * as a new draft on closing.
-	 */
+	/** It was sent: close its window, and any other that has the same draft open. */
 	const closeSent = (own: ComposeDraft, row: string | undefined, onClose: () => void) => {
-		const open = currentDraftRef.current;
-		if (!mountedRef.current || (open !== own && !(row && open.id === row))) return;
-		if (open !== own) open.id = undefined;
-		onClose();
+		if (onScreen(own)) onClose();
+		if (row) draftSent(row, own, own.dates);
 	};
+	useEffect(
+		() =>
+			addComposer({
+				draft: () => currentDraftRef.current,
+				sentElsewhere: (newer) => {
+					// Closing saves what is on screen again.
+					if (newer) currentDraftRef.current.snapshot = null;
+					useUIStore.getState().closeCompose();
+				},
+			}),
+		[],
+	);
+	/**
+	 * The page changed under an open composer: that closes it. What was typed is
+	 * saved as a draft. Left open it would come back later as it was first
+	 * opened, without those words, or show a message that has gone out since.
+	 *
+	 * Decided a moment later, because React's development mode takes every
+	 * component off the page once and puts it straight back.
+	 */
+	useEffect(
+		() => () => {
+			const opened = lastInitializedOptionsRef.current;
+			queueMicrotask(() => {
+				if (!mountedRef.current && opened) useUIStore.getState().dropCompose(opened);
+			});
+		},
+		[],
+	);
 	/** Save what the outgoing message still holds; set below, on every render. */
 	const flushDraftRef = useRef<() => void>(() => {});
 
@@ -558,8 +592,10 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		// changed somewhere else (another tab, the API) and nothing here would be lost.
 		const reopened = composeOptions.draftEmail;
 		if (movingOn && draft.id && draft.id === reopened?.id && !draft.gone) {
-			const changedElsewhere = !draft.saving && !!reopened.date && Date.parse(reopened.date) > Date.parse(draft.storedAt);
-			const edited = JSON.stringify([to, cc, bcc, subject, body, quote?.html ?? ""]) !== draft.snapshot;
+			const changedElsewhere = !draft.saving && !!reopened.date && !draft.dates.includes(reopened.date);
+			const edited =
+				JSON.stringify([to, cc, bcc, subject, body, quote?.html ?? ""]) !== draft.snapshot ||
+				attachmentsSignature(attachments) !== draft.attachments;
 			if (!changedElsewhere) return;
 			if (edited) {
 				showToast({ kind: "info", message: "This draft was changed somewhere else too. You see the version from this window." });
@@ -718,7 +754,10 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		if (result?.id) {
 			own.id = result.id;
 			own.written.add(result.id);
-			own.storedAt = result.date ?? own.storedAt;
+			if (result.date) {
+				own.dates.push(result.date);
+				draftWritten(result.id, result.date);
+			}
 		}
 		own.snapshot = JSON.stringify([to, cc, bcc, subject, body, quote?.html ?? ""]);
 		if (attachmentsChanged) own.attachments = signature;
@@ -754,6 +793,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 				own.saving--;
 			});
 		own.saves = run.catch(() => {});
+		if (own.id) draftSaving(own.id, own.saves);
 		return run;
 	}, [persistDraftNow, draft]);
 
@@ -786,7 +826,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	};
 
 	const handleSaveDraft = async () => {
-		if (!mailboxId || isSending) return;
+		// The files of the draft are still arriving: saved now, the set is incomplete.
+		if (!mailboxId || isSending || isLoadingAttachments) return;
+		const own = draft;
 		setIsSavingDraft(true);
 		setError(null);
 		try {
@@ -795,7 +837,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		} catch (err: unknown) {
 			const message =
 				(err instanceof Error ? err.message : null) || "Failed to save draft.";
-			setError(message);
+			if (onScreen(own)) setError(message);
 			showToast({ kind: "error", message });
 		} finally {
 			setIsSavingDraft(false);
@@ -872,7 +914,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		if (!own.mailboxId) return;
 		const flush = shouldFlushDraftOnClose({
 			dispatched: own.dispatched,
-			loadingAttachments: isLoadingAttachments,
+			// A stored draft keeps its files when only its text is saved. A forward has
+			// no draft yet, and would be stored without the files it is about to get.
+			loadingAttachments: isLoadingAttachments && !own.id,
 			snapshot: JSON.stringify([to, cc, bcc, subject, body, quote?.html ?? ""]),
 			savedSnapshot: own.snapshot,
 			attachmentsChanged: attachmentsSignature(attachments) !== own.attachments,
@@ -888,10 +932,26 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			return;
 		}
 		own.dispatched = true;
-		void persistDraft().then(
-			() => own.gone || showToast({ kind: "success", message: "Draft saved" }),
-			() => own.gone || showToast({ kind: "error", message: "Could not save the draft. It may be incomplete in Drafts." }),
-		);
+		// The words are in this save and nowhere else, so a failure can be tried again.
+		const save = (): Promise<unknown> =>
+			persistDraft().then(
+				() => own.gone || showToast({ kind: "success", message: "Draft saved" }),
+				() =>
+					own.gone ||
+					showToast({
+						kind: "error",
+						message: "Could not save the draft. It may be incomplete in Drafts.",
+						durationMs: 0,
+						action: {
+							label: "Try again",
+							onClick: (dismiss) => {
+								dismiss();
+								void save();
+							},
+						},
+					}),
+			);
+		void save();
 	};
 	useEffect(() => () => flushDraftRef.current(), []);
 
@@ -1030,19 +1090,38 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		}
 		// Only an answer says that it was not sent. A timeout, a dropped connection
 		// or a server error may come after the message was accepted.
-		const refused = error instanceof ApiError && error.status < 500;
-		void (own.rescue?.() ?? own.saves)
-			.catch(() => {})
-			.then(() =>
-				showToast({
-					kind: "error",
-					message: !refused
-						? `${message} It is not known whether the message was sent. Look in Sent before you send it again.`
-						: own.id
-							? `${message} The message was not sent. It is in Drafts.`
-							: `${message} The message was not sent.`,
+		const notSent = !own.requested || (error instanceof ApiError && error.status < 500);
+		const said = notSent
+			? `${message} The message was not sent.`
+			: `${message} It is not known whether the message was sent. Look in Sent before you send it again.`;
+		const id = `send-failed:${crypto.randomUUID()}`;
+		// The window is gone, so this is the only place that says it: it stays until closed.
+		const report = (rest: string, action?: ToastAction) =>
+			showToast({ id, kind: "error", message: rest ? `${said} ${rest}` : said, durationMs: 0, action });
+		const stored = () => report(notSent && own.id ? "It is in Drafts." : "");
+
+		const { rescue } = own;
+		if (!rescue) {
+			stored();
+			if (own.saving) void own.saves.then(stored);
+			return;
+		}
+		// The draft was opened again meanwhile, or stored with other words: what
+		// this message held becomes a draft of its own instead of replacing those.
+		if (own.id && (isOpenElsewhere(own.id, own) || !own.dates.includes(draftWrittenAt(own.id) ?? own.dates.at(-1) ?? ""))) {
+			own.id = undefined;
+			own.attachments = "";
+		}
+		const save = () => {
+			report("Saving it to Drafts…");
+			void rescue().then(stored, () =>
+				report("Its last changes could not be saved.", {
+					label: "Try again",
+					onClick: () => save(),
 				}),
 			);
+		};
+		save();
 	};
 
 	/**
@@ -1108,9 +1187,10 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			await settleSaves(own);
 			const draftId = own.id;
 			row = draftId;
-			if (row) sendingRowsRef.current.add(row);
+			if (row) startSending(row, own);
 			const before = new Set([...own.written, draftId]);
 
+			own.requested = true;
 			await scheduleEmailMutation.mutateAsync({
 				mailboxId,
 				email: {
@@ -1140,7 +1220,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		} catch (err: unknown) {
 			sendFailed(own, err, "Failed to schedule email.");
 		} finally {
-			endSending(own, row);
+			endSending(own);
 		}
 	};
 
@@ -1174,7 +1254,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			await settleSaves(own);
 			const draftId = own.id;
 			row = draftId;
-			if (row) sendingRowsRef.current.add(row);
+			if (row) startSending(row, own);
 			const before = new Set([...own.written, draftId]);
 			const mode = composeOptions.mode;
 			// Either form of reference is fine here: the server resolves a row id or a
@@ -1192,6 +1272,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			// `deletePermanently`, which a grant allowed to send need not hold, and it
 			// could fail *after* the message had been queued — leaving the composer
 			// reporting a failed send for a message that was on its way.
+			own.requested = true;
 			await sendWithUndo({
 				mailboxId,
 				email: emailData,
@@ -1215,7 +1296,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		} catch (err: unknown) { 
 			sendFailed(own, err, "Failed to send email.");
 		}
-		finally { endSending(own, row); }
+		finally { endSending(own); }
 	};
 
 	/**

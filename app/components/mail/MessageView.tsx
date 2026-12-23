@@ -22,6 +22,7 @@ import { useUIStore } from "~/hooks/useUIStore";
 import { useSendWithUndo } from "~/hooks/useSendWithUndo";
 import { MENU_REQUEST_EVENT, type MenuRequest } from "~/hooks/useKeyboardShortcuts";
 import { announce, errorMessage, showToast } from "~/lib/toast";
+import { draftSent, endSending, isSendingDraft, newestDraft, startSending } from "~/lib/draft-rows";
 import { CONFIRM_DELETE_FOREVER, confirmAction } from "~/lib/confirm";
 import {
 	loadAttachmentsForSend,
@@ -874,7 +875,18 @@ export default function MessageView({
 		setTimeout(() => frame.remove(), 1000);
 	};
 
-	const handleEditDraft = (draft: Email) => {
+	const handleEditDraft = async (copy: Email) => {
+		let draft: Email;
+		try {
+			draft = await newestDraft(copy, (id) => api.getEmail(mailboxId, id) as Promise<Email>);
+		} catch (err) {
+			showToast({ kind: "error", message: errorMessage(err, "Could not open that draft.") });
+			return;
+		}
+		if (isSendingDraft(draft.id)) {
+			showToast({ kind: "info", message: "This message is being sent." });
+			return;
+		}
 		if (draft.in_reply_to) {
 			startCompose({
 				mode: "reply",
@@ -956,9 +968,14 @@ export default function MessageView({
 
 	const handleSendDraft = async (draft: Email) => {
 		if (!currentMailbox) return;
+		const attempt = {};
+		if (!startSending(draft.id, attempt)) {
+			showToast({ kind: "info", message: "This message is already being sent." });
+			return;
+		}
 		setIsSending(true);
 		try {
-			let target = draft;
+			let target = await newestDraft(draft, (id) => api.getEmail(mailboxId, id) as Promise<Email>);
 			// List rows are a projection: no body, and `attachments` is deliberately
 			// omitted in favour of the `has_attachment` flag. Anything short of the
 			// detail record has to be refetched, or the send goes out missing the
@@ -1083,6 +1100,8 @@ export default function MessageView({
 				supersedesDraftId: target.id,
 			});
 
+			draftSent(target.id, attempt, [target.date]);
+
 			// Same staleness window, and it was always here: this close comes after
 			// several awaits. `folderId === DRAFT` alone would close whatever the user
 			// had selected in the meantime, and would also close the pane when the
@@ -1094,6 +1113,7 @@ export default function MessageView({
 				message: errorMessage(err, "Could not send that draft."),
 			});
 		} finally {
+			endSending(attempt);
 			setIsSending(false);
 		}
 	};

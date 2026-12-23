@@ -33,6 +33,7 @@ import {
   hasEditableDraft,
 } from "~/lib/agent-draft";
 import { showToast } from "~/lib/toast";
+import { isSendingDraft, newestDraft } from "~/lib/draft-rows";
 import { queryKeys } from "~/queries/keys";
 import api, { ApiError } from "~/services/api";
 import type { Email } from "~/types";
@@ -330,6 +331,7 @@ function AgentChatConnected({
         queryKey: queryKeys.emails.detail(mailboxId, draftId),
         queryFn: () => api.getEmail(mailboxId, draftId) as Promise<Email>,
       });
+      draft = await newestDraft(draft, (id) => api.getEmail(mailboxId, id) as Promise<Email>);
     } catch (error) {
       // Always logged: a draft that will not open is otherwise invisible to
       // anyone debugging it, because the toast below deliberately says nothing
@@ -348,6 +350,11 @@ function AgentChatConnected({
           ? "That draft is no longer available."
           : "Could not open that draft. Please try again.",
       });
+      return;
+    }
+
+    if (isSendingDraft(draft.id)) {
+      showToast({ kind: "info", message: "This message is being sent." });
       return;
     }
 

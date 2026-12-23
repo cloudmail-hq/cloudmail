@@ -53,6 +53,8 @@ interface UIState {
 	startCompose: (options?: ComposeOptions) => void;
 	closePanel: () => void;
 	closeCompose: () => void;
+	/** Close the composer opened with `options`, if it is still that one. The selection stays. */
+	dropCompose: (options: ComposeOptions) => void;
 
 	// Compose options
 	composeOptions: ComposeOptions;
@@ -245,6 +247,11 @@ export const useUIStore = create<UIState>((set, get) => ({
 			_previousEmailId: null,
 			composeOptions: { mode: "new" as const, originalEmail: null },
 		})),
+
+	dropCompose: (options) => {
+		if (!get().isComposing || get().composeOptions !== options) return;
+		set({ isComposing: false, _previousEmailId: null, composeOptions: { mode: "new", originalEmail: null } });
+	},
 
 	openSidebar: () => set({ isSidebarOpen: true }),
 	closeSidebar: () => set({ isSidebarOpen: false }),

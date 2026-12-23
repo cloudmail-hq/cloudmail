@@ -11,7 +11,7 @@
  * validation, signatures and templates.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
 	EyeOff,
@@ -188,7 +188,7 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 	}, [allTemplates, product]);
 
 	const addFiles = createAttachmentAdder(attachments, setAttachments, setError);
-	const { isOver, handlers } = useAttachmentDrop(addFiles, isSending);
+	const { isOver, handlers } = useAttachmentDrop(addFiles, isSending || isLoadingAttachments);
 
 	/**
 	 * Tokens still being typed in each address row.
@@ -265,6 +265,7 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 	};
 
 	const submitSend = () => {
+		wasInMessage.current = !!messageRef.current?.contains(document.activeElement);
 		void handleSend(null, closeCompose, commitPendingRecipients());
 	};
 
@@ -289,6 +290,18 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 		const timer = setTimeout(() => setConfirmDiscard(false), DISCARD_CONFIRM_MS);
 		return () => clearTimeout(timer);
 	}, [confirmDiscard]);
+	// Armed for one message; another one opened here has not been asked about.
+	useEffect(() => setConfirmDiscard(false), [composeOptions]);
+
+	// What is typed after Send would not be in the message, and goes with its
+	// window. The caret comes back if it was not sent.
+	const messageRef = useRef<HTMLDivElement>(null);
+	const wasInMessage = useRef(false);
+	useLayoutEffect(() => {
+		if (isSending) return;
+		if (wasInMessage.current) editorRef.current?.commands.focus();
+		wasInMessage.current = false;
+	}, [isSending]);
 
 	/**
 	 * Add a signature at the end of the body. Through the editor, so it is one
@@ -513,7 +526,7 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 				/>
 
 				{/* Body */}
-				<div className="relative min-h-0 flex-1 overflow-y-auto smooth-scroll">
+				<div ref={messageRef} inert={isSending} className="relative min-h-0 flex-1 overflow-y-auto smooth-scroll">
 					<Editor
 						value={body}
 						onChange={setBody}
@@ -678,7 +691,9 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 						attachments={attachments}
 						onChange={setAttachments}
 						onError={setError}
-						disabled={isSending}
+						// The files the message already has are still arriving, and
+						// would take the place of one added now.
+						disabled={isSending || isLoadingAttachments}
 					/>
 
 					{/* Zero's compose assistant: a strip above the footer, not a modal. */}
@@ -783,7 +798,7 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 					<button
 						type="button"
 						onClick={handleSaveDraft}
-						disabled={isSending || isSavingDraft}
+						disabled={isSending || isSavingDraft || isLoadingAttachments}
 						title="Save draft"
 						aria-label="Save draft"
 						// Phones drop the manual save (autosave and save-on-close cover
