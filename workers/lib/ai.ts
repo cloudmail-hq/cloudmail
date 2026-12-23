@@ -4,7 +4,7 @@
 /**
  * AI-powered email security and quality tools.
  *
- * - isPromptInjection: scans email bodies for malicious prompt injection.
+ * - isPromptInjection: scans mail for prompt injection.
  * - verifyDraft: reviews draft email bodies and removes agent/system artifacts.
  * - expectsReply: decides whether an outbound message asks for a reply, for
  *   automatic follow-up reminders.
@@ -12,7 +12,7 @@
 
 import { escapeHtml, stripHtmlToText, textToHtml } from "./email-helpers";
 import { splitQuotedBody } from "../../shared/quoted-text";
-import type { AiHandle } from "./ai-router";
+import { INJECTION_SCANNER_MODEL, type AiHandle } from "./ai-router";
 
 // ── Models ─────────────────────────────────────────────────────────
 //
@@ -42,56 +42,61 @@ Respond with exactly one word: YES or NO.`;
  * The scanner's three-way answer.
  *
  * `isPromptInjection` folds `"error"` into `true` (fail closed), which is right
- * for auto-drafting. Thread summaries need the distinction: a scanner outage
- * should be retried later, not recorded as "this thread is an attack".
+ * for auto-drafting. Triage and thread summaries need the distinction: a
+ * scanner outage should be retried later, not recorded as "this is an attack".
  */
 export type InjectionScan = "clean" | "injection" | "error";
 
-export async function scanPromptInjection(
-	ai: AiHandle,
-	bodyHtml: string | null | undefined,
-): Promise<InjectionScan> {
-	if (!bodyHtml) return "clean";
-	const plainText = stripHtmlToText(bodyHtml).trim();
+/**
+ * Only a bare NO is clean, which is all the prompt allows. An empty answer is a
+ * failure to try again. Any other answer is not one the scanner was asked for,
+ * so the text is suspicious.
+ */
+function readScanAnswer(response: string | null | undefined): InjectionScan {
+	const answer = (response ?? "").trim();
+	if (!answer) return "error";
+	return /^[\s\p{P}\p{S}]*NO[\s\p{P}\p{S}]*$/iu.test(answer) ? "clean" : "injection";
+}
+
+/** One word is all the default scanner writes. Another model may think first, and that counts too. */
+const SCAN_MAX_TOKENS = 10;
+const SCAN_MAX_TOKENS_OTHER_MODEL = 1_000;
+
+/**
+ * Scan text for instructions aimed at a model. Pass the same string the model
+ * gets, from the request or tool result it gets it in (`untrustedTextOf` in
+ * shared/untrusted-content.ts).
+ */
+export async function scanPromptInjection(ai: AiHandle, text: string | null | undefined): Promise<InjectionScan> {
+	const plainText = (text ?? "").trim();
 	if (plainText.length < 10) return "clean";
 	try {
-		// Pinned to Workers AI by the router in every configuration.
+		// Pinned to Workers AI (`INJECTION_SCANNER_MODEL`) unless routed elsewhere.
 		const model = await ai.resolve("injection_scanner");
-		const response = await model.text({ system: INJECTION_PROMPT, user: plainText, maxTokens: 10, temperature: 0 });
-		const result = (response || "NO").trim().toUpperCase();
-		return result.includes("YES") ? "injection" : "clean";
+		const scan = readScanAnswer(
+			await model.text({
+				system: INJECTION_PROMPT,
+				user: plainText,
+				maxTokens: model.kind === "workers-ai" && model.modelId === INJECTION_SCANNER_MODEL ? SCAN_MAX_TOKENS : SCAN_MAX_TOKENS_OTHER_MODEL,
+				temperature: 0,
+			}),
+		);
+		if (scan === "error") console.error("Prompt injection scanner failed: empty answer");
+		if (scan === "injection") console.warn("Prompt injection suspected");
+		return scan;
 	} catch (e) {
 		console.error("Prompt injection scanner failed:", (e as Error).message);
 		return "error";
 	}
 }
 
-export async function isPromptInjection(ai: AiHandle, bodyHtml: string | null | undefined): Promise<boolean> {
-	if (!bodyHtml) return false;
-
-	const plainText = stripHtmlToText(bodyHtml).trim();
-	if (plainText.length < 10) return false;
-
-	try {
-		// Pinned to Workers AI (`INJECTION_SCANNER_MODEL`) in every configuration.
-		const model = await ai.resolve("injection_scanner");
-		const response = await model.text({ system: INJECTION_PROMPT, user: plainText, maxTokens: 10, temperature: 0 });
-
-		const result = (response || "NO").trim().toUpperCase();
-		
-		if (result.includes("YES")) {
-			console.warn("Prompt injection detected in incoming email, blocking auto-draft");
-			return true;
-		}
-		
-		return false;
-	} catch (e) {
-		console.error("Prompt injection scanner failed, skipping auto-draft:", (e as Error).message);
-		// Fail closed: treat scanner failures as potential injection to avoid
-		// auto-drafting replies to emails we couldn't verify.
-		// The email is still stored in the inbox — only auto-draft is skipped.
-		return true;
-	}
+/**
+ * Whether to treat the text as a possible injection. Fails closed: text that
+ * could not be checked counts as one. Auto-draft still runs on it, without the
+ * tools that send, move or discard.
+ */
+export async function isPromptInjection(ai: AiHandle, text: string | null | undefined): Promise<boolean> {
+	return (await scanPromptInjection(ai, text)) !== "clean";
 }
 
 // ── Draft Verifier ─────────────────────────────────────────────────

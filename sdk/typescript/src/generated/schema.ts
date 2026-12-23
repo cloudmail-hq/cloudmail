@@ -4813,6 +4813,8 @@ export interface components {
             disposition?: string;
             /** @description Refused at delivery; no blob stored. */
             blocked?: boolean | number;
+            /** @description Only for an image the body shows with `cid:`: a signed path that serves it without a session, for the web app's sandboxed message frame. Expires within two days. */
+            url?: string;
         };
         AttachmentPayload: {
             /** @description Base64 file contents. */

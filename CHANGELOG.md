@@ -28,26 +28,6 @@ a change to what a licence covers.
 
 ## Unreleased
 
-### Fixed
-
-- **A message can no longer grow without end in the reader.** A message
-  sized to the window (`height: 100vh` and every other way of writing it)
-  made the reader's frame grow, which made the message grow, on and on. The
-  frame now notices when a message's height follows its own, stops growing,
-  and lets the rest of the message scroll inside it. Ordinary mail, wide
-  newsletters and mail whose pictures load one by one keep their full
-  height as before. A frame is also never taller than 20,000px; a longer
-  message scrolls for the rest.
-- **Images in a held message show on the Approvals page.** When an agent's
-  message draws an image it attached (a `cid:` image), the approval page now
-  shows that image instead of a broken one. Images from other sites stay
-  blocked. Pictures in the message no longer appear in the list of attached
-  files.
-- Approvals keep attachment names visible after a decision and when an inline
-  image is unavailable. Inline images also resolve when the message uses
-  unquoted image sources or spaces around `src` values, including when the
-  approval was read from the list across mailboxes.
-
 ### Added
 
 - **Open a GitHub issue from an email.** A new integration, GitHub Issues,
@@ -78,6 +58,58 @@ a change to what a licence covers.
   and `retry_ticket`.
 - A Linear adapter is built but not yet enabled. It is turned on once it has been
   checked against the real service.
+
+## 1.32.1 - 2026-12-23 [security]
+
+### Security
+
+- **Security fixes** for deployments with more than one user, and for the check
+  that looks for instructions aimed at the AI in incoming mail. The second
+  applies to every deployment. Update as soon as you can.
+- If you chose your own model for the injection check, it must now give a clear
+  answer. A message counts as suspicious when it doesn't. Models that think
+  before they answer get more room for it, and Settings → System status shows
+  when the check gets no clear answer.
+
+### Fixed
+
+- **A message can no longer grow without end in the reader.** A message
+  sized to the window (`height: 100vh` and every other way of writing it)
+  made the reader's frame grow, which made the message grow, on and on. The
+  frame now notices when a message's height follows its own, stops growing,
+  and lets the rest of the message scroll inside it. Ordinary mail, wide
+  newsletters and mail whose pictures load one by one keep their full
+  height as before. A frame is also never taller than 20,000px; a longer
+  message scrolls for the rest.
+- **Images in a held message show on the Approvals page.** When an agent's
+  message draws an image it attached (a `cid:` image), the approval page now
+  shows that image instead of a broken one. Images from other sites stay
+  blocked. Pictures in the message no longer appear in the list of attached
+  files.
+- Approvals keep attachment names visible after a decision and when an inline
+  image is unavailable. Inline images also resolve when the message uses
+  unquoted image sources or spaces around `src` values, including when the
+  approval was read from the list across mailboxes.
+- **Pictures inside a message show in the reader.** A logo or screenshot that
+  the sender placed in the message itself (a `cid:` image) was a broken
+  picture. The reader draws messages in a sealed frame that carries no
+  sign-in, so the image request was refused. Each such image now has its own
+  signed address, which serves that one image, expires within two days, and is
+  only given out with the message. Nothing to set up, also behind Cloudflare
+  Access.
+- **A stalled injection check no longer costs a message its labels.** Before AI
+  reads a new message, it is checked for instructions aimed at the AI. Now
+  and then Workers AI never answered that check, and after 15 seconds the
+  message was filed as suspicious: no labels, no second look, and an
+  automatic draft with fewer tools. When a check has not answered after 6
+  seconds, a second one now starts beside it and the first answer counts. If
+  both fail, labelling tries the message again.
+- "Label recent mail" stops after three failures in a row instead of spending
+  the day's AI limit on them, and one message that always fails no longer
+  holds up the rest.
+
+### Added
+
 - The API returns each held attachment's `disposition` and `content_id`, and
   `GET /api/v1/mailboxes/:mailbox/approvals/:id/messages/:m/attachments/:a`
   downloads one while the approval is pending or failed.

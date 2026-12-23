@@ -38,12 +38,14 @@ import { createEasRoutes } from "./routes/eas";
 import { createDavRoutes } from "./routes/dav";
 import { createImapBridgeRoutes } from "./routes/imap-bridge";
 import { tokenCreateIdempotency } from "./lib/idempotency";
+import { withPlainAddress } from "./lib/request-address";
 import { withSecurityHeaders } from "./lib/security-headers";
 import { recordDeploymentOrigin } from "./lib/deployment-origin";
 import { licenceGate } from "./lib/licence-gate";
 import { maybePingDeployment, maybeRefreshLicence } from "./lib/licence";
 import { handleImageProxy } from "./lib/image-proxy";
 import { handleHeldImage } from "./routes/held-image";
+import { handleInlinePart } from "./routes/inline-part";
 import { rateLimitGuard } from "./lib/rate-limit";
 import { resolvePrincipal } from "./lib/mailbox";
 import { serverTiming, timedMiddleware } from "./lib/server-timing";
@@ -301,6 +303,12 @@ app.get("/img/:sig", (c) => {
 app.get("/held/:mailbox/:approval/:m/:a", (c) => handleHeldImage(c as never));
 
 /**
+ * An inline (`cid:`) image of a stored message, for the reader's sandboxed
+ * frame. Signed like the two above. See ./routes/inline-part.ts.
+ */
+app.get("/img/part/:mailbox/:email/:attachment", (c) => handleInlinePart(c as never));
+
+/**
  * Authentication: establish who is calling.
  *
  * Registered after the tracking endpoints above so those stay public, and
@@ -548,7 +556,8 @@ app.all("*", (c) => {
 
 // Export the Hono app as the default export with email and cron handlers
 export default {
-	fetch: app.fetch,
+	// Every request, before any middleware: see ./lib/request-address.ts.
+	fetch: withPlainAddress<Env, ExecutionContext>((request, env, ctx) => app.fetch(request, env, ctx)),
 	/**
 	 * Cron tick. Dispatches sequence steps that have come due.
 	 *

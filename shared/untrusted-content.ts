@@ -96,6 +96,33 @@ export function composeSystemPrompt(mailboxPrompt: string): string {
 const UNTRUSTED_TEXT_FIELDS = ["body_text", "body", "body_html", "subject", "snippet"] as const;
 
 /**
+ * Everything a sender wrote in what a model is about to be given, for the
+ * injection check. Take it from the very object the model gets, after every
+ * cut and conversion, so the check and the model read the same words.
+ */
+export function untrustedTextOf(...given: unknown[]): string {
+	// Exact repeats only: comparing parts of long texts with each other is slow.
+	const texts = new Set<string>();
+	const add = (value: unknown) => {
+		if (typeof value === "string" && value.trim()) texts.add(value);
+	};
+	for (const item of given) {
+		if (!item || typeof item !== "object") continue;
+		const mail = item as Record<string, unknown>;
+		// The compact MCP shape calls the display name `from_name`.
+		add(mail.sender_name);
+		add(mail.from_name);
+		for (const field of UNTRUSTED_TEXT_FIELDS) add(mail[field]);
+		add(mail.summary_line);
+		if (Array.isArray(mail.attachments)) for (const a of mail.attachments) add((a as { filename?: unknown } | null)?.filename);
+		// A stored AI summary: model output over the same mail.
+		add(mail.line);
+		if (Array.isArray(mail.bullets)) for (const b of mail.bullets) add(b);
+	}
+	return [...texts].join("\n\n");
+}
+
+/**
  * Mark a tool result that returns mail to a model.
  *
  * Every text field a sender controls is fenced in place, and the object is

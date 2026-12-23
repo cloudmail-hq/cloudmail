@@ -169,6 +169,10 @@ describe("cleanPastedHtml: fixtures", () => {
 		);
 	});
 
+	it("an image copied from the reader is dropped: its address names the mailbox and expires", () => {
+		expect(clean('<p>See</p><img src="https://mail.example.com/img/part/a%40b.com/m1/att-1?sig=1.x" alt="Logo">')).not.toContain("/img/part/");
+	});
+
 	it("data: images (26): tiny ones and huge ones are dropped, real ones kept", () => {
 		const b64 = (bytes: number) => "A".repeat(Math.ceil((bytes * 4) / 3));
 		expect(clean(`<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">`)).toBe("");

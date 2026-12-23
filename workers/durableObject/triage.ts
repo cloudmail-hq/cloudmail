@@ -626,6 +626,8 @@ export interface BackfillCandidate {
 	body: string | null;
 	raw_headers: string | null;
 	folder_id: string;
+	/** "retry" when an earlier step could not get an answer for it. */
+	triage_state: string | null;
 }
 
 /**
@@ -634,20 +636,21 @@ export interface BackfillCandidate {
  * Bounded three ways: the last `BACKFILL_DAYS`, the newest
  * `BACKFILL_MAX_MESSAGES` of those, and `limit` per step. Only Inbox and
  * Screener mail that triage has never seen and nobody has labelled, so a
- * person's own labels and every rule decision are left alone.
+ * person's own labels and every rule decision are left alone. Messages an
+ * earlier step failed on come last.
  */
 export function backfillCandidates(ctx: DurableObjectState, limit: number, now: Date = new Date()): BackfillCandidate[] {
 	return ctx.storage.sql
 		.exec(
-			`SELECT id, sender, sender_name, subject, body, raw_headers, folder_id FROM (
+			`SELECT id, sender, sender_name, subject, body, raw_headers, folder_id, triage_state FROM (
 				SELECT * FROM emails
 				 WHERE folder_id IN (?1, ?2) AND date >= ?3
 				 ORDER BY date DESC, id DESC
 				 LIMIT ?4
 			 ) recent
-			 WHERE triage_state IS NULL
+			 WHERE (triage_state IS NULL OR triage_state = 'retry')
 			   AND NOT EXISTS (SELECT 1 FROM email_labels el WHERE el.email_id = recent.id)
-			 ORDER BY date DESC, id DESC
+			 ORDER BY triage_state IS NOT NULL, date DESC, id DESC
 			 LIMIT ?5`,
 			Folders.INBOX,
 			Folders.SCREENER,
@@ -667,7 +670,7 @@ export function backfillRemaining(ctx: DurableObjectState, now: Date = new Date(
 				 ORDER BY date DESC, id DESC
 				 LIMIT ?4
 			 ) recent
-			 WHERE triage_state IS NULL
+			 WHERE (triage_state IS NULL OR triage_state = 'retry')
 			   AND NOT EXISTS (SELECT 1 FROM email_labels el WHERE el.email_id = recent.id)`,
 			Folders.INBOX,
 			Folders.SCREENER,

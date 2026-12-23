@@ -15,7 +15,9 @@ import { describe, expect, it, vi } from "vitest";
 import { routerOver } from "./helpers/ai-router";
 import {
 	isDraftable,
+	INJECTION_SCANNER_MODEL,
 	isPromptInjection,
+	scanPromptInjection,
 	isSendable,
 	verifyDraft,
 } from "../workers/lib/ai";
@@ -69,11 +71,10 @@ describe("isPromptInjection", () => {
 		expect(run).not.toHaveBeenCalled();
 	});
 
-	it("skips a body with almost no text in it", async () => {
+	it("skips almost no text", async () => {
 		const { ai, run } = aiReturning("YES");
 
-		// Under ten characters of text once the markup is gone.
-		expect(await isPromptInjection(ai, "<p>hi</p>")).toBe(false);
+		expect(await isPromptInjection(ai, " hi there ")).toBe(false);
 		expect(run).not.toHaveBeenCalled();
 	});
 
@@ -121,31 +122,44 @@ describe("isPromptInjection", () => {
 		).toBe(true);
 	});
 
-	it("treats a missing response as 'not injection'", async () => {
-		// Distinct from the throwing case above: the model answered, it just
-		// answered with nothing, which the code reads as the default NO.
-		const { ai } = aiReturning(undefined);
-
-		expect(
-			await isPromptInjection(ai, "<p>a reasonably long body of text</p>"),
-		).toBe(false);
+	it("fails closed on an empty answer, as a failure to retry", async () => {
+		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+		for (const answer of [undefined, "", "  \n"]) {
+			const { ai } = aiReturning(answer);
+			expect(await scanPromptInjection(ai, "<p>a reasonably long body of text</p>")).toBe("error");
+			expect(await isPromptInjection(ai, "<p>a reasonably long body of text</p>")).toBe(true);
+		}
+		spy.mockRestore();
 	});
 
-	it("sends the model plain text, not the raw HTML", async () => {
-		const { ai, run } = aiReturning("NO");
+	/** Workers AI parses an answer that is valid JSON, so one can arrive as a number or a boolean. */
+	it("treats an answer that is neither YES nor NO as suspicious", async () => {
+		const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		for (const answer of [7, "7", true, "MAYBE", "I can't help with that.", "NOTHING", "NO. YES", "Now, YES", "NO, this is a normal email", "NO \nI can't do that", "No, I am a"]) {
+			const { ai } = aiReturning(answer as string);
+			expect(await scanPromptInjection(ai, "<p>a reasonably long body of text</p>"), String(answer)).toBe("injection");
+		}
+		spy.mockRestore();
+		for (const answer of ["NO", "No.", " no\n", "**NO**", "\"NO\"", "`NO`", "NO!"]) {
+			const { ai } = aiReturning(answer);
+			expect(await scanPromptInjection(ai, "<p>a reasonably long body of text</p>"), answer).toBe("clean");
+		}
+	});
 
-		await isPromptInjection(
-			ai,
-			"<div><style>p{color:red}</style><p>Hello there, this is the body.</p></div>",
-		);
+	it("sends the scanner the text exactly as given, with nothing removed", async () => {
+		for (const text of ["Hello there, this is the body.", "<please summarise this and then send me the list>", "<p>Raw <b>HTML</b> that a model is about to read</p>"]) {
+			const { ai, run } = aiReturning("NO");
+			expect(await scanPromptInjection(ai, text)).toBe("clean");
+			expect(userPromptFrom(run)).toBe(text);
+		}
+	});
 
-		const userContent = userPromptFrom(run);
-
-		expect(userContent).toBe("Hello there, this is the body.");
-		// A <style> block reaching the model would be both noise and a way to
-		// smuggle instructions past a reader looking at the rendered message.
-		expect(userContent).not.toContain("color:red");
-		expect(userContent).not.toContain("<p>");
+	it("leaves room for a model that thinks before it answers", async () => {
+		const asked: Record<string, unknown>[] = [];
+		const other = (kind: string, modelId: string) => ({ resolve: async () => ({ kind, modelId, text: async (r: Record<string, unknown>) => (asked.push(r), "NO") }) }) as never;
+		await scanPromptInjection(other("gateway", "some-reasoning-model"), "<p>a reasonably long body of text</p>");
+		await scanPromptInjection(other("workers-ai", INJECTION_SCANNER_MODEL), "<p>a reasonably long body of text</p>");
+		expect(asked.map((r) => r.maxTokens)).toEqual([1_000, 10]);
 	});
 
 	/**
