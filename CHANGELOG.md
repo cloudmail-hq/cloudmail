@@ -58,6 +58,11 @@ a change to what a licence covers.
   and `retry_ticket`.
 - A Linear adapter is built but not yet enabled. It is turned on once it has been
   checked against the real service.
+- If you go back to 1.32.1 after this release, your mail, your other rules and
+  your chat connections keep working. No tickets are opened while you are on
+  1.32.1, and mail that arrives in that time gets no ticket or comment later.
+  Your GitHub connection is listed as Discord there; leave it as it is. After
+  you update again it works as before, and new replies reach their issues.
 
 ### Fixed
 

@@ -66,6 +66,7 @@ import { FORWARDED_HEADER } from "../../shared/forwarding";
 import { isEventTrigger, type Rule } from "../../shared/rules";
 import type { NotifyEvent, TicketEvent } from "../../shared/adapters";
 import { ticketEventFromRow } from "../lib/ticket-event";
+import { INBOUND_EVENT_ID_RE } from "../../shared/webhooks";
 import * as ruleEvents from "./rule-events";
 import PostalMime from "postal-mime";
 import { deploymentOrigin } from "../lib/deployment-origin";
@@ -282,7 +283,7 @@ function parseRuleWork(raw: unknown): {
 	const r = raw as { jobs?: unknown; runs?: unknown };
 	const jobs = (Array.isArray(r.jobs) ? r.jobs : [])
 		.filter(
-			(j): j is { kind: "forward" | "notify" | "ticket"; target: string; ruleId?: unknown; deliveredTo?: unknown } =>
+			(j): j is { kind: "forward" | "notify" | "ticket"; target: string; ruleId?: unknown; deliveredTo?: unknown; receivedId?: unknown } =>
 				!!j &&
 				typeof j === "object" &&
 				["forward", "notify", "ticket"].includes(String((j as { kind?: unknown }).kind)) &&
@@ -292,7 +293,11 @@ function parseRuleWork(raw: unknown): {
 		.map((j) => {
 			// A ticket job keeps the address that routed the message here (see automationJobs.ticketJobScope).
 			const deliveredTo = typeof j.deliveredTo === "string" ? j.deliveredTo.trim().toLowerCase() : "";
-			const scope = j.kind === "ticket" && /^[^\s@:]+@[^\s@:]+$/.test(deliveredTo) && deliveredTo.length <= 320 ? automationJobs.ticketJobScope(deliveredTo) : undefined;
+			const receivedId = typeof j.receivedId === "string" && INBOUND_EVENT_ID_RE.test(j.receivedId) ? j.receivedId : null;
+			const scope =
+				j.kind === "ticket" && /^[^\s@:]+@[^\s@:]+$/.test(deliveredTo) && deliveredTo.length <= 320
+					? automationJobs.ticketJobScope(deliveredTo, receivedId)
+					: undefined;
 			return { kind: j.kind, target: j.target.trim().toLowerCase().slice(0, 254), ruleId: typeof j.ruleId === "string" ? j.ruleId : null, ...(scope ? { scope } : {}) };
 		});
 	const runs = (Array.isArray(r.runs) ? r.runs : [])
@@ -3393,8 +3398,8 @@ export class MailboxDO extends DurableObject<Env> {
 	 * Hand a received message to a ticket connection's object (ConnectorDO),
 	 * which opens a ticket for a new conversation or adds a reply to the one
 	 * it already opened, with its own retries. The connection dedups by
-	 * Message-ID per delivered-to address, so group copies and repeated
-	 * hand-offs make one ticket.
+	 * Message-ID (or, without one, by the received event id) per delivered-to
+	 * address, so group copies and repeated hand-offs make one ticket.
 	 */
 	async #runTicketJob(job: automationJobs.AutomationJob): Promise<{ outcome: "done" | "skipped" | "retry" | "failed"; error?: string | null }> {
 		const mailbox = this.mailboxAddress();
@@ -3425,9 +3430,11 @@ export class MailboxDO extends DurableObject<Env> {
 		}
 		const rule = job.ruleId ? rules.getRule(this.ctx, job.ruleId) : null;
 		const origin = await deploymentOrigin(this.env).catch(() => null);
+		const source = automationJobs.ticketJobSource(job.id, job.target);
 		const event = ticketEventFromRow(row, {
 			mailbox,
-			deliveredTo: automationJobs.ticketDeliveredTo(job.id, job.target) ?? mailbox,
+			deliveredTo: source.deliveredTo ?? mailbox,
+			receivedId: source.receivedId,
 			rule: rule?.name ?? null,
 			link: origin ? `${origin}${messageDeepLink(mailbox, row.id, row.folder_id)}` : null,
 		});

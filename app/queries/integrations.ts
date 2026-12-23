@@ -17,8 +17,8 @@ const keys = {
 	tickets: (connectionId: string) => ["integrations", "tickets", connectionId] as const,
 };
 
-export function useAdapters() {
-	return useQuery({ queryKey: keys.adapters, queryFn: integrationsApi.adapters, retry: false });
+export function useAdapters(enabled = true) {
+	return useQuery({ queryKey: keys.adapters, queryFn: integrationsApi.adapters, retry: false, enabled });
 }
 
 /** Every connection the viewer can manage, or only those covering `mailbox`. */

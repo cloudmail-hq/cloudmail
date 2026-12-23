@@ -70,13 +70,14 @@ export function ticketEventFromRow(
 		in_reply_to: string | null;
 		email_references: string | null;
 	},
-	ctx: { mailbox: string; deliveredTo: string; rule: string | null; link: string | null },
+	ctx: { mailbox: string; deliveredTo: string; receivedId?: string | null; rule: string | null; link: string | null },
 ): TicketEvent {
 	return {
 		mailbox: ctx.mailbox,
 		emailId: row.id,
 		deliveredTo: ctx.deliveredTo.trim().toLowerCase(),
 		messageId: normalizeMessageId(row.message_id),
+		receivedId: ctx.receivedId ?? null,
 		inReplyTo: normalizeMessageId(row.in_reply_to),
 		references: parseReferences(row.email_references),
 		rule: ctx.rule,

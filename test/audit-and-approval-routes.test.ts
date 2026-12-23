@@ -422,6 +422,42 @@ describe("approvals routes", () => {
 		expect((await h.request(`/held/${mb}/${id}/0/0?sig=${encodeURIComponent(sig)}`)).status).toBe(404);
 	});
 
+	it("a held image loads on a deployment with no IMAGE_PROXY_SECRET, signed with the generated key", async () => {
+		const h = build();
+		delete (h.env as { IMAGE_PROXY_SECRET?: string }).IMAGE_PROXY_SECRET;
+		const cookie = await setupOwner(h);
+		const hermes = await token(h, cookie, "hermes-img", ["mail:read", "mail:send"]);
+		const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+		const res = await h.request(EMAILS, post({
+			...message,
+			html: '<img src="cid:chart@x">',
+			attachments: [{ filename: "chart.png", type: "image/png", disposition: "inline", contentId: "chart@x", content: png.toString("base64") }],
+		}, { bearer: hermes.secret }));
+		const { approval_id: id } = (await res.json()) as { approval_id: string };
+		const one = (await (await h.request(`${BASE}/${id}`, { cookie })).json()) as { approval: { messages: { attachments: { sig?: string }[] }[] } };
+		const sig = one.approval.messages[0]!.attachments[0]!.sig!;
+		const path = `/held/${encodeURIComponent(SUPPORT)}/${id}/0/0`;
+		const image = await h.request(`${path}?sig=${encodeURIComponent(sig)}`);
+		expect(image.status).toBe(200);
+		expect(Buffer.from(await image.arrayBuffer()).equals(png)).toBe(true);
+		// The generated key is kept, so a signature from before still works; a key set later replaces it.
+		expect((await h.request(`${path}?sig=${encodeURIComponent(sig)}`)).status).toBe(200);
+		(h.env as { IMAGE_PROXY_SECRET?: string }).IMAGE_PROXY_SECRET = "set-later";
+		expect((await h.request(`${path}?sig=${encodeURIComponent(sig)}`)).status).toBe(404);
+	});
+
+	it("a rule cannot be pointed at a connection whose preview adapter is switched off", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		const id = `con_${"a".repeat(24)}`;
+		const connection = { id, adapter: "linear", mailboxes: null, options: {} };
+		Object.assign(h.env, { WEBHOOKS: { idFromName: (n: string) => n, get: () => ({ getConnection: async () => connection }) } });
+		const rule = { name: "Support", conditions: [{ field: "subject", operator: "contains", value: "order" }], actions: [{ type: "create_ticket", value: id }] };
+		const res = await h.request(`/api/v1/mailboxes/${encodeURIComponent(SUPPORT)}/rules`, post(rule, { cookie }));
+		expect(res.status).toBe(422);
+		expect(await res.json()).toMatchObject({ code: "adapter_not_listed", error: expect.stringContaining("Linear") });
+	});
+
 	it("lists, counts, previews the stored message, approves exactly once and rejects", async () => {
 		const h = build();
 		const cookie = await setupOwner(h);

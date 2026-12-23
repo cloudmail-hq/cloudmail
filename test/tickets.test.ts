@@ -30,11 +30,14 @@ import {
 	cleanConnectionOptions,
 	connectionActionKindProblem,
 	listedAdapterTypes,
+	offeredConnections,
+	type AdapterType,
 	type Connection,
 	type TicketEvent,
 } from "../shared/adapters";
 import { TICKET_LOOP_GUARD_UNLESS, evaluateRules, validateAction, validateTriggerActions, type Rule, type RuleMessage } from "../shared/rules";
-import { WEBHOOK_MAX_ATTEMPTS } from "../shared/webhooks";
+import { WEBHOOK_MAX_ATTEMPTS, inboundEventId } from "../shared/webhooks";
+import { jobId, ticketJobScope, ticketJobSource } from "../workers/durableObject/automation-jobs";
 import { openApiDocument } from "../workers/lib/openapi";
 import { githubAdapter } from "../workers/lib/adapters/github";
 import { linearAdapter, ISSUE_CREATE, ISSUE_READ } from "../workers/lib/adapters/linear";
@@ -49,6 +52,7 @@ import {
 	TICKET_FAILED_REASON,
 	TICKETS_LISTED,
 	TICKET_JOBS_KEPT,
+	TICKET_KEEP_MS,
 	TOO_OLD_REASON,
 	WAIT_TIMEOUT_REASON,
 } from "../workers/lib/connector-tickets";
@@ -56,6 +60,7 @@ import { sealConnectionSecret } from "../workers/lib/connection-secrets";
 import { connectionRoutes } from "../workers/routes/connections";
 import { decidePrincipal } from "../workers/lib/authz";
 import { normalizeMessageId, parseReferences, ticketText } from "../workers/lib/ticket-event";
+import { ruleTargetError } from "../workers/lib/tools";
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -1074,6 +1079,181 @@ describe("second review round", () => {
 function reply2() {
 	return ev({ emailId: "e2", messageId: "a2@x", inReplyTo: "a1@shop.example.com" });
 }
+
+describe("third review round", () => {
+	const timeoutAfterCreate: Script = async (_req, _body, fallback) => {
+		await fallback();
+		throw new Error("timeout");
+	};
+	const newRevision = (c: Awaited<ReturnType<typeof makeTickets>>, n: number) => {
+		c.state.conn = { ...c.state.conn, updatedAt: `2026-12-21T0${n}:00:00.000Z` };
+	};
+
+	it("creates no second issue wherever in a search the settle time passes", async () => {
+		// The label is gone, so only the text search finds the issue. The clock
+		// passes the settle time at the n-th time anything asks for it.
+		for (let n = 1; n <= 40; n++) {
+			const c = await makeTickets();
+			c.script.push(timeoutAfterCreate);
+			await c.object.enqueueTicket([ev()]);
+			await c.object.alarm();
+			c.github.issues[0]!.labels = [];
+			c.dueNow();
+			const start = Date.now();
+			c.db.exec(`UPDATE tickets SET create_sent_at = ${start - SEARCH_SETTLE_MS + 60_000}`);
+			let reads = 0;
+			const clock = vi.spyOn(Date, "now").mockImplementation(() => (++reads >= n ? start + 120_000 : start));
+			await c.object.alarm();
+			c.dueNow();
+			await c.object.alarm();
+			// Whatever happened above, the time has passed by now.
+			clock.mockImplementation(() => start + 120_000);
+			c.dueNow();
+			await c.object.alarm();
+			clock.mockRestore();
+			expect(c.creates(), `clock passes at read ${n}`).toBe(1);
+			expect(c.tickets()[0], `clock passes at read ${n}`).toMatchObject({ state: "linked", remote_key: "#1" });
+		}
+	}, 30_000);
+
+	it("remembers a dropped label for an unclear create even after a later token's answer replaces it", async () => {
+		const c = await makeTickets({ dropLabels: true });
+		c.script.push(timeoutAfterCreate);
+		await c.object.enqueueTicket([ev()]);
+		await c.object.alarm();
+		// The same token is then seen to lose labels, and is replaced by one that keeps them.
+		await c.object.checkTickets();
+		newRevision(c, 1);
+		c.ghOpts.dropLabels = false;
+		await c.object.enqueueTicket([ev({ emailId: "e2", messageId: "b1@x" })]);
+		await c.object.alarm();
+		expect(c.tickets().find((t) => t.state === "linked")).toBeDefined();
+		// The first issue's text no longer has the marker either: no search can find it.
+		c.github.issues[0]!.body = "edited";
+		c.db.exec("UPDATE tickets SET create_sent_at = 0");
+		c.dueNow();
+		await c.object.alarm();
+		expect(c.tickets().find((t) => t.state !== "linked")).toMatchObject({ state: "failed", last_error: MARKER_DROPPED_REASON });
+		expect(c.creates()).toBe(2);
+	});
+
+	it("does not hold a create sent with another token to that fact", async () => {
+		const c = await makeTickets();
+		// Never reached GitHub, so creating again is right.
+		c.script.push(async () => {
+			throw new Error("timeout");
+		});
+		await c.object.enqueueTicket([ev()]);
+		await c.object.alarm();
+		newRevision(c, 1);
+		c.ghOpts.dropLabels = true;
+		await c.object.checkTickets();
+		c.db.exec("UPDATE tickets SET create_sent_at = 0");
+		for (let i = 0; i < 2; i++) {
+			c.dueNow();
+			await c.object.alarm();
+		}
+		expect(c.tickets()[0]).toMatchObject({ state: "linked" });
+	});
+
+	it("opens a new ticket for a reply after a quiet year, though nothing ran in between", async () => {
+		const c = await makeTickets();
+		await c.object.enqueueTicket([ev(), ev({ emailId: "w1", messageId: "w1@x" })]);
+		await c.object.alarm();
+		const age = (ms: number) => c.db.exec(`UPDATE tickets SET updated_at = updated_at - ${ms}`);
+		age(TICKET_KEEP_MS - 60_000);
+		await c.object.enqueueTicket([reply2()]);
+		await c.object.alarm();
+		expect(c.github.comments).toHaveLength(1);
+		expect(c.github.issues).toHaveLength(2);
+		age(TICKET_KEEP_MS + 60_000);
+		await c.object.enqueueTicket([ev({ emailId: "e3", messageId: "a3@x", inReplyTo: "a2@x" })]);
+		await c.object.alarm();
+		expect(c.github.comments).toHaveLength(1);
+		expect(c.github.issues).toHaveLength(3);
+	});
+
+	it("keeps an old conversation whose work is still waiting", async () => {
+		const c = await makeTickets();
+		c.script.push(async () => new Response("down", { status: 503 }));
+		await c.object.enqueueTicket([ev()]);
+		await c.object.alarm();
+		c.db.exec(`UPDATE tickets SET updated_at = updated_at - ${TICKET_KEEP_MS + 60_000}`);
+		await c.object.enqueueTicket([reply2()]);
+		expect(c.tickets()).toHaveLength(1);
+		expect(c.jobs().map((j) => j.kind)).toEqual(["create", "comment"]);
+	});
+
+	it("says why a reply was not added, until a retry adds it", async () => {
+		const c = await makeTickets();
+		await c.object.enqueueTicket([ev()]);
+		await c.object.alarm();
+		c.script.push(async () => Response.json({ message: "Validation Failed" }, { status: 422 }));
+		await c.object.enqueueTicket([reply2()]);
+		await c.object.alarm();
+		const reason = c.jobs().find((j) => j.kind === "comment")!.last_error;
+		expect(reason).toBeTruthy();
+		expect((await c.object.listTickets(50, null))[0]).toMatchObject({ state: "linked", lastError: reason, comments: { failed: 1 } });
+		await c.object.retryTicket(c.tickets()[0]!.id, null);
+		expect((await c.object.listTickets(50, null))[0]).toMatchObject({ state: "linked", lastError: null, comments: { sent: 1, failed: 0 } });
+	});
+});
+
+describe("group mail with no Message-ID", () => {
+	const raw = new TextEncoder().encode("From: a@b.com\r\nSubject: hi\r\n\r\nhello");
+
+	it("makes one ticket from every member's copy, and one per address", async () => {
+		const c = await makeTickets({ mailboxes: null });
+		const id = await inboundEventId("team@acme.com", null, raw);
+		const other = await inboundEventId("sales@acme.com", null, raw);
+		const copy = (n: number, receivedId: string, deliveredTo = "team@acme.com") =>
+			ev({ mailbox: `m${n}@acme.com`, emailId: `copy${n}`, messageId: null, receivedId, deliveredTo });
+		await c.object.enqueueTicket([copy(1, id), copy(2, id)]);
+		await c.object.enqueueTicket([copy(3, id)]);
+		await c.object.alarm();
+		expect(c.github.issues).toHaveLength(1);
+		await c.object.enqueueTicket([copy(1, other, "sales@acme.com")]);
+		await c.object.alarm();
+		expect(c.github.issues).toHaveLength(2);
+		// Without a valid shared id, each message is its own conversation, as before.
+		const nonsense = { receivedId: "evt_recv_nonsense" };
+		await c.object.enqueueTicket([{ ...copy(4, id), receivedId: undefined }, { ...copy(5, id), ...nonsense }, { ...copy(6, id), ...nonsense }]);
+		await c.object.alarm();
+		expect(c.github.issues).toHaveLength(5);
+	});
+
+	it("carries the shared id in the job, and still reads jobs queued without one", async () => {
+		const id = await inboundEventId("team@acme.com", null, raw);
+		expect(ticketJobSource(jobId("e1", "ticket", CON, ticketJobScope("Team@acme.com", id)), CON)).toEqual({ deliveredTo: "team@acme.com", receivedId: id });
+		expect(ticketJobSource(jobId("e1", "ticket", CON, ticketJobScope("team@acme.com")), CON)).toEqual({ deliveredTo: "team@acme.com", receivedId: null });
+		expect(ticketJobSource(`e1:notify:${CON}`, CON)).toEqual({ deliveredTo: null, receivedId: null });
+	});
+});
+
+describe("a switched-off preview adapter in rules", () => {
+	const connection = (adapter: AdapterType) => ({ id: CON, adapter, mailboxes: null, options: {} });
+	const env = (adapter: AdapterType, preview?: string) =>
+		({
+			CLOUDMAIL_PREVIEW_ADAPTERS: preview,
+			MAILBOX: { idFromName: (n: string) => n, get: () => ({}) },
+			WEBHOOKS: { idFromName: (n: string) => n, get: () => ({ getConnection: async () => connection(adapter) }) },
+			BUCKET: { head: async () => null },
+		}) as never;
+	const action = [{ type: "create_ticket", value: CON }];
+
+	it("cannot be named by a rule, and can once it is on", async () => {
+		expect(await ruleTargetError(env("linear"), "support@acme.com", action, null)).toMatch(/Linear is not turned on/);
+		expect(await ruleTargetError(env("linear", "linear"), "support@acme.com", action, null)).toBeNull();
+		expect(await ruleTargetError(env("github"), "support@acme.com", action, null)).toBeNull();
+	});
+
+	it("is not offered in the rule form", () => {
+		const all = [connection("github"), connection("linear"), connection("slack")];
+		expect(offeredConnections(all, null).map((c) => c.adapter)).toEqual(["github", "slack"]);
+		expect(offeredConnections(all, ["github"]).map((c) => c.adapter)).toEqual(["github", "slack"]);
+		expect(offeredConnections(all, ["github", "linear"]).map((c) => c.adapter)).toEqual(["github", "linear", "slack"]);
+	});
+});
 
 describe("no duplicates on GitHub", () => {
 	it("after an ambiguous failure, finds the issue by its marker and never creates a second", async () => {

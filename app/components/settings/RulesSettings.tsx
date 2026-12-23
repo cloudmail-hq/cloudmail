@@ -39,7 +39,7 @@ import {
 	type RuleTrigger,
 } from "shared/rules";
 import { getFolderDisplayName } from "shared/folders";
-import { ADAPTERS, type Connection } from "shared/adapters";
+import { ADAPTERS, offeredConnections, type Connection } from "shared/adapters";
 import type { RulePreview } from "~/types";
 import { ApiError } from "~/services/api";
 import { errorMessage } from "~/lib/toast";
@@ -59,7 +59,7 @@ import { useLabels } from "~/queries/labels";
 import { useMailboxes } from "~/queries/mailboxes";
 import { useForwardAddresses } from "~/queries/forward-addresses";
 import { useTemplates } from "~/queries/templates";
-import { useConnections } from "~/queries/integrations";
+import { useAdapters, useConnections } from "~/queries/integrations";
 import RuleActivity from "./RuleActivity";
 import {
 	useCreateRule,
@@ -420,9 +420,13 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 	// manage integrations, so the "add one" link is not offered.
 	const connectionsQuery = useConnections(mailboxId);
 	const allConnections = connectionsQuery.data ?? [];
+	// A connection of a preview adapter this deployment switched off cannot be
+	// picked. The catalogue says which are on; it is asked only when one exists.
+	const catalogue = useAdapters(allConnections.some((c) => ADAPTERS[c.adapter]?.preview));
+	const offered = offeredConnections(allConnections, catalogue.data?.map((a) => a.type) ?? null);
 	// Notify posts through chat apps; Create ticket opens tickets in issue trackers.
-	const connections = allConnections.filter((c) => !isTicketConnection(c));
-	const ticketConnections = allConnections.filter(isTicketConnection);
+	const connections = offered.filter((c) => !isTicketConnection(c));
+	const ticketConnections = offered.filter(isTicketConnection);
 	const canManageIntegrations = !(connectionsQuery.error instanceof ApiError && connectionsQuery.error.status === 403);
 	/** A failure other than "not allowed": not the same as having none. */
 	const connectionsFailed = connectionsQuery.isError && canManageIntegrations;
@@ -473,11 +477,11 @@ export default function RulesSettings({ mailboxId }: { mailboxId: string }) {
 			return `Move to ${folder?.name ?? getFolderDisplayName(action.value ?? "")}`;
 		}
 		if (action.type === "notify") {
-			const connection = connections.find((c) => c.id === action.value);
+			const connection = allConnections.find((c) => c.id === action.value);
 			return `Notify ${connection ? connectionLabel(connection) : "an integration"}`;
 		}
 		if (action.type === "create_ticket") {
-			const connection = ticketConnections.find((c) => c.id === action.value);
+			const connection = allConnections.find((c) => c.id === action.value);
 			return `Create a ticket in ${connection ? connectionLabel(connection) : "an issue tracker"}`;
 		}
 		if (action.type === "reply_with_template") {

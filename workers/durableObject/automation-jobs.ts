@@ -73,17 +73,21 @@ export function jobId(emailId: string, kind: JobKind, target: string, scope?: st
 /**
  * A ticket job's scope: the address that routed the message here, which keeps
  * conversations apart in the ticket connection (a group's copies share one).
- * Carried in the job's id, like an event job's event, so no column is needed.
+ * For a message with no Message-ID, also its received event id, which every
+ * group copy shares (`inboundEventId`), so the copies are still known as one
+ * message. Carried in the job's id, like an event job's event, so no column
+ * is needed.
  */
-export function ticketJobScope(deliveredTo: string): string {
-	return `to=${deliveredTo.trim().toLowerCase()}`;
+export function ticketJobScope(deliveredTo: string, receivedId?: string | null): string {
+	return `${receivedId ? `evt=${receivedId}:` : ""}to=${deliveredTo.trim().toLowerCase()}`;
 }
 
-/** The delivered-to address a ticket job was queued with, or null for another kind of job. */
-export function ticketDeliveredTo(jobIdValue: string, target: string): string | null {
-	const marker = `:ticket:${target}:to=`;
+/** What a ticket job was queued with: the delivered-to address and, without a Message-ID, the received event id. */
+export function ticketJobSource(jobIdValue: string, target: string): { deliveredTo: string | null; receivedId: string | null } {
+	const marker = `:ticket:${target}:`;
 	const at = jobIdValue.indexOf(marker);
-	return at === -1 ? null : jobIdValue.slice(at + marker.length) || null;
+	const scope = at === -1 ? null : /^(?:evt=(evt_recv_[0-9a-f]{32}):)?to=(.+)$/.exec(jobIdValue.slice(at + marker.length));
+	return { deliveredTo: scope?.[2] ?? null, receivedId: scope?.[1] ?? null };
 }
 
 /** Record jobs for a stored message. Call inside the insert's transaction. */

@@ -91,7 +91,8 @@ import {
 import { FORWARDED_HEADER } from "../shared/forwarding";
 import { normalizeForwardAddress } from "../shared/forward-addresses";
 import { notifyGrandfatheredForward, requestForwardConfirmation } from "./lib/forward-notice";
-import { connectionActionKindProblem } from "../shared/adapters";
+import { adapterListed, adapterNotListedProblem, connectionActionKindProblem } from "../shared/adapters";
+import { normalizeMessageId } from "./lib/ticket-event";
 import {
 	describeDsnFailure,
 	extractOriginalMessageId,
@@ -4015,6 +4016,9 @@ async function ruleTargetProblem(c: AppContext, actions: readonly { type: string
 			}
 			const kindProblem = connectionActionKindProblem(action.type, connection.adapter);
 			if (kindProblem) return c.json({ error: kindProblem, code: "connection_kind" }, 422);
+			if (!adapterListed(connection.adapter, c.env)) {
+				return c.json({ error: adapterNotListedProblem(connection.adapter), code: "adapter_not_listed" }, 422);
+			}
 		} else if (action.type === "copy_to_mailbox") {
 			const exists = target !== mailboxId && (await c.env.BUCKET.head(`mailboxes/${target}.json`)) !== null;
 			if (!exists || !canDo(c.var.principal, target, "read")) {
@@ -4908,10 +4912,12 @@ async function deliverToMailbox(mailboxId: string, input: InboundDelivery) {
 		.filter((job) => job.type === "notify" && !trust.failed && targetFolder !== Folders.SPAM && targetFolder !== Folders.TRASH)
 		.map((job) => ({ kind: "notify" as const, target: job.target, ruleId: job.ruleId }));
 	// Tickets: the same refusals as notifications. The address that routed the
-	// message here goes with it, so a group's copies make one ticket.
+	// message here goes with it, so a group's copies make one ticket. Mail with no
+	// Message-ID also takes its received event id, which every copy shares.
+	const receivedId = normalizeMessageId(inboundMessageId) ? null : input.eventId;
 	const ticketJobs = (ruleOutcome?.jobs ?? [])
 		.filter((job) => job.type === "create_ticket" && !trust.failed && targetFolder !== Folders.SPAM && targetFolder !== Folders.TRASH)
-		.map((job) => ({ kind: "ticket" as const, target: job.target, ruleId: job.ruleId, deliveredTo: route.deliveredTo }));
+		.map((job) => ({ kind: "ticket" as const, target: job.target, ruleId: job.ruleId, deliveredTo: route.deliveredTo, receivedId }));
 	const ruleJobs = [...(ruleOutcome?.jobs ?? [])
 		.filter((job) => job.type === "forward")
 		.filter((job) => {

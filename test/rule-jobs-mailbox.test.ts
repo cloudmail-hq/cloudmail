@@ -358,6 +358,25 @@ describe("rule tickets on a real mailbox", () => {
 		]);
 	});
 
+	it("hands over the shared received id of a message with no Message-ID, and nothing that is not one", async () => {
+		const box = makeMailbox();
+		const receivedId = `evt_recv_${"0123456789abcdef".repeat(2)}`;
+		const deliver = (id: string, received: unknown) =>
+			box.mailbox.createEmail(
+				"inbox",
+				{ ...email(id), message_id: null } as never,
+				[],
+				{ ...INBOUND, deliveredTo: "help@acme.com", via: "group" },
+				{ jobs: [{ kind: "ticket", target: CON, ruleId: null, deliveredTo: "help@acme.com", receivedId: received }], runs: [] },
+			);
+		await deliver("g1", receivedId);
+		await deliver("g2", "evt_recv_x:to=other@acme.com");
+		await box.settle();
+		const events = ticketed.flatMap((t) => t.events);
+		expect(events.find((e) => e.emailId === "g1")).toMatchObject({ messageId: null, receivedId, deliveredTo: "help@acme.com" });
+		expect(events.find((e) => e.emailId === "g2")).toMatchObject({ messageId: null, receivedId: null, deliveredTo: "help@acme.com" });
+	});
+
 	it("does not open a ticket for mail filed as spam", async () => {
 		const box = makeMailbox();
 		await box.mailbox.createEmail("spam", email("t2") as never, [], INBOUND, {

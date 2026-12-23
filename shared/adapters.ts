@@ -188,6 +188,19 @@ export function connectionActionKindProblem(action: string, type: AdapterType): 
 	return null;
 }
 
+/** What to tell someone whose rule names a connection of an adapter that is not offered here. */
+export function adapterNotListedProblem(type: AdapterType): string {
+	return `${ADAPTERS[type].label} is not turned on for this deployment, so a rule cannot use this connection.`;
+}
+
+/**
+ * The connections a rule form may offer: not those of a preview adapter this
+ * deployment switched off. `listed` is the catalogue, null until it is known.
+ */
+export function offeredConnections<T extends { adapter: AdapterType }>(connections: readonly T[], listed: readonly AdapterType[] | null): T[] {
+	return connections.filter((c) => !ADAPTERS[c.adapter]?.preview || !!listed?.includes(c.adapter));
+}
+
 export function isAdapterType(value: unknown): value is AdapterType {
 	return typeof value === "string" && (ADAPTER_TYPES as readonly string[]).includes(value);
 }
@@ -324,6 +337,8 @@ export interface TicketEvent {
 	deliveredTo: string;
 	/** The message's Message-ID, without angle brackets; null when it had none. */
 	messageId: string | null;
+	/** With no Message-ID: the received event id, which every group copy of one message shares. */
+	receivedId?: string | null;
 	inReplyTo: string | null;
 	references: string[];
 	/** The name of the rule that asked for it. */

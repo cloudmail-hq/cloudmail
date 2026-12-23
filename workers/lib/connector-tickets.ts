@@ -10,7 +10,8 @@
  *     the mail was delivered to. A message whose In-Reply-To or References
  *     names a linked Message-ID of the same scope is a reply: a comment.
  *     Group copies share their Message-ID (not their thread id), so they make
- *     one ticket; another delivered-to address makes another.
+ *     one ticket; another delivered-to address makes another. Mail with no
+ *     Message-ID is keyed by its received event id, which copies share too.
  *   - `ticket_jobs`: the work, `create` (one per ticket) or `comment`.
  *
  * Creates run as a small state machine, one outbound call per step:
@@ -38,7 +39,7 @@
  */
 
 import { TICKET_TEXT_LIMIT, type ConnectionOptions, type TicketEvent } from "../../shared/adapters";
-import { webhookRetryDelayMs, WEBHOOK_MAX_ATTEMPTS, WEBHOOK_RETRY_AFTER_MAX_MS } from "../../shared/webhooks";
+import { INBOUND_EVENT_ID_RE, webhookRetryDelayMs, WEBHOOK_MAX_ATTEMPTS, WEBHOOK_RETRY_AFTER_MAX_MS } from "../../shared/webhooks";
 import { ticketMarker, uuidV5, type RemoteTicket, type SearchVerdict, type TicketAdapter, type TicketVerdict } from "./adapters/ticket";
 
 /** A reply whose ticket is still being created waits this long, then fails (and is sent if the ticket links later). */
@@ -262,6 +263,7 @@ function cleanEvent(raw: unknown): TicketEvent | null {
 		emailId,
 		deliveredTo: str(e.deliveredTo, 320).trim().toLowerCase() || mailbox,
 		messageId: id(e.messageId),
+		receivedId: typeof e.receivedId === "string" && INBOUND_EVENT_ID_RE.test(e.receivedId) ? e.receivedId : null,
 		inReplyTo: id(e.inReplyTo),
 		references: (Array.isArray(e.references) ? e.references : []).map(id).filter((x): x is string => !!x).slice(-50),
 		rule: typeof e.rule === "string" ? e.rule.slice(0, 120) : null,
@@ -350,6 +352,9 @@ export class TicketQueue {
 			`INSERT INTO ticket_meta (key, value) VALUES ('marker_dropped', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1`,
 			`${dropped ? "1" : "0"}:${revision}`,
 		);
+		// Only the newest revision is kept above, so a create already sent with
+		// this one keeps the fact itself: its search proves nothing either.
+		if (dropped) this.sql.exec(`UPDATE tickets SET create_marker_dropped = 1 WHERE create_revision = ? AND state != 'linked'`, revision);
 	}
 
 	// ── Queueing ───────────────────────────────────────────────────
@@ -366,13 +371,17 @@ export class TicketQueue {
 			const event = cleanEvent(item);
 			if (!event) continue;
 			const scope = event.deliveredTo;
-			// Mail with no Message-ID cannot be replied to by id: it is its own conversation.
-			const messageId = event.messageId ?? `email:${event.mailbox}:${event.emailId}`;
+			// Mail with no Message-ID cannot be replied to by id: it is its own
+			// conversation, one for all group copies (they share the received event id).
+			const messageId = event.messageId ?? (event.receivedId ? `received:${event.receivedId}` : `email:${event.mailbox}:${event.emailId}`);
 			// The connection is part of every id, so two connections never share an issue id or marker.
 			const key = await hashHex(`${connectionId}\n${scope}\n${messageId}`);
 			const createJobId = `new:${key}`;
 			prepared.push({ event, scope, messageId, key, marker: await ticketMarker(createJobId), clientId: await uuidV5(createJobId) });
 		}
+		// A conversation quiet for a year is forgotten before the lookups below, not
+		// after: the alarm that prunes may not have run since.
+		this.forgetOld(now);
 		let queued = 0;
 		for (const { event, scope, messageId, key, marker, clientId } of prepared) {
 			if (this.sql.exec(`SELECT 1 AS x FROM ticket_links WHERE scope = ? AND message_id = ?`, scope, messageId).toArray().length > 0) continue;
@@ -631,11 +640,14 @@ export class TicketQueue {
 				return { kind: "inconclusive", status: 0, error: (e as Error).message || "request failed", retryAfterMs: null };
 			}
 		};
-		let verdict = await look(() => adapter.search!(ctx.secret, place.options, ticket.marker), adapter.parseSearch);
 		const settledAt = ticket.create_sent_at === null ? 0 : Number(ticket.create_sent_at) + SEARCH_SETTLE_MS;
+		// Decided once, before looking: a "none" is believed only when every lookup
+		// of this step, the text search included, began after the create settled.
+		const settled = ctx.now() >= settledAt;
+		let verdict = await look(() => adapter.search!(ctx.secret, place.options, ticket.marker), adapter.parseSearch);
 		// Before a "none" is believed: someone may have taken the label off the
 		// issue, and its text still carries the marker.
-		if (verdict.kind === "none" && adapter.searchText && adapter.parseSearchText && ctx.now() >= settledAt) {
+		if (verdict.kind === "none" && adapter.searchText && adapter.parseSearchText && settled) {
 			verdict = await look(() => adapter.searchText!(ctx.secret, place.options, ticket.marker), adapter.parseSearchText);
 		}
 		const now = ctx.now();
@@ -645,7 +657,7 @@ export class TicketQueue {
 				this.finish(row, "done", now, { status: 200 });
 				return { kind: "sent" };
 			case "none": {
-				if (now < settledAt) {
+				if (!settled) {
 					// Too soon to be sure: look again once the create has settled. Not an attempt.
 					this.sql.exec(`UPDATE ticket_jobs SET next_at = ?, updated_at = ? WHERE id = ?`, settledAt, now, row.id);
 					return { kind: "sent" };
@@ -850,11 +862,19 @@ export class TicketQueue {
 			subject: row.subject,
 			mailbox: row.mailbox,
 			deliveredTo: row.scope,
-			lastError: row.last_error,
+			lastError: state === "linked" && count("failed") > 0 ? this.failedReplyError(row.id) : row.last_error,
 			comments: { sent: count("done"), pending: count("pending"), failed: count("failed") },
 			createdAt: iso(row.created_at),
 			updatedAt: iso(row.updated_at),
 		};
+	}
+
+	/** Why the newest failed reply of a linked ticket was not added. Gone once a retry sends it. */
+	private failedReplyError(ticketId: string): string | null {
+		const row = this.sql
+			.exec(`SELECT last_error FROM ticket_jobs WHERE ticket_id = ? AND kind = 'comment' AND status = 'failed' ORDER BY updated_at DESC, id LIMIT 1`, ticketId)
+			.toArray()[0] as { last_error: string | null } | undefined;
+		return row?.last_error ?? null;
 	}
 
 	/**
@@ -910,6 +930,17 @@ export class TicketQueue {
 
 	// ── Upkeep (called by the drain) ───────────────────────────────
 
+	/** Forget tickets with no mail for {@link TICKET_KEEP_MS} and no work left. */
+	private forgetOld(now: number): void {
+		const old = this.sql.exec(`SELECT id FROM tickets WHERE updated_at < ?`, now - TICKET_KEEP_MS).toArray() as { id: string }[];
+		for (const { id } of old) {
+			if (this.sql.exec(`SELECT 1 AS x FROM ticket_jobs WHERE ticket_id = ? AND status = 'pending'`, id).toArray().length > 0) continue;
+			this.sql.exec(`DELETE FROM ticket_links WHERE ticket_id = ?`, id);
+			this.sql.exec(`DELETE FROM ticket_jobs WHERE ticket_id = ?`, id);
+			this.sql.exec(`DELETE FROM tickets WHERE id = ?`, id);
+		}
+	}
+
 	prune(now: number, maxAgeMs: number): void {
 		// Gave up after the delivery window, like notifications.
 		const stale = this.sql
@@ -921,13 +952,7 @@ export class TicketQueue {
 			this.finish(row, "failed", now, { error: "Not sent within 3 days" });
 			if (row.kind === "create") this.failTicket(row.ticket_id, now, "Not created within 3 days");
 		}
-		const old = this.sql.exec(`SELECT id FROM tickets WHERE updated_at < ?`, now - TICKET_KEEP_MS).toArray() as { id: string }[];
-		for (const { id } of old) {
-			if (this.sql.exec(`SELECT 1 AS x FROM ticket_jobs WHERE ticket_id = ? AND status = 'pending'`, id).toArray().length > 0) continue;
-			this.sql.exec(`DELETE FROM ticket_links WHERE ticket_id = ?`, id);
-			this.sql.exec(`DELETE FROM ticket_jobs WHERE ticket_id = ?`, id);
-			this.sql.exec(`DELETE FROM tickets WHERE id = ?`, id);
-		}
+		this.forgetOld(now);
 		// Finished jobs beyond the newest 500 go, except the failed jobs of a ticket
 		// that is not linked: its create is what Retry runs again, and its waiting
 		// replies are what a late link sends. They go with the ticket after a year.

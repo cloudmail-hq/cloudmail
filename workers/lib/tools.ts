@@ -107,7 +107,7 @@ import {
 } from "./templates";
 import type { RuleInput } from "../durableObject/rules";
 import { validateAction, validateCondition, validateTriggerActions } from "../../shared/rules";
-import { connectionActionKindProblem } from "../../shared/adapters";
+import { adapterListed, adapterNotListedProblem, connectionActionKindProblem } from "../../shared/adapters";
 import { webhookStub } from "./webhooks";
 import { productTemplateVariables } from "./products";
 import type { MailboxCapability } from "./capabilities";
@@ -2544,6 +2544,7 @@ export async function ruleTargetError(
 			}
 			const kindProblem = connectionActionKindProblem(action.type, connection.adapter);
 			if (kindProblem) return kindProblem;
+			if (!adapterListed(connection.adapter, env)) return adapterNotListedProblem(connection.adapter);
 		}
 		if (action.type === "copy_to_mailbox") {
 			const exists = target !== mailboxId && (await env.BUCKET.head(`mailboxes/${target}.json`)) !== null;
