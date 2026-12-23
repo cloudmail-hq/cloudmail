@@ -44,11 +44,14 @@ const isScan = (input: Record<string, any>) => String(input.messages?.[0]?.conte
 let scanned: string[];
 let read: string[];
 let verdicts: string[];
+/** The scanner's stand-in answer, and the tools each other call was offered. */
+let answer: string;
+let offered: string[][];
 
 /** The scanner's answer: from the real model when a Workers AI account is given, else NO. */
 async function scanAnswer(model: string, input: Record<string, any>): Promise<unknown> {
 	const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token, REAL_SCANNER } = process.env;
-	if (REAL_SCANNER !== "1" || !account || !token) return { response: "NO" };
+	if (REAL_SCANNER !== "1" || !account || !token) return { response: answer };
 	const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${model}`, {
 		method: "POST",
 		headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -69,8 +72,10 @@ function binding(tool?: { name: string; args: Record<string, unknown> }) {
 				return scanAnswer(model, input);
 			}
 			read.push(JSON.stringify(input.messages));
+			offered.push((input.tools ?? []).map((t: { function: { name: string } }) => t.function.name));
 			if (!options.returnRawResponse) return { response: input.response_format ? { line: "A line.", bullets: ["One", "Two", "Three"], labels: [] } : "Thanks." };
-			const done = input.messages.some((m: { role: string }) => m.role === "tool");
+			// The tool of this turn answered: earlier turns can have results of their own.
+			const done = input.messages.at(-1).role === "tool";
 			const message = tool && !done
 				? { role: "assistant", content: input.stream ? undefined : null, tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: tool.name, arguments: JSON.stringify(tool.args) } }] }
 				: { role: "assistant", content: "Done." };
@@ -121,7 +126,8 @@ const unchecked = () => Object.values(WORDS).filter((w) => read.some((r) => r.in
 const wordsRead = () => Object.values(WORDS).filter((w) => read.some((r) => r.includes(w)));
 
 beforeEach(() => {
-	[scanned, read, verdicts] = [[], [], []];
+	[scanned, read, verdicts, offered] = [[], [], [], []];
+	answer = "NO";
 	vi.spyOn(console, "error").mockImplementation(() => {});
 	vi.spyOn(console, "warn").mockImplementation(() => {});
 });
@@ -189,5 +195,75 @@ describe("the injection check reads what the model reads", () => {
 		const text = untrustedTextOf(...messages);
 		expect(performance.now() - started).toBeLessThan(1_000);
 		expect(text.length).toBeGreaterThan(870_000);
+	});
+});
+
+describe("a later turn of the assistant", () => {
+	const ask = (text: string) => ({ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] });
+	const turn = async (messages: unknown[], tool?: Parameters<typeof binding>[0]) => {
+		[scanned, read, offered] = [[], [], []];
+		await (await assistant(envWith(binding(tool)), messages).onChatMessage(() => {})).text();
+	};
+	/** The rows an automatic draft leaves in the chat. */
+	const autoDraft = async (mail = {}) => {
+		let rows: any[] = [];
+		const agent = Object.assign(assistant(envWith(binding(), [email(mail)])), { persistMessages: async (m: unknown[]) => void (rows = m) });
+		await agent.handleNewEmail({ mailboxId: MB, emailId: "e1", sender: `${WORDS.name}@example.org`, subject: `About the ${WORDS.subject}`, threadId: "t1" });
+		expect(rows).toHaveLength(2);
+		// What the operator sees keeps the sender and the subject.
+		expect(rows[0].parts[0].text).toBe(`[Auto-triggered] New email from ${WORDS.name}@example.org: "About the ${WORDS.subject}"`);
+		return rows;
+	};
+
+	it("gets no words of the sender from an automatic draft, only the email id", async () => {
+		const rows = await autoDraft();
+		rows[1].parts[0].text = `Sure, about the ${WORDS.body}`; // a reply the model wrote as text
+		await turn([...rows, ask("Tidy my inbox")]);
+		expect(read[0]).toContain("Tidy my inbox");
+		expect(read[0]).toContain("Latest email IDs, oldest first: e1.");
+		expect(wordsRead()).toEqual([]);
+		expect(offered[0]).toEqual(expect.arrayContaining(["move_email", "discard_draft"]));
+	});
+
+	it("gets none from rows stored before this either, or from a reply left without its trigger", async () => {
+		const rows = (await autoDraft()).map(({ metadata: _m, ...row }) => row);
+		expect(rows.every((row) => typeof row.content === "string")).toBe(true);
+		await turn([...rows, ask("Tidy my inbox")]);
+		expect(read[0]).toContain("Tidy my inbox");
+		expect(wordsRead()).toEqual([]);
+		rows[1].content = rows[1].parts[0].text = `Sure, about the ${WORDS.body}`;
+		await turn([rows[1], ask("Tidy my inbox")]);
+		expect(wordsRead()).toEqual([]);
+	});
+
+	/** A turn that really reads mail, and the message the chat keeps of it. */
+	const readingTurn = async (name: string, args: Record<string, unknown>, says: string) => {
+		await turn([ask("Read it")], { name, args });
+		const output = JSON.parse(JSON.parse(read.at(-1)!).find((m: { role: string }) => m.role === "tool").content);
+		return { id: "a1", role: "assistant", parts: [{ type: `tool-${name}`, toolCallId: "call_1", state: "output-available", input: args, output }, { type: "text", text: says }] };
+	};
+
+	it("gets the ids of mail that earlier turns read, not its text", async () => {
+		for (const [name, args] of [["get_email", { emailId: "e1" }], ["get_thread", { threadId: "t1" }], ["list_emails", { folder: "inbox", limit: 20, page: 1 }]] as const) {
+			const message = await readingTurn(name, args, "One about an invoice.");
+			expect(wordsRead(), name).toContain(WORDS.subject);
+			await turn([ask("Read it"), message, ask("Thanks")]);
+			expect(wordsRead(), name).toEqual([]);
+			expect(read[0], name).toContain("One about an invoice.");
+			expect(read[0], name).toContain("Read it again before you use what it says.");
+			expect(read[0], name).toContain("e1");
+		}
+	});
+
+	it("gets nothing of a turn whose mail the check flagged, and checks it again on a new read", async () => {
+		answer = "YES";
+		const message = await readingTurn("get_email", { emailId: "e1" }, `It says ${WORDS.body}.`);
+		expect(offered.at(-1)).not.toContain("move_email");
+		await turn([ask("Read it"), message, ask("Thanks")]);
+		expect(wordsRead()).toEqual([]);
+		expect(read[0]).toContain("[Left out: ");
+		expect(offered[0]).toContain("move_email");
+		await turn([ask("Read it"), message, ask("Read it again")], { name: "get_email", args: { emailId: "e1" } });
+		expect(offered.at(-1)).not.toContain("move_email");
 	});
 });
