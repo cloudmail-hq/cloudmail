@@ -7,6 +7,7 @@
  * those end. Kept inside one composer this was forgotten each time: the draft
  * was opened from a copy older than the text just typed, or went out twice.
  */
+import { saveSettled } from "~/lib/compose-flush";
 
 /** A composer that is on the page. */
 export interface OpenComposer {
@@ -25,6 +26,8 @@ const composers = new Set<OpenComposer>();
 const sending = new Map<string, unknown>();
 /** The save under way for a draft. Never rejects. */
 const saving = new Map<string, Promise<unknown>>();
+/** How often a draft was sent from this tab. */
+const sent = new Map<string, number>();
 /** The date of the copy of a draft that this tab stored last. */
 const written = new Map<string, string>();
 
@@ -57,8 +60,8 @@ export function isSendingDraft(row: string): boolean {
 
 /** `row` was sent by `owner`, from its copies dated `dates`: close it wherever else it is open. */
 export function draftSent(row: string, owner: unknown, dates: readonly (string | null | undefined)[]): void {
-	const last = written.get(row);
-	const newer = last !== undefined && !dates.includes(last);
+	sent.set(row, (sent.get(row) ?? 0) + 1);
+	const newer = isWrittenSince(row, dates);
 	for (const composer of [...composers]) {
 		if (composer.draft() !== owner && composer.draft().id === row) composer.sentElsewhere(newer);
 	}
@@ -78,23 +81,32 @@ export function draftWritten(row: string, date: string): void {
 	written.set(row, date);
 }
 
-/** When this tab last stored `row`, if it did. */
-export function draftWrittenAt(row: string): string | undefined {
-	return written.get(row);
+/** Whether this tab has stored `row` later than the copies dated `dates`. */
+export function isWrittenSince(row: string, dates: readonly (string | null | undefined)[]): boolean {
+	const last = written.get(row);
+	const known = dates.filter((date): date is string => !!date);
+	return last !== undefined && known.length > 0 && known.every((date) => Date.parse(date) < Date.parse(last));
 }
 
+/** How long opening or sending a draft waits for a save of it. A save takes far less, or is not getting through. */
+const SAVE_WAIT_MS = 10_000;
+
 /**
- * The newest copy of a draft to open or send.
+ * The newest copy of a draft, to open or send.
  *
- * A list or a reader can still hold the copy from before the last edits. Edited
- * from there, those edits would be written over. So a save under way is waited
- * for, and a copy that is not the one this tab stored last is read again.
+ * What a list or a reader shows can be from before the last edits, or of a
+ * draft that has been sent since. Opened from there, those edits would be
+ * written over, or the message would go out again. So a save under way is
+ * waited for, and then the stored copy is read.
  */
-export async function newestDraft<T extends { id: string; date?: string | null }>(
-	copy: T,
-	read: (id: string) => Promise<T>,
-): Promise<T> {
-	await saving.get(copy.id);
-	const at = written.get(copy.id);
-	return at === undefined || at === copy.date ? copy : read(copy.id);
+export async function newestDraft<T>(row: string, read: () => Promise<T>): Promise<T> {
+	const save = saving.get(row);
+	if (save) {
+		await saveSettled(save, SAVE_WAIT_MS);
+		if (saving.has(row)) throw new Error("This draft is still being saved. Try again in a moment.");
+	}
+	const times = sent.get(row);
+	const copy = await read();
+	// Sent while it was being read: whether it is still there is for the server to say.
+	return sent.get(row) === times ? copy : read();
 }

@@ -265,7 +265,7 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 	};
 
 	const submitSend = () => {
-		wasInMessage.current = !!messageRef.current?.contains(document.activeElement);
+		sentFrom.current = messageRef.current?.contains(document.activeElement) ? composeOptions : null;
 		void handleSend(null, closeCompose, commitPendingRecipients());
 	};
 
@@ -296,12 +296,12 @@ export default function Composer({ mailboxId, folderId }: ComposerProps) {
 	// What is typed after Send would not be in the message, and goes with its
 	// window. The caret comes back if it was not sent.
 	const messageRef = useRef<HTMLDivElement>(null);
-	const wasInMessage = useRef(false);
+	const sentFrom = useRef<typeof composeOptions | null>(null);
 	useLayoutEffect(() => {
 		if (isSending) return;
-		if (wasInMessage.current) editorRef.current?.commands.focus();
-		wasInMessage.current = false;
-	}, [isSending]);
+		if (sentFrom.current === composeOptions) editorRef.current?.commands.focus();
+		sentFrom.current = null;
+	}, [isSending, composeOptions]);
 
 	/**
 	 * Add a signature at the end of the body. Through the editor, so it is one

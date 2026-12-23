@@ -16,9 +16,9 @@ import {
 	draftSaving,
 	draftSent,
 	draftWritten,
-	draftWrittenAt,
 	endSending as endSendingDrafts,
 	isOpenElsewhere,
+	isWrittenSince,
 	startSending,
 } from "~/lib/draft-rows";
 import { SAVE_SETTLE_MS, saveSettled, shouldFlushDraftOnClose } from "~/lib/compose-flush";
@@ -753,6 +753,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 
 		if (result?.id) {
 			own.id = result.id;
+			// The saves queued before this row had a name are its saves too.
+			if (result.id !== replaces) draftSaving(result.id, own.saves);
 			own.written.add(result.id);
 			if (result.date) {
 				own.dates.push(result.date);
@@ -796,6 +798,17 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		if (own.id) draftSaving(own.id, own.saves);
 		return run;
 	}, [persistDraftNow, draft]);
+
+	/**
+	 * Before words that left the screen are saved: their draft may have been
+	 * opened again meanwhile, or stored with other words. Then they become a
+	 * draft of their own instead of replacing those.
+	 */
+	const keepNewerWords = (own: ComposeDraft) => {
+		if (!own.id || (!isOpenElsewhere(own.id, own) && !isWrittenSince(own.id, own.dates))) return;
+		own.id = undefined;
+		own.attachments = "";
+	};
 
 	/** Wait for the saves under way, one that joins meanwhile (save on close) included. */
 	const settleSaves = async (own: ComposeDraft) => {
@@ -933,8 +946,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		}
 		own.dispatched = true;
 		// The words are in this save and nowhere else, so a failure can be tried again.
-		const save = (): Promise<unknown> =>
-			persistDraft().then(
+		const save = (): Promise<unknown> => {
+			keepNewerWords(own);
+			return persistDraft().then(
 				() => own.gone || showToast({ kind: "success", message: "Draft saved" }),
 				() =>
 					own.gone ||
@@ -951,6 +965,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 						},
 					}),
 			);
+		};
 		void save();
 	};
 	useEffect(() => () => flushDraftRef.current(), []);
@@ -1106,13 +1121,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			if (own.saving) void own.saves.then(stored);
 			return;
 		}
-		// The draft was opened again meanwhile, or stored with other words: what
-		// this message held becomes a draft of its own instead of replacing those.
-		if (own.id && (isOpenElsewhere(own.id, own) || !own.dates.includes(draftWrittenAt(own.id) ?? own.dates.at(-1) ?? ""))) {
-			own.id = undefined;
-			own.attachments = "";
-		}
 		const save = () => {
+			keepNewerWords(own);
 			report("Saving it to Drafts…");
 			void rescue().then(stored, () =>
 				report("Its last changes could not be saved.", {
@@ -1187,7 +1197,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			await settleSaves(own);
 			const draftId = own.id;
 			row = draftId;
-			if (row) startSending(row, own);
+			if (row && !startSending(row, own)) throw new Error("This message is already being sent.");
 			const before = new Set([...own.written, draftId]);
 
 			own.requested = true;
@@ -1254,7 +1264,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			await settleSaves(own);
 			const draftId = own.id;
 			row = draftId;
-			if (row) startSending(row, own);
+			if (row && !startSending(row, own)) throw new Error("This message is already being sent.");
 			const before = new Set([...own.written, draftId]);
 			const mode = composeOptions.mode;
 			// Either form of reference is fine here: the server resolves a row id or a

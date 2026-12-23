@@ -33,7 +33,7 @@ import {
   hasEditableDraft,
 } from "~/lib/agent-draft";
 import { showToast } from "~/lib/toast";
-import { isSendingDraft, newestDraft } from "~/lib/draft-rows";
+import { useEditDraft } from "~/hooks/useEditDraft";
 import { queryKeys } from "~/queries/keys";
 import api, { ApiError } from "~/services/api";
 import type { Email } from "~/types";
@@ -261,7 +261,7 @@ function AgentChatConnected({
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [inputValue, setInputValue] = useState("");
-  const { startCompose } = useUIStore();
+  const editDraft = useEditDraft(mailboxId);
   const queryClient = useQueryClient();
 
   const [confirmClear, setConfirmClear] = useState(false);
@@ -324,47 +324,9 @@ function AgentChatConnected({
     // The button is only rendered when there is a draft, so this is a guard
     // against a race with a still-streaming message rather than a real case.
     if (!draftId) return;
-
-    let draft: Email;
-    try {
-      draft = await queryClient.fetchQuery({
-        queryKey: queryKeys.emails.detail(mailboxId, draftId),
-        queryFn: () => api.getEmail(mailboxId, draftId) as Promise<Email>,
-      });
-      draft = await newestDraft(draft, (id) => api.getEmail(mailboxId, id) as Promise<Email>);
-    } catch (error) {
-      // Always logged: a draft that will not open is otherwise invisible to
-      // anyone debugging it, because the toast below deliberately says nothing
-      // about the cause.
-      console.error(`Failed to open draft ${draftId}:`, error);
-
-      // A 404 is the expected case — the operator deleted the draft from the
-      // Drafts folder before clicking through. Anything else (a timeout, an
-      // expired Access session, a 500) is not the draft's fault, and telling
-      // someone it is gone would send them looking for the wrong problem.
-      const isMissing = error instanceof ApiError && error.status === 404;
-
-      showToast({
-        kind: "error",
-        message: isMissing
-          ? "That draft is no longer available."
-          : "Could not open that draft. Please try again.",
-      });
-      return;
-    }
-
-    if (isSendingDraft(draft.id)) {
-      showToast({ kind: "info", message: "This message is being sent." });
-      return;
-    }
-
     // Mirrors MessageView's draft handling: a reply keeps its parent so the
     // composer can thread it, a standalone draft opens as a new message.
-    if (draft.in_reply_to) {
-      startCompose({ mode: "reply", draftEmail: draft });
-    } else {
-      startCompose({ mode: "new", draftEmail: draft });
-    }
+    await editDraft(draftId, (draft) => ({ mode: draft.in_reply_to ? "reply" : "new", draftEmail: draft }));
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {

@@ -67,14 +67,15 @@ export function useAttachmentDrop(
 		isOver,
 		handlers: {
 			onDragOver: (e: React.DragEvent) => {
-				if (disabled) return;
+				// Also when it takes no files: the browser would open the file in place of the app.
 				e.preventDefault();
+				if (disabled) return;
 				setIsOver(true);
 			},
 			onDragLeave: () => setIsOver(false),
 			onDrop: (e: React.DragEvent) => {
-				if (disabled) return;
 				e.preventDefault();
+				if (disabled) return;
 				setIsOver(false);
 				if (e.dataTransfer.files?.length) add(e.dataTransfer.files);
 			},

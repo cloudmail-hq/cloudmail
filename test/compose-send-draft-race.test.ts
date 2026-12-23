@@ -721,11 +721,12 @@ it("closes on a page change with the text saved, and leaves a composer opened si
 
 it("keeps what was written, files included, in a draft opened again while its first version was sent", async () => {
 	const file = { id: "f1", file: new File(["x"], "a.txt"), name: "a.txt", size: 1, type: "text/plain" };
-	const draft = { id: "draft-f", body: "<p>First</p>", date: "2026-12-23T08:00:00.000Z", attachments: [STORED] };
 	for (const saved of [true, false]) {
+		const id = `draft-f-${saved}`;
+		const draft = { id, body: "<p>First</p>", date: new Date().toISOString(), attachments: [STORED] };
 		server.drafts.clear();
 		server.saved.length = 0;
-		server.drafts.set("draft-f", "<p>First</p>");
+		server.drafts.set(id, "<p>First</p>");
 		useUIStore.setState({ isComposing: true });
 		await moveOn(draft);
 		await act(async () => files.load!({ files: [file], failed: [] }));
@@ -762,8 +763,7 @@ it("does not store the words of a sent draft again when another window had saved
 	await act(async () => form.handleSend(null, () => {}));
 	expect(form.error).toBe("This message is already being sent.");
 	server.drafts.delete("draft-r");
-	const { draftWrittenAt } = await import("~/lib/draft-rows");
-	await act(async () => draftSent("draft-r", reader, [draftWrittenAt("draft-r")]));
+	await act(async () => draftSent("draft-r", reader, [new Date().toISOString()]));
 	endSending(reader);
 	expect(useUIStore.getState().isComposing).toBe(false);
 	await leavePage();
@@ -844,21 +844,112 @@ it("saves the text, and only the text, of a draft whose files are still loading"
 	expect(server.saved.at(-1)!.replace_attachments).toBeUndefined();
 });
 
-it("opens a draft from its newest copy, after the save under way", async () => {
+it("opens a draft from its stored copy, after the saves under way", async () => {
 	const { newestDraft } = await import("~/lib/draft-rows");
-	server.drafts.set("draft-n", "<p>N</p>");
-	const stale = { id: "draft-n", body: "<p>N</p>", date: "2026-12-23T08:00:00.000Z" };
-	const read = vi.fn(async (id: string) => ({ id, body: server.drafts.get(id)!, date: "read" }));
-	expect(await newestDraft(stale, read)).toBe(stale);
-	expect(read).not.toHaveBeenCalled();
-	await moveOn(stale);
-	await act(async () => form.setBody("<p>N, edited</p>"));
+	// A new message: its row has no name yet when the last words are typed and saved.
+	await write("First words");
 	const release = holdSaves();
+	await tick(3000);
+	await write("First words and the last");
 	await moveOn();
-	let copy: { body: string } | undefined;
-	void newestDraft(stale, read).then((c) => (copy = c));
-	await tick(1000);
-	expect(copy).toBeUndefined();
+	const { hold } = server;
+	server.hold = null;
+	const save = server.save;
+	let second = () => {};
+	server.save = async (args) => {
+		await new Promise<void>((resolve) => (second = resolve));
+		return save(args);
+	};
+	expect(hold).not.toBeNull();
 	await release();
-	expect(copy!.body).toBe("<p>N, edited</p>");
+	// The first save landed, so the draft is in the list. The last words are still on their way.
+	const row = [...server.drafts.keys()][0]!;
+	expect(server.drafts.get(row)).not.toContain("the last");
+	const read = vi.fn(async () => server.drafts.get(row));
+	let copy: string | undefined;
+	void newestDraft(row, read).then((c) => (copy = c));
+	await tick(1000);
+	expect(read).not.toHaveBeenCalled();
+	await act(async () => second());
+	await tick();
+	server.save = save;
+	expect(copy).toContain("First words and the last");
+});
+
+it("does not open a draft that is not saved yet after ten seconds, nor one sent while it was read", async () => {
+	const { newestDraft, draftSaving, draftSent } = await import("~/lib/draft-rows");
+	let saved = () => {};
+	draftSaving("draft-s", new Promise<void>((resolve) => (saved = resolve)));
+	const read = vi.fn(async () => "copy");
+	const refused = expect(newestDraft("draft-s", read)).rejects.toThrow("still being saved");
+	await tick(10_000);
+	await refused;
+	expect(read).not.toHaveBeenCalled();
+	await act(async () => saved());
+	expect(await newestDraft("draft-s", read)).toBe("copy");
+
+	const sentMeanwhile = vi.fn(async () => {
+		if (sentMeanwhile.mock.calls.length > 1) throw new Error("not found");
+		draftSent("draft-s", {}, []);
+		return "copy";
+	});
+	await expect(newestDraft("draft-s", sentMeanwhile)).rejects.toThrow("not found");
+});
+
+for (const [name, send] of [["a failed save on close", false], ["a failed send", true]] as const) {
+	it(`Try again after ${name} does not replace what was written since`, async () => {
+		const id = `draft-t-${send}`;
+		server.drafts.set(id, "<p>T</p>");
+		const draft = { id, body: "<p>T</p>", date: new Date().toISOString() };
+		await moveOn(draft);
+		await act(async () => form.setBody("<p>T, old words</p>"));
+		server.failSave = true;
+		if (send) {
+			const sending = holdSend();
+			let done: Promise<void>;
+			await act(async () => void (done = form.handleSend(null, () => {})));
+			await moveOn();
+			await sending.refuse(new ApiError(422, { error: "Refused." }));
+			await act(async () => done);
+		} else await moveOn();
+		await tick();
+		server.failSave = false;
+		const again = toasts.findLast((toast) => toast.action)!.action!;
+		expect(again.label).toBe("Try again");
+		await moveOn({ ...draft });
+		await act(async () => form.setBody("<p>T, new words</p>"));
+		await tick(3000);
+		await act(async () => again.onClick(() => {}));
+		await tick();
+		expect([...server.drafts.values()].sort()).toEqual(["<p>T, new words</p>", "<p>T, old words</p>"]);
+		expect(server.drafts.get(id)).toBe("<p>T, new words</p>");
+	});
+}
+
+it("does not send a draft whose first save shows it is being sent from the list", async () => {
+	const { startSending, endSending } = await import("~/lib/draft-rows");
+	await write("One");
+	const release = holdSaves();
+	await tick(3000);
+	let done: Promise<void>;
+	await act(async () => void (done = form.handleSend(null, () => {})));
+	// Its row is listed before the answer of the save, and Send draft is pressed there.
+	const reader = {};
+	startSending(`d${server.test}-1`, reader);
+	await release();
+	await act(async () => done);
+	expect(server.sent).toHaveLength(0);
+	expect(form.error).toBe("This message is already being sent.");
+	endSending(reader);
+});
+
+it("keeps to the draft when another tab was the last to store it", async () => {
+	const { draftWritten } = await import("~/lib/draft-rows");
+	server.drafts.set("draft-o", "<p>O</p>");
+	draftWritten("draft-o", "2026-12-23T08:00:00.000Z");
+	await moveOn({ id: "draft-o", body: "<p>O</p>", date: "2026-12-23T09:00:00.000Z" });
+	await act(async () => form.setBody("<p>O, edited</p>"));
+	await moveOn();
+	await tick();
+	expect([...server.drafts.entries()]).toEqual([["draft-o", "<p>O, edited</p>"]]);
 });
