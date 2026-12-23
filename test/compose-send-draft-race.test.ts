@@ -271,3 +271,20 @@ it("removes the draft of a slow save when the message was discarded", async () =
 	expect(server.n).toBe(1);
 	expect([...server.drafts.values()]).toEqual([]);
 });
+
+it("lets only the first of Send and Discard through when both are pressed at once", async () => {
+	for (const first of ["send", "discard"]) {
+		server.sent.length = 0;
+		await write(`One ${first}`);
+		await tick(3000);
+		expect(server.drafts.size).toBe(1);
+		const { handleSend, handleDiscard } = form;
+		const both = [() => handleSend(null, () => {}), () => handleDiscard(() => {})];
+		if (first === "discard") both.reverse();
+		await act(async () => void (await Promise.all(both.map((press) => press()))));
+		expect(server.sent).toHaveLength(first === "send" ? 1 : 0);
+		expect([...server.drafts.values()]).toEqual([]);
+		// The composer opens again for the next message.
+		await act(async () => useUIStore.setState({ composeOptions: { mode: "new", originalEmail: null } } as never));
+	}
+});

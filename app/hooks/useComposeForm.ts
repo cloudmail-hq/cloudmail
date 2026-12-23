@@ -661,7 +661,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			.catch(() => {});
 	};
 
-	/** Set from the press of Send or Schedule until it ends, ahead of the redraw that disables the buttons. */
+	/** Set from the press of Send, Schedule or Discard until it ends, ahead of the redraw that disables the buttons. */
 	const submittingRef = useRef(false);
 
 	const handleSaveDraft = async () => {
@@ -1089,7 +1089,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	 * sitting in Drafts — the one thing the button promises not to do.
 	 */
 	const handleDiscard = async (onClose: () => void) => {
-		if (isSending) return;
+		if (isSending || submittingRef.current) return;
+		// Send and Discard exclude each other: the first one pressed wins.
+		submittingRef.current = true;
 
 		// Latch first: closing changes the fields, and autosave must not race the
 		// delete and re-create what we are removing. One already on its way is
@@ -1115,6 +1117,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 
 		dropLateDraft(draftId);
 		releaseAttachmentPreviews();
+		submittingRef.current = false;
 		onClose();
 	};
 
