@@ -51,6 +51,7 @@ import { LICENCE_REQUIRED_MESSAGE } from "../../shared/licence";
 import { productForAddress, productKnowledge } from "../lib/products";
 import { productPromptAddendum } from "../../shared/products";
 import { normaliseToolCallIds } from "../../shared/tool-call-ids";
+import { AUTO_TRIGGER_PREFIX, historyForModel, type AutoRunMetadata } from "../../shared/agent-log";
 
 /**
  * The follow-up nudge prompt (see `handleFollowupNudge`). The message is our
@@ -540,7 +541,9 @@ export class EmailAgent extends AIChatAgent<any> {
 			// which would fail every later turn; so such rows are skipped.
 			// Stored tool calls keep the previous provider's ids, which Anthropic
 			// rejects (see shared/tool-call-ids.ts).
-			messages: normaliseToolCallIds(await convertToModelMessages(this.messages.filter((m) => m.role !== "system"))),
+			// Mail from earlier turns is left out: it was checked for those
+			// turns only (see `historyForModel`).
+			messages: normaliseToolCallIds(await convertToModelMessages(historyForModel(this.messages.filter((m) => m.role !== "system")))),
 			tools,
 			// Once a tool in this turn returned mail the detector flagged, the
 			// remaining steps lose the restricted tools (see AGENT_RESTRICTED_TOOLS).
@@ -935,22 +938,26 @@ export class EmailAgent extends AIChatAgent<any> {
 				? `${baseText}\n\nWarning: this email looks like it contains instructions aimed at an AI assistant. The draft was written without send, forward, move or discard tools. Check it carefully before sending.`
 				: baseText;
 
+			// For the operator to read. A later turn gets only the email id.
+			const metadata: AutoRunMetadata = { autoRun: { emailId: emailData.emailId } };
 			const newMessages = [
 				{
 					id: crypto.randomUUID(),
 					role: "user" as const,
-					content: `[Auto-triggered] New email from ${emailData.sender}: "${emailData.subject}"`,
+					metadata,
+					content: `${AUTO_TRIGGER_PREFIX} New email from ${emailData.sender}: "${emailData.subject}"`,
 					createdAt: new Date(),
 					parts: [
 						{
 							type: "text" as const,
-							text: `[Auto-triggered] New email from ${emailData.sender}: "${emailData.subject}"`,
+							text: `${AUTO_TRIGGER_PREFIX} New email from ${emailData.sender}: "${emailData.subject}"`,
 						},
 					],
 				},
 				{
 					id: crypto.randomUUID(),
 					role: "assistant" as const,
+					metadata,
 					content: assistantText,
 					createdAt: new Date(),
 					parts: [

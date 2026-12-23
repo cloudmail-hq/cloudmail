@@ -16,6 +16,7 @@ import { describe, expect, it } from "vitest";
 import { autoTransformMessages } from "@cloudflare/ai-chat/ai-chat-v5-migration";
 import { convertToModelMessages, type UIMessage } from "ai";
 import { z } from "zod";
+import { historyForModel } from "../shared/agent-log";
 
 /** Exactly the stored strings: one per row of the 0.1.8 table. */
 const LEGACY_ROWS: string[] = [
@@ -163,5 +164,18 @@ describe("agent chat history from before the v7 upgrade", () => {
 		expect(text).toContain("What came in today?");
 		expect(text).toContain("One email: Invoice 42 from Ada.");
 		expect(text).toContain("Drafted a reply to Ada.");
+	});
+
+	it("stays a valid history once the mail is left out of it, as the assistant sends it", async () => {
+		const question = { id: "q", role: "user", parts: [{ type: "text", text: "Anything new?" }] } as UIMessage;
+		const model = await convertToModelMessages(historyForModel([...lift(LEGACY_ROWS), question]), { tools: tools as never });
+		expect(JSON.stringify(model)).not.toMatch(/ada@example\.com|Invoice 42"|Paid, thanks/);
+		expect(model[0]!.role).toBe("user");
+		expect(model.at(-1)!.role).toBe("user");
+		const ids = (role: string, type: string) =>
+			model.flatMap((m) => (m.role === role && Array.isArray(m.content) ? m.content.filter((p) => p.type === type).map((p) => (p as { toolCallId: string }).toolCallId) : []));
+		expect(ids("assistant", "tool-call")).toEqual(["call_1", "call_2", "call_3"]);
+		expect(ids("tool", "tool-result")).toEqual(["call_1", "call_2", "call_3"]);
+		expect(model.every((m) => typeof m.content === "string" || m.content.length > 0)).toBe(true);
 	});
 });
