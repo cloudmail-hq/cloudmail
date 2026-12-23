@@ -23,7 +23,7 @@ import { useSendWithUndo } from "~/hooks/useSendWithUndo";
 import { MENU_REQUEST_EVENT, type MenuRequest } from "~/hooks/useKeyboardShortcuts";
 import { announce, errorMessage, showToast } from "~/lib/toast";
 import { draftSent, endSending, newestDraft, startSending } from "~/lib/draft-rows";
-import { draftReadError, useEditDraft } from "~/hooks/useEditDraft";
+import { assertStillDraft, draftReadError, useEditDraft } from "~/hooks/useEditDraft";
 import { CONFIRM_DELETE_FOREVER, confirmAction } from "~/lib/confirm";
 import {
 	loadAttachmentsForSend,
@@ -968,7 +968,15 @@ export default function MessageView({
 			// Read again rather than sent as shown: a list row is a projection (no
 			// body, no attachments), and any copy here can be older than the last
 			// edits, or of a draft that has gone out since.
-			const target = await newestDraft(draft.id, () => api.getEmail(mailboxId, draft.id) as Promise<Email>);
+			let target: Email;
+			try {
+				target = assertStillDraft(
+					await newestDraft(draft.id, () => api.getEmail(mailboxId, draft.id) as Promise<Email>),
+				);
+			} catch (err) {
+				showToast({ kind: "error", message: draftReadError(err, "Could not send that draft.") });
+				return;
+			}
 
 			const recipients = splitEmailList(target.recipient);
 			if (recipients.length === 0) {
@@ -1080,7 +1088,7 @@ export default function MessageView({
 				supersedesDraftId: target.id,
 			});
 
-			draftSent(target.id, attempt, [target.date]);
+			draftSent(target.id, attempt);
 
 			// Same staleness window, and it was always here: this close comes after
 			// several awaits. `folderId === DRAFT` alone would close whatever the user
@@ -1090,7 +1098,7 @@ export default function MessageView({
 		} catch (err) {
 			showToast({
 				kind: "error",
-				message: draftReadError(err, "Could not send that draft."),
+				message: errorMessage(err, "Could not send that draft."),
 			});
 		} finally {
 			endSending(attempt);

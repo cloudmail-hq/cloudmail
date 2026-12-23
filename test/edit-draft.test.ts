@@ -92,10 +92,22 @@ it("says when it was sent, is being sent, or could not be read", async () => {
 	expect(toasts.pop()).toBe("That draft is no longer there. It may have been sent or deleted.");
 	await click()(() => server.fail(new TypeError("Failed to fetch")));
 	expect(toasts.pop()).toBe("Could not open that draft. Check your connection and try again.");
+	await click()(() => server.answer({ id: "d1", body: "stored", folder_id: "trash" }));
+	expect(toasts.pop()).toBe("That draft is no longer there. It may have been sent or deleted.");
 	const sender = {};
 	startSending("d1", sender);
 	await click()();
 	expect(toasts.pop()).toBe("This message is being sent.");
 	endSending(sender);
 	expect(opened()).toBeUndefined();
+});
+
+it("opens the draft that was clicked last", async () => {
+	const first = click();
+	const answerFirst = server.answer;
+	const second = click();
+	await first(() => answerFirst({ id: "d1", body: "first" }));
+	expect(opened()).toBeUndefined();
+	await second();
+	expect(opened()).toBe("stored");
 });

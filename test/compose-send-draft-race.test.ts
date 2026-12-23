@@ -740,11 +740,12 @@ it("keeps what was written, files included, in a draft opened again while its fi
 		if (saved) await tick(3000);
 		await sending.accept();
 		await act(async () => done);
-		expect(useUIStore.getState().isComposing).toBe(false);
+		// Saved while the first version was on its way, they are a draft of their own, and stay open.
+		expect(useUIStore.getState().isComposing).toBe(saved);
 		await leavePage();
 		expect([...server.drafts.values()]).toEqual(["<p>First, and more</p>"]);
 		// The new row was given the files too.
-		expect(server.saved.at(-1)).toMatchObject({ replace_attachments: true, draft_id: [...server.drafts.keys()][0] });
+		expect(server.saved.at(-1)).toMatchObject({ replace_attachments: true, body: "<p>First, and more</p>" });
 		await enterPage();
 		useUIStore.setState({ isComposing: true });
 		await enterPage();
@@ -763,7 +764,7 @@ it("does not store the words of a sent draft again when another window had saved
 	await act(async () => form.handleSend(null, () => {}));
 	expect(form.error).toBe("This message is already being sent.");
 	server.drafts.delete("draft-r");
-	await act(async () => draftSent("draft-r", reader, [new Date().toISOString()]));
+	await act(async () => draftSent("draft-r", reader));
 	endSending(reader);
 	expect(useUIStore.getState().isComposing).toBe(false);
 	await leavePage();
@@ -801,8 +802,10 @@ for (const saved of [true, false]) {
 		await act(async () => done);
 		await tick(3000);
 		expect([...server.drafts.values()].sort()).toEqual(["<p>C, first words</p>", "<p>C, second words</p>"]);
-		// The draft made for the message that failed has its file too.
-		expect(server.saved.find((draft) => draft.body.includes("first"))).toMatchObject({ draft_id: undefined, replace_attachments: true });
+		// The second of them to be saved got a draft of its own, with the file too.
+		expect(server.saved.filter((draft) => draft.draft_id === undefined)).toEqual([
+			expect.objectContaining({ body: `<p>C, ${saved ? "second" : "first"} words</p>`, replace_attachments: true }),
+		]);
 		expect(errors()).toEqual([{ kind: "error", message: "Refused. The message was not sent. It is in Drafts." }]);
 	});
 }
@@ -890,7 +893,7 @@ it("does not open a draft that is not saved yet after ten seconds, nor one sent 
 
 	const sentMeanwhile = vi.fn(async () => {
 		if (sentMeanwhile.mock.calls.length > 1) throw new Error("not found");
-		draftSent("draft-s", {}, []);
+		draftSent("draft-s", {});
 		return "copy";
 	});
 	await expect(newestDraft("draft-s", sentMeanwhile)).rejects.toThrow("not found");
@@ -900,7 +903,8 @@ for (const [name, send] of [["a failed save on close", false], ["a failed send",
 	it(`Try again after ${name} does not replace what was written since`, async () => {
 		const id = `draft-t-${send}`;
 		server.drafts.set(id, "<p>T</p>");
-		const draft = { id, body: "<p>T</p>", date: new Date().toISOString() };
+		// A cancelled scheduled message keeps the date it was to go out.
+		const draft = { id, body: "<p>T</p>", date: new Date(Date.now() + 86_400_000).toISOString() };
 		await moveOn(draft);
 		await act(async () => form.setBody("<p>T, old words</p>"));
 		server.failSave = true;
@@ -946,10 +950,53 @@ it("does not send a draft whose first save shows it is being sent from the list"
 it("keeps to the draft when another tab was the last to store it", async () => {
 	const { draftWritten } = await import("~/lib/draft-rows");
 	server.drafts.set("draft-o", "<p>O</p>");
-	draftWritten("draft-o", "2026-12-23T08:00:00.000Z");
+	draftWritten("draft-o");
 	await moveOn({ id: "draft-o", body: "<p>O</p>", date: "2026-12-23T09:00:00.000Z" });
 	await act(async () => form.setBody("<p>O, edited</p>"));
 	await moveOn();
 	await tick();
 	expect([...server.drafts.entries()]).toEqual([["draft-o", "<p>O, edited</p>"]]);
+});
+
+it("keeps words written while the message view is sending the same draft", async () => {
+	const { startSending, draftSent, endSending } = await import("~/lib/draft-rows");
+	for (const pause of [0, 3000]) {
+		const id = `draft-v-${pause}`;
+		server.drafts.clear();
+		server.drafts.set(id, "<p>V</p>");
+		useUIStore.setState({ isComposing: true });
+		await moveOn({ id, body: "<p>V</p>", date: new Date().toISOString() });
+		const reader = {};
+		startSending(id, reader);
+		await act(async () => form.setBody("<p>V, and more</p>"));
+		// Closed at once, or after autosave had written it.
+		await tick(pause);
+		await moveOn();
+		await tick();
+		server.drafts.delete(id);
+		await act(async () => draftSent(id, reader));
+		endSending(reader);
+		expect([...server.drafts.values()]).toEqual(["<p>V, and more</p>"]);
+	}
+});
+
+it("keeps both texts when two saves of one draft wait at the same time", async () => {
+	server.drafts.set("draft-w", "<p>W</p>");
+	const draft = { id: "draft-w", body: "<p>W</p>", date: new Date().toISOString() };
+	await moveOn(draft);
+	await act(async () => form.setBody("<p>W, one</p>"));
+	server.failSave = true;
+	await moveOn();
+	await tick();
+	const again = toasts.findLast((toast) => toast.action)!.action!;
+	server.failSave = false;
+	await moveOn({ ...draft });
+	await act(async () => form.setBody("<p>W, two</p>"));
+	const release = holdSaves();
+	await moveOn();
+	// The second text is on its way, not answered, when the first is tried again.
+	await act(async () => again.onClick(() => {}));
+	await release();
+	await tick();
+	expect([...server.drafts.values()].sort()).toEqual(["<p>W, one</p>", "<p>W, two</p>"]);
 });

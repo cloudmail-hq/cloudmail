@@ -15,10 +15,12 @@ import {
 	addComposer,
 	draftSaving,
 	draftSent,
+	draftVersion,
 	draftWritten,
 	endSending as endSendingDrafts,
 	isOpenElsewhere,
-	isWrittenSince,
+	isSendingDraft,
+	inTurn,
 	startSending,
 } from "~/lib/draft-rows";
 import { SAVE_SETTLE_MS, saveSettled, shouldFlushDraftOnClose } from "~/lib/compose-flush";
@@ -78,6 +80,8 @@ interface ComposeDraft {
 	id: string | undefined;
 	/** Every row a save of it wrote. */
 	written: Set<string>;
+	/** The number of the stored copy it has loaded or written last; see `draftVersion`. */
+	version: number;
 	/** The dates of the stored copies this record has loaded or written, newest last. */
 	dates: string[];
 	/** Saves asked for and not answered yet. */
@@ -121,6 +125,7 @@ const newComposeDraft = (
 	mailboxId: string | undefined,
 ): ComposeDraft => ({
 	id: draftEmail?.id,
+	version: draftEmail ? draftVersion(draftEmail.id) : 0,
 	dates: draftEmail?.date ? [draftEmail.date] : [],
 	saving: 0,
 	rescue: null,
@@ -136,6 +141,19 @@ const newComposeDraft = (
 	attachments: "",
 	dispatched: false,
 });
+
+/**
+ * Right before a save writes: the stored draft may have been opened again
+ * meanwhile, stored with other words, or be on its way out from the message
+ * view, and is removed with it then. The words of `own` become a draft of their
+ * own in those cases, so neither text replaces the other.
+ */
+function keepNewerWords(own: ComposeDraft): void {
+	const { id } = own;
+	if (!id || (!isOpenElsewhere(id, own) && draftVersion(id) <= own.version && !isSendingDraft(id, own))) return;
+	own.id = undefined;
+	own.attachments = "";
+}
 
 /**
  * Idle gap before an edited composer is written back as a draft.
@@ -509,17 +527,14 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	/** It was sent: close its window, and any other that has the same draft open. */
 	const closeSent = (own: ComposeDraft, row: string | undefined, onClose: () => void) => {
 		if (onScreen(own)) onClose();
-		if (row) draftSent(row, own, own.dates);
+		if (row) draftSent(row, own);
 	};
 	useEffect(
 		() =>
 			addComposer({
 				draft: () => currentDraftRef.current,
-				sentElsewhere: (newer) => {
-					// Closing saves what is on screen again.
-					if (newer) currentDraftRef.current.snapshot = null;
-					useUIStore.getState().closeCompose();
-				},
+				// What was typed here and not saved yet is saved on closing.
+				sentElsewhere: () => useUIStore.getState().closeCompose(),
 			}),
 		[],
 	);
@@ -756,10 +771,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			// The saves queued before this row had a name are its saves too.
 			if (result.id !== replaces) draftSaving(result.id, own.saves);
 			own.written.add(result.id);
-			if (result.date) {
-				own.dates.push(result.date);
-				draftWritten(result.id, result.date);
-			}
+			own.version = draftWritten(result.id);
+			if (result.date) own.dates.push(result.date);
 		}
 		own.snapshot = JSON.stringify([to, cc, bcc, subject, body, quote?.html ?? ""]);
 		if (attachmentsChanged) own.attachments = signature;
@@ -790,7 +803,14 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		const own = draft;
 		own.saving++;
 		const run = own.saves
-			.then(() => (own.gone ? undefined : persistDraftNow(own)))
+			.then(() => {
+				const write = () => {
+					if (own.gone) return Promise.resolve();
+					keepNewerWords(own);
+					return persistDraftNow(own);
+				};
+				return own.id ? inTurn(own.id, write) : write();
+			})
 			.finally(() => {
 				own.saving--;
 			});
@@ -798,17 +818,6 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		if (own.id) draftSaving(own.id, own.saves);
 		return run;
 	}, [persistDraftNow, draft]);
-
-	/**
-	 * Before words that left the screen are saved: their draft may have been
-	 * opened again meanwhile, or stored with other words. Then they become a
-	 * draft of their own instead of replacing those.
-	 */
-	const keepNewerWords = (own: ComposeDraft) => {
-		if (!own.id || (!isOpenElsewhere(own.id, own) && !isWrittenSince(own.id, own.dates))) return;
-		own.id = undefined;
-		own.attachments = "";
-	};
 
 	/** Wait for the saves under way, one that joins meanwhile (save on close) included. */
 	const settleSaves = async (own: ComposeDraft) => {
@@ -946,9 +955,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		}
 		own.dispatched = true;
 		// The words are in this save and nowhere else, so a failure can be tried again.
-		const save = (): Promise<unknown> => {
-			keepNewerWords(own);
-			return persistDraft().then(
+		const save = (): Promise<unknown> =>
+			persistDraft().then(
 				() => own.gone || showToast({ kind: "success", message: "Draft saved" }),
 				() =>
 					own.gone ||
@@ -965,7 +973,6 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 						},
 					}),
 			);
-		};
 		void save();
 	};
 	useEffect(() => () => flushDraftRef.current(), []);
@@ -1122,7 +1129,6 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			return;
 		}
 		const save = () => {
-			keepNewerWords(own);
 			report("Saving it to Drafts…");
 			void rescue().then(stored, () =>
 				report("Its last changes could not be saved.", {
