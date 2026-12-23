@@ -70,6 +70,8 @@ import {
 	type FollowupChoice,
 } from "~/components/mail/FollowupMenu";
 
+type StagedFiles = ReturnType<typeof stageStoredAttachments>;
+
 /** The draft of one message in the composer. */
 interface ComposeDraft {
 	/**
@@ -113,8 +115,10 @@ interface ComposeDraft {
 	 * save would move the same bytes repeatedly while the user typed.
 	 */
 	attachments: string;
-	/** Its stored files while they are being fetched. Rejects or comes back short when some could not be. */
-	loading: Promise<AttachmentFile[]> | null;
+	/** How to fetch the files it was opened with, and the fetch under way or done. */
+	stored: { fetch: () => StagedFiles; under: StagedFiles | null } | null;
+	/** Its row has no files yet although the message does: it was made for words that had to move. */
+	needsFiles: boolean;
 	/**
 	 * Set once the content has left as a real message, or was discarded. The
 	 * fields still differ from the last saved snapshot at that point, so without
@@ -144,7 +148,8 @@ const newComposeDraft = (
 	saves: Promise.resolve(),
 	snapshot: null,
 	attachments: "",
-	loading: null,
+	stored: null,
+	needsFiles: false,
 	dispatched: false,
 });
 
@@ -152,15 +157,31 @@ const newComposeDraft = (
  * Right before a save writes: the stored draft may have been opened again
  * meanwhile, stored with other words, or be on its way out from the message
  * view, and is removed with it then. The words of `own` become a draft of their
- * own in those cases, so neither text replaces the other. Returns whether they do.
+ * own in those cases, so neither text replaces the other.
  */
-function keepNewerWords(own: ComposeDraft): boolean {
+function keepNewerWords(own: ComposeDraft): void {
 	const { id } = own;
-	if (!id || (!isOpenElsewhere(id, own) && draftVersion(id) <= own.version && !isSendingDraft(id, own))) return false;
+	if (!id || (!isOpenElsewhere(id, own) && draftVersion(id) <= own.version && !isSendingDraft(id, own))) return;
 	if (isSendingDraft(id, own)) own.earlier = id;
 	own.id = undefined;
-	own.attachments = "";
-	return true;
+	own.needsFiles = true;
+}
+
+/** How long a save waits for files that are still being fetched. */
+const FILES_WAIT_MS = 20_000;
+
+/** The files `own` was opened with, all of them. Rejects when that takes too long or some can't be had; asked again, it fetches them again. */
+async function storedFiles(own: ComposeDraft): Promise<AttachmentFile[]> {
+	const { stored } = own;
+	if (!stored) return [];
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), FILES_WAIT_MS)));
+	stored.under ??= stored.fetch();
+	const done = await Promise.race([stored.under.catch(() => null), late]);
+	clearTimeout(timer);
+	if (done && done.failed.length === 0) return done.files;
+	stored.under = null;
+	throw new Error("The files of this draft could not be loaded.");
 }
 
 /**
@@ -681,9 +702,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		// Guards against a slow fetch landing in a composer the user has since
 		// pointed at a different message.
 		setIsLoadingAttachments(true);
-		const staged = stageStoredAttachments(mailboxId, source.id, source.attachments);
-		own.loading = staged.then(({ files }) => files);
-		own.loading.catch(() => {});
+		const fetchFiles = () => stageStoredAttachments(mailboxId, source.id, source.attachments);
+		const staged = fetchFiles();
+		own.stored = { fetch: fetchFiles, under: staged };
 		void staged
 			.then(({ files, failed }) => {
 				if (currentDraftRef.current !== own) {
@@ -755,8 +776,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		// Only ship files when the set actually changed. Encoding is the expensive
 		// part of a save, and autosave runs on a timer. Null: they were still being
 		// fetched when these words were typed, so the stored ones stay as they are.
-		const signature = files ? attachmentsSignature(files) : own.attachments;
-		const attachmentsChanged = signature !== own.attachments;
+		const signature = files ? attachmentsSignature(files) : "";
+		const attachmentsChanged = !!files && signature !== (own.needsFiles ? "" : own.attachments);
 
 		const replaces = own.id;
 		const result = await saveDraftMutation.mutateAsync({
@@ -789,13 +810,13 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		}
 		own.snapshot = JSON.stringify([to, cc, bcc, subject, body, quote?.html ?? ""]);
 		if (attachmentsChanged) own.attachments = signature;
+		if (files) own.needsFiles = false;
 		if (currentDraftRef.current === own) setLastSavedAt(new Date());
 		// The row was gone, so this is a new one, and it has no files yet.
-		if (!attachmentsChanged && replaces && result?.id && result.id !== replaces) {
-			const missing = files ?? (await own.loading?.catch(() => [])) ?? [];
-			own.attachments = "";
-			if (missing.length > 0) await persistDraftNow(own, missing);
-		}
+		if (!attachmentsChanged && replaces && result?.id && result.id !== replaces) own.needsFiles = true;
+		// After the words, which are safe now. When the files can't be had this
+		// fails, and says so; tried again, it is only them that are missing.
+		if (own.needsFiles) await persistDraftNow(own, files ?? (await storedFiles(own)));
 	}, [
 		saveDraftMutation,
 		to,
@@ -819,12 +840,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			.then(() => {
 				const write = async () => {
 					if (own.gone) return;
-					const moved = keepNewerWords(own);
-					// A draft of its own needs the files too, once they are here.
-					const files = isLoadingAttachments ? (moved && (await own.loading?.catch(() => []))) || null : attachments;
-					// Their arrival counted them as stored, which they are in the other draft.
-					if (moved) own.attachments = "";
-					return persistDraftNow(own, files);
+					keepNewerWords(own);
+					return persistDraftNow(own, isLoadingAttachments ? null : attachments);
 				};
 				return own.id ? inTurn(own.id, write) : write();
 			})

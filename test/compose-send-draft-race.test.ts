@@ -1087,19 +1087,45 @@ it("never empties a draft's files because its text was saved while they were loa
 	}
 });
 
-it("gives words that need a draft of their own the files too, although they were still loading", async () => {
-	const { startSending, endSending } = await import("~/lib/draft-rows");
-	server.drafts.set("draft-z", "<p>Z</p>");
-	await moveOn({ id: "draft-z", body: "<p>Z</p>", date: new Date().toISOString(), attachments: [STORED] });
-	const arrive = files.load!;
-	const reader = {};
-	startSending("draft-z", reader);
-	await act(async () => form.setBody("<p>Z, and more</p>"));
-	await leavePage();
-	await act(async () => arrive({ files: [file], failed: [] }));
-	await tick();
-	endSending(reader);
-	expect(server.drafts.get("draft-z")).toBe("<p>Z</p>");
-	expect([...server.drafts.values()]).toContain("<p>Z, and more</p>");
-	expect(server.saved.at(-1)).toMatchObject({ replace_attachments: true, body: "<p>Z, and more</p>" });
-});
+for (const [name, end] of [
+	["they arrive", "arrive"],
+	["the save with them fails", "fail"],
+	["they never arrive", "stall"],
+] as const) {
+	it(`gives words that need a draft of their own the files too: still loading, and ${name}`, async () => {
+		const { startSending, endSending } = await import("~/lib/draft-rows");
+		const id = `draft-z-${end}`;
+		server.drafts.set(id, "<p>Z</p>");
+		await moveOn({ id, body: "<p>Z</p>", date: new Date().toISOString(), attachments: [STORED] });
+		const arrive = files.load!;
+		const reader = {};
+		startSending(id, reader);
+		await act(async () => form.setBody("<p>Z, and more</p>"));
+		await leavePage();
+		// The words don't wait for the files.
+		expect([...server.drafts.values()].sort()).toEqual(["<p>Z, and more</p>", "<p>Z</p>"].sort());
+		if (end !== "arrive") {
+			if (end === "fail") {
+				server.failSave = true;
+				await act(async () => arrive({ files: [file], failed: [] }));
+			} else await tick(20_000);
+			await tick();
+			// Not called saved while the files are missing.
+			expect(toasts.map((toast) => toast.message)).toEqual([expect.stringContaining("may be incomplete")]);
+			server.failSave = false;
+			toasts.at(-1)!.action!.onClick(() => {});
+			await tick();
+		}
+		// Tried again, they are fetched again: the first request may never end.
+		if (end === "stall") expect(files.load).not.toBe(arrive);
+		if (end !== "fail") await act(async () => files.load!({ files: [file], failed: [] }));
+		await tick();
+		endSending(reader);
+		// One draft of its own, with the file, and the one being sent as it was.
+		const own = [...server.drafts.keys()].find((key) => key !== id)!;
+		expect([...server.drafts.keys()].sort()).toEqual([id, own].sort());
+		expect(server.saved.at(-1)).toMatchObject({ draft_id: own, replace_attachments: true, body: "<p>Z, and more</p>" });
+		expect(server.saved.filter((draft) => draft.replace_attachments).every((draft) => (draft as { attachments?: unknown[] }).attachments?.length === 1)).toBe(true);
+		expect(toasts.at(-1)).toMatchObject({ kind: "success", message: "Draft saved" });
+	});
+}
