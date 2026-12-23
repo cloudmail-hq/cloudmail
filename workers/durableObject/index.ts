@@ -21,6 +21,7 @@ import { searchCountSql, searchListSql } from "./search";
 import type { Env } from "../types";
 import { applyMigrations, dropAllTables, mailboxMigrations } from "./migrations";
 import { attachmentKey, rawMessageKey } from "../lib/attachments";
+import { mayHaveBeenSent } from "../lib/provider-send";
 import { isBlockedAttachment } from "../../shared/attachment-types";
 import {
 	beginIdempotent,
@@ -3323,7 +3324,8 @@ export class MailboxDO extends DurableObject<Env> {
 				result =
 					job.kind === "notify" ? await this.#runNotifyJob(job) : job.kind === "ticket" ? await this.#runTicketJob(job) : await this.#runForwardJob(job);
 			} catch (e) {
-				result = { outcome: "retry", error: (e as Error).message };
+				// A forward that may have gone out is not sent a second time.
+				result = { outcome: mayHaveBeenSent(e) ? "failed" : "retry", error: (e as Error).message };
 			}
 			const status = automationJobs.finishJob(this.ctx, job, result, Date.now());
 			if (status !== "done") console.log(`rule job ${job.id}: ${status}${result.error ? ` (${result.error})` : ""}`);

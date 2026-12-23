@@ -27,6 +27,7 @@ import { productTemplateVariables } from "./products";
 import { findBlockingSuppressions, handleHardBounce, suppressionStore } from "./suppressions";
 import { bulkCompliance } from "./send-compliance";
 import { PreSendRefusedError, preSend } from "./pre-send";
+import { describeFailedSend, mayHaveBeenSent } from "./provider-send";
 import { backgroundLocked } from "./licence";
 import { isRecipientSuppressedError } from "../../shared/suppressions";
 import type { Env } from "../types";
@@ -42,9 +43,14 @@ import type { Env } from "../types";
  */
 export const SEQUENCE_BATCH_LIMIT = 25;
 
+/** After this many unclear answers in a row, a tick sends nothing more. */
+const UNCLEAR_LIMIT = 2;
+
 export interface DispatchResult {
 	/** Messages handed to the mail service. */
 	sent: number;
+	/** Messages handed to it without a clear answer. Each one stops its person's sequence. */
+	unclear: number;
 	/** Messages skipped because their enrollment or template no longer resolves. */
 	skipped: number;
 	/**
@@ -52,7 +58,7 @@ export interface DispatchResult {
 	 * cancelled, so the rest of the sequence stops too.
 	 */
 	suppressed: number;
-	/** Messages whose send threw. They stay pending and are retried next tick. */
+	/** Messages that were refused. They stay pending and are retried next tick. */
 	failed: number;
 }
 
@@ -92,7 +98,7 @@ export async function dispatchDueSequenceEmails(
 	options: { limit?: number } = {},
 ): Promise<DispatchResult> {
 	const limit = options.limit ?? SEQUENCE_BATCH_LIMIT;
-	const result: DispatchResult = { sent: 0, skipped: 0, suppressed: 0, failed: 0 };
+	const result: DispatchResult = { sent: 0, unclear: 0, skipped: 0, suppressed: 0, failed: 0 };
 
 	// Licence locked: every step stays pending and goes out on the first tick
 	// after activation. Checked before reading anything, so a locked
@@ -124,13 +130,24 @@ export async function dispatchDueSequenceEmails(
 		return result;
 	}
 
+	let unclearInARow = 0;
 	for (const pending of due) {
+		// The mail service is having trouble. Going on would stop the sequence of
+		// everyone who is due, for messages that probably never left. The rest
+		// stays pending for the next tick.
+		if (unclearInARow >= UNCLEAR_LIMIT) {
+			console.error(`sequence dispatch: ${UNCLEAR_LIMIT} sends in a row had no clear answer; the rest waits for the next tick`);
+			break;
+		}
 		try {
 			const outcome = await dispatchOne(env, pending);
+			unclearInARow = outcome === "unclear" ? unclearInARow + 1 : 0;
 			if (outcome === "sent") result.sent += 1;
+			else if (outcome === "unclear") result.unclear += 1;
 			else if (outcome === "suppressed") result.suppressed += 1;
 			else result.skipped += 1;
 		} catch (e) {
+			unclearInARow = 0;
 			result.failed += 1;
 			console.error(
 				`sequence dispatch: failed to send ${pending.id} (step ${pending.stepOrder})`,
@@ -146,7 +163,7 @@ export async function dispatchDueSequenceEmails(
 async function dispatchOne(
 	env: Env,
 	pending: sequences.SequenceEmail,
-): Promise<"sent" | "skipped" | "suppressed"> {
+): Promise<"sent" | "unclear" | "skipped" | "suppressed"> {
 	const enrollment = await sequences.getEnrollment(
 		env.BUCKET,
 		pending.enrollmentId,
@@ -311,8 +328,30 @@ async function dispatchOne(
 			...(Object.keys(headers).length > 0 ? { headers } : {}),
 		}, gate.clearance));
 	} catch (e) {
+		/**
+		 * No clear answer: the step may have gone out. Left pending it would be
+		 * sent again at every tick, a new copy each time for as long as the
+		 * answers stay unclear. So it counts as handed over, and this person's
+		 * sequence stops: whether to go on is for someone to decide who can find
+		 * out what arrived.
+		 */
+		if (mayHaveBeenSent(e)) {
+			console.error(`sequence dispatch: ${pending.id} (step ${pending.stepOrder}) has no clear answer; the sequence stops:`, (e as Error).message);
+			// First, and whatever else fails: nothing of this enrollment goes out again.
+			await sequences.markEmailSent(env.BUCKET, pending.id, messageId).catch((err) =>
+				console.error(`sequence dispatch: could not mark ${pending.id} as handed over:`, (err as Error).message),
+			);
+			if ((await sequences.getEnrollment(env.BUCKET, enrollment.id))?.status !== "completed") {
+				await sequences.cancelEnrollment(env.BUCKET, enrollment.id);
+			}
+			await recordDelivery(stub as unknown as DeliveryRecorder, messageId, {
+				error: `${describeFailedSend(e)} This person's sequence has stopped.`,
+				unconfirmed: true,
+			});
+			return "unclear";
+		}
 		// The Sent row already exists; without this it would sit at `queued`
-		// forever. `describeSendError` maps the code to the stored reason.
+		// forever. `describeFailedSend` maps the code to the stored reason.
 		await recordDelivery(stub as unknown as DeliveryRecorder, messageId, { thrown: e });
 		/**
 		 * The platform's own suppression list refused the recipient. Retrying
@@ -326,7 +365,7 @@ async function dispatchOne(
 			});
 			return "suppressed";
 		}
-		// Rethrown so the dispatcher still counts and logs the failure.
+		// Refused: nothing went out. Rethrown so the dispatcher still counts and logs the failure.
 		throw e;
 	}
 

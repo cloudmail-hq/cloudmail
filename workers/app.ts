@@ -581,9 +581,9 @@ export default {
 				.then((result) => {
 					// Only log when there was work, so an idle deployment doesn't
 					// produce a line every five minutes.
-					if (result.sent || result.skipped || result.suppressed || result.failed) {
+					if (result.sent || result.unclear || result.skipped || result.suppressed || result.failed) {
 						console.log(
-							`sequence dispatch: sent=${result.sent} skipped=${result.skipped} suppressed=${result.suppressed} failed=${result.failed}`,
+							`sequence dispatch: sent=${result.sent} unclear=${result.unclear} skipped=${result.skipped} suppressed=${result.suppressed} failed=${result.failed}`,
 						);
 					}
 				})

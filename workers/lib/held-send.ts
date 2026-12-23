@@ -34,10 +34,10 @@
  */
 
 import { sendEmail } from "../email-sender";
-import { UNCONFIRMED_CODES, isUnconfirmedProviderError } from "./provider-send";
+import { classifySendFailure, isUnconfirmedProviderError } from "./provider-send";
 import { Folders } from "../../shared/folders";
 import { bareMessageId } from "../../shared/message-ids";
-import { sendErrorCode, describeSendError } from "../../shared/send-errors";
+import { describeSendError } from "../../shared/send-errors";
 import { getMailboxStub } from "./email-helpers";
 import { storeAttachments } from "./attachments";
 import { trackOutgoingHtml, type TrackingStub } from "./tracking-send";
@@ -205,60 +205,9 @@ export async function dropStash(bucket: R2Bucket, approvalKey: string): Promise<
 	}
 }
 
-/**
- * Codes the provider returns BEFORE accepting a message. These mean "not sent",
- * so a retry cannot duplicate anything. Everything else is ambiguous.
- */
-const DEFINITE_REJECTIONS = new Set([
-	"E_VALIDATION_ERROR",
-	"E_FIELD_MISSING",
-	"E_TOO_MANY_RECIPIENTS",
-	"E_TOO_MANY_ATTACHMENTS",
-	"E_CONTENT_TOO_LARGE",
-	"E_SENDER_NOT_VERIFIED",
-	"E_SENDER_DOMAIN_NOT_AVAILABLE",
-	"E_RECIPIENT_NOT_ALLOWED",
-	"E_RECIPIENT_PLAN_RESTRICTED",
-	"E_RECIPIENT_SUPPRESSED",
-	"E_ACCOUNT_SUSPENDED",
-	"E_RATE_LIMIT_EXCEEDED",
-	"E_DAILY_LIMIT_EXCEEDED",
-	"E_HEADER_NOT_ALLOWED",
-	"E_HEADER_USE_API_FIELD",
-	"E_HEADER_VALUE_INVALID",
-	"E_HEADER_VALUE_TOO_LONG",
-	"E_HEADER_NAME_INVALID",
-	"E_HEADERS_TOO_LARGE",
-	"E_HEADERS_TOO_MANY",
-	// Our own SES / Resend limit checks (shared/provider-limits.ts), before any request.
-	"E_ATTACHMENT_BLOCKED",
-	"E_ATTACHMENT_INVALID",
-	"E_TOO_MANY_PARTS",
-	// Raised by the transport layer (lib/mail-transport.ts) before any provider
-	// is called: the domain's provider is unusable, so nothing was sent.
-	"E_PROVIDER_NOT_CONFIGURED",
-	"E_PROVIDER_NOT_IMPLEMENTED",
-	"E_PROVIDER_LOOKUP_FAILED",
-]);
-
-/**
- * How to record a thrown send. `rejected`: the provider refused before
- * accepting, so a retry is safe. `unconfirmed`: it may have gone out (timeout,
- * network, 5xx, `E_DELIVERY_FAILED`, anything unknown), so it must never be
- * retried. Pure; exported for tests.
- */
-export function classifySendFailure(error: unknown): "rejected" | "unconfirmed" {
-	const code = sendErrorCode(error);
-	if (!code) return "unconfirmed";
-	if (DEFINITE_REJECTIONS.has(code)) return "rejected";
-	// SES and Resend: every `E_SES_*` / `E_RESEND_*` code is a refusal before
-	// acceptance except the two unconfirmed ones (lib/provider-send.ts).
-	if ((code.startsWith("E_SES_") || code.startsWith("E_RESEND_")) && !isUnconfirmedProviderError(error) &&
-		!(UNCONFIRMED_CODES as readonly string[]).includes(code)) {
-		return "rejected";
-	}
-	return "unconfirmed";
-}
+// What a thrown send means (refused, or possibly sent) is decided in
+// ./provider-send.ts, shared with the scheduled-send path.
+export { classifySendFailure };
 
 export type SendComposedResult =
 	| { ok: true; results: { emailId: string; providerMessageId: string | null; scheduled: boolean }[] }

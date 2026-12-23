@@ -21,9 +21,10 @@ vi.mock("cloudflare:email", () => ({ EmailMessage: class {} }));
 const forwarded: { target: string; to: readonly string[] }[] = [];
 const notified: { connection: string; jobs: { id: string; event: Record<string, unknown> }[] }[] = [];
 const ticketed: { connection: string; events: Record<string, unknown>[] }[] = [];
-let forwardFails = false;
+let forwardFails: false | "refused" | "unclear" = false;
 vi.mock("../workers/lib/forwarding", () => ({
 	forwardInboundMessage: async (opts: { target: string; to: readonly string[] }) => {
+		if (forwardFails === "unclear") throw markHandedOver(new Error("Network connection lost."));
 		if (forwardFails) throw new Error("provider down");
 		forwarded.push({ target: opts.target, to: opts.to });
 	},
@@ -34,6 +35,7 @@ vi.mock("../workers/lib/licence", async (orig) => ({
 }));
 
 import { MailboxDO } from "../workers/durableObject";
+import { markHandedOver } from "../workers/lib/provider-send";
 import { FORWARDED_HEADER } from "../shared/forwarding";
 
 afterEach(() => {
@@ -189,7 +191,7 @@ describe("rule forwards on a real mailbox", () => {
 
 	it("retries a forward the provider refused", async () => {
 		vi.spyOn(console, "log").mockImplementation(() => {});
-		forwardFails = true;
+		forwardFails = "refused";
 		const box = makeMailbox();
 		await confirm(box.mailbox, "me@gmail.com");
 		await box.mailbox.createEmail("inbox", email("e4") as never, [], INBOUND, { jobs: [{ kind: "forward", target: "me@gmail.com", ruleId: null }], runs: [] });
@@ -198,6 +200,19 @@ describe("rule forwards on a real mailbox", () => {
 			status: "pending",
 			attempts: 1,
 			last_error: "provider down",
+		});
+	});
+
+	it("does not forward a second time when the first may have gone out", async () => {
+		forwardFails = "unclear";
+		const box = makeMailbox();
+		await confirm(box.mailbox, "me@gmail.com");
+		await box.mailbox.createEmail("inbox", email("e4b") as never, [], INBOUND, { jobs: [{ kind: "forward", target: "me@gmail.com", ruleId: null }], runs: [] });
+		await box.settle();
+		expect(box.db.prepare("SELECT status, attempts, last_error FROM automation_jobs").get()).toEqual({
+			status: "failed",
+			attempts: 1,
+			last_error: "Network connection lost.",
 		});
 	});
 

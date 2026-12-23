@@ -57,18 +57,25 @@ interface Harness {
 	env: Env;
 	bucket: ReturnType<typeof fakeBucket>;
 	sent: any[];
+	/** Everything handed to the mail service, whatever it answered. */
+	attempts: any[];
+	/** What was noted about each message. */
+	recorded: [string, unknown][];
 	created: { folder: string; email: any }[];
 }
 
-function harness(options: { sendThrows?: boolean } = {}): Harness {
+function harness(options: { sendThrows?: Error; /** Only for this recipient. */ throwsFor?: string } = {}): Harness {
 	const bucket = fakeBucket();
 	const sent: any[] = [];
+	const attempts: any[] = [];
+	const recorded: [string, unknown][] = [];
 	const created: { folder: string; email: any }[] = [];
 
 	const stub = {
 		createEmail: async (folder: string, email: any) => {
 			created.push({ folder, email });
 		},
+		recordDelivery: async (id: string, outcome: unknown) => void recorded.push([id, outcome]),
 	};
 
 	const env = {
@@ -80,14 +87,15 @@ function harness(options: { sendThrows?: boolean } = {}): Harness {
 		EMAIL: {
 			// Returns a result because `sendEmail` reads `result.messageId` from it.
 			send: async (message: unknown) => {
-				if (options.sendThrows) throw new Error("mail service refused");
+				attempts.push(message);
+				if (options.sendThrows && (!options.throwsFor || (message as { to: string }).to === options.throwsFor)) throw options.sendThrows;
 				sent.push(message);
 				return { messageId: `msg-${sent.length}` };
 			},
 		},
 	} as unknown as Env;
 
-	return { env, bucket, sent, created };
+	return { env, bucket, sent, attempts, recorded, created };
 }
 
 function putTemplate(
@@ -173,7 +181,7 @@ describe("dispatching due steps", () => {
 
 		const result = await dispatchDueSequenceEmails(h.env);
 
-		expect(result).toEqual({ sent: 1, skipped: 0, suppressed: 0, failed: 0 });
+		expect(result).toEqual({ sent: 1, unclear: 0, skipped: 0, suppressed: 0, failed: 0 });
 		expect(h.sent).toHaveLength(1);
 	});
 
@@ -306,7 +314,7 @@ describe("steps that are not due", () => {
 		putStep(h, "step-2", { status: "cancelled" });
 
 		const result = await dispatchDueSequenceEmails(h.env);
-		expect(result).toEqual({ sent: 0, skipped: 0, suppressed: 0, failed: 0 });
+		expect(result).toEqual({ sent: 0, unclear: 0, skipped: 0, suppressed: 0, failed: 0 });
 	});
 });
 
@@ -364,8 +372,56 @@ describe("cancellation and missing data", () => {
 });
 
 describe("failure isolation", () => {
-	it("keeps a step pending when the send throws, so the next tick retries", async () => {
-		const h = harness({ sendThrows: true });
+	it("sends a step once when the answer is not clear, and stops that person's sequence, not the others", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		// The service took the message and the answer got lost, every time it is asked.
+		const h = harness({ sendThrows: new Error("Network connection lost."), throwsFor: "contact@example.com" });
+		putTemplate(h, "welcome");
+		putEnrollment(h, "enr-1");
+		putStep(h, "step-1");
+		putStep(h, "step-2", { stepOrder: 2, scheduledAt: now() - 30 });
+		putEnrollment(h, "enr-2", { personEmail: "second@example.com" });
+		putStep(h, "step-3", { enrollmentId: "enr-2", scheduledAt: now() - 20 });
+		// An hour of ticks, every five minutes.
+		for (let tick = 0; tick < 12; tick++) await dispatchDueSequenceEmails(h.env);
+		expect(h.attempts.map((m) => m.to)).toEqual(["contact@example.com", "second@example.com"]);
+		expect(readStep(h, "step-1")).toMatchObject({ status: "sent", sentEmailId: h.created[0]!.email.id });
+		expect(readStep(h, "step-2").status).toBe("cancelled");
+		expect(JSON.parse(h.bucket.store.get("sequence-enrollments/enr-1.json")!).status).toBe("cancelled");
+		expect(readStep(h, "step-3").status).toBe("sent");
+		// Its copy in Sent says what is known, and what happened to the sequence.
+		expect(h.recorded).toContainEqual([
+			h.created[0]!.email.id,
+			{ error: expect.stringMatching(/^It is not known whether this message was sent.* This person's sequence has stopped\.$/), unconfirmed: true },
+		]);
+	});
+
+	it("stops after two unclear answers in a row: trouble at the mail service must not end everyone's sequence", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const h = harness({ sendThrows: new Error("Network connection lost.") });
+		putTemplate(h, "welcome");
+		for (let i = 1; i <= 6; i++) {
+			putEnrollment(h, `enr-${i}`, { personEmail: `p${i}@example.com` });
+			putStep(h, `step-${i}`, { enrollmentId: `enr-${i}`, scheduledAt: now() - 100 + i });
+		}
+		expect(await dispatchDueSequenceEmails(h.env)).toEqual({ sent: 0, unclear: 2, skipped: 0, suppressed: 0, failed: 0 });
+		expect(h.attempts.map((m) => m.to)).toEqual(["p1@example.com", "p2@example.com"]);
+		expect([3, 4, 5, 6].map((i) => readStep(h, `step-${i}`).status)).toEqual(["pending", "pending", "pending", "pending"]);
+	});
+
+	it("an unclear last step ends the sequence as completed, and is not sent again", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const h = harness({ sendThrows: new Error("Network connection lost.") });
+		putTemplate(h, "welcome");
+		putEnrollment(h, "enr-1");
+		putStep(h, "step-1");
+		for (let tick = 0; tick < 12; tick++) await dispatchDueSequenceEmails(h.env);
+		expect(h.attempts).toHaveLength(1);
+		expect(readStep(h, "step-1").status).toBe("sent");
+	});
+
+	it("keeps a step pending when the send is refused, so the next tick retries", async () => {
+		const h = harness({ sendThrows: Object.assign(new Error("Rate limit exceeded"), { code: "E_RATE_LIMIT_EXCEEDED" }) });
 		putTemplate(h, "welcome");
 		putEnrollment(h, "enr-1");
 		putStep(h, "step-1");
@@ -439,7 +495,7 @@ describe("batching", () => {
 	it("does nothing and touches no mail service when there is no work", async () => {
 		const h = harness();
 		const result = await dispatchDueSequenceEmails(h.env);
-		expect(result).toEqual({ sent: 0, skipped: 0, suppressed: 0, failed: 0 });
+		expect(result).toEqual({ sent: 0, unclear: 0, skipped: 0, suppressed: 0, failed: 0 });
 		expect(h.sent).toHaveLength(0);
 	});
 });

@@ -1118,7 +1118,7 @@ describe("background work while locked", () => {
 		const bucket = { get: vi.fn(async () => null), list: vi.fn(async () => ({ objects: [], truncated: false })) };
 		const e = { ...env, BUCKET: bucket, AUTH_STORE: { idFromName: () => "g", get: () => rpc } } as unknown as Env;
 		invalidateLicenceCache(e);
-		expect(await dispatchDueSequenceEmails(e)).toEqual({ sent: 0, skipped: 0, suppressed: 0, failed: 0 });
+		expect(await dispatchDueSequenceEmails(e)).toEqual({ sent: 0, unclear: 0, skipped: 0, suppressed: 0, failed: 0 });
 		expect(bucket.list).not.toHaveBeenCalled();
 	});
 

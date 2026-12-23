@@ -45,6 +45,11 @@ a change to what a licence covers.
 - Editing a draft again right after closing it opens it with your last changes.
   Before, it could open an older version and save that over the newer one.
 - A draft that could not be saved offers "Try again" instead of losing the words.
+- A step of a sequence is no longer sent again when the mail service gave no
+  clear answer. It could repeat every five minutes until one came. That person's
+  sequence now stops, and the copy in Sent says that it is not known whether it
+  went out.
+- The same for a message that a rule forwards: it could go out up to four times.
 
 ## 1.33.1 - 2026-12-23
 

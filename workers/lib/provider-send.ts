@@ -13,6 +13,7 @@
  * provider's events settle it through the `cm_send` tag the error carries.
  */
 
+import { describeSendError, sendErrorCode } from "../../shared/send-errors";
 import { SendValidationError } from "../../shared/send-validation";
 import type { SendingProvider } from "../../shared/ses-sending";
 
@@ -45,6 +46,109 @@ export function isUnconfirmedProviderError(error: unknown): error is ProviderSen
 		: !!error &&
 				typeof error === "object" &&
 				(UNCONFIRMED_CODES as readonly string[]).includes(String((error as { code?: unknown }).code));
+}
+
+/**
+ * Codes the provider returns BEFORE accepting a message. These mean "not sent",
+ * so a retry cannot duplicate anything. Everything else is ambiguous.
+ */
+const DEFINITE_REJECTIONS = new Set([
+	"E_VALIDATION_ERROR",
+	"E_FIELD_MISSING",
+	"E_TOO_MANY_RECIPIENTS",
+	"E_TOO_MANY_ATTACHMENTS",
+	"E_CONTENT_TOO_LARGE",
+	"E_SENDER_NOT_VERIFIED",
+	"E_SENDER_DOMAIN_NOT_AVAILABLE",
+	"E_SENDER_DOMAIN_NOT_CONFIGURED",
+	// "Domain onboarding has not finished. Retry the send later."
+	"E_EMAIL_SENDING_NOT_READY",
+	"E_RECIPIENT_NOT_ALLOWED",
+	"E_RECIPIENT_PLAN_RESTRICTED",
+	"E_RECIPIENT_SUPPRESSED",
+	"E_ACCOUNT_SUSPENDED",
+	"E_RATE_LIMIT_EXCEEDED",
+	"E_DAILY_LIMIT_EXCEEDED",
+	"E_HEADER_NOT_ALLOWED",
+	"E_HEADER_USE_API_FIELD",
+	"E_HEADER_VALUE_INVALID",
+	"E_HEADER_VALUE_TOO_LONG",
+	"E_HEADER_NAME_INVALID",
+	"E_HEADERS_TOO_LARGE",
+	"E_HEADERS_TOO_MANY",
+	// Our own SES / Resend limit checks (shared/provider-limits.ts), before any request.
+	"E_ATTACHMENT_BLOCKED",
+	"E_ATTACHMENT_INVALID",
+	"E_TOO_MANY_PARTS",
+	// Raised by the transport layer (lib/mail-transport.ts) before any provider
+	// is called: the domain's provider is unusable, so nothing was sent.
+	"E_PROVIDER_NOT_CONFIGURED",
+	"E_PROVIDER_NOT_IMPLEMENTED",
+	"E_PROVIDER_LOOKUP_FAILED",
+]);
+
+/**
+ * How to record a thrown send. `rejected`: the provider refused before
+ * accepting, so a retry is safe. `unconfirmed`: it may have gone out (timeout,
+ * network, 5xx, `E_DELIVERY_FAILED`, anything unknown), so it must never be
+ * retried by the app itself. Pure; exported for tests.
+ *
+ * Used wherever the app would otherwise try again by itself: a send released
+ * from approval (./held-send.ts) and a scheduled or undo-window send (the
+ * mailbox's alarm). Cloudflare's reference lists the binding's codes but does
+ * not say which can follow an accepted message, so only the codes that name a
+ * reason the message could not be taken count as refusals.
+ */
+export function classifySendFailure(error: unknown): "rejected" | "unconfirmed" {
+	const code = sendErrorCode(error);
+	if (!code) return "unconfirmed";
+	if (DEFINITE_REJECTIONS.has(code)) return "rejected";
+	// SES and Resend: every `E_SES_*` / `E_RESEND_*` code is a refusal before
+	// acceptance except the two unconfirmed ones (lib/provider-send.ts).
+	if ((code.startsWith("E_SES_") || code.startsWith("E_RESEND_")) && !isUnconfirmedProviderError(error) &&
+		!(UNCONFIRMED_CODES as readonly string[]).includes(code)) {
+		return "rejected";
+	}
+	return "unconfirmed";
+}
+
+const HANDED_OVER = Symbol.for("cloudmail.send.handedOver");
+
+/**
+ * Mark an error as thrown by the provider call itself, at or after the moment
+ * the message was handed over. A transport does this around its one call to
+ * the provider. Everything thrown earlier (loading an attachment, a send
+ * rule, resolving the provider, building the request) is unmarked, and so is
+ * known not to be a send.
+ */
+export function markHandedOver<T>(error: T): T {
+	if (error && typeof error === "object") {
+		try {
+			(error as Record<symbol, unknown>)[HANDED_OVER] = true;
+		} catch {
+			// A frozen error: it stays unmarked, which errs towards a retry.
+		}
+	}
+	return error;
+}
+
+export function wasHandedOver(error: unknown): boolean {
+	return !!error && typeof error === "object" && (error as Record<symbol, unknown>)[HANDED_OVER] === true;
+}
+
+/**
+ * Whether a thrown send may have gone out, for a path that prepares the
+ * message and calls the provider inside one `try` (a scheduled send).
+ *
+ * `classifySendFailure` alone would call every error without a known code
+ * unclear, and a storage error while loading an attachment has no code. So an
+ * error counts as unclear only when the provider was actually called: SES and
+ * Resend say so with their own unconfirmed codes, and Cloudflare's transport
+ * marks what its binding throws.
+ */
+export function mayHaveBeenSent(error: unknown): boolean {
+	if (isUnconfirmedProviderError(error)) return true;
+	return wasHandedOver(error) && classifySendFailure(error) === "unconfirmed";
 }
 
 /** The `cm_send` tag on a thrown provider error, if any. */
@@ -189,4 +293,31 @@ export function tagValue(value: string): string {
 /** A fresh `cm_send` tag. */
 export function newSendTag(): string {
 	return crypto.randomUUID();
+}
+
+/** Starts the stored reason of a send whose provider gave no clear answer. */
+export const UNCLEAR_SEND_PREFIX = "It is not known whether this message was sent, so it was not tried again.";
+
+/**
+ * The stored reason for a send whose provider gave no clear answer: what is
+ * known, then the provider's own words. Not the friendly sentence for the
+ * code, which may say "try sending again" or "the server refused it", the
+ * two things that are not known here.
+ */
+export function describeUnclearSend(error: unknown): string {
+	// SES and Resend word their own unconfirmed answers.
+	if (isUnconfirmedProviderError(error)) return describeSendError(error);
+	const code = sendErrorCode(error);
+	const raw =
+		error && typeof error === "object" && typeof (error as { message?: unknown }).message === "string"
+			? (error as { message: string }).message.trim()
+			: "";
+	const words = (code ? raw.replace(new RegExp(`^${code}\\s*[:\\-]?\\s*`), "") : raw).trim();
+	const said = words ? `The sending service answered: ${words.slice(0, 240)}` : "The sending service gave no answer.";
+	return `${UNCLEAR_SEND_PREFIX} ${said}${code ? ` (${code})` : ""}`;
+}
+
+/** The reason to store and show for a send that threw, whichever way it ended. */
+export function describeFailedSend(error: unknown): string {
+	return mayHaveBeenSent(error) ? describeUnclearSend(error) : describeSendError(error);
 }

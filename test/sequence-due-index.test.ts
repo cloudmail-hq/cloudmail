@@ -380,7 +380,7 @@ describe("stale markers", () => {
 
 		const result = await dispatchDueSequenceEmails(h.env);
 
-		expect(result).toEqual({ sent: 0, skipped: 0, suppressed: 0, failed: 0 });
+		expect(result).toEqual({ sent: 0, unclear: 0, skipped: 0, suppressed: 0, failed: 0 });
 		expect(h.sent).toHaveLength(0);
 		expect(keys(h.bucket, "sequence-due/")).toEqual([]);
 		expect(keys(h.bucket, "sequence-pending/")).toEqual([]);

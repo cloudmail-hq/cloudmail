@@ -42,8 +42,7 @@ import {
 	validateOutgoingMessage,
 	type SendableMessage,
 } from "../../shared/send-validation";
-import { describeSendError } from "../../shared/send-errors";
-import { isUnconfirmedProviderError } from "./provider-send";
+import { describeFailedSend, mayHaveBeenSent } from "./provider-send";
 import { validateForSender, type TransportSendResult } from "./mail-transport";
 
 // ── DO Stub ────────────────────────────────────────────────────────
@@ -382,10 +381,12 @@ export async function recordDelivery(
 	if ("thrown" in outcome) {
 		// Stored as "<friendly sentence> (<E_CODE>)" so the reading pane says
 		// something actionable and the code survives for support and agents.
-		// An unconfirmed SES/Resend failure stays in flight, never `failed`.
+		// A send that may have gone out (the provider was called and gave no
+		// clear answer) stays in flight, never `failed`: "failed" invites a
+		// second send. The same test the scheduled path uses.
 		resolved = {
-			error: describeSendError(outcome.thrown),
-			...(isUnconfirmedProviderError(outcome.thrown) ? { unconfirmed: true } : {}),
+			error: describeFailedSend(outcome.thrown),
+			...(mayHaveBeenSent(outcome.thrown) ? { unconfirmed: true } : {}),
 		};
 	} else if ("sent" in outcome) {
 		resolved = {
