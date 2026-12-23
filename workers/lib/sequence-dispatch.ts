@@ -46,6 +46,15 @@ export const SEQUENCE_BATCH_LIMIT = 25;
 /** After this many unclear answers in a row, a tick sends nothing more. */
 const UNCLEAR_LIMIT = 2;
 
+/** Run `fn`, and once more if it throws: one failed storage call must not decide what happens to a sequence. */
+async function twice<T>(fn: () => Promise<T>): Promise<T> {
+	try {
+		return await fn();
+	} catch {
+		return fn();
+	}
+}
+
 export interface DispatchResult {
 	/** Messages handed to the mail service. */
 	sent: number;
@@ -130,6 +139,8 @@ export async function dispatchDueSequenceEmails(
 		return result;
 	}
 
+	// Since the last message that was taken. A step that is skipped, or that
+	// fails before the mail service is asked, says nothing about the service.
 	let unclearInARow = 0;
 	for (const pending of due) {
 		// The mail service is having trouble. Going on would stop the sequence of
@@ -141,13 +152,13 @@ export async function dispatchDueSequenceEmails(
 		}
 		try {
 			const outcome = await dispatchOne(env, pending);
-			unclearInARow = outcome === "unclear" ? unclearInARow + 1 : 0;
+			if (outcome === "unclear") unclearInARow += 1;
+			else if (outcome === "sent") unclearInARow = 0;
 			if (outcome === "sent") result.sent += 1;
 			else if (outcome === "unclear") result.unclear += 1;
 			else if (outcome === "suppressed") result.suppressed += 1;
 			else result.skipped += 1;
 		} catch (e) {
-			unclearInARow = 0;
 			result.failed += 1;
 			console.error(
 				`sequence dispatch: failed to send ${pending.id} (step ${pending.stepOrder})`,
@@ -337,15 +348,27 @@ async function dispatchOne(
 		 */
 		if (mayHaveBeenSent(e)) {
 			console.error(`sequence dispatch: ${pending.id} (step ${pending.stepOrder}) has no clear answer; the sequence stops:`, (e as Error).message);
-			// First, and whatever else fails: nothing of this enrollment goes out again.
-			await sequences.markEmailSent(env.BUCKET, pending.id, messageId).catch((err) =>
+			// The sequence first: that one write also keeps this step from going out
+			// again, since a step of a stopped sequence is never sent. The person
+			// reads in Sent whether it stopped, so that has to be true.
+			const stopped = await twice(() => sequences.cancelEnrollment(env.BUCKET, enrollment.id)).then(
+				() => true,
+				async (err) => {
+					console.error(`sequence dispatch: could not stop enrollment ${enrollment.id} completely:`, (err as Error).message);
+					// It may have failed after that first write, on one of the steps.
+					const now = await sequences.getEnrollment(env.BUCKET, enrollment.id).catch(() => null);
+					return now?.status === "cancelled";
+				},
+			);
+			await twice(() => sequences.markEmailSent(env.BUCKET, pending.id, messageId)).catch((err) =>
 				console.error(`sequence dispatch: could not mark ${pending.id} as handed over:`, (err as Error).message),
 			);
-			if ((await sequences.getEnrollment(env.BUCKET, enrollment.id))?.status !== "completed") {
-				await sequences.cancelEnrollment(env.BUCKET, enrollment.id);
-			}
 			await recordDelivery(stub as unknown as DeliveryRecorder, messageId, {
-				error: `${describeFailedSend(e)} This person's sequence has stopped.`,
+				error: `${describeFailedSend(e)} ${
+					stopped
+						? "This person's sequence has stopped."
+						: "This person's sequence could not be stopped: cancel it if the next step should not go out."
+				}`,
 				unconfirmed: true,
 			});
 			return "unclear";

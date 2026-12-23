@@ -13,7 +13,9 @@
  * network errors and timeouts. Still failing after that is
  * `E_RESEND_UNCONFIRMED`, as is `409 invalid_idempotent_request` (an earlier
  * request with this key was processed). Quota errors and every other 4xx are
- * definite rejections (`E_RESEND_*`).
+ * definite rejections (`E_RESEND_*`), and so is `E_RESEND_RATE_LIMITED`, when
+ * every try was only told to slow down. A rejection after a try that may have
+ * been taken is unconfirmed all the same: it says nothing about that try.
  *
  * The API key is a private field and only ever goes into the Authorization
  * header of the request.
@@ -184,9 +186,17 @@ export class ResendTransport implements MailTransport {
 				status,
 			);
 
+		// Whether some try so far may have been taken: it got no answer, a server
+		// error, or "that request is still being worked on". Being told to slow
+		// down is not that. A refusal of a later try says nothing about it.
+		let maybeTaken = false;
 		for (let attempt = 0; ; attempt++) {
 			const retry = async (retryAfterMs: number | null, status: number | null): Promise<void> => {
-				if (attempt >= providerSendDeps.maxRetries) throw unconfirmed(status);
+				if (status !== 429) maybeTaken = true;
+				if (attempt >= providerSendDeps.maxRetries) {
+					if (maybeTaken) throw unconfirmed(status);
+					throw fail("E_RESEND_RATE_LIMITED", "Resend is limiting this account's sending rate. The message was not sent; try again shortly.", status);
+				}
 				const wait = retryAfterMs !== null && retryAfterMs <= 5000 ? retryAfterMs : backoffMs(attempt);
 				await providerSendDeps.sleep(wait);
 			};
@@ -229,6 +239,9 @@ export class ResendTransport implements MailTransport {
 				continue;
 			}
 			if (verdict.kind === "unconfirmed") throw fail("E_RESEND_UNCONFIRMED", verdict.message, res.status);
+			if (maybeTaken) {
+				throw fail("E_RESEND_UNCONFIRMED", `Resend didn't answer the first try, which may have been sent, and refused the next one. ${verdict.message}`, res.status);
+			}
 			throw fail(verdict.code, verdict.message, res.status);
 		}
 	}

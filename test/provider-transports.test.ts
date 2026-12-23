@@ -393,7 +393,7 @@ describe("Resend classification, retry and idempotency", () => {
 		expect(await resendIdempotencyKey("row-1", "a")).not.toBe(await resendIdempotencyKey("row-1", "b"));
 	});
 
-	it("retries 429 rate limit, 409 concurrent, 5xx and network errors at most twice, then is unconfirmed", async () => {
+	it("retries 429 rate limit, 409 concurrent, 5xx and network errors at most twice, then is unconfirmed unless it was only told to slow down", async () => {
 		for (const a of [
 			{ status: 429, body: { name: "rate_limit_exceeded" }, headers: { "retry-after": "1" } },
 			{ status: 409, body: { name: "concurrent_idempotent_requests" } },
@@ -405,9 +405,25 @@ describe("Resend classification, retry and idempotency", () => {
 			resendTransportDeps.fetchImpl = f.impl;
 			const err = await r().send(msg).catch((e) => e);
 			expect(f.calls).toHaveLength(3);
-			expect(err.code).toBe("E_RESEND_UNCONFIRMED");
-			expect(classifySendFailure(err)).toBe("unconfirmed");
+			const slowed = !(a instanceof Error) && a.status === 429;
+			expect(err.code).toBe(slowed ? "E_RESEND_RATE_LIMITED" : "E_RESEND_UNCONFIRMED");
+			expect(classifySendFailure(err)).toBe(slowed ? "rejected" : "unconfirmed");
 			if (!(a instanceof Error) && a.headers?.["retry-after"]) expect(sleeps).toEqual([1000, 1000]);
+		}
+	});
+
+	it("a refusal after a try that got no answer is unconfirmed: the first one may have been taken", async () => {
+		const refused: Answer = { status: 401, body: { name: "validation_error" } };
+		for (const [first, code] of [
+			[new TypeError("fetch failed"), "E_RESEND_UNCONFIRMED"],
+			[{ status: 503, body: {} }, "E_RESEND_UNCONFIRMED"],
+			[{ status: 429, body: { name: "rate_limit_exceeded" } }, "E_RESEND_INVALID_KEY"],
+		] as [Answer, string][]) {
+			const f = fake([first, refused]);
+			resendTransportDeps.fetchImpl = f.impl;
+			const err = await r().send(msg).catch((e) => e);
+			expect(f.calls).toHaveLength(2);
+			expect(err.code).toBe(code);
 		}
 	});
 

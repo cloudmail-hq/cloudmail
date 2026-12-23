@@ -396,6 +396,49 @@ describe("failure isolation", () => {
 		]);
 	});
 
+	/** Two steps due at once, an unclear answer to the first, and a bucket whose writes to the enrollment fail `times` times. */
+	async function stopWithFailingStorage(key: string, times: number) {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const h = harness({ sendThrows: new Error("Network connection lost."), throwsFor: "contact@example.com" });
+		putTemplate(h, "welcome");
+		putEnrollment(h, "enr-1");
+		putStep(h, "step-1");
+		putStep(h, "step-2", { stepOrder: 2, scheduledAt: now() + HOUR });
+		const put = h.bucket.put;
+		let left = times;
+		h.bucket.put = async (k: string, v: string) => {
+			if (k === key && left-- > 0) throw new Error("put: we encountered an internal error (10001)");
+			return put(k, v);
+		};
+		await dispatchDueSequenceEmails(h.env);
+		return { h, note: (h.recorded[0]![1] as { error: string }).error };
+	}
+
+	it("stops the sequence, and doesn't repeat the step, when storage fails once at that moment", async () => {
+		for (const key of ["sequence-enrollments/enr-1.json", "sequence-emails/step-1.json"]) {
+			const { h, note } = await stopWithFailingStorage(key, 1);
+			expect(readStep(h, "step-1").status).toBe("sent");
+			expect(readStep(h, "step-2").status).toBe("cancelled");
+			expect(note).toMatch(/This person's sequence has stopped\.$/);
+			await dispatchDueSequenceEmails(h.env);
+			expect(h.attempts).toHaveLength(1);
+		}
+	});
+
+	it("a step that could not be marked as handed over is still not sent again", async () => {
+		const { h, note } = await stopWithFailingStorage("sequence-emails/step-1.json", 9);
+		expect(note).toMatch(/This person's sequence has stopped\.$/);
+		for (let tick = 0; tick < 12; tick++) await dispatchDueSequenceEmails(h.env);
+		expect(h.attempts).toHaveLength(1);
+	});
+
+	it("says so in Sent when the sequence could not be stopped", async () => {
+		const { h, note } = await stopWithFailingStorage("sequence-enrollments/enr-1.json", 2);
+		expect(note).toMatch(/could not be stopped: cancel it if the next step should not go out\.$/);
+		expect(JSON.parse(h.bucket.store.get("sequence-enrollments/enr-1.json")!).status).toBe("active");
+		expect(readStep(h, "step-1").status).toBe("sent");
+	});
+
 	it("stops after two unclear answers in a row: trouble at the mail service must not end everyone's sequence", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const h = harness({ sendThrows: new Error("Network connection lost.") });
@@ -409,7 +452,22 @@ describe("failure isolation", () => {
 		expect([3, 4, 5, 6].map((i) => readStep(h, `step-${i}`).status)).toEqual(["pending", "pending", "pending", "pending"]);
 	});
 
-	it("an unclear last step ends the sequence as completed, and is not sent again", async () => {
+	it("counts across steps that were skipped: they say nothing about the mail service", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const h = harness({ sendThrows: new Error("Network connection lost.") });
+		putTemplate(h, "welcome");
+		// Two steps due for each: the first stops the sequence, so the second is skipped.
+		for (let i = 1; i <= 3; i++) {
+			putEnrollment(h, `enr-${i}`, { personEmail: `p${i}@example.com` });
+			putStep(h, `step-${i}a`, { enrollmentId: `enr-${i}`, scheduledAt: now() - 100 + i * 10 });
+			putStep(h, `step-${i}b`, { enrollmentId: `enr-${i}`, stepOrder: 2, scheduledAt: now() - 99 + i * 10 });
+		}
+		await dispatchDueSequenceEmails(h.env);
+		expect(h.attempts.map((m) => m.to)).toEqual(["p1@example.com", "p2@example.com"]);
+		expect(readStep(h, "step-3a").status).toBe("pending");
+	});
+
+	it("an unclear last step ends the sequence, and is not sent again", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const h = harness({ sendThrows: new Error("Network connection lost.") });
 		putTemplate(h, "welcome");

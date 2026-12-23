@@ -90,6 +90,7 @@ const FRIENDLY: Record<string, string> = {
 	// Resend (workers/lib/resend-transport.ts)
 	E_RESEND_UNCONFIRMED:
 		"Resend didn't confirm this message, so it may or may not have been sent. It won't be retried automatically; its status updates when Resend reports on it.",
+	E_RESEND_RATE_LIMITED: "Resend is limiting this account's sending rate. The message wasn't sent; try again shortly.",
 	E_RESEND_QUOTA_EXCEEDED: "The Resend account's sending quota is used up. The message wasn't sent.",
 	E_RESEND_INVALID_KEY: "Resend didn't accept the API key. Check it in Settings → Domains → Sending.",
 	E_RESEND_FORBIDDEN: "Resend refused the message. Check that the domain is verified in Resend.",
