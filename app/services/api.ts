@@ -658,6 +658,8 @@ export interface SendApproval {
 	} | null;
 	tracking_added_at_send: boolean;
 	editable: boolean;
+	/** The draft check gave no answer for the latest text. Missing from older Workers. */
+	edit_unchecked?: boolean;
 	/** 1 when stored, +1 per edit. Approve sends it so a newer version is never sent unseen. */
 	revision: number;
 	revised_at: string | null;

@@ -1746,6 +1746,7 @@ const schemas: Record<string, SchemaObject> = {
 				}),
 				{ description: "What approving produced: the Sent row and provider id of each message. Empty until it is sent." },
 			),
+			edit_unchecked: bool({ description: "true: the draft check gave no answer when the text was last changed, so it was stored as written. A signed-in person has to approve it; an API token gets 403 `person_required`. Saving the text again checks it again." }),
 			editable: bool({ description: "A pending single message can be edited with PATCH, or revised by its requester with POST …/revise." }),
 			revision: int({ description: "1 when stored, +1 per edit or revision. Pass it to approve so a newer version is never sent unseen." }),
 			revised_at: nullable(str({ format: "date-time" })),
@@ -5152,7 +5153,7 @@ const routes: RouteDef[] = [
 		tag: "Approvals",
 		summary: "Edit a pending held message; the result replaces what will be sent",
 		description:
-			"Single-message approvals only. A new body passes the same verifier an agent's does, and the verified result is stored and returned, so the preview stays exactly what approve sends. Pass `revision` so an edit never lands on a version you have not seen. Same deciding rules as approve.",
+			"Single-message approvals only. A new body passes the same draft check an agent's does, and the result is stored and returned, so the preview stays exactly what approve sends. If the check gives no answer within 10 seconds, the text is stored as written and `edit_unchecked` is true. Pass `revision` so an edit never lands on a version you have not seen. Same deciding rules as approve.",
 		capability: SEND,
 		body: obj({
 			to: { oneOf: [email(), arr(email())] },
@@ -5172,7 +5173,7 @@ const routes: RouteDef[] = [
 		tag: "Approvals",
 		summary: "Revise your own pending send in place",
 		description:
-			"For the credential that asked for the send (the same API token or OAuth app that got `pending_approval`): replace its recipients, subject or body. The same item is updated and its `revision` goes up; it stays pending and a person still approves it. Not a decision, so `approvals:manage` is not needed, and a different credential gets 403. The body passes the same verifier as a fresh send, and agent-inbox recipient limits apply. Single-message approvals only.",
+			"For the credential that asked for the send (the same API token or OAuth app that got `pending_approval`): replace its recipients, subject or body. The same item is updated and its `revision` goes up; it stays pending and a person still approves it. Not a decision, so `approvals:manage` is not needed, and a different credential gets 403. The body passes the same draft check as a fresh send, and agent-inbox recipient limits apply. If the check gives no answer within 10 seconds, the text is stored as written and `edit_unchecked` is true. Single-message approvals only.",
 		capability: SEND,
 		body: obj({
 			to: { oneOf: [email(), arr(email())] },

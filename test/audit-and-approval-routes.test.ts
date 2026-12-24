@@ -781,6 +781,62 @@ describe("approvals routes", () => {
 		expect(h.sent).toHaveLength(0);
 	});
 
+	it("an edit the draft check gave no answer for is kept and marked; a person can approve it, a token can't", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		const hermes = await token(h, cookie, "hermes", ["mail:read", "mail:send"]);
+		const cli = await token(h, cookie, "cli", ["mail:read", "mail:send", "approvals:manage"]);
+		const answering = (h.env as unknown as { AI: { run: unknown } }).AI.run;
+		const check = (run: unknown) => void ((h.env as unknown as { AI: { run: unknown } }).AI.run = run);
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		type One = { approval: { edit_unchecked: boolean; revision: number; messages: { html: string }[] } };
+		const read = async (id: string) => ((await (await h.request(`${BASE}/${id}`, { cookie })).json()) as One).approval;
+
+		const a = await holdViaRest(h, hermes.secret);
+		expect((await read(a)).edit_unchecked).toBe(false);
+		check(async () => {
+			throw new Error("no answer");
+		});
+		const revised = await h.request(`${BASE}/${a}/revise`, post({ html: "<p>A second version of the note, not checked.</p>" }, { bearer: hermes.secret }));
+		expect(revised.status).toBe(200);
+		expect(((await revised.json()) as One).approval).toMatchObject({ edit_unchecked: true, revision: 2 });
+		expect((await read(a)).messages[0]!.html).toContain("not checked");
+
+		const byToken = await h.request(`${BASE}/${a}/approve`, post({}, { bearer: cli.secret }));
+		expect(byToken.status).toBe(403);
+		expect(await byToken.json()).toMatchObject({ code: "person_required" });
+		expect(h.sent).toHaveLength(0);
+
+		// Saved again with the check back: an ordinary message, for a token too.
+		check(answering);
+		await h.request(`${BASE}/${a}/revise`, post({ html: "<p>A third version of the note, checked again.</p>" }, { bearer: hermes.secret }));
+		expect((await read(a)).edit_unchecked).toBe(false);
+		expect((await h.request(`${BASE}/${a}/approve`, post({}, { bearer: cli.secret }))).status).toBe(200);
+		expect(h.sent).toHaveLength(1);
+
+		// The same for a reviewer's own edit, which they may then approve.
+		const b = await holdViaRest(h, hermes.secret);
+		check(async () => {
+			throw new Error("no answer");
+		});
+		const edited = await h.request(`${BASE}/${b}`, { method: "PATCH", body: JSON.stringify({ html: "<p>Written by the person who approves it.</p>" }), cookie });
+		expect(((await edited.json()) as One).approval.edit_unchecked).toBe(true);
+		expect((await h.request(`${BASE}/${b}/approve`, post({}, { cookie }))).status).toBe(200);
+		expect(h.sent).toHaveLength(2);
+	});
+
+	it("a token's approval doesn't reach a version that was changed after it looked", async () => {
+		const h = build();
+		const cookie = await setupOwner(h);
+		const hermes = await token(h, cookie, "hermes", ["mail:read", "mail:send"]);
+		const cli = await token(h, cookie, "cli", ["mail:read", "mail:send", "approvals:manage"]);
+		const a = await holdViaRest(h, hermes.secret);
+		const stub = (h.env as unknown as { MAILBOX: { get: () => { claimSendApproval: (id: string, o: { expectedRevision?: number | null }) => Promise<unknown> } } }).MAILBOX.get();
+		const claim = vi.spyOn(stub, "claimSendApproval");
+		await h.request(`${BASE}/${a}/approve`, post({}, { bearer: cli.secret }));
+		expect(claim.mock.calls[0]![1]).toMatchObject({ expectedRevision: 1 });
+	});
+
 	it("approvals:manage lets an unrelated token decide, but never one in the requester's lineage", async () => {
 		const h = build();
 		const cookie = await setupOwner(h);

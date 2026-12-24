@@ -97,6 +97,7 @@ class SendApproval(_Model):
     subject: Optional[str] = None
     messages: Optional[List[Dict[str, Any]]] = None
     editable: Optional[bool] = None
+    edit_unchecked: Optional[bool] = None
     #: 1 when stored, +1 per edit or revision. Pass it to `approve` so a newer version is never sent unseen.
     revision: Optional[int] = None
     revised_at: Optional[str] = None

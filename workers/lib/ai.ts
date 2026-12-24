@@ -12,7 +12,7 @@
 
 import { escapeHtml, stripHtmlToText, textToHtml } from "./email-helpers";
 import { splitQuotedBody } from "../../shared/quoted-text";
-import { AiTimeoutError, INJECTION_FALLBACK_MODEL, type AiHandle, type ResolvedModel } from "./ai-router";
+import { AiTimeoutError, INJECTION_FALLBACK_MODEL, withTimeout, type AiHandle, type ResolvedModel } from "./ai-router";
 
 // ── Models ─────────────────────────────────────────────────────────
 //
@@ -377,7 +377,7 @@ export async function verifyDraft(
 	 * tag-like. For Markdown, where `<https://…>` is a link and `<Enter>` is a
 	 * word, so the cleaned text comes back as text to render, not as HTML.
 	 */
-	{ format }: { format?: "text" } = {},
+	{ format, timeoutMs }: { format?: "text"; /** For a caller that can go on without the answer: less than the role's own limit. */ timeoutMs?: number } = {},
 ): Promise<DraftVerification> {
 	if (!body || !body.trim()) return { status: "unchanged", body };
 
@@ -394,8 +394,12 @@ export async function verifyDraft(
 	if (replyText.trim().length < 20) return { status: "unchanged", body };
 
 	try {
-		const model = await ai.resolve("draft_verifier");
-		const cleaned = await model.text({ system: VERIFIER_PROMPT, user: replyText, maxTokens: 4096, temperature: 0 });
+		const ask = async () => {
+			const model = await ai.resolve("draft_verifier");
+			return model.text({ system: VERIFIER_PROMPT, user: replyText, maxTokens: 4096, temperature: 0, ...(timeoutMs ? { timeoutMs } : {}) });
+		};
+		// Around the whole call: a gateway's own limit and its stand-in don't know this one.
+		const cleaned = await (timeoutMs ? withTimeout("draft_verifier", timeoutMs, ask) : ask());
 
 		if (!cleaned || !cleaned.trim()) {
 			// The model responded but returned nothing. That is a model failure,

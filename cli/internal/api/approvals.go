@@ -52,25 +52,27 @@ type SentMessage struct {
 type Approval struct {
 	ID string `json:"id"`
 	// Mailbox and ApprovalURL are sent by deployments from November 2026 on.
-	Mailbox             string            `json:"mailbox,omitempty"`
-	ApprovalURL         string            `json:"approval_url,omitempty"`
-	Kind                string            `json:"kind"`
-	Status              string            `json:"status"`
-	Reason              string            `json:"reason"`
-	Recipients          []string          `json:"recipients"`
-	Subject             string            `json:"subject"`
-	Messages            []HeldMessage     `json:"messages"`
-	Note                *string           `json:"note"`
-	Enrollment          map[string]any    `json:"enrollment"`
-	TrackingAddedAtSend bool              `json:"tracking_added_at_send"`
-	Editable            bool              `json:"editable"`
-	RequestedBy         ApprovalRequester `json:"requested_by"`
-	Result              map[string]any    `json:"result"`
-	Error               *string           `json:"error"`
-	DecidedBy           *string           `json:"decided_by"`
-	CreatedAt           string            `json:"created_at"`
-	DecidedAt           *string           `json:"decided_at"`
-	ExpiresAt           string            `json:"expires_at"`
+	Mailbox             string         `json:"mailbox,omitempty"`
+	ApprovalURL         string         `json:"approval_url,omitempty"`
+	Kind                string         `json:"kind"`
+	Status              string         `json:"status"`
+	Reason              string         `json:"reason"`
+	Recipients          []string       `json:"recipients"`
+	Subject             string         `json:"subject"`
+	Messages            []HeldMessage  `json:"messages"`
+	Note                *string        `json:"note"`
+	Enrollment          map[string]any `json:"enrollment"`
+	TrackingAddedAtSend bool           `json:"tracking_added_at_send"`
+	Editable            bool           `json:"editable"`
+	// EditUnchecked is true when the draft check gave no answer for the latest text.
+	EditUnchecked bool              `json:"edit_unchecked,omitempty"`
+	RequestedBy   ApprovalRequester `json:"requested_by"`
+	Result        map[string]any    `json:"result"`
+	Error         *string           `json:"error"`
+	DecidedBy     *string           `json:"decided_by"`
+	CreatedAt     string            `json:"created_at"`
+	DecidedAt     *string           `json:"decided_at"`
+	ExpiresAt     string            `json:"expires_at"`
 	// Revision is 1 when stored and +1 per edit or revision. Approve sends it
 	// back so a version nobody has seen is never sent.
 	Revision  int     `json:"revision"`

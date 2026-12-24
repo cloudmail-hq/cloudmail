@@ -374,12 +374,13 @@ export interface ApprovalEdits {
 
 /**
  * Verifies an edited body; injected so tests can stub the AI. Returns the HTML
- * to store (and the text part, for Markdown), or an error.
+ * to store (and the text part, for Markdown), or an error. `unchecked`: the
+ * check gave no answer, so the text is stored as it was written.
  */
 export type EditVerifier = (
 	body: string,
 	format?: "html" | "markdown",
-) => Promise<{ ok: true; html: string; text?: string } | { ok: false; error: string }>;
+) => Promise<{ ok: true; html: string; text?: string; unchecked?: true } | { ok: false; error: string }>;
 
 const REVISED_MEANWHILE = "It was revised while you were editing; nothing was changed. Review the new version first.";
 
@@ -423,10 +424,14 @@ export async function editHeld(input: {
 	}
 	if (input.edits.cc) message.cc = collectRecipients(input.edits.cc);
 	if (typeof input.edits.subject === "string") message.subject = input.edits.subject.replace(/[\r\n]+/g, " ").slice(0, 998);
+	const { editUnchecked: wasUnchecked, ...rest } = payload.batch;
+	// A new text brings its own answer; any other edit leaves the text as it was.
+	let unchecked = wasUnchecked === true;
 	const markdown = typeof input.edits.markdown === "string";
 	if (markdown || typeof input.edits.html === "string") {
 		const verified = await input.verify(markdown ? input.edits.markdown! : input.edits.html!, markdown ? "markdown" : "html");
 		if (!verified.ok) return { ok: false, status: 422, error: verified.error };
+		unchecked = verified.unchecked === true;
 		message.html = verified.html;
 		// A plain-text part composed with the old body would now say something
 		// else; replace it with the new one, or drop it so the edited HTML is
@@ -434,7 +439,7 @@ export async function editHeld(input: {
 		if (verified.text) message.text = verified.text;
 		else delete message.text;
 	}
-	const batch: HeldBatch = { ...payload.batch, messages: [message] };
+	const batch: HeldBatch = { ...rest, messages: [message], ...(unchecked ? { editUnchecked: true as const } : {}) };
 	const { recipients, subject } = batchSummary(batch);
 	const updated = (await stub.updatePendingSendApproval(input.id, {
 		payload: { type: "batch", batch },
