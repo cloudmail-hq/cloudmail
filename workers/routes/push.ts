@@ -29,6 +29,7 @@ import type { MailboxContext } from "../lib/mailbox";
 import type { Env } from "../types";
 import { backgroundLocked } from "../lib/licence";
 import { licenceRequiredBody } from "../lib/licence-gate";
+import { BodyTooLargeError, REQUEST_TOO_LARGE, readPublicJson } from "../lib/public-body";
 
 type AppContext = Context<MailboxContext>;
 
@@ -166,6 +167,15 @@ const ResubscribeBody = z
 
 export const publicPushRoutes = new Hono<{ Bindings: Env }>();
 
+/** The body, null when it is not JSON, or the 413 for one that is too large. */
+async function publicJson(c: Context): Promise<unknown> {
+	try {
+		return await readPublicJson(c);
+	} catch (e) {
+		return e instanceof BodyTooLargeError ? c.json(REQUEST_TOO_LARGE, 413) : null;
+	}
+}
+
 /**
  * A notification button. The token is the whole credential (see
  * `performAction`): one message, one action, one user, single use, 12 hours.
@@ -175,7 +185,9 @@ publicPushRoutes.post("/push/action", async (c) => {
 	if (!(c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json")) {
 		return c.json({ error: "Expected JSON" }, 415);
 	}
-	const parsed = ActionBody.safeParse(await c.req.json().catch(() => null));
+	const raw = await publicJson(c);
+	if (raw instanceof Response) return raw;
+	const parsed = ActionBody.safeParse(raw);
 	if (!parsed.success) return c.json({ error: "Invalid request" }, 400);
 	// Archive and mark-read act on the customer's mailbox, so they lock with
 	// the app. (Resubscribe below only keeps a device registered.)
@@ -194,7 +206,9 @@ publicPushRoutes.post("/push/resubscribe", async (c) => {
 	if (!(c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json")) {
 		return c.json({ error: "Expected JSON" }, 415);
 	}
-	const parsed = ResubscribeBody.safeParse(await c.req.json().catch(() => null));
+	const raw = await publicJson(c);
+	if (raw instanceof Response) return raw;
+	const parsed = ResubscribeBody.safeParse(raw);
 	if (!parsed.success) return c.json({ error: "Invalid request" }, 400);
 	const { old_endpoint, old_auth, subscription } = parsed.data;
 	if (!isAllowedPushEndpoint(subscription.endpoint)) return c.json({ error: "Not a known push service" }, 400);

@@ -28,6 +28,10 @@ a change to what a licence covers.
 
 ## Unreleased
 
+### Changed
+
+- Requests that are too large are refused before they are read.
+
 ## 1.34.0 - 2026-12-25
 
 This release is about sending. Messages no longer go out twice or fail without

@@ -72,6 +72,7 @@ import { authAudit } from "./audit-events";
 import { recordAuditDeferred } from "../lib/audit";
 import { hasSecondFactor, invalidateSecurityPolicy, mustEnrolFirst } from "./security-policy";
 import { recordDeploymentOrigin } from "../lib/deployment-origin";
+import { BodyTooLargeError, REQUEST_TOO_LARGE, readPublicJson } from "../lib/public-body";
 import {
 	generateBridgeKey,
 	publicImapBridgeConfig,
@@ -215,8 +216,10 @@ export async function parseBody<T extends z.ZodTypeAny>(
 ): Promise<{ ok: true; data: z.infer<T> } | { ok: false; res: Response }> {
 	let raw: unknown;
 	try {
-		raw = await c.req.json();
-	} catch {
+		// Room for the longest list of mailboxes someone signed in can send.
+		raw = await readPublicJson(c, c.var.authUser ? 1024 * 1024 : undefined);
+	} catch (e) {
+		if (e instanceof BodyTooLargeError) return { ok: false, res: c.json(REQUEST_TOO_LARGE, 413) };
 		return { ok: false, res: c.json({ error: "Expected a JSON body", code: "invalid_input" }, 400) };
 	}
 	const parsed = schema.safeParse(raw);
@@ -578,18 +581,17 @@ export function createAuthRoutes(deps: AuthDeps) {
 	});
 
 	routes.post("/login", async (c) => {
+		const ip = clientIp(c);
+		/**
+		 * Per IP, before the body is read, and then per (email, IP). Not per email
+		 * alone: that key would let anyone who knows an address keep its owner out
+		 * of sign-in from any network just by failing on purpose.
+		 */
+		if (!(await authLimitAll(c.env, [`login:ip:${ip}`]))) return rateLimited(c);
 		const body = await parseBody(c, schemas.login);
 		if (!body.ok) return body.res;
 		const address = normalizeEmail(body.data.email);
-		const ip = clientIp(c);
-		/**
-		 * Per IP, and per (email, IP). Not per email alone: that key would let
-		 * anyone who knows an address keep its owner out of sign-in from any
-		 * network just by failing on purpose.
-		 */
-		if (!(await authLimitAll(c.env, [`login:ip:${ip}`, `login:email-ip:${address}:${ip}`]))) {
-			return rateLimited(c);
-		}
+		if (!(await authLimitAll(c.env, [`login:email-ip:${address}:${ip}`]))) return rateLimited(c);
 		const blocked = await checkTurnstile(c, body.data.turnstileToken);
 		if (blocked) return blocked;
 
@@ -835,18 +837,17 @@ export function createAuthRoutes(deps: AuthDeps) {
 	 * second factor, so an owner with TOTP still needs their authenticator.
 	 */
 	routes.post("/password/forgot", async (c) => {
+		if (!(await authLimitAll(c.env, [`forgot:ip:${clientIp(c)}`]))) return rateLimited(c);
 		const body = await parseBody(c, schemas.forgot);
 		if (!body.ok) return body.res;
 		const address = normalizeEmail(body.data.email);
 		/**
-		 * Per IP, and per address. The per-address key is safe here where it is
+		 * Per IP (above, before the body is read), and per address. The per-address key is safe here where it is
 		 * not for sign-in: exhausting it only delays a reset email for a minute,
 		 * it never keeps anyone from signing in. It applies to unknown addresses
 		 * identically, so a 429 says nothing about whether an account exists.
 		 */
-		if (!(await authLimitAll(c.env, [`forgot:ip:${clientIp(c)}`, `forgot:email:${address}`]))) {
-			return rateLimited(c);
-		}
+		if (!(await authLimitAll(c.env, [`forgot:email:${address}`]))) return rateLimited(c);
 		const blocked = await checkTurnstile(c, body.data.turnstileToken);
 		if (blocked) return blocked;
 

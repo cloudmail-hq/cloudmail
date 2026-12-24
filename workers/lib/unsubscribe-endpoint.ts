@@ -28,6 +28,7 @@ import type { Env } from "../types";
 import { brandingForAddress } from "./products";
 import { contrastRatio } from "../../shared/color-contrast";
 import { privacyStore } from "./tracking-opt-outs";
+import { readBody } from "./eas/http";
 
 /** What the page is dressed in: the sending product's, else neutral. */
 export interface PageBrand {
@@ -143,7 +144,14 @@ export async function handleUnsubscribePage(token: string, env: Env, requestUrl?
 	);
 }
 
-/** Whether the form asked to stop tracking too. One-click (RFC 8058) never does. */
+/** The form has one checkbox, and a one-click request one field. */
+const MAX_FORM_BYTES = 64 * 1024;
+
+/**
+ * Whether the form asked to stop tracking too. One-click (RFC 8058) never does.
+ * A form that can't be read, or is too large, asks for nothing: the unsubscribe
+ * itself is recorded before this and must not depend on it.
+ */
 export async function wantsTrackingOptOut(request: Request | undefined): Promise<boolean> {
 	if (!request) return false;
 	const type = request.headers.get("content-type") ?? "";
@@ -151,7 +159,8 @@ export async function wantsTrackingOptOut(request: Request | undefined): Promise
 		return false;
 	}
 	try {
-		const form = await request.formData();
+		const body = await readBody(request, MAX_FORM_BYTES);
+		const form = await new Response(body as Uint8Array<ArrayBuffer>, { headers: { "Content-Type": type } }).formData();
 		return form.get("stop_tracking") === "1";
 	} catch {
 		return false;

@@ -32,11 +32,16 @@ import { openResendWebhookSecret, type DomainSendingRecord } from "../lib/domain
 import { handleComplaint, handleHardBounce } from "../lib/suppressions";
 import { isAllowedSubscribeUrl, parseSnsMessage, verifySnsMessage } from "../lib/sns-verify";
 import { verifySvix } from "../lib/svix-verify";
+import { BodyTooLargeError, readBody } from "../lib/eas/http";
 import type { ProviderEventInput } from "../durableObject/features";
 import type { SendingLastEvent } from "../../shared/ses-sending";
 
-/** SNS messages are at most 256 KB; Resend payloads are far smaller. */
-export const MAX_WEBHOOK_BYTES = 256 * 1024;
+/**
+ * An SNS topic takes messages of up to 256 KB. They arrive as a string inside a
+ * JSON envelope, whose escapes can make the body larger than that. Resend
+ * payloads are far smaller.
+ */
+export const MAX_WEBHOOK_BYTES = 1024 * 1024;
 
 type AppContext = Context<MailboxContext>;
 
@@ -300,11 +305,12 @@ export function mapResendEvent(payload: Record<string, any>, svixId: string): Ma
 // -- shared handling -------------------------------------------------------------------
 
 async function readCapped(c: AppContext): Promise<string | null> {
-	const declared = Number(c.req.header("content-length") ?? 0);
-	if (declared > MAX_WEBHOOK_BYTES) return null;
-	const buf = await c.req.arrayBuffer();
-	if (buf.byteLength > MAX_WEBHOOK_BYTES) return null;
-	return new TextDecoder().decode(buf);
+	try {
+		return new TextDecoder().decode(await readBody(c.req.raw, MAX_WEBHOOK_BYTES));
+	} catch (e) {
+		if (e instanceof BodyTooLargeError) return null;
+		throw e;
+	}
 }
 
 async function rateLimited(c: AppContext): Promise<boolean> {
@@ -360,11 +366,11 @@ export const sendingWebhookRoutes = new Hono<MailboxContext>();
 
 sendingWebhookRoutes.post("/hooks/ses/:webhookId", async (c) => {
 	if (await rateLimited(c)) return c.text("Too many requests", 429);
-	const body = await readCapped(c);
-	if (body === null) return c.text("Payload too large", 413);
 	const rpc = sendingWebhookDeps.rpc(c.env);
 	const rec = await rpc.getDomainSendingByWebhook(c.req.param("webhookId"));
 	if (!rec || !rec.snsTopicArn) return c.text("Not found", 404);
+	const body = await readCapped(c);
+	if (body === null) return c.text("Payload too large", 413);
 	const msg = parseSnsMessage(body);
 	if (!msg) return c.text("Not an SNS message", 400);
 	// The stored ARN first: it pins the region the certificate host must be in.
@@ -418,11 +424,11 @@ sendingWebhookRoutes.post("/hooks/ses/:webhookId", async (c) => {
 
 sendingWebhookRoutes.post("/hooks/resend/:webhookId", async (c) => {
 	if (await rateLimited(c)) return c.text("Too many requests", 429);
-	const body = await readCapped(c);
-	if (body === null) return c.text("Payload too large", 413);
 	const rpc = sendingWebhookDeps.rpc(c.env);
 	const rec = await rpc.getDomainSendingByWebhook(c.req.param("webhookId"));
 	if (!rec || !rec.resendWebhookSecretEnc) return c.text("Not found", 404);
+	const body = await readCapped(c);
+	if (body === null) return c.text("Payload too large", 413);
 	let secret: string;
 	try {
 		secret = await openResendWebhookSecret(rec.resendWebhookSecretEnc, await authSecret(c.env, rpc), rec.hostname);

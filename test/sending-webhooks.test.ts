@@ -37,7 +37,7 @@ import {
 	type SnsMessage,
 } from "../workers/lib/sns-verify";
 import { verifySvix } from "../workers/lib/svix-verify";
-import { mapResendEvent, mapSesEvent, sendingWebhookDeps, sendingWebhookRoutes } from "../workers/routes/sending-webhooks";
+import { MAX_WEBHOOK_BYTES, mapResendEvent, mapSesEvent, sendingWebhookDeps, sendingWebhookRoutes } from "../workers/routes/sending-webhooks";
 import { sealResendWebhookSecret, type DomainSendingRecord } from "../workers/lib/domain-sending-store";
 import { OTHER_CERT, OTHER_KEY, TRUSTED_CERT, TRUSTED_KEY } from "./fixtures/sns/test-certs";
 import type { MailboxContext } from "../workers/lib/mailbox";
@@ -573,7 +573,18 @@ describe("POST /hooks/ses/:webhookId", () => {
 
 	it("refuses a body over the size cap", async () => {
 		const h = await harness({});
-		expect((await h.call(SES_PATH, "x".repeat(300 * 1024))).status).toBe(413);
+		expect((await h.call(SES_PATH, "x".repeat(MAX_WEBHOOK_BYTES + 1))).status).toBe(413);
+		// The largest SNS message, full of quotes that the envelope escapes.
+		const largest = JSON.stringify({ ...notification(BOUNCE), Message: '"'.repeat(256 * 1024) });
+		expect(largest.length).toBeGreaterThan(512 * 1024);
+		expect((await h.call(SES_PATH, largest)).status).not.toBe(413);
+	});
+
+	it("doesn't read the body for an address that isn't a webhook of this app", async () => {
+		const h = await harness({});
+		for (const path of ["/hooks/ses/nope", "/hooks/resend/nope"]) {
+			expect((await h.call(path, "x".repeat(MAX_WEBHOOK_BYTES + 1))).status).toBe(404);
+		}
 	});
 
 	it("a storage failure answers 500 and the retry is processed", async () => {

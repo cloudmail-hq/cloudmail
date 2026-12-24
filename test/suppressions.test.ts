@@ -380,6 +380,39 @@ describe("/u/:token", () => {
 		expect(await h.store.findTrackingOptOuts(["reader@example.org"], "other.dev")).toHaveLength(0);
 	});
 
+	it("a form that is far too large still unsubscribes, and is not read to the end", async () => {
+		const h = harness();
+		let sent = 0;
+		const body = new ReadableStream<Uint8Array>(
+			{
+				pull(controller) {
+					if (sent >= 5_000_000) return controller.close();
+					sent += 4096;
+					controller.enqueue(new TextEncoder().encode("a".repeat(4096)));
+				},
+			},
+			{ highWaterMark: 0 },
+		);
+		const req = new Request("https://mailer.example.com/u/x", {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded" },
+			body,
+			duplex: "half",
+		} as RequestInit);
+		const res = await handleUnsubscribePost(await tokenFor(h), h.env, () => {}, undefined, req);
+		expect(res.status).toBe(200);
+		expect((await h.store.listSuppressions()).total).toBe(1);
+		expect(sent).toBeLessThan(100_000);
+	});
+
+	it("a multipart form is read as before", async () => {
+		const h = harness();
+		const form = new FormData();
+		form.set("stop_tracking", "1");
+		const req = new Request("https://mailer.example.com/u/x", { method: "POST", body: form });
+		expect(await (await handleUnsubscribePost(await tokenFor(h), h.env, () => {}, undefined, req)).text()).toContain("will no longer be tracked");
+	});
+
 	it("an RFC 8058 one-click POST unsubscribes but never opts out of tracking", async () => {
 		const h = harness();
 		const req = new Request("https://mailer.example.com/u/x", {
