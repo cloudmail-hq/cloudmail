@@ -409,8 +409,8 @@ export class BodyTooLargeError extends Error {
 
 /**
  * Read a request body with a hard cap, undoing gzip when the client used it.
- * The cap applies to the decoded size, so a small compressed body cannot
- * expand past it.
+ * The cap applies to the decoded size, but the runtime may hold more than that
+ * while it unpacks: only for callers whose password has been checked.
  */
 export async function readBody(request: Request, maxBytes: number): Promise<Uint8Array> {
 	const gzip = (request.headers.get("content-encoding") ?? "").toLowerCase().includes("gzip");

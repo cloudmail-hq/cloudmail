@@ -165,8 +165,11 @@ export function createMcpOAuthHooks(getStore: AuthDeps["getStore"]): McpOAuthHoo
 
 // -- protocol endpoints --------------------------------------------------------
 
-/** A code or refresh token, a verifier and the client's own credentials: a few KB at most. */
-const MAX_TOKEN_REQUEST_BYTES = 64 * 1024;
+/**
+ * A code or refresh token, a verifier and the client's own credentials: a few KB
+ * at most. Small, because the library goes through the form once per field name.
+ */
+const MAX_TOKEN_REQUEST_BYTES = 16 * 1024;
 
 const CORS_HEADERS = {
 	"Access-Control-Allow-Origin": "*",
@@ -212,6 +215,7 @@ export function createOAuthProtocolMiddleware(deps: AuthDeps): MiddlewareHandler
 				return c.json(
 					{ error: "invalid_request", error_description: tooLarge ? "The request is too large" : "The request could not be read" },
 					tooLarge ? 413 : 400,
+					{ "Access-Control-Allow-Origin": "*" },
 				);
 			}
 		}

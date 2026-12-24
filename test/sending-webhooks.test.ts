@@ -15,6 +15,7 @@
  */
 
 import { createHmac, createSign } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -578,6 +579,12 @@ describe("POST /hooks/ses/:webhookId", () => {
 		const largest = JSON.stringify({ ...notification(BOUNCE), Message: '"'.repeat(256 * 1024) });
 		expect(largest.length).toBeGreaterThan(512 * 1024);
 		expect((await h.call(SES_PATH, largest)).status).not.toBe(413);
+	});
+
+	it("doesn't unpack a compressed body", async () => {
+		const h = await harness({});
+		const packed = gzipSync(Buffer.alloc(4 * MAX_WEBHOOK_BYTES, " "));
+		expect((await h.call(SES_PATH, packed as never, { "content-encoding": "gzip" })).status).toBe(400);
 	});
 
 	it("doesn't read the body for an address that isn't a webhook of this app", async () => {

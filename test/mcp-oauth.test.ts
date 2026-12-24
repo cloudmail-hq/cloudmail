@@ -407,6 +407,7 @@ describe("discovery", () => {
 		const form = { "Content-Type": "application/x-www-form-urlencoded" };
 		const large = await h.request("/oauth/token", { method: "POST", site: null, headers: { ...form, "Content-Length": "70000" }, body: "a".repeat(70_000) });
 		expect(large.status).toBe(413);
+		expect(large.headers.get("access-control-allow-origin")).toBe("*");
 		expect(await large.json()).toMatchObject({ error: "invalid_request" });
 		let sent = 0;
 		const body = new ReadableStream<Uint8Array>(
