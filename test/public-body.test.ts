@@ -4,11 +4,12 @@
  * is over the rate limit.
  */
 
+import { gzipSync } from "node:zlib";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { createAuthenticate, type AuthDeps } from "../workers/auth/middleware";
 import { createAuthRoutes } from "../workers/auth/routes";
-import { PUBLIC_JSON_MAX_BYTES } from "../workers/lib/public-body";
+import { PUBLIC_JSON_MAX_BYTES, readPublicJson } from "../workers/lib/public-body";
 import type { MailboxContext } from "../workers/lib/mailbox";
 import { publicPushRoutes } from "../workers/routes/push";
 import type { Env } from "../workers/types";
@@ -120,6 +121,30 @@ describe("routes that work without signing in", () => {
 		expect((await login("/api/auth/login", JSON.stringify({ email: "other@example.com", password: "x" }))).status).toBe(401);
 		const forgot = build((key) => key !== "auth:forgot:email:owner@example.com");
 		expect((await forgot("/api/auth/password/forgot", JSON.stringify({ email: OWNER.email }))).status).toBe(429);
+	});
+});
+
+describe("compressed bodies", () => {
+	for (const path of [...AUTH_ROUTES, ...PUSH_ROUTES]) {
+		it(`${path} does not unpack one: it is simply not JSON`, async () => {
+			const packed = gzipSync(Buffer.alloc(4 * PUBLIC_JSON_MAX_BYTES, " "));
+			expect(packed.byteLength).toBeLessThan(8192);
+			// 413 would mean that it was unpacked, up to the limit at least.
+			expect((await build()(path, packed, { "Content-Encoding": "gzip" })).status).toBe(400);
+		});
+	}
+});
+
+describe("readPublicJson", () => {
+	it("uses the copy a middleware (Idempotency-Key) left when it read the body first", async () => {
+		const app = new Hono();
+		app.use("*", async (c, next) => {
+			await c.req.text();
+			await next();
+		});
+		app.post("/", async (c) => c.json((await readPublicJson(c)) as object));
+		const res = await app.request("/", { method: "POST", body: '{"a":1}' });
+		expect(await res.json()).toEqual({ a: 1 });
 	});
 });
 

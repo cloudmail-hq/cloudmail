@@ -402,6 +402,31 @@ describe("discovery", () => {
 		await registerClient(h);
 	});
 
+	it("stops reading a token request that is too large, with or without its length", async () => {
+		const h = build();
+		const form = { "Content-Type": "application/x-www-form-urlencoded" };
+		const large = await h.request("/oauth/token", { method: "POST", site: null, headers: { ...form, "Content-Length": "70000" }, body: "a".repeat(70_000) });
+		expect(large.status).toBe(413);
+		expect(await large.json()).toMatchObject({ error: "invalid_request" });
+		let sent = 0;
+		const body = new ReadableStream<Uint8Array>(
+			{
+				pull(controller) {
+					if (sent >= 5_000_000) return controller.close();
+					sent += 4096;
+					controller.enqueue(new TextEncoder().encode("a".repeat(4096)));
+				},
+			},
+			{ highWaterMark: 0 },
+		);
+		const streamed = await h.request("/oauth/token", { method: "POST", site: null, headers: form, body, duplex: "half" } as never);
+		expect(streamed.status).toBe(413);
+		expect(sent).toBeLessThan(100_000);
+		// The library still answers what it always did.
+		const wrong = await exchangeCode(h, "nobody", "x", "y");
+		expect(wrong.status).toBe(401);
+	});
+
 	it("is switched off, ttk_ untouched, when the KV binding is absent", async () => {
 		const bare = build({ withKv: false });
 		await setupOwner(bare);

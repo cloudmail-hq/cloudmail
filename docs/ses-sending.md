@@ -106,7 +106,7 @@ Events are idempotent per provider event id and safe to receive out of order: th
 
 - `/hooks/ses/<id>` and `/hooks/resend/<id>` are public (AWS and Resend have no session). The 128-bit id only selects the domain. The signature is the credential.
 - **SNS:** the `TopicArn` must equal the stored ARN. The certificate URL must be `https://sns.<topic region>.amazonaws.com/SimpleNotificationService-<hex>.pem`, with no port, credentials or query. The certificate must be within its validity dates. The signature is verified over the exact string to sign, with RSA-SHA1 for v1 and RSA-SHA256 for v2. Certificates are cached per isolate by URL.
-- Bodies over 256 KB are refused, and requests are rate-limited per IP with `API_RATE_LIMITER`.
+- Bodies over 1 MB are refused (an SNS message of up to 256 KB arrives inside a JSON envelope that can double its size), and requests are rate-limited per IP with `API_RATE_LIMITER`.
 - If storing an event fails, the webhook answers 500 so the provider retries.
 
 ## Not yet checked against a live account

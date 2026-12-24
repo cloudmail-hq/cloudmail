@@ -41,6 +41,7 @@ import type { Context, Handler, MiddlewareHandler } from "hono";
 import { createMiddleware } from "hono/factory";
 import { getBranding } from "../lib/branding";
 import type { MailboxContext } from "../lib/mailbox";
+import { BodyTooLargeError, readRawBody } from "../lib/eas/http";
 import type { Env } from "../types";
 import type { AuthDeps } from "./middleware";
 import {
@@ -164,6 +165,9 @@ export function createMcpOAuthHooks(getStore: AuthDeps["getStore"]): McpOAuthHoo
 
 // -- protocol endpoints --------------------------------------------------------
 
+/** A code or refresh token, a verifier and the client's own credentials: a few KB at most. */
+const MAX_TOKEN_REQUEST_BYTES = 64 * 1024;
+
 const CORS_HEADERS = {
 	"Access-Control-Allow-Origin": "*",
 	"Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
@@ -197,8 +201,22 @@ export function createOAuthProtocolMiddleware(deps: AuthDeps): MiddlewareHandler
 				);
 			}
 		}
+		let request = c.req.raw;
+		if (path === TOKEN_PATH && request.method === "POST") {
+			// The library reads this form whole before it knows the client.
+			try {
+				const body = (await readRawBody(request, MAX_TOKEN_REQUEST_BYTES)) as Uint8Array<ArrayBuffer>;
+				request = new Request(request.url, { method: "POST", headers: request.headers, body });
+			} catch (e) {
+				const tooLarge = e instanceof BodyTooLargeError;
+				return c.json(
+					{ error: "invalid_request", error_description: tooLarge ? "The request is too large" : "The request could not be read" },
+					tooLarge ? 413 : 400,
+				);
+			}
+		}
 		const origin = new URL(c.req.url).origin;
-		return oauthServerFor(origin, deps.getStore).fetch(c.req.raw, c.env, c.executionCtx as ExecutionContext);
+		return oauthServerFor(origin, deps.getStore).fetch(request, c.env, c.executionCtx as ExecutionContext);
 	});
 }
 

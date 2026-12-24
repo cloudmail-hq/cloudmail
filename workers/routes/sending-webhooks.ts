@@ -32,7 +32,7 @@ import { openResendWebhookSecret, type DomainSendingRecord } from "../lib/domain
 import { handleComplaint, handleHardBounce } from "../lib/suppressions";
 import { isAllowedSubscribeUrl, parseSnsMessage, verifySnsMessage } from "../lib/sns-verify";
 import { verifySvix } from "../lib/svix-verify";
-import { BodyTooLargeError, readBody } from "../lib/eas/http";
+import { BodyTooLargeError, readRawBody } from "../lib/eas/http";
 import type { ProviderEventInput } from "../durableObject/features";
 import type { SendingLastEvent } from "../../shared/ses-sending";
 
@@ -306,7 +306,7 @@ export function mapResendEvent(payload: Record<string, any>, svixId: string): Ma
 
 async function readCapped(c: AppContext): Promise<string | null> {
 	try {
-		return new TextDecoder().decode(await readBody(c.req.raw, MAX_WEBHOOK_BYTES));
+		return new TextDecoder().decode(await readRawBody(c.req.raw, MAX_WEBHOOK_BYTES));
 	} catch (e) {
 		if (e instanceof BodyTooLargeError) return null;
 		throw e;

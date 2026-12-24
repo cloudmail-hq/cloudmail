@@ -30,7 +30,8 @@ a change to what a licence covers.
 
 ### Changed
 
-- Requests that are too large are refused before they are read.
+- Requests to sign in, and others that work without signing in, are refused when
+  they are too large, without being read to the end.
 
 ## 1.34.0 - 2026-12-25
 

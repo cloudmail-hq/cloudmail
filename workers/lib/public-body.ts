@@ -8,7 +8,7 @@
  */
 
 import type { Context } from "hono";
-import { BodyTooLargeError, readBody } from "./eas/http";
+import { BodyTooLargeError, readRawBody } from "./eas/http";
 
 /** Far above anything these routes take; a passkey, the largest, stays under 128 KB. */
 export const PUBLIC_JSON_MAX_BYTES = 256 * 1024;
@@ -22,7 +22,7 @@ export const REQUEST_TOO_LARGE = {
 export async function readPublicJson(c: Pick<Context, "req">, maxBytes = PUBLIC_JSON_MAX_BYTES): Promise<unknown> {
 	// Read already by a middleware (Idempotency-Key), which leaves Hono's copy.
 	if (c.req.raw.bodyUsed) return c.req.json();
-	return JSON.parse(new TextDecoder().decode(await readBody(c.req.raw, maxBytes)));
+	return JSON.parse(new TextDecoder().decode(await readRawBody(c.req.raw, maxBytes)));
 }
 
 export { BodyTooLargeError };

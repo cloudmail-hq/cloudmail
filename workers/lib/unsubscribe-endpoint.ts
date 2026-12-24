@@ -28,7 +28,7 @@ import type { Env } from "../types";
 import { brandingForAddress } from "./products";
 import { contrastRatio } from "../../shared/color-contrast";
 import { privacyStore } from "./tracking-opt-outs";
-import { readBody } from "./eas/http";
+import { readRawBody } from "./eas/http";
 
 /** What the page is dressed in: the sending product's, else neutral. */
 export interface PageBrand {
@@ -159,7 +159,7 @@ export async function wantsTrackingOptOut(request: Request | undefined): Promise
 		return false;
 	}
 	try {
-		const body = await readBody(request, MAX_FORM_BYTES);
+		const body = await readRawBody(request, MAX_FORM_BYTES);
 		const form = await new Response(body as Uint8Array<ArrayBuffer>, { headers: { "Content-Type": type } }).formData();
 		return form.get("stop_tracking") === "1";
 	} catch {
