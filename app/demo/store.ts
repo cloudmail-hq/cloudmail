@@ -112,7 +112,8 @@ export class DemoStore {
 		this.textShift = textShiftDays(clock());
 		const data = shiftDatesIn(revive<DemoSnapshot>(snapshot, clock()), this.textShift);
 		this.owner = data.owner;
-		this.order = data.mailboxOrder;
+		// The owner's mailbox first, so Calendar and Contacts open on it.
+		this.order = [...data.mailboxOrder].sort((a, b) => Number(b === data.owner) - Number(a === data.owner));
 		this.fixed = data.fixed;
 		for (const id of data.mailboxOrder) {
 			const b = data.boxes[id];

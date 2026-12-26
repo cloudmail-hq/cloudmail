@@ -5,6 +5,7 @@
  */
 
 import { seedAgentDraft, seedSummaries } from "./ai";
+import { seedAnalytics } from "./analytics-seed";
 import { DemoBackend } from "./backend";
 import { DemoCalendar } from "./calendar";
 import { INVITATION_FILE } from "./calendar-seed";
@@ -47,6 +48,7 @@ export function createDemo(snapshot: DemoSnapshot, opts: { clock?: () => number;
 	seedAgentDraft(store);
 	const now = Date.parse(store.now());
 	seedSettings(store, now);
+	seedAnalytics(store, now);
 	const files = new DemoFiles();
 	const calendar = new DemoCalendar(opts.clock ?? Date.now, opts.timeZone ?? "UTC", () =>
 		store.mailboxes(true).map((m) => ({ address: String(m.email), name: String(m.settings?.fromName ?? m.email) })),

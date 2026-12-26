@@ -33,6 +33,7 @@ That builds the demo into `build-demo/client` and serves it on http://127.0.0.1:
 | `app/demo/calendar.ts`, `calendar-seed.ts` | Calendars, events, contacts and invitations, with the product's own iCalendar and vCard code |
 | `app/demo/rules.ts` | Trying rules on the mail, with the product's own rule engine |
 | `app/demo/settings-seed.ts` | What the settings pages show beyond the recording: rules, integrations, webhooks, teammates |
+| `app/demo/analytics-seed.ts` | What Cloudflare would report, for Analytics and the Cloudflare page |
 | `app/demo/text-dates.ts` | Moves the dates written in the mail, so they stay current |
 | `app/demo/files.ts` | Attachment files and sender faces, made in the page |
 | `app/demo/storage-script.ts` | Makes `localStorage` and `sessionStorage` in-memory before anything reads them |

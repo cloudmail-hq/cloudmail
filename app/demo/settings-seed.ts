@@ -251,9 +251,14 @@ export function seedSettings(store: DemoStore, now: number): void {
 		offset: 0,
 	};
 
-	// ── the recording ran offline, with no Cloudflare account or AI ─
-	const usage = store.fixed["/api/v1/usage"];
-	if (usage?.window) usage.window.month = iso(0).slice(0, 7);
-	const connectionView = store.fixed["/api/v1/cloudflare/connection"];
-	if (connectionView) delete connectionView.error;
+	// Each held message was asked for at its own time, not all while recording.
+	const approvals = store.box(SALES).extra;
+	const asked = [35 * MINUTE, 3 * HOUR, DAY];
+	for (const list of ["approvals?status=pending", "approvals?status=all"]) {
+		(approvals[list]?.approvals as Row[] | undefined)?.forEach((a, i) => {
+			a.created_at = iso(asked[i % asked.length]);
+			const one = approvals[`approvals/${a.id}`];
+			if (one?.approval) one.approval.created_at = a.created_at;
+		});
+	}
 }

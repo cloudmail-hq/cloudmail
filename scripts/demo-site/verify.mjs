@@ -50,7 +50,7 @@ const rows = (page) => page.locator("[data-mail-row]");
 const PDF = "Northwind-SOC2-Type-II.pdf";
 const conversationCount = async (page) => (await page.getByText(/^\d+ conversations?$/).first().textContent())?.trim();
 const folderCount = async (page, name) => {
-	const link = page.locator("nav a, aside a").filter({ hasText: new RegExp(`^${name}`) }).first();
+	const link = page.locator("nav a, aside a").filter({ hasText: new RegExp(`^\\s*${name}`) }).first();
 	return ((await link.textContent()) ?? "").replace(name, "").trim();
 };
 

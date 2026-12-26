@@ -14,6 +14,7 @@ import { ADAPTERS, listedAdapterTypes } from "../../shared/adapters";
 import { inboxTabs } from "../../shared/ai-triage";
 import { APP_VERSION } from "../../shared/app-version";
 import { inlinePartsKept } from "../../shared/compose-quote";
+import { FALLBACK_CATALOGUE } from "../../shared/workers-ai";
 import { agentHistory, ask, buildBrief, composeAssist, extractSummary, keywords, relatedHits } from "./ai";
 import type { DemoCalendar } from "./calendar";
 import type { DemoFiles } from "./files";
@@ -137,6 +138,10 @@ export class DemoBackend {
 				return ok(this.updates());
 			case "/api/v1/health":
 				return ok({ ok: true, version: APP_VERSION });
+			case "/api/v1/ai/providers/workers-ai/models": {
+				const roles = (this.store.fixed["/api/v1/ai/providers"]?.workersAi?.roles ?? []) as Row[];
+				return ok({ source: "live", fetchedAt: this.store.now(), detail: null, count: FALLBACK_CATALOGUE.length, models: FALLBACK_CATALOGUE, roles: roles.map((r) => ({ role: r.role, modelId: r.modelId, unlisted: null })) });
+			}
 			case "/api/v1/adapters":
 				return ok(listedAdapterTypes({}).map((type) => ({ ...ADAPTERS[type], installed: INSTALLED_ADAPTERS.includes(type) })));
 			case "/api/v1/connections": {
@@ -338,7 +343,11 @@ export class DemoBackend {
 				return noContent();
 			}
 			case "inbox-tabs":
-				return ok({ tabs: inboxTabs(box.extra["label-prompts"]?.labels ?? []) });
+				return ok({
+					tabs: inboxTabs(
+						((box.extra["label-prompts"]?.labels ?? []) as Row[]).filter((l) => l.show_tab).map((l) => ({ id: l.id, name: l.name, color: l.color, autoArchive: !!l.auto_archive })),
+					),
+				});
 			case "emails": {
 				if (!b) return read ? ok(s.listEmails(id, listQuery())) : refuse(SENDING_OFF);
 				if (b === "bulk" && method === "POST") return ok(s.bulk(id, body));
