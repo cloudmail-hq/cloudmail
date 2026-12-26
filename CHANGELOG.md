@@ -28,6 +28,12 @@ a change to what a licence covers.
 
 ## Unreleased
 
+### Added
+
+- **People page CSV export:** the People page can download the people currently
+  listed, after any search or filter, as a CSV file. Names and addresses are
+  quoted for spreadsheets and values that look like formulas are neutralized.
+
 ### Changed
 
 - The library that checks requests and settings (zod) is updated to version 4.
