@@ -31,6 +31,7 @@ import {
 	catalogueSummary,
 	hostOf,
 	providerStatus,
+	providerTrouble,
 	STATUS_LABELS,
 	usageLabel,
 	WIRE_LABELS,
@@ -268,6 +269,13 @@ function Notices({ data, gateway }: { data: ProvidersResponse; gateway: Provider
 	);
 }
 
+/** The time, with the day when it isn't today: a quiet gateway's last call can be old. */
+function failureTime(at: number): string {
+	const d = new Date(at);
+	const today = d.toDateString() === new Date().toDateString();
+	return d.toLocaleString([], { ...(today ? {} : { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" });
+}
+
 function ProviderRow({
 	provider,
 	active,
@@ -287,6 +295,7 @@ function ProviderRow({
 	const remove = useDeleteAiProvider();
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const status = providerStatus(provider, active);
+	const trouble = providerTrouble(provider, status, failureTime);
 	const usage = usageLabel(calls);
 
 	async function toggle(enabled: boolean) {
@@ -346,14 +355,10 @@ function ProviderRow({
 					</DropdownMenu>
 				</div>
 			</div>
-			{status === "paused" || status === "failing" ? (
+			{trouble ? (
 				<p className="mt-2 flex items-start gap-1.5 text-xs text-warning-text">
 					<AlertTriangle size={13} className="mt-px shrink-0" aria-hidden />
-					{status === "paused" ? "Gateway failing. AI calls paused" : "The gateway is rejecting requests"}
-					{status === "paused" && provider.breaker.openUntil
-						? ` until ${new Date(provider.breaker.openUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
-						: ""}
-					.
+					<span className="min-w-0 break-words">{trouble}</span>
 				</p>
 			) : null}
 

@@ -146,7 +146,7 @@ describe("AI providers page with an active gateway", () => {
 			catalogue: { fetchedAt: null, status: "ok" as const, count: 1 },
 			models: [],
 			needsCustomIds: false,
-			breaker: { state: "closed" as const, openUntil: null },
+			breaker: { state: "closed" as const, openUntil: null, failure: null },
 		};
 		const data = emptyResponse({
 			providers: [gw],
@@ -187,16 +187,18 @@ describe("AI providers page with an active gateway", () => {
 });
 
 describe("provider card status", () => {
-	const base = { enabled: true, breaker: { state: "closed" as const, openUntil: null }, catalogue: { status: "ok" as const, fetchedAt: null, count: 0 } };
+	const base = { enabled: true, breaker: { state: "closed" as const, openUntil: null, failure: null }, catalogue: { status: "ok" as const, fetchedAt: null, count: 0 } };
 	it("built-in: active unless a gateway is", () => {
 		expect(providerStatus(null, true)).toBe("active");
 		expect(providerStatus(null, false)).toBe("inactive");
 	});
 	it("gateways: off, paused by the breaker, failing, active or inactive", () => {
 		expect(providerStatus({ ...base, enabled: false }, true)).toBe("off");
-		expect(providerStatus({ ...base, breaker: { state: "open", openUntil: 1 } }, true)).toBe("paused");
-		expect(providerStatus({ ...base, breaker: { state: "half-open", openUntil: null } }, false)).toBe("failing");
+		expect(providerStatus({ ...base, breaker: { state: "open", openUntil: 1, failure: null } }, true)).toBe("paused");
+		expect(providerStatus({ ...base, breaker: { state: "half-open", openUntil: null, failure: null } }, false)).toBe("failing");
 		expect(providerStatus({ ...base, catalogue: { ...base.catalogue, status: "auth-failed" } }, false)).toBe("failing");
+		const failure = { kind: "unreachable" as const, status: null, model: "m", at: 1 };
+		expect(providerStatus({ ...base, breaker: { state: "closed", openUntil: null, failure } }, true)).toBe("failing");
 		expect(providerStatus(base, true)).toBe("active");
 		expect(providerStatus(base, false)).toBe("inactive");
 	});

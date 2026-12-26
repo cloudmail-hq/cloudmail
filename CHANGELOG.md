@@ -28,6 +28,15 @@ a change to what a licence covers.
 
 ## Unreleased
 
+### Added
+
+- **The app says when your AI gateway fails, and why.** Settings → System status
+  checks the active gateway: whether it refuses the key, can't be reached, doesn't
+  offer the model you chose, or is over its limit, with what to do about it.
+  Settings → AI providers shows the same reason next to the gateway. Before, a
+  refused key could go unnoticed for days, because most features kept working on
+  Workers AI.
+
 ### Fixed
 
 - **Edit on a message that waits for approval** could replace the whole app with
@@ -38,6 +47,10 @@ a change to what a licence covers.
   reload. The rest of the page stays as it is, and a text can still be read and
   changed as HTML.
 - The error page keeps the dark theme.
+- The assistant tells you why it can't answer when the AI gateway refuses its key,
+  can't be reached or is paused. Before, it stopped without a useful message.
+- A new key for an AI gateway is used within half a minute. Before, a gateway
+  that had refused the old key could stay paused for up to 5 more minutes.
 
 ## 1.34.1 - 2026-12-25
 

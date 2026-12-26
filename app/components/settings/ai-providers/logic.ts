@@ -13,6 +13,7 @@ import {
 	type RoleProblem,
 	type Wire,
 } from "../../../../shared/ai-gateway";
+import { failureClause, failureFix } from "../../../../shared/ai-gateway-failure";
 import type { EmbeddingsMode, ProviderHeaderInput, ProviderHeaderView, ProviderView, RoutingPatch } from "~/queries/ai-providers";
 
 // ── Capability badges ──────────────────────────────────────────────
@@ -274,9 +275,9 @@ export function problemsByRole(problems: readonly RoleProblem[]): Partial<Record
 export type ProviderStatus = "active" | "inactive" | "paused" | "failing" | "off";
 
 /**
- * A provider card's status. Paused: the breaker is open. Failing: discovery
- * or a call reported an auth failure. The built-in provider is active
- * whenever no gateway is.
+ * A provider card's status. Paused: the breaker is open. Failing: the last
+ * calls failed, or discovery had its key refused. The built-in provider is
+ * active whenever no gateway is.
  */
 export function providerStatus(
 	p: Pick<ProviderView, "enabled" | "breaker" | "catalogue"> | null,
@@ -285,8 +286,26 @@ export function providerStatus(
 	if (!p) return active ? "active" : "inactive";
 	if (!p.enabled) return "off";
 	if (p.breaker.state === "open") return "paused";
-	if (p.breaker.state === "half-open" || p.catalogue.status === "auth-failed") return "failing";
+	if (p.breaker.failure || p.breaker.state === "half-open" || p.catalogue.status === "auth-failed") return "failing";
 	return active ? "active" : "inactive";
+}
+
+/** What is wrong with a paused or failing provider, and what to do; null for any other status. */
+export function providerTrouble(
+	p: Pick<ProviderView, "breaker" | "catalogue">,
+	status: ProviderStatus,
+	time: (at: number) => string,
+): string | null {
+	if (status !== "paused" && status !== "failing") return null;
+	const { failure, openUntil } = p.breaker;
+	const why = failure ?? (p.catalogue.status === "auth-failed" ? { kind: "key-refused" as const, status: null, model: null } : null);
+	return [
+		why ? `The gateway ${failureClause(why)}.` : "The gateway is failing.",
+		status === "paused" ? `AI calls to it are paused${openUntil ? ` until ${time(openUntil)}` : ""}.` : failure ? `Last failed call: ${time(failure.at)}.` : "",
+		why ? failureFix(why.kind, true) : "",
+	]
+		.filter(Boolean)
+		.join(" ");
 }
 
 export const STATUS_LABELS: Record<ProviderStatus, string> = {

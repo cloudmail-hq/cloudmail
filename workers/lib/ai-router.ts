@@ -572,16 +572,18 @@ export function judgedStream<T>(
 	breaker: CircuitBreaker,
 	flags: BreakerFlagStore | null,
 	admitted: { trial: boolean },
+	modelId: string | null = null,
+	rev?: string,
 ): ReadableStream<T> {
 	const reader = source.getReader();
 	let failed: unknown = null;
 	let settled = false;
-	const settle = (outcome: "end" | "abandoned") => {
+	const settle = async (outcome: "end" | "abandoned") => {
 		if (settled) return;
 		settled = true;
-		if (failed) breaker.failure(providerId, failed, flags);
-		else if (outcome === "abandoned") breaker.release(providerId, admitted);
-		else breaker.success(providerId);
+		if (failed) await breaker.failure(providerId, failed, flags, modelId, rev);
+		else if (outcome === "abandoned") breaker.release(providerId, admitted, rev);
+		else await breaker.success(providerId, flags, modelId, rev);
 	};
 	return new ReadableStream<T>({
 		async pull(controller) {
@@ -590,12 +592,12 @@ export function judgedStream<T>(
 				next = await reader.read();
 			} catch (e) {
 				failed ??= e;
-				settle("end");
+				await settle("end");
 				controller.error(e);
 				return;
 			}
 			if (next.done) {
-				settle("end");
+				await settle("end");
 				controller.close();
 				return;
 			}
@@ -605,8 +607,8 @@ export function judgedStream<T>(
 			controller.enqueue(next.value);
 		},
 		async cancel(reason) {
-			settle("abandoned");
-			await reader.cancel(reason);
+			// The gateway hears at once that nobody listens; the shared file can wait.
+			await Promise.all([settle("abandoned"), reader.cancel(reason)]);
 		},
 	});
 }
@@ -619,6 +621,9 @@ export function judgedStream<T>(
  */
 function gatewayMiddleware(
 	providerId: string,
+	/** The provider's `updatedAt`: which settings these calls are made with. */
+	rev: string | undefined,
+	modelId: string,
 	role: AiRole,
 	feature: AiFeature,
 	recorder: AiCallRecorder | null | undefined,
@@ -641,15 +646,15 @@ function gatewayMiddleware(
 		});
 	};
 	const guarded = async <T extends { usage?: unknown }>(call: () => PromiseLike<T>): Promise<T> => {
-		await breaker.admit(providerId, flags);
+		await breaker.admit(providerId, flags, rev);
 		const counted = countCall(recorder, feature, now);
 		let out: T | undefined;
 		try {
 			out = await call();
-			breaker.success(providerId);
+			await breaker.success(providerId, flags, modelId, rev);
 			return out;
 		} catch (e) {
-			breaker.failure(providerId, e, flags);
+			await breaker.failure(providerId, e, flags, modelId, rev);
 			throw e;
 		} finally {
 			await counted;
@@ -661,13 +666,13 @@ function gatewayMiddleware(
 		// A stream is judged when it ends, not when it starts: a provider that
 		// opens streams and then fails mid-way must still trip the breaker.
 		wrapStream: async ({ doStream }) => {
-			const admitted = await breaker.admit(providerId, flags);
+			const admitted = await breaker.admit(providerId, flags, rev);
 			const counted = countCall(recorder, feature, now);
 			let started: Awaited<ReturnType<typeof doStream>>;
 			try {
 				started = await doStream();
 			} catch (e) {
-				breaker.failure(providerId, e, flags);
+				await breaker.failure(providerId, e, flags, modelId, rev);
 				await counted;
 				await entry(undefined);
 				throw e;
@@ -692,7 +697,7 @@ function gatewayMiddleware(
 					flush: record,
 				}),
 			);
-			return { ...started, stream: judgedStream(tapped, providerId, breaker, flags, admitted) };
+			return { ...started, stream: judgedStream(tapped, providerId, breaker, flags, admitted, modelId, rev) };
 		},
 	};
 }
@@ -735,12 +740,13 @@ function gatewayModel(
 		pricing?: { inputPerMTok: number; outputPerMTok: number } | null;
 	},
 ): ResolvedModel {
+	ctx.breaker.configured(provider.id, provider.updatedAt);
 	const ms = Math.round(totalTimeoutMs(role) * (provider.options?.timeoutScale ?? 1));
 	const redact = (t: string) => (factory.redact ? factory.redact(t) : t);
 	const lm = (): LanguageModelV4 =>
 		wrapLanguageModel({
 			model: factory.languageModel(provider, modelId),
-			middleware: gatewayMiddleware(provider.id, role, feature, ctx.recorder, ctx.breaker, ctx.flags, ctx.now, ctx.pricing),
+			middleware: gatewayMiddleware(provider.id, provider.updatedAt, modelId, role, feature, ctx.recorder, ctx.breaker, ctx.flags, ctx.now, ctx.pricing),
 		});
 
 	/** Run on the gateway; on failure, once on Workers AI when the admin opted in. */
@@ -812,7 +818,7 @@ function gatewayModel(
 				async () => {
 					if (texts.length === 0) return [];
 					if (!factory.embeddingModel) throw new Error(`provider ${provider.id} has no embedding models`);
-					await ctx.breaker.admit(provider.id, ctx.flags);
+					await ctx.breaker.admit(provider.id, ctx.flags, provider.updatedAt);
 					const counted = countCall(ctx.recorder, feature, ctx.now);
 					let tokens: number | null = null;
 					try {
@@ -823,10 +829,10 @@ function gatewayModel(
 							abortSignal: AbortSignal.timeout(ms),
 						});
 						tokens = typeof r.usage?.tokens === "number" ? r.usage.tokens : null;
-						ctx.breaker.success(provider.id);
+						await ctx.breaker.success(provider.id, ctx.flags, modelId, provider.updatedAt);
 						return r.embeddings;
 					} catch (e) {
-						ctx.breaker.failure(provider.id, e, ctx.flags);
+						await ctx.breaker.failure(provider.id, e, ctx.flags, modelId, provider.updatedAt);
 						throw e;
 					} finally {
 						await counted;
@@ -1061,7 +1067,7 @@ export async function resolveModel(env: RouterEnv, role: AiRole, opts: ResolveOp
 	const routed = gatewayModel(role, provider, modelId, factory, feature, {
 		recorder,
 		breaker: opts.breaker ?? aiBreaker,
-		flags: opts.flags !== undefined ? opts.flags : r2BreakerFlags(env.BUCKET as Pick<R2Bucket, "get" | "put"> | undefined),
+		flags: opts.flags !== undefined ? opts.flags : r2BreakerFlags(env.BUCKET as Pick<R2Bucket, "get" | "put" | "delete"> | undefined, provider.updatedAt),
 		now: opts.now ?? Date.now,
 		// Embeddings from two models share dimensions but not a vector space.
 		// A call-time fallback would stamp the index as the gateway model and
@@ -1089,7 +1095,7 @@ export function probeModel(
 	return gatewayModel(role, provider, modelId, factory, ROLE_FEATURES[role], {
 		recorder: opts.recorder === undefined ? aiCallRecorder(env) : opts.recorder,
 		breaker: opts.breaker ?? aiBreaker,
-		flags: opts.flags !== undefined ? opts.flags : r2BreakerFlags(env.BUCKET as Pick<R2Bucket, "get" | "put"> | undefined),
+		flags: opts.flags !== undefined ? opts.flags : r2BreakerFlags(env.BUCKET as Pick<R2Bucket, "get" | "put" | "delete"> | undefined, provider.updatedAt),
 		now: opts.now ?? Date.now,
 		fallback: null,
 		pricing: providerModels(provider).find((m) => m.id === modelId)?.pricing ?? null,

@@ -17,7 +17,9 @@ import {
 	sanitizeAgentSystemPrompt,
 } from "../../shared/mailbox-settings";
 import { verifyDraft, isDraftable, isPromptInjection } from "../lib/ai";
+import { AiCircuitOpenError } from "../lib/ai-breaker";
 import { aiFor, resolveModel } from "../lib/ai-router";
+import { ASSISTANT_UNAVAILABLE_MESSAGE, assistantFailureMessage, gatewayFailure, lastGatewayError } from "../../shared/ai-gateway-failure";
 import {
 	getMailboxStub,
 	stripHtmlToText,
@@ -502,6 +504,20 @@ function createEmailTools(env: Env, mailboxId: string, turn: TurnState = { injec
 	};
 }
 
+/**
+ * What the panel shows for an error in the stream. A gateway failure is named;
+ * anything else, such as a tool that threw, says no more than before.
+ */
+export function chatErrorText(error: unknown): string {
+	const e = lastGatewayError(error);
+	if (e instanceof AiCircuitOpenError) {
+		return assistantFailureMessage(e.failure ?? { kind: "error", status: null, model: null }, true);
+	}
+	const name = (e as { name?: unknown } | null)?.name;
+	if (name === "GatewayFetchError" || name === "AI_APICallError") return assistantFailureMessage(gatewayFailure(e, null, 0), false);
+	return "An error occurred.";
+}
+
 // Use `any` for the Env generic to avoid type conflicts between the custom
 // SEND_EMAIL binding shape and the AIChatAgent constraint.  The actual env
 // is fully typed inside the tools via the closure.
@@ -539,7 +555,7 @@ export class EmailAgent extends AIChatAgent<any> {
 			return createUIMessageStreamResponse({
 				stream: createUIMessageStream({
 					execute: ({ writer }) => {
-						writer.write({ type: "error", errorText: "AI provider unavailable. An administrator can check Settings → AI providers." });
+						writer.write({ type: "error", errorText: ASSISTANT_UNAVAILABLE_MESSAGE });
 					},
 				}),
 			});
@@ -574,7 +590,7 @@ export class EmailAgent extends AIChatAgent<any> {
 		// which is exactly this. AIChatAgent@0.12 still takes a UI message SSE
 		// `Response` from `onChatMessage`.
 		return createUIMessageStreamResponse({
-			stream: toUIMessageStream({ stream: result.stream, tools }),
+			stream: toUIMessageStream({ stream: result.stream, tools, onError: chatErrorText }),
 		});
 	}
 

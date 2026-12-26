@@ -83,7 +83,7 @@ import { hasAuthSecret, providerKeyMaterial, sealProviderHeader, sealProviderTok
 import { factoryFromClient, loadGatewayClient, ownHosts } from "../lib/ai-gateway-factory";
 import { discoverModels } from "../lib/ai-discovery";
 import { applyProbeResults, defaultChecks, PROBE_CHECKS, runProbes, runWorkersAiProbes } from "../lib/ai-probes";
-import { aiBreaker } from "../lib/ai-breaker";
+import { gatewayHealth } from "../lib/ai-gateway-health";
 import { aiAvailable, workersAiModelFor } from "../lib/ai-router";
 import { usageStore } from "../lib/usage";
 import { workersAiCatalogue } from "../lib/workers-ai-catalogue";
@@ -140,9 +140,8 @@ aiProviderRoutes.use("/api/v1/ai/routing", requireAiAdmin, requireAiPerson);
 
 // ── Views ──────────────────────────────────────────────────────────
 
-export function providerView(p: AiProvider) {
+async function providerView(env: { BUCKET?: unknown }, p: AiProvider, routing?: AiProvidersFile["routing"]) {
 	const models = providerModels(p);
-	const breakerState = aiBreaker.state(p.id);
 	return {
 		id: p.id,
 		label: p.label,
@@ -169,7 +168,7 @@ export function providerView(p: AiProvider) {
 		},
 		models,
 		needsCustomIds: needsCustomIds(p.baseUrl),
-		breaker: { state: breakerState, openUntil: null as number | null },
+		breaker: await gatewayHealth(env, p, routing),
 		createdAt: p.createdAt,
 		updatedAt: p.updatedAt,
 	};
@@ -364,7 +363,7 @@ async function body(c: AppContext): Promise<unknown> {
 aiProviderRoutes.get("/api/v1/ai/providers", async (c) => {
 	const file = (await getAiProvidersFile(c.env.BUCKET, { fresh: true })) ?? emptyAiProvidersFile();
 	return c.json({
-		providers: file.providers.map(providerView),
+		providers: await Promise.all(file.providers.map((p) => providerView(c.env, p, file.routing))),
 		routing: routingView(file),
 		problems: problemsFor(file, file.routing.gatewayProviderId),
 		roles: ROLES,
@@ -678,7 +677,7 @@ aiProviderRoutes.post("/api/v1/ai/providers", async (c) => {
 				headers: provider.headers.map((h) => h.name).join(",") || null,
 			},
 		});
-		return c.json({ provider: providerView(provider) }, 201);
+		return c.json({ provider: await providerView(c.env, provider) }, 201);
 	} catch (e) {
 		return fail(c, e);
 	}
@@ -747,7 +746,7 @@ aiProviderRoutes.patch("/api/v1/ai/providers/:id", async (c) => {
 			target: provider.id,
 			detail: { provider: provider.id, host: hostOf(provider.baseUrl), changed: changed.join(",") || null },
 		});
-		return c.json({ provider: providerView(provider) });
+		return c.json({ provider: await providerView(c.env, provider) });
 	} catch (e) {
 		return fail(c, e);
 	}
@@ -820,7 +819,7 @@ aiProviderRoutes.post("/api/v1/ai/providers/:id/discover", async (c) => {
 			cur.updatedAt = new Date().toISOString();
 			return { file, result: cur };
 		});
-		return c.json({ provider: providerView(provider) });
+		return c.json({ provider: await providerView(c.env, provider) });
 	} catch (e) {
 		return fail(c, e);
 	}
@@ -939,7 +938,7 @@ aiProviderRoutes.patch("/api/v1/ai/providers/:id/models", async (c) => {
 				overrides: (input.caps ?? []).map((o) => o.id).join(",") || null,
 			},
 		});
-		return c.json({ provider: providerView(provider) });
+		return c.json({ provider: await providerView(c.env, provider) });
 	} catch (e) {
 		return fail(c, e);
 	}
@@ -977,7 +976,7 @@ aiProviderRoutes.post("/api/v1/ai/providers/:id/test", async (c) => {
 			}
 			return { file, result: cur };
 		});
-		return c.json({ results, provider: providerView(provider) });
+		return c.json({ results, provider: await providerView(c.env, provider) });
 	} catch (e) {
 		return fail(c, e);
 	}

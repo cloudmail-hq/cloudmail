@@ -29,7 +29,8 @@ import {
 	type AiRole,
 	type ProviderFactory,
 } from "../workers/lib/ai-router";
-import { AiCircuitOpenError, CircuitBreaker, SHARED_FLAG_TTL_MS, type BreakerFlagStore } from "../workers/lib/ai-breaker";
+import { r2Fake } from "./fixtures/ai-gateway/harness";
+import { AiCircuitOpenError, CircuitBreaker, FLAG_WRITE_TIMEOUT_MS, SHARED_FLAG_TTL_MS, r2BreakerFlags, type BreakerFlag, type BreakerFlagStore } from "../workers/lib/ai-breaker";
 import { AiWorkBudget, ALARM_AI_BUDGET_MS } from "../workers/lib/ai-budget";
 import { AI_PROVIDERS_KEY, getAiProvidersFile, resetAiProvidersCache } from "../workers/lib/ai-providers-store";
 import { parseAiProvidersFile, type AiProvidersFile } from "../shared/ai-providers";
@@ -794,10 +795,11 @@ describe("circuit breaker", () => {
 
 	it("shares an opening with other isolates through the flag, checked at most every 30 s", async () => {
 		let now = 10_000;
-		const store = new Map<string, number>();
+		const store = new Map<string, BreakerFlag>();
 		const flags: BreakerFlagStore = {
 			read: vi.fn(async (id) => store.get(id) ?? null),
-			write: vi.fn(async (id, until) => void store.set(id, until)),
+			write: vi.fn(async (id, flag) => void store.set(id, flag)),
+			clear: vi.fn(async (id) => void store.delete(id)),
 		};
 		const a = new CircuitBreaker({ failureThreshold: 1, openMs: 60_000, now: () => now });
 		const other = new CircuitBreaker({ now: () => now });
@@ -805,7 +807,7 @@ describe("circuit breaker", () => {
 		await other.admit("acme", flags); // reads: nothing there
 		await a.admit("acme", flags);
 		a.failure("acme", new Error("down"), flags);
-		expect(store.get("acme")).toBe(70_000);
+		expect(store.get("acme")).toMatchObject({ openUntil: 70_000, failure: { kind: "error", at: 10_000 } });
 
 		// The other isolate read recently; it does not re-read yet.
 		await other.admit("acme", flags);
@@ -815,6 +817,109 @@ describe("circuit breaker", () => {
 		// The flag never outlives openUntil.
 		now = 70_000;
 		expect(other.state("acme")).toBe("half-open");
+	});
+
+	it("tells other isolates why it opened, and takes it back after a good call in any of them", async () => {
+		let now = 10_000;
+		const bucket = r2Fake();
+		const flags = r2BreakerFlags(bucket as never, "rev-1")!;
+		const a = new CircuitBreaker({ openMs: 60_000, now: () => now });
+		await a.failure("acme", { statusCode: 401, message: "Invalid key sk-secret-value" }, flags, "m1");
+		expect([...bucket.store.values()][0]!.body).not.toContain("sk-secret-value");
+
+		const other = new CircuitBreaker({ now: () => now });
+		const refused = await other.admit("acme", flags).catch((e) => e);
+		expect(refused).toBeInstanceOf(AiCircuitOpenError);
+		expect(refused.failure).toMatchObject({ kind: "key-refused", status: 401, model: "m1" });
+
+		// The pause is over, but the reason stays until a call succeeds.
+		now = 80_000;
+		expect(await flags.read("acme")).toMatchObject({ failure: { kind: "key-refused" } });
+		const third = new CircuitBreaker({ now: () => now });
+		await third.admit("acme", flags);
+		await third.success("acme", flags, "m1");
+		expect(await flags.read("acme")).toBeNull();
+	});
+
+	it("writes an unknown model down at once without pausing, and keeps it while only other models work", async () => {
+		const bucket = r2Fake();
+		const flags = r2BreakerFlags(bucket as never, "rev-1")!;
+		const b = new CircuitBreaker({ now: () => 1_000 });
+		await b.failure("acme", { statusCode: 404 }, flags, "gone");
+		expect(b.state("acme")).toBe("closed");
+		await b.success("acme", flags, "fine");
+		expect(await flags.read("acme")).toMatchObject({ openUntil: 0, failure: { kind: "unknown-model", model: "gone" } });
+		await b.success("acme", flags, "gone");
+		expect(await flags.read("acme")).toBeNull();
+	});
+
+	it("starts afresh when the provider was changed, and still honours a flag from an older release", async () => {
+		const bucket = r2Fake();
+		const b = new CircuitBreaker({ now: () => 1_000 });
+		b.configured("acme", "rev-1");
+		await b.failure("acme", { statusCode: 401 }, r2BreakerFlags(bucket as never, "rev-1"), "m1");
+		expect(b.state("acme")).toBe("open");
+		b.configured("acme", "rev-1");
+		expect(b.state("acme")).toBe("open");
+		b.configured("acme", "rev-2");
+		await expect(b.admit("acme", r2BreakerFlags(bucket as never, "rev-2"))).resolves.toEqual({ trial: false });
+
+		await bucket.put("ai/breaker/acme.json", JSON.stringify({ openUntil: 5_000 }));
+		expect(await r2BreakerFlags(bucket as never, "rev-2")!.read("acme")).toEqual({ openUntil: 5_000, failure: null });
+	});
+
+	it("ignores the verdict of a call made with the settings from before a change", async () => {
+		const bucket = r2Fake();
+		const b = new CircuitBreaker({ now: () => 1_000 });
+		const old = r2BreakerFlags(bucket as never, "rev-1");
+		const now = r2BreakerFlags(bucket as never, "rev-2")!;
+		b.configured("acme", "rev-1");
+		await b.admit("acme", old, "rev-1");
+		b.configured("acme", "rev-2");
+		// The old key's refusal doesn't pause the new one.
+		await b.failure("acme", { statusCode: 401 }, old, "m1", "rev-1");
+		expect(b.state("acme")).toBe("closed");
+		expect(bucket.store.size).toBe(0);
+		// And the old key's success doesn't hide that the new one is refused.
+		await b.failure("acme", { statusCode: 401 }, now, "m1", "rev-2");
+		await b.success("acme", old, "m1", "rev-1");
+		expect(b.state("acme")).toBe("open");
+		expect(await now.read("acme")).toMatchObject({ failure: { kind: "key-refused" } });
+	});
+
+	it("doesn't take back a newer failure that another isolate wrote", async () => {
+		const bucket = r2Fake();
+		const flags = r2BreakerFlags(bucket as never, "rev-1")!;
+		let now = 1_000;
+		const a = new CircuitBreaker({ now: () => now });
+		const b = new CircuitBreaker({ now: () => now });
+		await a.failure("acme", { statusCode: 404 }, flags, "m1");
+		now = 2_000;
+		await b.failure("acme", { statusCode: 404 }, flags, "m2");
+		await a.success("acme", flags, "m1");
+		expect(await flags.read("acme")).toMatchObject({ failure: { model: "m2" } });
+	});
+
+	it("still knows an unknown model when the shared file can't be read", async () => {
+		const flags = r2BreakerFlags(r2Fake() as never, "rev-1")!;
+		const b = new CircuitBreaker({ now: () => 1_000 });
+		await b.failure("acme", { statusCode: 404 }, flags, "gone");
+		await b.success("acme", flags, "fine");
+		expect(b.flag("acme")).toMatchObject({ openUntil: 0, failure: { kind: "unknown-model", model: "gone" } });
+	});
+
+	it("never waits for a storage that doesn't answer", async () => {
+		vi.useFakeTimers();
+		try {
+			const never = () => new Promise<never>(() => {});
+			const b = new CircuitBreaker({ failureThreshold: 1 });
+			let done = false;
+			void b.failure("acme", new Error("down"), { read: never, write: never, clear: never }).then(() => (done = true));
+			await vi.advanceTimersByTimeAsync(FLAG_WRITE_TIMEOUT_MS);
+			expect(done).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("fails gateway calls fast while open, without calling the provider", async () => {

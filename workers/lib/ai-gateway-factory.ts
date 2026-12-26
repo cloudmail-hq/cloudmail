@@ -60,6 +60,9 @@ let networkOverride: typeof fetch | undefined;
 export function setGatewayNetworkForTests(f: typeof fetch | undefined): void {
 	networkOverride = f;
 }
+export function networkForGateways(): typeof fetch | undefined {
+	return networkOverride;
+}
 
 setDefaultFactoryLoader(async (env: RouterEnv, provider: AiProvider) =>
 	factoryFromClient(await loadGatewayClient(env as Env, provider, { fetch: networkOverride })),

@@ -5,6 +5,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import SafeMarkdown from "~/components/SafeMarkdown";
 import {
+  AlertTriangle,
   Send,
   Trash2,
   User,
@@ -45,6 +46,7 @@ import {
   groupAgentLog,
   type AutoRun,
 } from "../../shared/agent-log";
+import { assistantErrorText } from "../../shared/ai-gateway-failure";
 
 /** Items rendered before "Show earlier"; long logs were most of the open cost. */
 const VISIBLE_ITEMS = 30;
@@ -268,7 +270,7 @@ function AgentChatConnected({
   const [showAll, setShowAll] = useState(false);
 
   const agent = useAgent({ agent: "EmailAgent", name: mailboxId });
-  const { messages, sendMessage, status, clearHistory, stop } = useAgentChat({
+  const { messages, sendMessage, status, clearHistory, stop, error } = useAgentChat({
     agent,
     // Reuse the fetch the panel started alongside the module import.
     getInitialMessages: ({ url }) =>
@@ -295,7 +297,7 @@ function AgentChatConnected({
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages]);
+  }, [messages, error]);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -460,6 +462,17 @@ function AgentChatConnected({
                   </span>
                 </div>
               </div>
+            )}
+            {error && !isStreaming && (
+              <p
+                role="alert"
+                className="flex items-start gap-2 rounded-lg bg-warning-bg px-3 py-2 text-xs text-warning-text ring-1 ring-warning-border"
+              >
+                <AlertTriangle size={13} className="mt-px shrink-0" aria-hidden />
+                <span className="min-w-0 break-words">
+                  {assistantErrorText(error.message)}
+                </span>
+              </p>
             )}
           </div>
         )}

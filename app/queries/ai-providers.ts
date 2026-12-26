@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AiProviderAuth, AiRole, CatalogModel, WorkersAiTested } from "../../shared/ai-providers";
 import type { WorkersAiModel } from "../../shared/workers-ai";
 import type { RoleNeed, RoleProblem, Wire } from "../../shared/ai-gateway";
+import type { GatewayFailure } from "../../shared/ai-gateway-failure";
 import { ApiError, request } from "~/services/api";
 
 // ── Wire types ─────────────────────────────────────────────────────
@@ -55,7 +56,8 @@ export interface ProviderView {
 	};
 	models: CatalogModel[];
 	needsCustomIds: boolean;
-	breaker: { state: "closed" | "open" | "half-open"; openUntil: number | null };
+	/** From the gateway's real calls, the same in every isolate. `failure` stays until a call succeeds. */
+	breaker: { state: "closed" | "open" | "half-open"; openUntil: number | null; failure: GatewayFailure | null };
 	createdAt?: string;
 	updatedAt?: string;
 }

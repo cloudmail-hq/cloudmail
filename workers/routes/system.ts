@@ -20,6 +20,7 @@ import { Hono, type Context } from "hono";
 import { APP_VERSION } from "../../shared/app-version";
 import { checkForInjection } from "../lib/ai";
 import { aiAvailable, aiFor } from "../lib/ai-router";
+import { gatewayStatus } from "../lib/ai-gateway-health";
 import { requireAdmin, type MailboxContext } from "../lib/mailbox";
 import { updateStatus } from "../lib/updates";
 import type { Env } from "../types";
@@ -164,12 +165,26 @@ export async function injectionCheckStatus(env: Env): Promise<StatusCheck | null
 	};
 }
 
+/** Its test calls take up to 10 s each, and the browser gives the whole page 30 s. */
+const GATEWAY_CHECK_TIMEOUT_MS = 25_000;
+
+/** Whether the active AI gateway answers. Null when none is active. It never keeps the other checks from the page. */
+export async function gatewayCheckStatus(env: Env): Promise<StatusCheck | null> {
+	try {
+		const status = await timed(gatewayStatus(env), GATEWAY_CHECK_TIMEOUT_MS);
+		return status && { id: "ai_gateway", ...status, required: false };
+	} catch {
+		return { id: "ai_gateway", label: "AI provider", ok: false, detail: "The check didn't finish. Reload the page to try again.", required: false };
+	}
+}
+
 export const systemRoutes = new Hono<MailboxContext>();
 
 systemRoutes.get("/api/v1/health", (c) => c.json({ ok: true, version: APP_VERSION }));
 
 systemRoutes.get("/api/v1/system/status", requireAdmin, async (c) => {
-	const [checks, injection] = await Promise.all([systemChecks(c.env), injectionCheckStatus(c.env)]);
+	const [checks, gateway, injection] = await Promise.all([systemChecks(c.env), gatewayCheckStatus(c.env), injectionCheckStatus(c.env)]);
+	if (gateway) checks.push(gateway);
 	if (injection) checks.push(injection);
 	return c.json({
 		version: APP_VERSION,

@@ -18,6 +18,7 @@ import {
 	modelsForNeed,
 	needsEmbeddingsChoice,
 	problemsByRole,
+	providerTrouble,
 	routingDraftFrom,
 	routingPatch,
 	tokenField,
@@ -90,8 +91,31 @@ describe("model list", () => {
 	it("summarises the catalogue and the breaker", () => {
 		expect(catalogueSummary({ fetchedAt: null, status: "ok", count: 1 })).toBe("1 model");
 		expect(catalogueSummary({ fetchedAt: null, status: "no-discovery", count: 0 })).toBe("No model list");
-		expect(isPaused({ state: "closed", openUntil: null })).toBe(false);
-		expect(isPaused({ state: "half-open", openUntil: 1 })).toBe(true);
+		expect(isPaused({ state: "closed", openUntil: null, failure: null })).toBe(false);
+		expect(isPaused({ state: "half-open", openUntil: 1, failure: null })).toBe(true);
+	});
+});
+
+describe("what a failing provider's card says", () => {
+	const catalogue = { status: "ok" as const, fetchedAt: null, count: 1 };
+	const time = (at: number) => `T${at}`;
+	const failure = { kind: "key-refused" as const, status: 401, model: "m", at: 7 };
+
+	it("names the reason, the pause and what to do", () => {
+		expect(providerTrouble({ breaker: { state: "open", openUntil: 9, failure }, catalogue }, "paused", time)).toBe(
+			"The gateway refuses the key (HTTP 401). AI calls to it are paused until T9. Enter a new key.",
+		);
+		expect(providerTrouble({ breaker: { state: "half-open", openUntil: null, failure }, catalogue }, "failing", time)).toBe(
+			"The gateway refuses the key (HTTP 401). Last failed call: T7. Enter a new key.",
+		);
+	});
+
+	it("says so when only the model list was refused, and nothing for a healthy one", () => {
+		const breaker = { state: "closed" as const, openUntil: null, failure: null };
+		expect(providerTrouble({ breaker, catalogue: { ...catalogue, status: "auth-failed" } }, "failing", time)).toBe(
+			"The gateway refuses the key. Enter a new key.",
+		);
+		expect(providerTrouble({ breaker, catalogue }, "active", time)).toBeNull();
 	});
 });
 
