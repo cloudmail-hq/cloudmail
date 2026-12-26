@@ -46,6 +46,7 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
+import MailboxSwitcherList from "~/components/mail/MailboxSwitcherList";
 import { useUIStore } from "~/hooks/useUIStore";
 import { useZoneStore } from "~/hooks/useZoneStore";
 import { useMailboxVisibilityStore } from "~/hooks/useMailboxVisibilityStore";
@@ -367,19 +368,7 @@ export default function MailSidebar({
 						</button>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent align="start" className="w-64">
-						{switchable.map((box) => (
-							<DropdownMenuItem
-								key={box.id}
-								className="cursor-pointer"
-								onClick={() => {
-									navigate(`/mail/${encodeURIComponent(box.id)}/inbox`);
-									onNavigate?.();
-								}}
-							>
-								<Mail size={14} />
-								<span className="truncate">{box.email}</span>
-							</DropdownMenuItem>
-						))}
+						<MailboxSwitcherList mailboxes={switchable} currentId={mailboxId} onNavigate={onNavigate} />
 						<DropdownMenuSeparator />
 						{/*
 						  Hidden mailboxes are not silently dropped from the switcher: the

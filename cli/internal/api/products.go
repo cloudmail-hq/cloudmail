@@ -186,7 +186,7 @@ type UnifiedList struct {
 }
 
 // ListUnified returns conversations across every readable mailbox, newest
-// first, capped server-side at 20 mailboxes.
+// first, capped server-side at 60 mailboxes.
 func (c *Client) ListUnified(ctx context.Context, o UnifiedOptions) (*UnifiedList, error) {
 	q := NewQuery().
 		Str("folder", o.Folder).

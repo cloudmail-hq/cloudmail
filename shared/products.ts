@@ -355,8 +355,14 @@ export function badgeLabel(name: string, max = 16): string {
 
 // ── Unified inbox ───────────────────────────────────────────────────
 
-/** Upper bound on mailboxes one unified request fans out to. */
-export const UNIFIED_MAILBOX_CAP = 20;
+/**
+ * Upper bound on mailboxes one unified request fans out to.
+ *
+ * Each costs one Durable Object call and, in the worst case, about 170
+ * characters of cursor, which travels in a URL: 60 stays well under the 16 KB
+ * Cloudflare accepts. The rest are named in `truncated`.
+ */
+export const UNIFIED_MAILBOX_CAP = 60;
 
 /** One mailbox's resume point: the last (date, id) it contributed. */
 export interface HighWaterMark {

@@ -1,26 +1,31 @@
 import { Link, useNavigate } from "react-router";
 import {
+	ChevronDown,
 	Inboxes as Layers,
-	Mail,
 	PencilCompose as PenSquare,
 	SettingsGear as Settings2,
 } from "~/components/icons/zero";
 import { composerPreloadProps } from "~/components/lazy";
-import { ModulePane } from "~/components/ModuleBar";
+import MailboxPicture, { DomainPicture } from "~/components/mail/MailboxPicture";
+import { ModulePane, ModulePaneRow } from "~/components/ModuleBar";
 import { useLastMailboxStore } from "~/hooks/useLastMailboxStore";
+import { pinnedMailboxes, useMailboxListStore } from "~/hooks/useMailboxListStore";
 import { useMailboxVisibilityStore } from "~/hooks/useMailboxVisibilityStore";
 import { useUIStore } from "~/hooks/useUIStore";
 import { useZoneStore } from "~/hooks/useZoneStore";
 import { MANAGE_MAILBOXES_PATH, mailHref, mailTarget, totalUnread } from "~/lib/app-nav";
+import { groupMailboxes, localPart, unreadIn } from "~/lib/mailbox-groups";
 import { visibleMailboxes } from "~/lib/mailbox-visibility";
 import { useMailboxes } from "~/queries/mailboxes";
-import { useInboxUnread } from "~/queries/products";
+import { useInboxUnread, useProducts } from "~/queries/products";
+import { cn } from "~/lib/utils";
 
 /**
  * Mail's pane on the pages that span mailboxes (the mailbox list, All inboxes,
- * search across inboxes): every inbox at the top, the list of mailboxes, then
- * each mailbox with its unread count. Outlook's account list at the head of the
- * folder pane, in the same 208px slot as a mailbox's own folder pane.
+ * search across inboxes): every inbox at the top, then the pinned mailboxes,
+ * then each domain with its mailboxes and their unread counts. A domain folds.
+ * Outlook's account list at the head of the folder pane, in the same 208px slot
+ * as a mailbox's own folder pane.
  *
  * Its head matches `MailSidebar`'s: an account card, then Compose, at the same
  * size and position, so moving between a mailbox and these pages changes the
@@ -36,6 +41,22 @@ export default function MailAccountsPane({ active }: { active: "all" | "manage" 
 	const { data: unreadByMailbox } = useInboxUnread();
 	const visible = visibleMailboxes(mailboxes, hidden);
 	const target = mailTarget(lastMailboxId, mailboxes);
+	const { data: products } = useProducts();
+	const { pinnedIds, folded, toggleFold } = useMailboxListStore();
+	const groups = groupMailboxes(visible, products);
+	const groupOf = new Map(groups.flatMap((g) => g.mailboxes.map((m) => [m.id, g] as const)));
+	const pinned = pinnedMailboxes(visible, pinnedIds);
+
+	const row = (m: { id: string; email: string }, label: string) => (
+		<li key={m.id}>
+			<ModulePaneRow
+				link={{ label, to: `/mail/${encodeURIComponent(m.id)}/inbox`, count: unreadIn([m], unreadByMailbox) }}
+				title={m.email}
+				picture={<MailboxPicture email={m.email} color={groupOf.get(m.id)?.color ?? "#4F46E5"} size="sm" />}
+				className="pl-2"
+			/>
+		</li>
+	);
 
 	const header = (
 		<>
@@ -47,6 +68,7 @@ export default function MailAccountsPane({ active }: { active: "all" | "manage" 
 						<span className="block truncate text-xs font-semibold text-text-primary">All mailboxes</span>
 						<span className="block truncate text-[11px] font-light text-text-tertiary">
 							{visible.length} mailbox{visible.length === 1 ? "" : "es"}
+							{groups.length === 1 ? ` on ${groups[0].domain}` : groups.length > 1 ? `, ${groups.length} domains` : ""}
 						</span>
 					</span>
 				</div>
@@ -84,18 +106,52 @@ export default function MailAccountsPane({ active }: { active: "all" | "manage" 
 					count: totalUnread(unreadByMailbox, hidden),
 					active: active === "all",
 				},
-				...visible.map((m) => ({
-					id: m.id,
-					label: m.email,
-					to: `/mail/${encodeURIComponent(m.id)}/inbox`,
-					icon: Mail,
-					count: unreadByMailbox?.[m.id.toLowerCase()] ?? 0,
-				})),
 			]}
 			footer={
 				<ModulePaneFooterLink />
 			}
-		/>
+		>
+			{pinned.length > 0 && (
+				<>
+					<p className="px-2.5 pb-1 pt-3 text-xs font-medium text-text-tertiary">Pinned</p>
+					{/* With the domain's name: a pin has no heading above it to say which "support" it is. */}
+					<ul className="space-y-0.5">
+						{pinned.map((m) => row(m, groups.length > 1 ? `${localPart(m.email)} · ${groupOf.get(m.id)?.title}` : localPart(m.email)))}
+					</ul>
+				</>
+			)}
+			{groups.map((group) => {
+				// One domain is not a group: nothing to fold or tell apart.
+				const only = groups.length === 1;
+				const open = only || !folded.pane.includes(group.domain);
+				const unread = unreadIn(group.mailboxes, unreadByMailbox);
+				return (
+					<div key={group.domain} className="pt-2">
+						{!only && (
+							<button
+								type="button"
+								onClick={() => toggleFold("pane", group.domain)}
+								aria-expanded={open}
+								title={group.domain}
+								className="flex h-8 w-full items-center gap-2.5 rounded-[6px] pl-2 pr-1 text-left text-[13px] font-semibold text-text-primary hover:bg-bg-muted"
+							>
+								<DomainPicture group={group} className="h-5 w-5 rounded-[6px] text-[11px]" />
+								<span className="min-w-0 flex-1 truncate">{group.title}</span>
+								{/* Open, each mailbox shows its own count; the sum is for a folded one. */}
+								{!open && unread > 0 && (
+									<span className="shrink-0 text-xs tabular-nums">
+										{unread > 999 ? "999+" : unread}
+										<span className="sr-only"> unread</span>
+									</span>
+								)}
+								<ChevronDown size={13} className={cn("shrink-0 text-text-tertiary", !open && "-rotate-90")} aria-hidden />
+							</button>
+						)}
+						{open && <ul className="space-y-0.5">{group.mailboxes.map((m) => row(m, localPart(m.email)))}</ul>}
+					</div>
+				);
+			})}
+		</ModulePane>
 	);
 }
 

@@ -1,0 +1,173 @@
+/**
+ * Mailboxes grouped by domain, for the Mailboxes page, Mail's pane and the
+ * mailbox switcher.
+ *
+ * One flat list of addresses works for a handful. With two dozen mailboxes on
+ * six domains every row starts with the same few words ("support", "hello"),
+ * and a narrow pane cuts off the domain, the only part that tells them apart.
+ * Grouped, the domain is the heading and the row is the short name.
+ *
+ * Pure functions, so the rules have tests without a render.
+ */
+
+import { badgeColor, defaultProductName, domainOfAddress, resolveProduct, type ProductLike } from "shared/products";
+
+/** From this many mailboxes on, lists get a search box and the page its domain buttons. */
+export const MAILBOX_SEARCH_FROM = 9;
+
+interface MailboxLike {
+	id: string;
+	email: string;
+}
+
+/** What a domain borrows from its product (Settings → Products). */
+export interface GroupProduct extends ProductLike {
+	name: string;
+	displayName?: string | null;
+	accentColor?: string | null;
+	logoUrl?: string | null;
+}
+
+export interface MailboxGroup<T extends MailboxLike = MailboxLike> {
+	domain: string;
+	/** The product's name, else one made from the domain. */
+	title: string;
+	/** Hex. No two groups share one while the palette lasts, unless an admin chose it. */
+	color: string;
+	logoUrl: string | null;
+	mailboxes: T[];
+}
+
+/** The part before the `@`: what is left to say once the domain is a heading. */
+export function localPart(email: string): string {
+	const at = email.lastIndexOf("@");
+	return at > 0 ? email.slice(0, at) : email;
+}
+
+/** Each row is one hue: its second shade is used only when every hue is taken. */
+const HUES = [
+	["#4F46E5", "#7C3AED"],
+	["#C2410C", "#B45309"],
+	["#15803D"],
+	["#0369A1"],
+	["#BE185D"],
+	["#0F766E"],
+] as const;
+
+const hueOf = (color: string) => HUES.find((shades) => shades.some((s) => s === color)) ?? null;
+
+/** `wanted` when nothing like it is taken, else the first colour that stands apart from the others. */
+function freeColor(wanted: string, used: ReadonlySet<string>): string {
+	const hueTaken = (color: string) => (hueOf(color) ?? [color]).some((s) => used.has(s));
+	if (!hueTaken(wanted)) return wanted;
+	const colors = HUES.flat();
+	return colors.find((c) => !hueTaken(c)) ?? colors.find((c) => !used.has(c)) ?? wanted;
+}
+
+/**
+ * One group per domain, sorted by title; mailboxes keep the order they came in.
+ *
+ * An accent chosen in Settings → Products always wins. Without one, the colour
+ * is the badge colour of the product, moved to a free one when another domain
+ * already has that hue: colour is there to tell domains apart.
+ */
+export function groupMailboxes<T extends MailboxLike>(
+	mailboxes: readonly T[],
+	products: readonly GroupProduct[] = [],
+): MailboxGroup<T>[] {
+	const byDomain = new Map<string, T[]>();
+	for (const box of mailboxes) {
+		const domain = domainOfAddress(box.email);
+		const list = byDomain.get(domain);
+		if (list) list.push(box);
+		else byDomain.set(domain, [box]);
+	}
+
+	const found = [...byDomain.entries()]
+		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+		.map(([domain, boxes]) => ({
+			domain,
+			boxes,
+			// By the domain itself, not a mailbox: an alias claimed by another
+			// product must not rename the whole domain.
+			product: resolveProduct(products, `x@${domain}`),
+		}));
+
+	const used = new Set(found.flatMap((g) => (g.product?.accentColor ? [g.product.accentColor.toUpperCase()] : [])));
+	return found
+		.map(({ domain, boxes, product }) => {
+			let color = badgeColor({ id: product?.id ?? domain, accentColor: product?.accentColor });
+			if (!product?.accentColor) {
+				color = freeColor(color, used);
+				used.add(color);
+			}
+			return {
+				domain,
+				title: product?.displayName?.trim() || product?.name || defaultProductName(domain),
+				color,
+				logoUrl: product?.logoUrl ?? null,
+				mailboxes: boxes,
+			};
+		})
+		.sort((a, b) => a.title.localeCompare(b.title) || a.domain.localeCompare(b.domain));
+}
+
+/**
+ * Keep what matches a search. Every word has to appear in the address or the
+ * domain's title, in any order, so "support sell" finds support@sellphotos.
+ * Groups left empty are dropped.
+ */
+export function filterGroups<T extends MailboxLike>(groups: readonly MailboxGroup<T>[], query: string): MailboxGroup<T>[] {
+	const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+	if (words.length === 0) return [...groups];
+	return groups.flatMap((group) => {
+		const mailboxes = group.mailboxes.filter((box) => {
+			const text = `${box.email} ${group.title}`.toLowerCase();
+			return words.every((w) => text.includes(w));
+		});
+		return mailboxes.length ? [{ ...group, mailboxes }] : [];
+	});
+}
+
+/** Unread mail over some mailboxes. */
+export function unreadIn(mailboxes: readonly MailboxLike[], unread: Record<string, number> | undefined): number {
+	return mailboxes.reduce((sum, m) => sum + (unread?.[m.id.toLowerCase()] ?? 0), 0);
+}
+
+export type MailboxRole =
+	| "support" | "hello" | "ops" | "tech" | "team" | "people" | "billing" | "sales"
+	| "marketing" | "security" | "legal" | "updates" | "test" | "bot" | "shop";
+
+const ROLE_WORDS: Record<MailboxRole, readonly string[]> = {
+	support: ["support", "help", "helpdesk", "service", "care"],
+	hello: ["hello", "hi", "hey", "info", "contact", "enquiries", "inquiries", "office", "mail"],
+	ops: ["devops", "ops", "infra", "alerts", "monitoring", "admin", "postmaster", "hostmaster", "webmaster", "root"],
+	tech: ["tech", "dev", "developer", "developers", "engineering", "it"],
+	team: ["team", "everyone", "all", "staff", "community"],
+	people: ["hr", "jobs", "careers", "recruiting", "talent"],
+	billing: ["billing", "accounts", "accounting", "finance", "invoices", "invoice", "payments", "payroll"],
+	sales: ["sales", "deals", "leads"],
+	marketing: ["marketing", "press", "media", "partners", "ads", "pr"],
+	security: ["security", "abuse"],
+	legal: ["legal", "privacy", "compliance", "dmca"],
+	updates: ["updates", "news", "newsletter", "noreply", "no-reply", "donotreply", "notifications"],
+	test: ["test", "testing", "qa", "staging", "demo", "sandbox"],
+	bot: ["bot", "agent", "ai", "automation"],
+	shop: ["orders", "order", "shop", "store", "returns", "shipping"],
+};
+
+const ROLE_OF = new Map<string, MailboxRole>(
+	(Object.keys(ROLE_WORDS) as MailboxRole[]).flatMap((role) => ROLE_WORDS[role].map((w) => [w, role] as const)),
+);
+
+/**
+ * What a mailbox is for, read from its address, or null for a person's.
+ *
+ * The whole local part first, then its last and first word, so
+ * `claude-agent@` is a bot and `support-eu@` is support.
+ */
+export function mailboxRole(email: string): MailboxRole | null {
+	const local = localPart(email).toLowerCase().replace(/\+.*$/, "");
+	const words = local.split(/[._-]+/).filter(Boolean);
+	return ROLE_OF.get(local) ?? ROLE_OF.get(words[words.length - 1] ?? "") ?? ROLE_OF.get(words[0] ?? "") ?? null;
+}

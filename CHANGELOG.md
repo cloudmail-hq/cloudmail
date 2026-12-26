@@ -28,6 +28,20 @@ a change to what a licence covers.
 
 ## Unreleased
 
+### Added
+
+- **Mailboxes are grouped by domain.** The Mailboxes page shows a section for each
+  domain, with the logo and name from Settings → Products, its unread total, and a
+  tile for each mailbox. A tile's icon shows what the address is for, such as
+  support, billing or a person. Sections fold. With nine or more mailboxes there
+  is also a search box, and buttons to show one domain.
+- **Pin the mailboxes you use most.** The menu on a tile keeps a mailbox at the top
+  of the page, the side pane and the mailbox switcher. Hiding a mailbox moved into
+  the same menu. Pins and folded domains are kept in your browser.
+- The side pane and the mailbox switcher are grouped the same way, so a long
+  address no longer hides which domain it is on. The switcher has a search box and
+  shows unread mail.
+
 ### Changed
 
 - The library that checks requests and settings (zod) is updated to version 4.
@@ -43,6 +57,12 @@ a change to what a licence covers.
 - The log no longer reports dropped `message.received` events as an error when
   nothing listens for them. It now warns when events wait longer than an hour
   although a webhook or the event stream is on.
+
+### Fixed
+
+- **All inboxes and the unread total left out mailboxes after the first 20.** The
+  total now counts every mailbox. All inboxes shows up to 60 at once, and still
+  says when some are left out.
 
 ## 1.35.0 - 2026-12-26
 
