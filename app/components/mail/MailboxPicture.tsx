@@ -76,6 +76,7 @@ export const MAILBOX_ICON_SET: Record<MailboxIcon, { icon: React.ElementType; la
 const SIZES = {
 	xl: "h-16 w-16 rounded-[16px] text-2xl [&>svg]:h-7 [&>svg]:w-7",
 	lg: "h-11 w-11 rounded-[12px] text-lg [&>svg]:h-5 [&>svg]:w-5",
+	md: "h-7 w-7 rounded-[8px] text-sm [&>svg]:h-4 [&>svg]:w-4",
 	sm: "h-5 w-5 rounded-[6px] text-[11px] [&>svg]:h-3 [&>svg]:w-3",
 } as const;
 

@@ -35,6 +35,8 @@ import { searchHref, searchScope } from "~/lib/app-nav";
 import { cn } from "~/lib/utils";
 import { useFolders } from "~/queries/folders";
 import { useLabels } from "~/queries/labels";
+import MailboxPicture from "~/components/mail/MailboxPicture";
+import { useMailboxPictures } from "~/hooks/useMailboxPictures";
 import { useMailboxes } from "~/queries/mailboxes";
 import { useCurrentUser, usePeople } from "~/queries/people";
 import { useTemplates } from "~/queries/templates";
@@ -166,6 +168,7 @@ export default function CommandPalette() {
 	// palette usually costs nothing; people are fetched as the user types.
 	const { data: me } = useCurrentUser();
 	const { data: mailboxes = [] } = useMailboxes();
+	const pictured = useMailboxPictures();
 	const { data: folders = [] } = useFolders(isOpen ? mailboxId : undefined);
 	const { data: labels = [] } = useLabels(isOpen ? mailboxId : undefined);
 	const { data: templates = [] } = useTemplates();
@@ -483,6 +486,10 @@ export default function CommandPalette() {
 												isActive ? "bg-accent-subtle shadow-[inset_3px_0_0_var(--color-accent)]" : "",
 											)}
 										>
+											{(() => {
+												const found = item.mailboxId ? pictured(item.mailboxId) : undefined;
+												return found && <MailboxPicture mailbox={found.mailbox} color={found.group.color} size="md" />;
+											})()}
 											<span className="min-w-0 flex-1">
 												<span
 													className={cn(

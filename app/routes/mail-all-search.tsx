@@ -14,7 +14,8 @@ import { MailEmpty } from "~/components/mail/MailEmpty";
 import DashboardLayout from "~/components/DashboardLayout";
 import AskAnswerPanel from "~/components/mail/AskAnswerPanel";
 import MailAccountsPane from "~/components/mail/MailAccountsPane";
-import ProductBadge from "~/components/mail/ProductBadge";
+import MailboxTag from "~/components/mail/MailboxTag";
+import { useMailboxPictures } from "~/hooks/useMailboxPictures";
 import { PageContainer, PageHeader } from "~/components/ui/page";
 import SenderAvatar from "~/components/mail/SenderAvatar";
 import { senderDisplayName } from "~/lib/sender-display";
@@ -46,6 +47,7 @@ export default function AllInboxesSearchPage() {
 	const navigate = useNavigate();
 	const query = (searchParams.get("q") ?? "").trim();
 	const asking = searchParams.get("ask") === "1" && query.length > 0;
+	const pictured = useMailboxPictures();
 	const search = useSearchAllMailboxes(query);
 	const { data: products = [] } = useProducts();
 	const data = search.data;
@@ -135,15 +137,13 @@ export default function AllInboxesSearchPage() {
 													<span className={cn("truncate text-sm", unread ? "font-semibold text-text-primary" : "text-text-secondary")}>
 														{senderDisplayName(row.sender ?? "", row.sender_name)}
 													</span>
-{product && <ProductBadge product={product} />}
+													<MailboxTag found={pictured(row.mailboxId)} product={product} />
 													<span className="ml-auto shrink-0 text-xs text-text-tertiary">{formatListDate(row.date ?? "")}</span>
 												</span>
 												<span className={cn("block truncate text-[13px] text-text-primary", unread && "font-semibold")}>
 													{row.subject || "(no subject)"}
 												</span>
 												<span className="block truncate text-xs text-text-tertiary">
-													<span className="font-medium text-text-secondary">{row.mailboxId}</span>
-													{" · "}
 													{redactSecrets(plainSnippet(row.snippet))}
 												</span>
 											</span>
