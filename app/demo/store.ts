@@ -13,6 +13,7 @@
  */
 
 import { includesEverywhere, parseSearchQuery, type SearchNode } from "../../shared/search-query";
+import { shiftDates, shiftDatesIn, textShiftDays } from "./text-dates";
 import { revive } from "./time";
 
 export type Row = Record<string, any>;
@@ -102,11 +103,14 @@ export class DemoStore {
 	readonly owner: string;
 	readonly order: string[];
 	readonly fixed: Record<string, any>;
+	/** Days the dates written in the mail are moved by, so they read as current. */
+	private readonly textShift: number;
 	private boxes = new Map<string, Box>();
 	private text = new Map<string, string>();
 
 	constructor(snapshot: DemoSnapshot, private clock: () => number = Date.now) {
-		const data = revive<DemoSnapshot>(snapshot, clock());
+		this.textShift = textShiftDays(clock());
+		const data = shiftDatesIn(revive<DemoSnapshot>(snapshot, clock()), this.textShift);
 		this.owner = data.owner;
 		this.order = data.mailboxOrder;
 		this.fixed = data.fixed;
@@ -132,6 +136,11 @@ export class DemoStore {
 				version: 1,
 			});
 		}
+	}
+
+	/** Text written beside the seeded mail (ai.ts), with its dates moved the same way. */
+	dated(text: string): string {
+		return shiftDates(text, this.textShift);
 	}
 
 	now(): string {

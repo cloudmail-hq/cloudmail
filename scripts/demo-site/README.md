@@ -12,9 +12,11 @@ That builds the demo into `build-demo/client` and serves it on http://127.0.0.1:
 
 - No sign-in. The page opens in the inbox of Maya Okafor at Northwind, a fictional software company, with four more mailboxes to switch to.
 - Reading, search, star, read and unread, archive, move, labels, snooze, delete, drafts and attachments all work. They change data held in memory, so a reload puts everything back.
+- Calendar and Contacts work: the week on screen is always a working week, events and contacts can be added, changed and deleted, and an invitation in the inbox can be accepted. Declining it, or inviting someone, would send mail, so those answer that sending is off.
+- Rules can be read, changed and tried on the mail in the mailbox.
 - AI features show stored results and call no model: thread summaries, the Today brief, "Ask your inbox", and the agent panel.
 - Sending is off. Send, scheduled send, send now, reply and forward by API, approving a held message and enrolling in a sequence all answer "Sending is turned off in the demo."
-- Settings that reach outside a mailbox are read-only: Cloudflare, domains, accounts and invitations, passwords, two-factor, passkeys, API tokens, licence, webhooks, exports and account deletion.
+- Settings that reach outside a mailbox are read-only: Cloudflare, domains, accounts and invitations, passwords, two-factor, passkeys, API tokens, licence, webhooks, integrations, exports and account deletion.
 - A strip at the top says "This is a demo. Nothing is saved." and links to trycloudmail.com and its pricing page.
 
 ## How it works
@@ -28,6 +30,10 @@ That builds the demo into `build-demo/client` and serves it on http://127.0.0.1:
 | `app/demo/backend.ts` | The request router: mail goes to the store, sending is refused, protected settings are read-only |
 | `app/demo/store.ts` | The mail in memory, with the list, thread, count and search rules of the real mailbox |
 | `app/demo/ai.ts` | Stored summaries, the brief, Ask answers and the agent's replies |
+| `app/demo/calendar.ts`, `calendar-seed.ts` | Calendars, events, contacts and invitations, with the product's own iCalendar and vCard code |
+| `app/demo/rules.ts` | Trying rules on the mail, with the product's own rule engine |
+| `app/demo/settings-seed.ts` | What the settings pages show beyond the recording: rules, integrations, webhooks, teammates |
+| `app/demo/text-dates.ts` | Moves the dates written in the mail, so they stay current |
 | `app/demo/files.ts` | Attachment files and sender faces, made in the page |
 | `app/demo/storage-script.ts` | Makes `localStorage` and `sessionStorage` in-memory before anything reads them |
 | `app/demo/data/snapshot.json` | The recorded starting data |
@@ -60,6 +66,10 @@ node scripts/demo-site/snapshot.mjs
 ```
 
 The recorder reads a local instance only. It stores dates as offsets, so the newest mail is always a few hours old, and it replaces the recording machine's addresses and user agents with neutral values. Every person and company is fictional and every address is on a `.example` domain; `test/demo-site.test.ts` fails if that stops being true.
+
+Dates written in the mail ("before December 12") are moved by whole weeks when the page opens, counted from the day in `app/demo/text-dates.ts`. Set that day when you rewrite the seed.
+
+A new page or API route needs an answer in `app/demo/backend.ts`; without one the demo says "Not available in the demo."
 
 Summaries for conversations, Ask answers and the agent's stored conversation are written by hand in `app/demo/ai.ts`. Keep them in step with the seed.
 
