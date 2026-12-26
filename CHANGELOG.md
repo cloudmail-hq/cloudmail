@@ -41,7 +41,9 @@ a change to what a licence covers.
 - **Choose a picture for each mailbox.** "Picture and name" in a tile's menu, or
   Mailbox settings → Identity, sets an icon, one or two letters, an emoji or your
   own picture, with a colour and an internal name. Everyone with the mailbox sees
-  them; the people you email never do. It needs permission to manage the mailbox.
+  them; the people you email never do. The picture also shows in All inboxes and
+  its search, where it says which mailbox a message is in, and in ⌘K, Calendar,
+  Contacts and the From field. It needs permission to manage the mailbox.
   The API has `PUT /api/v1/mailboxes/{mailboxId}/look`.
 - The side pane and the mailbox switcher are grouped the same way, so a long
   address no longer hides which domain it is on. The switcher has a search box and

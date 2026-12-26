@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { filterGroups, groupMailboxes, localPart, mailboxRole, unreadIn } from "~/lib/mailbox-groups";
+import { filterGroups, groupMailboxes, localPart, mailboxRole, pickGroups, unreadIn } from "~/lib/mailbox-groups";
 import { pinnedMailboxes } from "~/hooks/useMailboxListStore";
 import { collectUnread } from "~/queries/products";
 
@@ -45,6 +45,19 @@ describe("groupMailboxes", () => {
 	it("still groups when there are more domains than colours", () => {
 		const many = Array.from({ length: 30 }, (_, i) => box(`a@d${i}.example`));
 		expect(groupMailboxes(many).every((g) => /^#[0-9a-f]{6}$/i.test(g.color))).toBe(true);
+	});
+});
+
+describe("pickGroups", () => {
+	it("keeps each domain's colour and label when only some mailboxes are listed", () => {
+		const shared = product("p", ["acme.example", "zeta.example"], { displayName: "Acme" });
+		const all = groupMailboxes(boxes, [shared]);
+		const zeta = all.find((g) => g.domain === "zeta.example")!;
+		const [picked, ...rest] = pickGroups(all, [boxes[2]]);
+		expect(rest).toEqual([]);
+		expect(picked).toEqual({ ...zeta, mailboxes: [boxes[2]] });
+		// Grouped by itself it would take the first domain's colour.
+		expect(groupMailboxes([boxes[2]], [shared])[0].color).not.toBe(zeta.color);
 	});
 });
 

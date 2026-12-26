@@ -14,11 +14,12 @@ import { useMailboxVisibilityStore } from "~/hooks/useMailboxVisibilityStore";
 import { useUIStore } from "~/hooks/useUIStore";
 import { useZoneStore } from "~/hooks/useZoneStore";
 import { MANAGE_MAILBOXES_PATH, mailHref, mailTarget, totalUnread } from "~/lib/app-nav";
-import { groupMailboxes, mailboxName, unreadIn } from "~/lib/mailbox-groups";
+import { useMailboxGroups } from "~/hooks/useMailboxPictures";
+import { mailboxName, unreadIn } from "~/lib/mailbox-groups";
 import { visibleMailboxes } from "~/lib/mailbox-visibility";
 import { useMailboxes } from "~/queries/mailboxes";
 import type { Mailbox } from "~/types";
-import { useInboxUnread, useProducts } from "~/queries/products";
+import { useInboxUnread } from "~/queries/products";
 import { cn } from "~/lib/utils";
 
 /**
@@ -42,9 +43,8 @@ export default function MailAccountsPane({ active }: { active: "all" | "manage" 
 	const { data: unreadByMailbox } = useInboxUnread();
 	const visible = visibleMailboxes(mailboxes, hidden);
 	const target = mailTarget(lastMailboxId, mailboxes);
-	const { data: products } = useProducts();
 	const { pinnedIds, folded, toggleFold } = useMailboxListStore();
-	const groups = groupMailboxes(visible, products);
+	const groups = useMailboxGroups(visible);
 	const groupOf = new Map(groups.flatMap((g) => g.mailboxes.map((m) => [m.id, g] as const)));
 	const pinned = pinnedMailboxes(visible, pinnedIds);
 

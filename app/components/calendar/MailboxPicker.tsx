@@ -7,6 +7,8 @@
 import { useSearchParams } from "react-router";
 import { useLastMailboxStore } from "~/hooks/useLastMailboxStore";
 import { mailTarget } from "~/lib/app-nav";
+import MailboxPicture from "~/components/mail/MailboxPicture";
+import { useMailboxPictures } from "~/hooks/useMailboxPictures";
 import { useMailboxes } from "~/queries/mailboxes";
 
 export function usePageMailbox(): { mailboxId: string | null; mailboxes: { id: string; email: string }[]; setMailbox: (id: string) => void; loading: boolean } {
@@ -33,10 +35,17 @@ export default function MailboxPicker({
 	mailboxes: { id: string; email: string }[];
 	onChange: (id: string) => void;
 }) {
+	const pictured = useMailboxPictures();
 	if (mailboxes.length < 2 || !mailboxId) return null;
+	const chosen = pictured(mailboxId);
+	const optionLabel = (m: { id: string; email: string }) => {
+		const name = pictured(m.id)?.mailbox.look?.name;
+		return name ? `${name} (${m.email})` : m.email;
+	};
 	return (
 		<label className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
 			<span className="sr-only">Mailbox</span>
+			{chosen && <MailboxPicture mailbox={chosen.mailbox} color={chosen.group.color} size="md" />}
 			<select
 				className="h-8 max-w-[220px] truncate rounded-[6px] border border-border bg-card px-2 text-xs text-text-primary"
 				value={mailboxId}
@@ -44,7 +53,7 @@ export default function MailboxPicker({
 			>
 				{mailboxes.map((m) => (
 					<option key={m.id} value={m.id}>
-						{m.email}
+						{optionLabel(m)}
 					</option>
 				))}
 			</select>

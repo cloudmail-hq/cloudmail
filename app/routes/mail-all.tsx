@@ -16,7 +16,8 @@ import { MailEmpty } from "~/components/mail/MailEmpty";
 import DashboardLayout from "~/components/DashboardLayout";
 import { ModuleBar } from "~/components/ModuleBar";
 import MailAccountsPane from "~/components/mail/MailAccountsPane";
-import ProductBadge from "~/components/mail/ProductBadge";
+import MailboxTag from "~/components/mail/MailboxTag";
+import { useMailboxPictures, useProductColor } from "~/hooks/useMailboxPictures";
 import { PageContainer } from "~/components/ui/page";
 import { productKeys, useProducts, useUnifiedInbox } from "~/queries/products";
 import api from "~/services/api";
@@ -27,7 +28,6 @@ import { announce, showToast } from "~/lib/toast";
 import { cn, getSnippetText } from "~/lib/utils";
 import { formatListDate } from "shared/dates";
 import { Folders, getFolderDisplayName } from "shared/folders";
-import { badgeColor } from "shared/products";
 import { redactSecrets } from "shared/redact-secrets";
 
 const PAGE_SIZE = 30;
@@ -58,6 +58,8 @@ export default function AllInboxesPage() {
 
 	const { data: products = [] } = useProducts();
 	const inbox = useUnifiedInbox(params);
+	const pictured = useMailboxPictures();
+	const productColor = useProductColor();
 	const pages = inbox.data?.pages ?? [];
 	const rows = pages.flatMap((p) => p.emails);
 	const first = pages[0];
@@ -175,7 +177,7 @@ export default function AllInboxesPage() {
 									on ? "border-text-primary bg-bg-muted text-text-primary" : "border-border bg-card text-text-secondary hover:bg-bg-muted",
 								)}
 							>
-								<span aria-hidden className="h-2 w-2 rounded-full" style={{ backgroundColor: badgeColor(p) }} />
+								<span aria-hidden className="h-2 w-2 rounded-full" style={{ backgroundColor: productColor(p) }} />
 								{p.displayName || p.name}
 							</button>
 						);
@@ -265,14 +267,13 @@ export default function AllInboxesPage() {
 															{row.thread_count}
 														</span>
 													)}
-													{row.product && <ProductBadge product={row.product} />}
+													<MailboxTag mailboxId={row.mailboxId} found={pictured(row.mailboxId)} product={row.product} />
 													<span className="ml-auto shrink-0 text-xs text-text-tertiary">{formatListDate(row.date)}</span>
 												</span>
 												<span className={cn("block truncate text-[13px]", unreadRow ? "font-semibold text-text-primary" : "text-text-primary")}>
 													{row.subject || "(no subject)"}
 												</span>
 												<span className="block truncate text-xs text-text-tertiary">
-													<span className="sr-only">To {row.mailboxId}. </span>
 													{snippet}
 												</span>
 											</span>

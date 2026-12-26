@@ -8,6 +8,8 @@
 
 import { useMemo } from "react";
 import { cn } from "~/lib/utils";
+import MailboxPicture from "~/components/mail/MailboxPicture";
+import { useMailboxPictures } from "~/hooks/useMailboxPictures";
 import RecipientInput from "~/components/mail/RecipientInput";
 import { ComposeMetaRow } from "~/components/mail/ComposeWindow";
 
@@ -112,6 +114,9 @@ export default function ComposeEnvelope({
 	autoFocusTo,
 	mailboxId,
 }: ComposeEnvelopeProps) {
+	// The picture only, never the internal name: this row shows what recipients see.
+	const from = useMailboxPictures()(mailboxId);
+	const picture = from && <MailboxPicture mailbox={from.mailbox} color={from.group.color} size="sm" />;
 	// Stable callbacks: RecipientInput reports its pending token from an effect,
 	// so a fresh function each render would loop.
 	const pendingHandlers = useMemo(
@@ -127,12 +132,14 @@ export default function ComposeEnvelope({
 		<div className="shrink-0 border-b border-border bg-card">
 			{fromOptions.length > 1 && onFromChange ? (
 				<ComposeMetaRow label="From" htmlFor="compose-from">
+					<span className="flex items-center gap-2">
+					{picture}
 					<select
 						id="compose-from"
 						value={fromEmail}
 						disabled={disabled}
 						onChange={(e) => onFromChange(e.target.value)}
-						className="min-h-11 w-full truncate bg-transparent py-2 text-sm text-text-primary outline-none sm:min-h-0"
+						className="min-h-11 w-full min-w-0 truncate bg-transparent py-2 text-sm text-text-primary outline-none sm:min-h-0"
 					>
 						{fromOptions.map((address) => {
 							const name = fromNameOf ? fromNameOf(address) : fromName;
@@ -143,11 +150,13 @@ export default function ComposeEnvelope({
 							);
 						})}
 					</select>
+					</span>
 				</ComposeMetaRow>
 			) : (
 				<ComposeMetaRow label="From">
-					<span className="block truncate py-2 text-sm text-text-secondary">
-						{fromLabel}
+					<span className="flex items-center gap-2 py-2 text-sm text-text-secondary">
+						{picture}
+						<span className="min-w-0 truncate">{fromLabel}</span>
 					</span>
 				</ComposeMetaRow>
 			)}
