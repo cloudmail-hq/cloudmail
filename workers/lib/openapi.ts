@@ -169,8 +169,11 @@ const loose = (properties: Record<string, SchemaObject> = {}, description?: stri
 	properties,
 	additionalProperties: true,
 });
+/** An enum needs null in its list as well: `type` and `enum` both have to accept it. */
 const nullable = (s: SchemaObject): SchemaObject =>
-	typeof s.type === "string" ? { ...s, type: [s.type, "null"] } : { anyOf: [s, { type: "null" }] };
+	typeof s.type === "string"
+		? { ...s, type: [s.type, "null"], ...(s.enum ? { enum: [...s.enum, null] } : {}) }
+		: { anyOf: [s, { type: "null" }] };
 const strEnum = (values: readonly string[], extra: SchemaObject = {}): SchemaObject =>
 	str({ enum: [...values], ...extra });
 

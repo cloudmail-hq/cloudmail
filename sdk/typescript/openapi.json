@@ -267,7 +267,8 @@
 											],
 											"enum": [
 												"user",
-												"service"
+												"service",
+												null
 											]
 										},
 										"authMode": {
@@ -4033,7 +4034,8 @@
 											"phone",
 											"flag",
 											"lightbulb",
-											"graduation"
+											"graduation",
+											null
 										]
 									},
 									"text": {
@@ -5504,7 +5506,8 @@
 										],
 										"enum": [
 											"high",
-											"low"
+											"low",
+											null
 										]
 									}
 								},
@@ -24274,7 +24277,8 @@
 						],
 						"enum": [
 							"env",
-							"connection"
+							"connection",
+							null
 						],
 						"description": "env: the CF_API_TOKEN secret, which always wins."
 					},
@@ -24297,7 +24301,8 @@
 						],
 						"enum": [
 							"user",
-							"account"
+							"account",
+							null
 						]
 					},
 					"last4": {
@@ -24449,7 +24454,8 @@
 						],
 						"enum": [
 							"solo",
-							"unlimited"
+							"unlimited",
+							null
 						],
 						"description": "Solo covers one mail domain; Unlimited every domain. A licence from before plans reads as unlimited."
 					},
@@ -25407,7 +25413,8 @@
 						],
 						"enum": [
 							"high",
-							"low"
+							"low",
+							null
 						]
 					},
 					"snoozed_until": {
@@ -25426,7 +25433,8 @@
 							"sent",
 							"delivered",
 							"failed",
-							"bounced"
+							"bounced",
+							null
 						]
 					},
 					"opened_at": {
@@ -26777,7 +26785,8 @@
 						"enum": [
 							"local",
 							"cloudflare",
-							"local+cloudflare"
+							"local+cloudflare",
+							null
 						]
 					},
 					"provider_status": {
@@ -27456,7 +27465,8 @@
 							"phone",
 							"flag",
 							"lightbulb",
-							"graduation"
+							"graduation",
+							null
 						]
 					},
 					"text": {
@@ -27763,7 +27773,8 @@
 							"user",
 							"rule",
 							"heuristic",
-							"ai"
+							"ai",
+							null
 						],
 						"description": "Who applied it; null means a person."
 					}
@@ -27949,7 +27960,8 @@
 							"notification",
 							"billing",
 							"spam",
-							"other"
+							"other",
+							null
 						]
 					},
 					"sender_confidence": {
@@ -27960,7 +27972,8 @@
 						"enum": [
 							"high",
 							"medium",
-							"low"
+							"low",
+							null
 						]
 					},
 					"verdict": {
@@ -29427,7 +29440,8 @@
 						],
 						"enum": [
 							"requester",
-							"reviewer"
+							"reviewer",
+							null
 						],
 						"description": "requester: the agent revised its own send; reviewer: a person edited it."
 					},
@@ -29745,7 +29759,8 @@
 						"enum": [
 							"small",
 							"mid",
-							"strong"
+							"strong",
+							null
 						]
 					},
 					"custom": {
@@ -30318,7 +30333,8 @@
 										"embeddings",
 										"ask_answer",
 										"daily_brief",
-										"compose_assist"
+										"compose_assist",
+										null
 									]
 								},
 								"text": {

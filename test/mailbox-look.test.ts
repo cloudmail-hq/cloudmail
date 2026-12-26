@@ -149,7 +149,7 @@ describe("/api/v1/mailboxes/:id/look", () => {
 			MAILBOX: { idFromName: (n: string) => n, get: () => ({}) },
 		}) as never;
 
-	const call = async (who: string, method: string, path: string, body?: unknown) => {
+	const call = async (who: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
 		const outer = new Hono();
 		outer.use("*", async (c, next) => {
 			(c as any).set("accessIdentity", { kind: "user", id: who, subject: "s" });
@@ -159,8 +159,8 @@ describe("/api/v1/mailboxes/:id/look", () => {
 		const res = await outer.fetch(
 			new Request(`https://mail.example.com${path}`, {
 				method,
-				headers: { "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" },
-				body: body === undefined ? undefined : JSON.stringify(body),
+				headers: { "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json", ...headers },
+				body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
 			}),
 			env(),
 			{ waitUntil: (p: Promise<unknown>) => void waits.push(p), passThroughOnException: () => undefined, props: {} } as never,
@@ -207,19 +207,22 @@ describe("/api/v1/mailboxes/:id/look", () => {
 		const res = await call(VIEWER, "GET", first.look.imageUrl);
 		expect(res.status).toBe(200);
 		expect(res.headers.get("Content-Type")).toBe("image/png");
-		expect(res.headers.get("Cache-Control")).toContain("immutable");
+		expect(res.headers.get("Cache-Control")).toBe("private, no-cache");
+		const again = await call(VIEWER, "GET", first.look.imageUrl, undefined, { "If-None-Match": res.headers.get("ETag")! });
+		expect(again.status).toBe(304);
+		// The browser asks again each time, so losing access takes effect at once.
+		objects.delete(`access/users/${VIEWER}.json`);
+		expect((await call(VIEWER, "GET", first.look.imageUrl, undefined, { "If-None-Match": res.headers.get("ETag")! })).status).toBe(403);
 
 		const second = (await (await call(ADMIN, "PUT", `${look}/image`, { content: b64(PNG) })).json()) as any;
 		expect(second.look.imageUrl).not.toBe(first.look.imageUrl);
 		expect(pictures()).toHaveLength(1);
-		// The old URL shows today's picture, so it must not be stored under that name.
-		expect((await call(VIEWER, "GET", first.look.imageUrl)).headers.get("Cache-Control")).toContain("no-store");
 
 		await call(ADMIN, "PUT", look, { name: "Still here" });
 		expect(pictures()).toHaveLength(1);
 		await call(ADMIN, "PUT", look, { kind: "auto" });
 		expect(pictures()).toEqual([]);
-		expect((await call(VIEWER, "GET", second.look.imageUrl)).status).toBe(404);
+		expect((await call(ADMIN, "GET", second.look.imageUrl)).status).toBe(404);
 	});
 
 	it("keeps the picture in use when two uploads run at once", async () => {
@@ -227,6 +230,19 @@ describe("/api/v1/mailboxes/:id/look", () => {
 		const { look: now } = await listed(ADMIN);
 		expect((await call(ADMIN, "GET", now.imageUrl)).status).toBe(200);
 		expect(pictures()).toHaveLength(1);
+	});
+
+	it("answers 400 to a body that is not JSON", async () => {
+		expect((await call(ADMIN, "PUT", look, "{oops")).status).toBe(400);
+		expect((await call(ADMIN, "PUT", `${look}/image`, "{oops")).status).toBe(400);
+	});
+
+	it("leaves no picture behind when saving the look fails", async () => {
+		vi.spyOn(s.looks, "setLookImage").mockImplementation(() => {
+			throw new Error("storage down");
+		});
+		expect((await call(ADMIN, "PUT", `${look}/image`, { content: b64(PNG) })).status).toBe(500);
+		expect(pictures()).toEqual([]);
 	});
 
 	it("forgets a deleted mailbox's look", async () => {

@@ -249,7 +249,11 @@ export default function MailboxLookDialog({
 								{file && (
 									<button
 										type="button"
-										onClick={() => setFit(fit === "fill" ? "fit" : "fill")}
+										onClick={() => {
+											// The old cut must not be saved while the new one is made.
+											setPicture(null);
+											setFit(fit === "fill" ? "fit" : "fill");
+										}}
 										className={cn(SECONDARY_BUTTON_CLASS, "touch:h-11")}
 									>
 										{fit === "fill" ? "Show all of it" : "Fill the square"}

@@ -5,6 +5,7 @@
 
 import type { Env } from "../types";
 import type { MailboxLook, MailboxLookPatch } from "../../shared/mailbox-look";
+import { listAllKeys } from "./r2";
 import type { LookWriteResult, StoredLook } from "./mailbox-look-store";
 
 export interface LookRpc {
@@ -58,8 +59,8 @@ export async function allLooks(env: Env): Promise<Record<string, StoredLook>> {
 /** Remove a deleted mailbox's look, so a re-created address starts fresh. */
 export async function forgetLook(env: Env, mailbox: string): Promise<void> {
 	await lookRpc(env)?.deleteLook(mailbox);
-	const { objects } = await env.BUCKET.list({ prefix: lookImagePrefix(mailbox) });
-	if (objects.length) await env.BUCKET.delete(objects.map((o) => o.key));
+	const keys = await listAllKeys(env.BUCKET, lookImagePrefix(mailbox));
+	for (let i = 0; i < keys.length; i += 1000) await env.BUCKET.delete(keys.slice(i, i + 1000));
 }
 
 /**

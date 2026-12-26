@@ -50,7 +50,7 @@ const unavailable = { error: "Pictures need the AUTH_STORE binding." };
 
 mailboxLookRoutes.put("/:mailboxId/look", requireCapability("manageSettings"), async (c) => {
 	const mailboxId = c.req.param("mailboxId")!.toLowerCase();
-	const body = LookBody.parse(await c.req.json());
+	const body = LookBody.parse(await c.req.json().catch(() => null));
 	const rpc = lookRpc(c.env);
 	if (!rpc) return c.json(unavailable, 503);
 	const result = await rpc.updateLook(mailboxId, body, Date.now());
@@ -62,7 +62,7 @@ mailboxLookRoutes.put("/:mailboxId/look", requireCapability("manageSettings"), a
 
 mailboxLookRoutes.put("/:mailboxId/look/image", requireCapability("manageSettings"), async (c) => {
 	const mailboxId = c.req.param("mailboxId")!.toLowerCase();
-	const { content } = ImageBody.parse(await c.req.json());
+	const { content } = ImageBody.parse(await c.req.json().catch(() => null));
 	const rpc = lookRpc(c.env);
 	if (!rpc) return c.json(unavailable, 503);
 	let bytes: Uint8Array;
@@ -78,7 +78,17 @@ mailboxLookRoutes.put("/:mailboxId/look/image", requireCapability("manageSetting
 	const version = crypto.randomUUID();
 	// The bytes first: a look must never name a picture that isn't there.
 	await c.env.BUCKET.put(lookImageKey(mailboxId, version), bytes, { httpMetadata: { contentType: type } });
-	const { look, replaced } = await rpc.setLookImage(mailboxId, { type, version }, Date.now());
+	let saved: Awaited<ReturnType<typeof rpc.setLookImage>>;
+	try {
+		saved = await rpc.setLookImage(mailboxId, { type, version }, Date.now());
+	} catch (e) {
+		// The write may have landed although the answer was lost: delete the
+		// bytes only when the look is known not to use them.
+		const now = await rpc.getLook(mailboxId).catch(() => null);
+		if (now && now.image?.version !== version) await deleteReplaced(c.env, mailboxId, version);
+		throw e;
+	}
+	const { look, replaced } = saved;
 	c.executionCtx.waitUntil(deleteReplaced(c.env, mailboxId, replaced));
 	await audit(c, mailboxId);
 	return c.json({ look: publicLook(mailboxId, look) });
@@ -87,14 +97,14 @@ mailboxLookRoutes.put("/:mailboxId/look/image", requireCapability("manageSetting
 mailboxLookRoutes.get("/:mailboxId/look/image", async (c) => {
 	const mailboxId = c.req.param("mailboxId")!.toLowerCase();
 	const { image } = (await lookRpc(c.env)?.getLook(mailboxId)) ?? { image: null };
-	const object = image && (await c.env.BUCKET.get(lookImageKey(mailboxId, image.version)));
-	if (!image || !object) return c.body(null, 404);
+	if (!image) return c.body(null, 404);
+	// Kept by the browser but asked for each time, so someone who lost access to
+	// the mailbox, or signed out, does not go on seeing it.
+	const headers = { ETag: `"${image.version}"`, "Cache-Control": "private, no-cache" };
+	if (c.req.header("If-None-Match")?.includes(image.version)) return new Response(null, { status: 304, headers });
+	const object = await c.env.BUCKET.get(lookImageKey(mailboxId, image.version));
+	if (!object) return c.body(null, 404);
 	return new Response(object.body, {
-		headers: {
-			"Content-Type": image.type,
-			"X-Content-Type-Options": "nosniff",
-			// Only the current version may be kept: an old URL gets today's picture.
-			"Cache-Control": c.req.query("v") === image.version ? "private, max-age=31536000, immutable" : "private, no-store",
-		},
+		headers: { ...headers, "Content-Type": image.type, "X-Content-Type-Options": "nosniff" },
 	});
 });
