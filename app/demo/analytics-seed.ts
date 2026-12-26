@@ -5,7 +5,7 @@
  * the recorded counts so the pages agree with each other.
  */
 
-import type { DmarcResponse, InboundResponse, OverviewResponse, ProviderStatus } from "../../shared/analytics-types";
+import type { DmarcResponse, InboundResponse, OverviewResponse, ProviderStatus, ReputationMetric } from "../../shared/analytics-types";
 import { CF_CAPABILITY_NAMES, type CfConnectionView } from "../../shared/cf-connection";
 import { DO_INCLUDED_REQUESTS_PER_MONTH, monthWindow, projectAi, projectEmail, projectMonthEnd, type UsageResponse } from "../../shared/usage";
 import type { DemoStore } from "./store";
@@ -31,7 +31,7 @@ export function seedAnalytics(store: DemoStore, now: number): void {
 			if (!o) continue;
 			sent = o.sending.sent;
 			o.provider = provider;
-			const metric = (key: string, warning_at: number, at_risk_at: number) => ({ key, value: 0, warning_at, at_risk_at, denominator: sent, minimum_denominator: 100 });
+			const metric = (key: ReputationMetric["key"], warning_at: number, at_risk_at: number): ReputationMetric => ({ key, value: 0, warning_at, at_risk_at, denominator: sent, minimum_denominator: 100 });
 			o.reputation = { status: "healthy", since: null, metrics: [metric("bounce", 0.4, 0.9), metric("complaint", 0.02, 0.04), metric("spam_rejection", 0.2, 0.6)] };
 			o.quota = { used: 9, limit: 5000, resets_at: new Date(now + 7 * 3_600_000).toISOString() };
 			o.senders = o.mailboxes.filter((m) => m.sent > 0).map((m) => ({ from: m.mailbox, app: true, sent: m.sent, delivered: m.delivered }));
