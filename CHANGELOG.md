@@ -28,6 +28,17 @@ a change to what a licence covers.
 
 ## Unreleased
 
+### Fixed
+
+- **Edit on a message that waits for approval** could replace the whole app with
+  "Something went wrong". It happened mostly on the first edit after the page
+  was opened.
+- When the editor, the compose window or the agent can't be loaded, for example
+  after an update while the tab was open, only that part says so and offers a
+  reload. The rest of the page stays as it is, and a text can still be read and
+  changed as HTML.
+- The error page keeps the dark theme.
+
 ## 1.34.1 - 2026-12-25
 
 ### Changed

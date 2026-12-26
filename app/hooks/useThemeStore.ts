@@ -150,6 +150,17 @@ export function initThemeSync(): () => void {
 }
 
 /**
+ * Writes the theme to the document again, whether or not it changed.
+ *
+ * When a page crashes, React draws the document anew for the error page, and
+ * the class the script below put on <html> is gone: the error page was light
+ * for everyone. `reconcile` does nothing then, since the theme is the same.
+ */
+export function restoreTheme(): void {
+	applyTheme(resolveTheme(useThemeStore.getState().theme));
+}
+
+/**
  * The script inlined into <head> to apply the theme before first paint.
  *
  * This has to run synchronously and ahead of the stylesheet's first use,

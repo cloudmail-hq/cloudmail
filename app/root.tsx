@@ -5,7 +5,7 @@ import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@ta
 import { LICENCE_REQUIRED_CODE } from "../shared/licence";
 import { licenceKey, type LicenceResponse } from "~/queries/licence";
 import { AlertTriangle, Loader2 } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import {
 	isRouteErrorResponse,
 	Links,
@@ -18,7 +18,7 @@ import BrandingHead from "~/components/BrandingHead";
 import Toaster from "~/components/Toaster";
 import { DEMO } from "~/demo/flag";
 import { demoStorageScript } from "~/demo/storage-script";
-import { initThemeSync, themeInitScript } from "~/hooks/useThemeStore";
+import { initThemeSync, restoreTheme, themeInitScript } from "~/hooks/useThemeStore";
 import { registerServiceWorker } from "~/lib/service-worker";
 import { installChunkRecovery } from "~/lib/deployed-version";
 // Imported here for its listener: the browser's install prompt can arrive before any component mounts.
@@ -241,6 +241,9 @@ export default function App() {
 }
 
 export function ErrorBoundary({ error }: { error: unknown }) {
+	// Before the first paint, so a dark page doesn't flash light.
+	useLayoutEffect(restoreTheme, []);
+
 	let title = "Something went wrong";
 	let description = "An unexpected error occurred. Please try again.";
 	let status: number | null = null;

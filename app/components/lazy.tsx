@@ -13,6 +13,7 @@
  */
 
 import { lazy, Suspense, type ComponentProps } from "react";
+import { AgentPanelLoadFailed, ComposerLoadFailed, EditorLoadFailed, orLoadFailed } from "~/components/LoadFailed";
 import { idlePreloadPlan, readPreloadEnvironment } from "~/lib/idle-preload";
 
 function once<T>(load: () => Promise<T>): () => Promise<T> {
@@ -101,9 +102,9 @@ export const composerPreloadProps = {
 	onFocus: preloadComposer,
 } as const;
 
-const ComposerImpl = lazy(loadComposer);
-const EditorImpl = lazy(loadEditor);
-const AgentPanelImpl = lazy(loadAgentPanel);
+const ComposerImpl = lazy(orLoadFailed(loadComposer, ComposerLoadFailed));
+const EditorImpl = lazy(orLoadFailed(loadEditor, EditorLoadFailed));
+const AgentPanelImpl = lazy(orLoadFailed(loadAgentPanel, AgentPanelLoadFailed));
 
 export function LazyComposer(props: ComponentProps<typeof ComposerImpl>) {
 	// No fallback: the compose window is an overlay, and a placeholder frame

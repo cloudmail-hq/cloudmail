@@ -8,9 +8,10 @@
  */
 
 import { lazy, Suspense, type ComponentProps } from "react";
+import { EditorLoadFailed, orLoadFailed } from "~/components/LoadFailed";
 import { cn } from "~/lib/utils";
 
-const Editor = lazy(() => import("./Editor"));
+const Editor = lazy(orLoadFailed(() => import("./Editor"), EditorLoadFailed));
 
 export type LazyEditorProps = ComponentProps<typeof Editor>;
 export type { EditorHandle } from "./Editor";

@@ -98,7 +98,7 @@ interface EditorProps {
 	snippets?: SnippetTemplate[];
 	/** Values for `{{first_name}}` and friends, read at insert time. */
 	snippetVariables?: () => Record<string, string>;
-	/** Receives the editor once it exists, for inserting from outside. */
+	/** Receives the editor once it exists, for inserting from outside; never a destroyed one. */
 	onEditor?: (editor: TiptapEditor | null) => void;
 	/**
 	 * Called when the editor loads `source` and its own form of it differs
@@ -332,8 +332,15 @@ export default function Editor({
 		if (source.trim() !== "" && html !== source) onNormalizeRef.current?.(source, html);
 	}, [editor]);
 
+	/*
+	  The first effects can see an editor TipTap has already destroyed: it
+	  destroys one that is not in use a millisecond after making it, and React
+	  can hold a freshly loaded editor back for longer than that. The next
+	  render brings its replacement. A destroyed editor throws when read, so
+	  hosts are never given one.
+	*/
 	useEffect(() => {
-		onEditor?.(editor ?? null);
+		onEditor?.(editor && !editor.isDestroyed ? editor : null);
 		return () => onEditor?.(null);
 	}, [editor, onEditor]);
 
@@ -460,7 +467,7 @@ export default function Editor({
 	}, [editor, autoFocus]);
 
 	useEffect(() => {
-		if (!editor || !onReady) return;
+		if (!editor || editor.isDestroyed || !onReady) return;
 		onReady({
 			insertText: (text) => {
 				if (!editor.isDestroyed) editor.chain().focus().insertContent(text).run();
