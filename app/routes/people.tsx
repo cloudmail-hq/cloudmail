@@ -23,6 +23,7 @@ import { useUIStore } from "~/hooks/useUIStore";
 import { useZoneStore } from "~/hooks/useZoneStore";
 import { useCurrentUser, useMarkPeopleRead, useMarkPersonRead, usePeople, usePeopleInfinite } from "~/queries/people";
 import { toast } from "~/lib/toast";
+import { downloadPeopleCsv } from "~/lib/people-csv";
 import { useIsMobile } from "~/hooks/useMediaQuery";
 import { flattenPages } from "../../shared/paged-list";
 import { cn } from "~/lib/utils";
@@ -207,6 +208,10 @@ export default function EnhancedInboxPage() {
     });
   }, [selectedPerson, startCompose]);
 
+  const exportPeopleCsv = useCallback(() => {
+    if (people.length > 0) downloadPeopleCsv(people);
+  }, [people]);
+
   // One message to everyone ticked. From the first configured mailbox: the
   // open person's mailbox (composeMailboxId) has nothing to do with the ticks.
   const emailSelected = useCallback(
@@ -314,6 +319,8 @@ export default function EnhancedInboxPage() {
                 onSortChange={handleSortChange}
                 onRefresh={handleRefresh}
                 refreshing={isFetching}
+                onExportCsv={exportPeopleCsv}
+                exportDisabled={isLoading || isFetching || people.length === 0}
                 onCompose={openCompose}
               />
             </div>

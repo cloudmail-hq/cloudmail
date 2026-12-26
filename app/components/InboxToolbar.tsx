@@ -5,6 +5,7 @@ import {
   List,
   Table2,
   RefreshCw,
+  Download,
   Plus,
   ChevronDown,
   ArrowUpDown,
@@ -55,6 +56,8 @@ interface InboxToolbarProps {
   onSortChange: (spec: InboxSortSpec) => void;
   onRefresh?: () => void;
   refreshing?: boolean;
+  onExportCsv?: () => void;
+  exportDisabled?: boolean;
   onCompose?: () => void;
 }
 
@@ -77,6 +80,8 @@ export default function InboxToolbar({
   onSortChange,
   onRefresh,
   refreshing,
+  onExportCsv,
+  exportDisabled,
   onCompose,
 }: InboxToolbarProps) {
   const [searchFocused, setSearchFocused] = useState(false);
@@ -291,6 +296,22 @@ export default function InboxToolbar({
           <Table2 size={14} />
         </button>
       </div>
+
+      {/* Export the people currently shown (list or table view). */}
+      {onExportCsv && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onExportCsv}
+          disabled={exportDisabled}
+          aria-label="Export CSV"
+          title="Download the people listed as CSV"
+          className="gap-1.5"
+        >
+          <Download size={14} aria-hidden />
+          <span className="hidden sm:inline">Export CSV</span>
+        </Button>
+      )}
 
       {/* Refresh */}
       {onRefresh && (
