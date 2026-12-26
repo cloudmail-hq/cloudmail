@@ -96,7 +96,7 @@ let counter = 0;
 /** Ids for rows made in the page. Not secret, only unique within the page. */
 export function demoId(prefix = "demo"): string {
 	counter += 1;
-	return `${prefix}-${counter.toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+	return `${prefix}-${counter.toString(36)}${crypto.getRandomValues(new Uint32Array(1))[0].toString(36)}`;
 }
 
 export class DemoStore {
