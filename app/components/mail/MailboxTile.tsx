@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Eye, EyeOff, MoreHorizontal, Pin, PinOff, Settings2, Trash2 } from "lucide-react";
+import { Eye, EyeOff, MoreHorizontal, Palette, Pin, PinOff, Settings2, Trash2 } from "lucide-react";
 import { Link } from "react-router";
 import MailboxPicture from "~/components/mail/MailboxPicture";
 import {
@@ -9,7 +9,7 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import { localPart } from "~/lib/mailbox-groups";
+import { localPart, mailboxName } from "~/lib/mailbox-groups";
 import { cn } from "~/lib/utils";
 import api from "~/services/api";
 import type { Mailbox } from "~/types";
@@ -76,9 +76,11 @@ export default function MailboxTile({
 	hidden,
 	canHide,
 	canDelete,
+	canManage,
 	onTogglePin,
 	onToggleHidden,
 	onDelete,
+	onChangeLook,
 }: {
 	mailbox: Mailbox;
 	color: string;
@@ -88,10 +90,14 @@ export default function MailboxTile({
 	hidden: boolean;
 	canHide: boolean;
 	canDelete: boolean;
+	canManage: boolean;
 	onTogglePin: () => void;
 	onToggleHidden: () => void;
 	onDelete: () => void;
+	onChangeLook: () => void;
 }) {
+	// Under an internal name, the address it stands for.
+	const detail = [mailbox.look?.name && localPart(mailbox.email), domainLabel, hidden && "Hidden"].filter(Boolean).join(" · ");
 	const path = `/mail/${encodeURIComponent(mailbox.id)}`;
 	return (
 		<li
@@ -108,15 +114,15 @@ export default function MailboxTile({
 					hidden && "opacity-55",
 				)}
 			>
-				<MailboxPicture email={mailbox.email} color={color} />
+				<MailboxPicture mailbox={mailbox} color={color} />
 				<span className="min-w-0 flex-1">
 					<span aria-hidden className="block truncate text-sm font-semibold text-text-primary">
-						{localPart(mailbox.email)}
+						{mailboxName(mailbox)}
 					</span>
-					<span className="sr-only">{mailbox.email}</span>
-					{(domainLabel || hidden) && (
-						<span className="block truncate text-xs text-text-secondary">
-							{[domainLabel, hidden && "Hidden"].filter(Boolean).join(" · ")}
+					<span className="sr-only">{[mailbox.look?.name, mailbox.email].filter(Boolean).join(", ")}</span>
+					{detail && (
+						<span aria-hidden={!hidden} className="block truncate text-xs text-text-secondary">
+							{detail}
 						</span>
 					)}
 				</span>
@@ -137,6 +143,12 @@ export default function MailboxTile({
 						{pinned ? <PinOff aria-hidden /> : <Pin aria-hidden />}
 						{pinned ? "Unpin" : "Pin to the top"}
 					</DropdownMenuItem>
+					{canManage && (
+						<DropdownMenuItem onClick={onChangeLook} className="cursor-pointer">
+							<Palette aria-hidden />
+							Picture and name
+						</DropdownMenuItem>
+					)}
 					<DropdownMenuItem disabled={!canHide} onClick={onToggleHidden} className="cursor-pointer">
 						{hidden ? <Eye aria-hidden /> : <EyeOff aria-hidden />}
 						{hidden ? "Show on the dashboard" : "Hide from the dashboard"}

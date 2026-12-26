@@ -126,6 +126,8 @@ import {
 	type MailboxContext,
 } from "./lib/mailbox";
 import { tokenScopeGuard } from "./lib/token-scope-guard";
+import { mailboxLookRoutes } from "./routes/mailbox-looks";
+import { allLooks, publicLook } from "./lib/mailbox-looks";
 import { purgeMailbox, purgeMailboxAuditLog } from "./lib/mailbox-purge";
 import { agentInboxRoutes } from "./routes/agent-inboxes";
 import { forgetAgentInboxForMailbox } from "./lib/agent-inboxes";
@@ -698,6 +700,8 @@ mountIdempotency(app, INSTANCE_IDEMPOTENT_ROUTES);
 // Domain management and mailbox aliases. See workers/routes/domains.ts.
 app.route("/api/v1/domains", domainsRoutes);
 app.route("/api/v1/mailboxes", aliasRoutes);
+// A mailbox's picture and internal name. See workers/routes/mailbox-looks.ts.
+app.route("/api/v1/mailboxes", mailboxLookRoutes);
 
 /**
  * Capability gates, layered on top of `requireMailbox`.
@@ -1856,7 +1860,7 @@ app.delete("/api/v1/access/:kind/:id", requireAdmin, async (c) => {
 
 app.get("/api/v1/mailboxes", async (c) => {
 	const requestedDomain = c.req.query("domain");
-	const allMailboxes = await listMailboxes(c.env.BUCKET);
+	const [allMailboxes, looks] = await Promise.all([listMailboxes(c.env.BUCKET), allLooks(c.env)]);
 
 	// The bucket is shared across domains, so every mailbox is annotated with the
 	// domain it belongs to and callers can narrow to a single zone.
@@ -1864,6 +1868,7 @@ app.get("/api/v1/mailboxes", async (c) => {
 		...m,
 		name: m.id,
 		domain: domainOfAddress(m.email),
+		look: publicLook(m.id, looks[m.id.toLowerCase()]),
 	}));
 
 	// Hide mailboxes on domains this deployment no longer serves. Their settings

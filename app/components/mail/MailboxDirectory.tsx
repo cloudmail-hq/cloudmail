@@ -2,6 +2,7 @@ import { ChevronDown, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { DomainPicture } from "~/components/mail/MailboxPicture";
+import MailboxLookDialog from "~/components/mail/MailboxLookDialog";
 import MailboxTile from "~/components/mail/MailboxTile";
 import { pinnedMailboxes, useMailboxListStore } from "~/hooks/useMailboxListStore";
 import { useMailboxVisibilityStore } from "~/hooks/useMailboxVisibilityStore";
@@ -9,7 +10,7 @@ import { confirmAction } from "~/lib/confirm";
 import { filterGroups, groupMailboxes, MAILBOX_SEARCH_FROM, unreadIn } from "~/lib/mailbox-groups";
 import { canHideMailbox, isMailboxHidden, visibleMailboxes } from "~/lib/mailbox-visibility";
 import { cn } from "~/lib/utils";
-import { useDeleteMailbox } from "~/queries/mailboxes";
+import { useCanManageMailbox, useDeleteMailbox } from "~/queries/mailboxes";
 import { useInboxUnread, useProducts } from "~/queries/products";
 import type { Mailbox } from "~/types";
 
@@ -29,6 +30,9 @@ export default function MailboxDirectory({ mailboxes, isAdmin }: { mailboxes: Ma
 	const deleteMailbox = useDeleteMailbox();
 	const [query, setQuery] = useState("");
 	const [domain, setDomain] = useState<string | null>(null);
+	const [editing, setEditing] = useState<string | null>(null);
+	const canManage = useCanManageMailbox();
+	const edited = mailboxes.find((m) => m.id === editing);
 
 	const groups = useMemo(() => groupMailboxes(mailboxes, products), [mailboxes, products]);
 	const groupOf = useMemo(
@@ -56,6 +60,8 @@ export default function MailboxDirectory({ mailboxes, isAdmin }: { mailboxes: Ma
 			hidden={isMailboxHidden(hiddenMailboxIds, box.id)}
 			canHide={canHideMailbox(hiddenMailboxIds, mailboxes, box.id)}
 			canDelete={isAdmin}
+			canManage={canManage(box.id)}
+			onChangeLook={() => setEditing(box.id)}
 			onTogglePin={() => togglePin(box.id)}
 			onToggleHidden={() => toggle(mailboxes, box.id)}
 			onDelete={async () => {
@@ -206,6 +212,15 @@ export default function MailboxDirectory({ mailboxes, isAdmin }: { mailboxes: Ma
 					</section>
 				);
 			})}
+
+			{edited && (
+				<MailboxLookDialog
+					key={edited.id}
+					mailbox={edited}
+					color={groupOf.get(edited.id)?.color ?? "#4F46E5"}
+					onClose={() => setEditing(null)}
+				/>
+			)}
 
 			{sections.length === 0 && (
 				<div className="py-12 text-center">

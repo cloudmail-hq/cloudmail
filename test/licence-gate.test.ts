@@ -1577,8 +1577,10 @@ describe("deployment ping", () => {
 		return { fetch: f, calls };
 	}
 
-	it("0034_deployment_ping is the newest auth migration", () => {
-		expect(AUTH_MIGRATION_NAMES.slice(-2)).toEqual(["0033_licence_trial_checks", "0034_deployment_ping"]);
+	it("0034_deployment_ping keeps its place among the auth migrations", () => {
+		const at = AUTH_MIGRATION_NAMES.indexOf("0034_deployment_ping");
+		expect(AUTH_MIGRATION_NAMES[at - 1]).toBe("0033_licence_trial_checks");
+		expect(AUTH_MIGRATION_NAMES[at + 1]).toBe("0035_mailbox_looks");
 	});
 
 	it("a fresh deployment nobody has opened sends its id, no host, the version and status none", async () => {

@@ -313,6 +313,21 @@ class MailboxesResource extends Resource {
 		return this.download("exportMailbox", { params: { mailboxId: mailbox } });
 	}
 
+	/** The picture and internal name shown in the app. Recipients never see them. */
+	updateLook(mailbox: string, look: RequestBody<"updateMailboxLook">) {
+		return this.call("updateMailboxLook", { params: { mailboxId: mailbox }, body: look });
+	}
+
+	/** Upload a PNG, JPEG or WebP picture: `content` is base64. */
+	putLookImage(mailbox: string, input: RequestBody<"putMailboxLookImage">) {
+		return this.call("putMailboxLookImage", { params: { mailboxId: mailbox }, body: input });
+	}
+
+	/** The uploaded picture (unread `Response`). */
+	lookImage(mailbox: string) {
+		return this.download("getMailboxLookImage", { params: { mailboxId: mailbox } });
+	}
+
 	/** What the mailbox stores, and how close its database is to the limit. */
 	storage(mailbox: string) {
 		return this.call("getMailboxStorage", { params: { mailboxId: mailbox } });

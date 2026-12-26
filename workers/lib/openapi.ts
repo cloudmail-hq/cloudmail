@@ -21,6 +21,7 @@ import { WEBHOOK_EVENT_TYPES } from "../../shared/webhooks";
 import { SENDER_KINDS, TRIAGE_PRESET_KEYS } from "../../shared/ai-triage";
 import { AGENT_SEND_MODES } from "../../shared/agent-inboxes";
 import { IDEMPOTENT_PATHS } from "./idempotency-routes";
+import { MAILBOX_ICONS, MAILBOX_LOOK_KINDS } from "../../shared/mailbox-look";
 import { AI_ROLES } from "../../shared/ai-providers";
 import { CF_CAPABILITY_NAMES } from "../../shared/cf-connection";
 import { PLAN_ITEM_KINDS } from "../../shared/cf-setup";
@@ -168,8 +169,11 @@ const loose = (properties: Record<string, SchemaObject> = {}, description?: stri
 	properties,
 	additionalProperties: true,
 });
+/** An enum needs null in its list as well: `type` and `enum` both have to accept it. */
 const nullable = (s: SchemaObject): SchemaObject =>
-	typeof s.type === "string" ? { ...s, type: [s.type, "null"] } : { anyOf: [s, { type: "null" }] };
+	typeof s.type === "string"
+		? { ...s, type: [s.type, "null"], ...(s.enum ? { enum: [...s.enum, null] } : {}) }
+		: { anyOf: [s, { type: "null" }] };
 const strEnum = (values: readonly string[], extra: SchemaObject = {}): SchemaObject =>
 	str({ enum: [...values], ...extra });
 
@@ -1324,9 +1328,21 @@ const schemas: Record<string, SchemaObject> = {
 			email: email(),
 			name: str(),
 			domain: str(),
+			look: nullable(ref("MailboxLook")),
 			settings: ref("MailboxSettings"),
 		},
 		["id", "email", "name"],
+	),
+	MailboxLook: obj(
+		{
+			name: nullable(str({ description: "Internal name. Never sent; the From name is settings.fromName." })),
+			kind: strEnum([...MAILBOX_LOOK_KINDS], { description: "auto: an icon chosen from the address." }),
+			icon: nullable(strEnum([...MAILBOX_ICONS])),
+			text: nullable(str({ description: "One or two letters, or an emoji." })),
+			color: nullable(str({ description: "Hex. Null: the domain's colour." })),
+			imageUrl: nullable(str({ description: "Path of the uploaded picture; needs access to the mailbox." })),
+		},
+		["name", "kind", "icon", "text", "color", "imageUrl"],
 	),
 	MailboxSettings: loose(
 		{
@@ -3294,6 +3310,45 @@ const routes: RouteDef[] = [
 		capability: SETTINGS,
 		body: obj({ settings: ref("MailboxSettingsPatch") }, ["settings"]),
 		responses: { 200: json(ref("Mailbox")) },
+	},
+	{
+		method: "PUT",
+		path: `${MB}/look`,
+		operationId: "updateMailboxLook",
+		tag: "Mailboxes",
+		summary: "Change a mailbox's picture and internal name",
+		description:
+			"Shown inside the app to everyone with the mailbox, never to recipients. Omitted fields are unchanged. Any kind here removes an uploaded picture; to set one, upload it. look is null when nothing is chosen.",
+		capability: SETTINGS,
+		body: obj({
+			name: nullable(str({ maxLength: 60 })),
+			kind: strEnum(["auto", "icon", "text"]),
+			icon: nullable(strEnum([...MAILBOX_ICONS])),
+			text: nullable(str({ description: "One or two letters, or an emoji." })),
+			color: nullable(str({ pattern: "^#[0-9a-fA-F]{6}$" })),
+		}),
+		responses: { 200: json(obj({ look: nullable(ref("MailboxLook")) }, ["look"])) },
+	},
+	{
+		method: "PUT",
+		path: `${MB}/look/image`,
+		operationId: "putMailboxLookImage",
+		tag: "Mailboxes",
+		summary: "Upload a mailbox's picture, base64",
+		description: "PNG, JPEG or WebP, up to 256 KB. Square works best.",
+		capability: SETTINGS,
+		body: obj({ content: str() }, ["content"]),
+		responses: { 200: json(obj({ look: nullable(ref("MailboxLook")) }, ["look"])) },
+	},
+	{
+		method: "GET",
+		path: `${MB}/look/image`,
+		operationId: "getMailboxLookImage",
+		tag: "Mailboxes",
+		summary: "A mailbox's uploaded picture",
+		query: [q("v", str(), "Version, from imageUrl. Lets the response be cached.")],
+		responses: { 200: binary("image/*", "The picture") },
+		errors: [404],
 	},
 	{
 		method: "DELETE",

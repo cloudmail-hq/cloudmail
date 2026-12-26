@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { app } from "../workers/index";
 import { AuthStore, type AuthSql } from "../workers/auth/store-core";
 import { DomainStore } from "../workers/lib/domain-store";
+import { MailboxLookStore } from "../workers/lib/mailbox-look-store";
 import { senderAddressesFor } from "../workers/routes/domains";
 
 function adapter(db: DatabaseSync): { sql: AuthSql; tx: <T>(fn: () => T) => T } {
@@ -38,13 +39,14 @@ function adapter(db: DatabaseSync): { sql: AuthSql; tx: <T>(fn: () => T) => T } 
 }
 
 let store: DomainStore;
+let looks: MailboxLookStore;
 let objects: Map<string, string>;
 
 /** Env with an R2 fake, a MailboxDO fake, and an AuthDO whose RPC is the DomainStore. */
 function makeEnv(extra: Record<string, unknown> = {}) {
 	const rpc = new Proxy(
 		{},
-		{ get: (_t, name: string) => async (...args: unknown[]) => (store as any)[name](...args) },
+		{ get: (_t, name: string) => async (...args: unknown[]) => ((name in looks ? looks : store) as any)[name](...args) },
 	);
 	return {
 		AUTH_MODE: "access", // unenforced: every caller is an admin
@@ -75,6 +77,7 @@ beforeEach(() => {
 	const { sql, tx } = adapter(db);
 	new AuthStore(sql, tx);
 	store = new DomainStore(sql, tx);
+	looks = new MailboxLookStore(sql);
 	objects = new Map([["mailboxes/bob@example.org.json", "{}"]]);
 });
 

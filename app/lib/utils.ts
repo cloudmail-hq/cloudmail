@@ -135,7 +135,7 @@ export function getFileTypeLabel(mimeType: string): string {
  * Encoded in chunks because `String.fromCharCode(...bytes)` on a multi-megabyte
  * attachment exceeds the argument limit and throws.
  */
-export async function fileToBase64(file: File): Promise<string> {
+export async function fileToBase64(file: Blob): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const CHUNK = 0x8000;
   let binary = "";

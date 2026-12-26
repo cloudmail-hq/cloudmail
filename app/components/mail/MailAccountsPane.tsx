@@ -14,9 +14,10 @@ import { useMailboxVisibilityStore } from "~/hooks/useMailboxVisibilityStore";
 import { useUIStore } from "~/hooks/useUIStore";
 import { useZoneStore } from "~/hooks/useZoneStore";
 import { MANAGE_MAILBOXES_PATH, mailHref, mailTarget, totalUnread } from "~/lib/app-nav";
-import { groupMailboxes, localPart, unreadIn } from "~/lib/mailbox-groups";
+import { groupMailboxes, mailboxName, unreadIn } from "~/lib/mailbox-groups";
 import { visibleMailboxes } from "~/lib/mailbox-visibility";
 import { useMailboxes } from "~/queries/mailboxes";
+import type { Mailbox } from "~/types";
 import { useInboxUnread, useProducts } from "~/queries/products";
 import { cn } from "~/lib/utils";
 
@@ -47,12 +48,12 @@ export default function MailAccountsPane({ active }: { active: "all" | "manage" 
 	const groupOf = new Map(groups.flatMap((g) => g.mailboxes.map((m) => [m.id, g] as const)));
 	const pinned = pinnedMailboxes(visible, pinnedIds);
 
-	const row = (m: { id: string; email: string }, label: string) => (
+	const row = (m: Mailbox, label: string) => (
 		<li key={m.id}>
 			<ModulePaneRow
 				link={{ label, to: `/mail/${encodeURIComponent(m.id)}/inbox`, count: unreadIn([m], unreadByMailbox) }}
 				title={m.email}
-				picture={<MailboxPicture email={m.email} color={groupOf.get(m.id)?.color ?? "#4F46E5"} size="sm" />}
+				picture={<MailboxPicture mailbox={m} color={groupOf.get(m.id)?.color ?? "#4F46E5"} size="sm" />}
 				className="pl-2"
 			/>
 		</li>
@@ -116,7 +117,7 @@ export default function MailAccountsPane({ active }: { active: "all" | "manage" 
 					<p className="px-2.5 pb-1 pt-3 text-xs font-medium text-text-tertiary">Pinned</p>
 					{/* With the domain's name: a pin has no heading above it to say which "support" it is. */}
 					<ul className="space-y-0.5">
-						{pinned.map((m) => row(m, groups.length > 1 ? `${localPart(m.email)} · ${groupOf.get(m.id)?.label}` : localPart(m.email)))}
+						{pinned.map((m) => row(m, groups.length > 1 ? `${mailboxName(m)} · ${groupOf.get(m.id)?.label}` : mailboxName(m)))}
 					</ul>
 				</>
 			)}
@@ -136,7 +137,7 @@ export default function MailAccountsPane({ active }: { active: "all" | "manage" 
 								className="flex h-8 w-full items-center gap-2.5 rounded-[6px] pl-2 pr-1 text-left text-[13px] font-semibold text-text-primary hover:bg-bg-muted"
 							>
 								<DomainPicture group={group} className="h-5 w-5 rounded-[6px] text-[11px]" />
-								<span className="min-w-0 flex-1 truncate">{group.title}</span>
+								<span className="min-w-0 flex-1 truncate">{group.label}</span>
 								{/* Open, each mailbox shows its own count; the sum is for a folded one. */}
 								{!open && unread > 0 && (
 									<span className="shrink-0 text-xs tabular-nums">
@@ -147,7 +148,7 @@ export default function MailAccountsPane({ active }: { active: "all" | "manage" 
 								<ChevronDown size={13} className={cn("shrink-0 text-text-tertiary", !open && "-rotate-90")} aria-hidden />
 							</button>
 						)}
-						{open && <ul className="space-y-0.5">{group.mailboxes.map((m) => row(m, localPart(m.email)))}</ul>}
+						{open && <ul className="space-y-0.5">{group.mailboxes.map((m) => row(m, mailboxName(m)))}</ul>}
 					</div>
 				);
 			})}

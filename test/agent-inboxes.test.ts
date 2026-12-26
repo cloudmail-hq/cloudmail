@@ -18,6 +18,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { app } from "../workers/index";
 import { AuthStore, type AuthSql } from "../workers/auth/store-core";
 import { DomainStore } from "../workers/lib/domain-store";
+import { MailboxLookStore } from "../workers/lib/mailbox-look-store";
 import { WebhookStore } from "../workers/lib/webhooks-store";
 import { decideAgentSend, expireAgentInboxes } from "../workers/lib/agent-inboxes";
 import { beginIdempotent, completeIdempotent, releaseIdempotent } from "../workers/lib/idempotency-store";
@@ -64,6 +65,7 @@ function adapter(db: DatabaseSync): { sql: AuthSql; tx: <T>(fn: () => T) => T } 
 
 let auth: AuthStore;
 let domains: DomainStore;
+let looks: MailboxLookStore;
 let hooks: WebhookStore;
 let objects: Map<string, string>;
 let ownerUser: AuthUser;
@@ -87,7 +89,7 @@ function makeEnv(extra: Record<string, unknown> = {}) {
 				if (name === "idempotencyBegin") return beginIdempotent(authSql, args[0] as never);
 				if (name === "idempotencyComplete") return completeIdempotent(authSql, args[0] as never);
 				if (name === "idempotencyRelease") return releaseIdempotent(authSql, args[0] as never);
-				const target = name in domains ? domains : auth;
+				const target = name in domains ? domains : name in looks ? looks : auth;
 				return (target as any)[name](...args);
 			},
 		},
@@ -195,6 +197,7 @@ beforeEach(async () => {
 	authSql = sql;
 	auth = new AuthStore(sql, tx);
 	domains = new DomainStore(sql, tx);
+	looks = new MailboxLookStore(sql);
 	const hookDb = new DatabaseSync(":memory:");
 	const h = adapter(hookDb);
 	hooks = new WebhookStore(h.sql, h.tx);

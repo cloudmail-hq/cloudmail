@@ -10,6 +10,7 @@
  * Pure functions, so the rules have tests without a render.
  */
 
+import type { MailboxIcon } from "shared/mailbox-look";
 import { badgeColor, defaultProductName, domainOfAddress, resolveProduct, type ProductLike } from "shared/products";
 
 /** From this many mailboxes on, lists get a search box and the page its domain buttons. */
@@ -18,6 +19,7 @@ export const MAILBOX_SEARCH_FROM = 9;
 interface MailboxLike {
 	id: string;
 	email: string;
+	look?: { name: string | null } | null;
 }
 
 /** What a domain borrows from its product (Settings → Products). */
@@ -44,6 +46,11 @@ export interface MailboxGroup<T extends MailboxLike = MailboxLike> {
 export function localPart(email: string): string {
 	const at = email.lastIndexOf("@");
 	return at > 0 ? email.slice(0, at) : email;
+}
+
+/** What to call a mailbox: its internal name, else the part before the `@`. */
+export function mailboxName(box: MailboxLike): string {
+	return box.look?.name || localPart(box.email);
 }
 
 /** Each row is one hue: its second shade is used only when every hue is taken. */
@@ -120,8 +127,8 @@ export function groupMailboxes<T extends MailboxLike>(
 }
 
 /**
- * Keep what matches a search. Every word has to appear in the address or the
- * domain's title, in any order, so "support sell" finds support@sellphotos.
+ * Keep what matches a search. Every word has to appear in the address, the
+ * internal name or the domain's title, in any order, so "support sell" finds support@sellphotos.
  * Groups left empty are dropped.
  */
 export function filterGroups<T extends MailboxLike>(groups: readonly MailboxGroup<T>[], query: string): MailboxGroup<T>[] {
@@ -129,7 +136,7 @@ export function filterGroups<T extends MailboxLike>(groups: readonly MailboxGrou
 	if (words.length === 0) return [...groups];
 	return groups.flatMap((group) => {
 		const mailboxes = group.mailboxes.filter((box) => {
-			const text = `${box.email} ${group.title}`.toLowerCase();
+			const text = `${box.email} ${box.look?.name ?? ""} ${group.title}`.toLowerCase();
 			return words.every((w) => text.includes(w));
 		});
 		return mailboxes.length ? [{ ...group, mailboxes }] : [];
@@ -141,9 +148,12 @@ export function unreadIn(mailboxes: readonly MailboxLike[], unread: Record<strin
 	return mailboxes.reduce((sum, m) => sum + (unread?.[m.id.toLowerCase()] ?? 0), 0);
 }
 
-export type MailboxRole =
+/** The icons an address can choose by itself. */
+export type MailboxRole = Extract<
+	MailboxIcon,
 	| "support" | "hello" | "ops" | "tech" | "team" | "people" | "billing" | "sales"
-	| "marketing" | "security" | "legal" | "updates" | "test" | "bot" | "shop";
+	| "marketing" | "security" | "legal" | "updates" | "test" | "bot" | "shop"
+>;
 
 const ROLE_WORDS: Record<MailboxRole, readonly string[]> = {
 	support: ["support", "help", "helpdesk", "service", "care"],

@@ -19,6 +19,7 @@ import { listAuditKeysForMailbox } from "./audit";
 import { revokeMailboxFromGrants } from "./authz";
 import { forgetMailboxExists } from "./mailbox-exists";
 import { forgetMailboxRouting } from "../routes/domains";
+import { forgetLook } from "./mailbox-looks";
 import { listAllKeys } from "./r2";
 import { webhookStub } from "./webhooks";
 
@@ -36,6 +37,10 @@ async function deleteInBatches(bucket: R2Bucket, keys: string[]): Promise<void> 
  * actor, before calling {@link purgeMailboxAuditLog}.
  */
 export async function purgeMailbox(env: Env, mailboxId: string): Promise<void> {
+	// Its picture and internal name. Not caught: they are found by address alone,
+	// so a re-created address would get them back. First, so a failure stops the
+	// delete before any mail is gone and a retry finds everything as it was.
+	await forgetLook(env, mailboxId);
 	const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailboxId));
 	const attachmentKeys = await (stub as unknown as { purge: () => Promise<string[]> }).purge();
 	await forgetMailboxRouting(env, mailboxId);
