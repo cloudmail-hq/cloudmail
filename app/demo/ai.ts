@@ -262,7 +262,7 @@ export function seedSummaries(store: DemoStore): void {
 		if (!store.has(mailboxId)) continue;
 		const conversations = store.conversations(mailboxId);
 		for (const [subject, line, bullets] of entries) {
-			const needle = subject.toLowerCase();
+			const needle = store.dated(subject).toLowerCase();
 			const thread = conversations.find(
 				(list) =>
 					list.some((e) => !OWN_FOLDERS.has(e.folder_id)) &&
@@ -270,7 +270,7 @@ export function seedSummaries(store: DemoStore): void {
 			);
 			if (!thread) continue;
 			const id = thread[0].thread_id ?? thread[0].id;
-			if (!store.summary(mailboxId, id)) store.setSummary(mailboxId, id, line, bullets);
+			if (!store.summary(mailboxId, id)) store.setSummary(mailboxId, id, store.dated(line), bullets.map((b) => store.dated(b)));
 		}
 	}
 }
@@ -411,7 +411,7 @@ const TOPICS: Topic[] = [
 	},
 	{
 		// "The invoice" is this one, unless the question names another sender's.
-		match: /ledgerly|inv-?20418|^(?!.*\b(stratus|october|88213|overdue invoice|final notice|spam|scam|phishing)\b).*\binvoice\b/i,
+		match: /ledgerly|inv-?20418|^(?!.*\b(stratus|january|february|march|april|june|july|august|september|october|november|december|88213|overdue invoice|final notice|spam|scam|phishing)\b).*\binvoice\b/i,
 		answer:
 			"Ledgerly invoice INV-20418 is for $1,240.00. It will be collected automatically on December 1 from the card ending 4402, so nothing needs doing [1].",
 		cite: [["Invoice INV-20418", "last"]],
@@ -447,7 +447,7 @@ const TOPICS: Topic[] = [
 			"Ruth agreed to a call on Tuesday at 2pm and said they aim to start a vendor review in January [2].",
 		cite: [
 			["Intro: Ruth Abara", "first"],
-			["Intro: Ruth Abara", "last"],
+			["Intro: Ruth Abara", 2],
 		],
 	},
 	{
@@ -563,7 +563,7 @@ function topicHits(store: DemoStore, question: string, mailbox: string | undefin
 	for (const topic of TOPICS) {
 		if (!topic.match.test(question)) continue;
 		const found = topic.cite.map(([subject, which]) => {
-			const list = store.bySubject(subject).filter((h) => h.mailboxId.toLowerCase() === owner && h.email.folder_id !== "draft");
+			const list = store.bySubject(store.dated(subject)).filter((h) => h.mailboxId.toLowerCase() === owner && h.email.folder_id !== "draft");
 			return which === "first" ? list[0] : which === "last" ? list[list.length - 1] : list[which];
 		});
 		if (!found.every(Boolean)) continue;
@@ -585,7 +585,7 @@ export function ask(store: DemoStore, body: { question?: unknown; mailbox?: unkn
 	const mailboxes = mailbox ? [mailbox] : store.order;
 
 	const stored = topicHits(store, question, mailbox);
-	if (stored) return respond(question, stored.topic.answer, stored.hits, mailboxes, true);
+	if (stored) return respond(question, store.dated(stored.topic.answer), stored.hits, mailboxes, true);
 
 	const hits = keywordHits(store, question, mailbox, 3);
 	if (hits.length === 0) {
@@ -677,7 +677,9 @@ export function seedAgentDraft(store: DemoStore): void {
 		draft_id: AGENT_DRAFT_ID,
 		to: last.sender,
 		subject: `Re: ${String(last.subject ?? "").replace(/^re:\s*/i, "")}`,
-		body: "<p>Hi Priya,</p><p>Dec 9–11 is confirmed. We'll stay at net-30, with 2% off if paid within 10 days. Daniel will send the SSO setup checklist today.</p><p>Maya</p>",
+		body: store.dated(
+			"<p>Hi Priya,</p><p>Dec 9–11 is confirmed. We'll stay at net-30, with 2% off if paid within 10 days. Daniel will send the SSO setup checklist today.</p><p>Maya</p>",
+		),
 		in_reply_to: last.message_id ?? null,
 		thread_id: last.thread_id ?? last.id,
 	});
@@ -690,7 +692,7 @@ export function agentHistory(store: DemoStore, mailboxId: string): AgentMessage[
 	const key = mailboxId.toLowerCase();
 	let list = histories.get(key);
 	if (!list) {
-		list = key === store.owner.toLowerCase() ? STORED_CONVERSATION.map((m) => ({ ...m })) : [];
+		list = key === store.owner.toLowerCase() ? STORED_CONVERSATION.map((m) => ({ ...m, parts: m.parts.map((p) => (p.text ? { ...p, text: store.dated(p.text) } : p)) })) : [];
 		histories.set(key, list);
 	}
 	return list;

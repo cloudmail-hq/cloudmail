@@ -10,10 +10,16 @@
  *     tokens, passwords, two-factor, licence) are readable and refuse writes.
  */
 
+import { ADAPTERS, listedAdapterTypes } from "../../shared/adapters";
+import { inboxTabs } from "../../shared/ai-triage";
 import { APP_VERSION } from "../../shared/app-version";
 import { inlinePartsKept } from "../../shared/compose-quote";
+import { FALLBACK_CATALOGUE } from "../../shared/workers-ai";
 import { agentHistory, ask, buildBrief, composeAssist, extractSummary, keywords, relatedHits } from "./ai";
+import type { DemoCalendar } from "./calendar";
 import type { DemoFiles } from "./files";
+import { previewRule, ruleRuns, testRule } from "./rules";
+import { INSTALLED_ADAPTERS } from "./settings-seed";
 import { DemoError, type DemoStore, demoId, type Row } from "./store";
 
 export const SENDING_OFF = "Sending is turned off in the demo.";
@@ -74,6 +80,7 @@ export class DemoBackend {
 	constructor(
 		readonly store: DemoStore,
 		readonly files: DemoFiles,
+		readonly calendar: DemoCalendar,
 		private timeZone = "UTC",
 	) {
 		const assistant = this.store.fixed["/api/v1/me/assistant"];
@@ -129,6 +136,25 @@ export class DemoBackend {
 				return refuse(READ_ONLY);
 			case "/api/v1/system/updates":
 				return ok(this.updates());
+			case "/api/v1/health":
+				return ok({ ok: true, version: APP_VERSION });
+			case "/api/v1/ai/providers/workers-ai/models": {
+				const roles = (this.store.fixed["/api/v1/ai/providers"]?.workersAi?.roles ?? []) as Row[];
+				return ok({ source: "live", fetchedAt: this.store.now(), detail: null, count: FALLBACK_CATALOGUE.length, models: FALLBACK_CATALOGUE, roles: roles.map((r) => ({ role: r.role, modelId: r.modelId, unlisted: null })) });
+			}
+			case "/api/v1/adapters":
+				return ok(listedAdapterTypes({}).map((type) => ({ ...ADAPTERS[type], installed: INSTALLED_ADAPTERS.includes(type) })));
+			case "/api/v1/connections": {
+				const mailbox = q.get("mailbox")?.toLowerCase();
+				const list = (this.store.fixed[path] ?? []) as Row[];
+				return ok(mailbox ? list.filter((c) => c.mailboxes === null || c.mailboxes.includes(mailbox)) : list);
+			}
+			case "/api/v1/suppressions": {
+				const text = (q.get("q") ?? "").trim().toLowerCase();
+				const reason = q.get("reason");
+				const items = ((this.store.fixed[path]?.items ?? []) as Row[]).filter((x) => (!text || x.address.includes(text)) && (!reason || x.reason === reason));
+				return ok({ items, total: items.length, limit: int(q.get("limit")) ?? 50, offset: 0 });
+			}
 			case "/api/v1/ai/semantic":
 				return ok({ available: true, bound: true, enabled: true });
 			case "/api/v1/push/vapid-key":
@@ -301,6 +327,27 @@ export class DemoBackend {
 		});
 
 		switch (a) {
+			case "calendars":
+			case "events":
+			case "contacts":
+				return this.pim(method, id, a, b, c, q, body);
+			case "address-books":
+				return ok({ address_books: [{ id: "contacts", name: "Contacts", description: "", isDefault: true, count: this.calendar.contacts(id, "").total }] });
+			case "recipient-suggestions":
+				return ok({ suggestions: this.calendar.suggestions(id, q.get("q") ?? "", int(q.get("limit"))) });
+			case "forward-addresses": {
+				// Adding one emails a confirmation, which the demo cannot send.
+				if (read) return ok(box.extra[a] ?? []);
+				if (method === "POST") return refuse(SENDING_OFF);
+				box.extra[a] = ((box.extra[a] ?? []) as Row[]).filter((x) => x.address !== b);
+				return noContent();
+			}
+			case "inbox-tabs":
+				return ok({
+					tabs: inboxTabs(
+						((box.extra["label-prompts"]?.labels ?? []) as Row[]).filter((l) => l.show_tab).map((l) => ({ id: l.id, name: l.name, color: l.color, autoArchive: !!l.auto_archive })),
+					),
+				});
 			case "emails": {
 				if (!b) return read ? ok(s.listEmails(id, listQuery())) : refuse(SENDING_OFF);
 				if (b === "bulk" && method === "POST") return ok(s.bulk(id, body));
@@ -398,6 +445,8 @@ export class DemoBackend {
 			case "muted-threads":
 				return ok(s.mutedThreads(id));
 			case "scheduled-sends": {
+				// Nothing is ever sent, so nothing failed or went unanswered either.
+				if (read && q.has("status")) return ok(s.scheduledSends(id).filter((x: Row) => (x.status ?? "pending") === q.get("status")));
 				if (!b) return read ? ok(s.scheduledSends(id)) : refuse(SENDING_OFF);
 				if (method === "DELETE") return ok(s.cancelScheduled(id, b));
 				return refuse(SENDING_OFF);
@@ -453,6 +502,12 @@ export class DemoBackend {
 				return refuse(READ_ONLY);
 		}
 
+		if (a === "rules" && b === "preview" && method === "POST") return ok(previewRule(box, body));
+		if (a === "rules" && b && (c === "runs" || c === "test")) {
+			const rule = ((box.extra.rules ?? []) as Row[]).find((r) => r.id === b);
+			if (!rule) return notFound("Not found");
+			return ok(c === "runs" ? ruleRuns(box, rule) : testRule(box, rule, s.getEmail(id, String(body.email_id ?? body.emailId ?? ""))));
+		}
 		if (ROW_LISTS.has(a)) return this.rows(method, box.extra, a, b, c, body);
 
 		// Everything else was recorded as the answer to one GET.
@@ -462,6 +517,33 @@ export class DemoBackend {
 			return data === undefined ? notFound() : ok(data);
 		}
 		return refuse(READ_ONLY);
+	}
+
+	/** Calendars, events and contacts: all of it works, except mailing an invitation. */
+	private pim(method: string, mailboxId: string, kind: "calendars" | "events" | "contacts", id: string | undefined, sub: string | undefined, q: URLSearchParams, body: Row): DemoResponse {
+		const cal = this.calendar;
+		const read = method === "GET" || method === "HEAD";
+		if (sub) return kind === "events" && sub === "invite" ? refuse(SENDING_OFF) : notFound();
+		if (read) {
+			if (kind === "calendars") return id ? notFound() : ok({ calendars: cal.calendars(mailboxId) });
+			if (kind === "events") return ok(id ? cal.getEvent(mailboxId, id) : cal.occurrences(mailboxId, q.get("from"), q.get("to"), q.getAll("calendar").filter(Boolean)));
+			return ok(id ? cal.getContact(mailboxId, id) : cal.contacts(mailboxId, q.get("q") ?? "", int(q.get("limit")), int(q.get("offset"))));
+		}
+		if (method === "POST" && !id) {
+			if (kind === "calendars") return ok(cal.createCalendar(mailboxId, body), 201);
+			return ok(kind === "events" ? cal.createEvent(mailboxId, body) : cal.saveContact(mailboxId, null, body), 201);
+		}
+		if (method === "PATCH" && id) {
+			if (kind === "calendars") return ok(cal.updateCalendar(mailboxId, id, body));
+			return ok(kind === "events" ? cal.updateEvent(mailboxId, id, body) : cal.saveContact(mailboxId, id, body));
+		}
+		if (method === "DELETE" && id) {
+			if (kind === "calendars") cal.deleteCalendar(mailboxId, id);
+			else if (kind === "events") cal.deleteEvent(mailboxId, id);
+			else cal.deleteContact(mailboxId, id);
+			return noContent();
+		}
+		return notFound();
 	}
 
 	/** Signatures, rules and sender lists: small lists a visitor can edit for the visit. */
@@ -476,8 +558,6 @@ export class DemoBackend {
 			list.push(row);
 			return ok(row, 201);
 		}
-		// Trying a rule needs the real rule engine over stored mail.
-		if (key === "rules" && id === "preview") return notFound();
 		if (id === "reorder" && method === "POST") {
 			const ids: string[] = Array.isArray(body.ids) ? body.ids : [];
 			list.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id));
@@ -526,6 +606,15 @@ export class DemoBackend {
 				return ok(s.notSpam(mailboxId, id));
 			case "delivery-events":
 				return ok({ events: s.deliveryEvents(mailboxId, id) });
+			case "rsvp": {
+				const part = ((s.getEmail(mailboxId, id).attachments ?? []) as Row[]).find((x) => x.mimetype === "text/calendar");
+				const invitation = part && this.calendar.invitations.get(part.filename);
+				if (!invitation) return notFound("This message has no calendar invitation");
+				if (read) return ok(this.calendar.answer(mailboxId, invitation));
+				// "Declined" tells the organiser and nothing else, and the demo tells nobody.
+				if (body.status !== "ACCEPTED" && body.status !== "TENTATIVE") return refuse(SENDING_OFF);
+				return ok({ status: body.status, email_id: null, event_id: this.calendar.accept(mailboxId, invitation, body.status) }, 202);
+			}
 			case "followup":
 				return this.followup(method, mailboxId, id, leaf, body);
 			case "attachments": {

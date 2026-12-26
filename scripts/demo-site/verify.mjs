@@ -50,7 +50,7 @@ const rows = (page) => page.locator("[data-mail-row]");
 const PDF = "Northwind-SOC2-Type-II.pdf";
 const conversationCount = async (page) => (await page.getByText(/^\d+ conversations?$/).first().textContent())?.trim();
 const folderCount = async (page, name) => {
-	const link = page.locator("nav a, aside a").filter({ hasText: new RegExp(`^${name}`) }).first();
+	const link = page.locator("nav a, aside a").filter({ hasText: new RegExp(`^\\s*${name}`) }).first();
 	return ((await link.textContent()) ?? "").replace(name, "").trim();
 };
 
@@ -242,6 +242,30 @@ await page.goto(`${BASE}/templates`, { waitUntil: "networkidle" });
 await page.getByText("Cold outreach: first email").first().waitFor({ timeout: 8000 });
 check("templates are listed", (await page.getByText("Signup: welcome").count()) > 0);
 await shot(page, "21-templates");
+
+// ── 6c. calendar, contacts and an invitation ────────────────────────
+await page.goto(`${BASE}/calendar?mailbox=maya%40northwind.example`, { waitUntil: "networkidle" });
+await page.getByText("Brightcup: rollout plan").first().waitFor({ timeout: 8000 });
+check("the calendar shows a full working week", (await page.locator('button[title]').count()) > 20);
+await shot(page, "22-calendar-week");
+await page.getByRole("button", { name: "month", exact: true }).click();
+await shot(page, "23-calendar-month");
+await page.goto(`${BASE}/contacts?mailbox=maya%40northwind.example`, { waitUntil: "networkidle" });
+await page.getByText("Priya Raman").first().click();
+await page.getByText("Head of Platform, Brightcup").first().waitFor({ timeout: 8000 });
+check("contacts open with their details", true);
+await shot(page, "24-contacts");
+await page.goto(`${M}/inbox`, { waitUntil: "networkidle" });
+await rows(page).filter({ hasText: "Meridian Hotels" }).first().click();
+const invitation = page.getByRole("region", { name: "Calendar invitation" });
+await invitation.getByRole("button", { name: "Accept" }).click();
+await invitation.getByText("You answered: Accepted").waitFor({ timeout: 8000 });
+check("an invitation can be accepted", true);
+await shot(page, "25-invitation");
+await page.goto(`${BASE}/settings/integrations`, { waitUntil: "networkidle" });
+await page.getByText("#support-urgent").first().waitFor({ timeout: 8000 });
+check("integrations are listed", true);
+await shot(page, "26-integrations");
 
 // ── 7. settings are read-only ───────────────────────────────────────
 await page.goto(`${BASE}/settings/licence`, { waitUntil: "networkidle" });

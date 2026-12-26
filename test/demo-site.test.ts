@@ -13,6 +13,7 @@ import { READ_ONLY, SENDING_OFF } from "../app/demo/backend";
 import { makeFile } from "../app/demo/files";
 import { createDemo } from "../app/demo/runtime";
 import type { DemoSnapshot, Row } from "../app/demo/store";
+import { shiftDates, textShiftDays } from "../app/demo/text-dates";
 import { revive } from "../app/demo/time";
 
 const text = readFileSync(fileURLToPath(new URL("../app/demo/data/snapshot.json", import.meta.url)), "utf8");
@@ -284,6 +285,115 @@ describe("demo mail", () => {
 		expect(new TextDecoder().decode(makeFile("x.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet").subarray(0, 2))).toBe("PK");
 		expect(d.files.face("priya@brightcup.example")).toMatch(/^data:image\/svg\+xml/);
 		expect(d.files.face("priya@brightcup.example")).toBe(d.files.face(" Priya@Brightcup.example"));
+	});
+});
+
+describe("demo dates in the text", () => {
+	it("moves written dates by whole weeks and leaves everything else", () => {
+		const at = Date.UTC(2026, 11, 26);
+		expect(textShiftDays(NOW)).toBe(0);
+		expect(textShiftDays(at)).toBe(28);
+		expect(shiftDates("before December 12, the October invoice, Dec 9–11", 28)).toBe("before January 9, the November invoice, Jan 6–8");
+		expect(shiftDates("Dec 23 – Jan 2, Feb 1–28", 7)).toBe("Dec 30 – Jan 9, Feb 8 – Mar 7");
+		expect(shiftDates("Maya may march on. May I? Q1, 2pm, INV-20418", 28)).toBe("Maya may march on. May I? Q1, 2pm, INV-20418");
+	});
+
+	it("keeps summaries, answers and mail in step a month later", () => {
+		const rt = createDemo(snapshot, { clock: () => Date.UTC(2026, 11, 26, 9), timeZone: "UTC" });
+		const get = (path: string) => rt.backend.handle("GET", new URL(path, "https://demo.example"), undefined).body as any;
+		const all = JSON.stringify(rt.store.order.map((id) => get(`${mb(id)}/emails?folder=inbox&threaded=true&limit=100`)));
+		expect(all).toContain("Board deck draft for Dec 26");
+		expect(all).not.toContain("Nov 26");
+		for (const id of rt.store.order) {
+			const rows = get(`${mb(id)}/emails?folder=inbox&threaded=true&limit=100`).emails as Row[];
+			expect(rows.filter((e) => !e.summary_line).map((e) => e.subject)).toEqual([]);
+		}
+		const answer = rt.backend.handle("POST", new URL("/api/v1/ask", "https://demo.example"), { question: "When does the board deck need to be ready?" }).body as Row;
+		expect(answer.citations[0].subject).toMatch(/Board deck draft for Dec 26/);
+	});
+});
+
+describe("demo calendar and contacts", () => {
+	const week = (d: ReturnType<typeof start>, id = MAYA) =>
+		d.get(`${mb(id)}/events?from=2026-11-23T00:00:00Z&to=2026-11-30T00:00:00Z`).occurrences as Row[];
+
+	it("has a working week in every mailbox, with no meetings on top of each other", () => {
+		const d = start();
+		for (const id of d.store.order) expect(week(d, id).length, id).toBeGreaterThan(2);
+		const timed = week(d).filter((o) => !o.all_day);
+		expect(timed.length).toBeGreaterThan(15);
+		const clashes = timed.flatMap((a, i) => timed.slice(i + 1).filter((b) => a.start < b.end && b.start < a.end).map((b) => `${a.summary} / ${b.summary}`));
+		expect(clashes).toEqual([]);
+		expect(d.get(`${mb()}/calendars`).calendars.map((c: Row) => c.name)).toEqual(["Work", "Team", "Personal"]);
+	});
+
+	it("adds, changes and deletes an event, and never mails an invitation", () => {
+		const d = start();
+		const before = week(d).length;
+		const made = d.call("POST", `${mb()}/events`, { summary: "Coffee", start: "2026-11-27T15:00:00Z", end: "2026-11-27T15:30:00Z", attendees: [{ email: "priya@brightcup.example" }] });
+		expect(made.status).toBe(201);
+		const id = (made.body as Row).id;
+		expect(week(d).length).toBe(before + 1);
+		expect(d.call("PATCH", `${mb()}/events/${id}`, { summary: "Tea" }).body).toMatchObject({ summary: "Tea", start: "2026-11-27T15:00:00.000Z" });
+		expect(d.call("POST", `${mb()}/events/${id}/invite`, {}).body).toEqual({ error: SENDING_OFF, code: "demo_read_only" });
+		expect(d.call("DELETE", `${mb()}/events/${id}`).status).toBe(204);
+		expect(week(d).length).toBe(before);
+		expect(d.call("GET", `${mb()}/events/${id}`).status).toBe(404);
+	});
+
+	it("puts an accepted invitation in the calendar and does not tell the organiser", async () => {
+		const d = start();
+		const mail = d.store.getEmail(MAYA, "demo-invitation-meridian");
+		const file = d.call("GET", `${mb()}/emails/${mail.id}/attachments/${mail.attachments[0].id}`).blob!;
+		expect(await file.text()).toMatch(/METHOD:REQUEST[\s\S]*Meridian/);
+		const next = () => (d.get(`${mb()}/events?from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z`).occurrences as Row[]).map((o) => o.summary);
+		expect(next()).not.toContain("Intro call: Northwind and Meridian Hotels");
+		expect(d.get(`${mb()}/emails/${mail.id}/rsvp`).status).toBeNull();
+		expect(d.call("POST", `${mb()}/emails/${mail.id}/rsvp`, { status: "DECLINED" }).status).toBe(403);
+		expect(d.call("POST", `${mb()}/emails/${mail.id}/rsvp`, { status: "ACCEPTED" }).status).toBe(202);
+		expect(d.get(`${mb()}/emails/${mail.id}/rsvp`).status).toBe("ACCEPTED");
+		expect(next()).toContain("Intro call: Northwind and Meridian Hotels");
+	});
+
+	it("searches, edits and suggests contacts", () => {
+		const d = start();
+		expect(d.get(`${mb()}/contacts`).total).toBeGreaterThan(20);
+		const priya = d.get(`${mb()}/contacts?q=brightcup`).contacts[0];
+		expect(priya).toMatchObject({ fn: "Priya Raman", org: "Brightcup" });
+		expect(d.call("PATCH", `${mb()}/contacts/${priya.id}`, { title: "CTO" }).body).toMatchObject({ fn: "Priya Raman", title: "CTO", emails: priya.emails });
+		expect(d.get(`${mb()}/recipient-suggestions?q=pri`).suggestions[0]).toEqual({ address: "priya@brightcup.example", name: "Priya Raman", source: "contact" });
+	});
+});
+
+describe("demo settings", () => {
+	it("fills the pages the recording left empty", () => {
+		const d = start();
+		for (const [path, key] of [["/api/v1/webhooks", "webhooks"], ["/api/v1/agent-inboxes", "agent_inboxes"], ["/api/v1/groups", "groups"], ["/api/v1/suppressions", "items"], ["/api/auth/app-passwords", "appPasswords"], ["/api/auth/passkeys", "passkeys"]]) {
+			expect(d.get(path)[key].length, path).toBeGreaterThan(0);
+		}
+		expect(d.get("/api/v1/connections").length).toBe(2);
+		expect(d.get("/api/v1/adapters").filter((a: Row) => a.installed).map((a: Row) => a.type)).toEqual(["slack", "github"]);
+		expect(d.get(`${mb()}/scheduled-sends?status=failed`)).toEqual([]);
+		expect(d.get(`${mb()}/scheduled-sends?status=unconfirmed`)).toEqual([]);
+	});
+
+	it("names only fictional addresses, as the recording does", () => {
+		const d = start();
+		const all = JSON.stringify([d.store.fixed, d.store.order.map((id) => [d.store.box(id).extra, d.get(`${mb(id)}/contacts`), d.get(`${mb(id)}/events?from=2026-10-01T00:00:00Z&to=2027-02-01T00:00:00Z`)])]);
+		const domains = new Set([...all.matchAll(/[a-z0-9._%+-]+@([a-z0-9.-]+\.[a-z]{2,})/gi)].map((m) => m[1].toLowerCase()));
+		expect([...domains].filter((x) => !x.endsWith(".example"))).toEqual([]);
+	});
+
+	it("has rules that match the mail, and tries new ones on it", () => {
+		const d = start();
+		for (const id of [MAYA, "support@northwind.example"]) {
+			for (const rule of d.get(`${mb(id)}/rules`) as Row[]) expect(d.get(`${mb(id)}/rules/${rule.id}/runs`).length, rule.name).toBeGreaterThan(0);
+		}
+		const preview = d.call("POST", `${mb()}/rules/preview`, { match_type: "all", conditions: [{ field: "from", operator: "domain_is", value: "brightcup.example" }], actions: [{ type: "star" }] }).body as Row;
+		expect(preview.matches.length).toBe(2);
+		const rule = d.get(`${mb()}/rules`)[0];
+		const run = d.get(`${mb()}/rules/${rule.id}/runs`)[0];
+		expect(d.call("POST", `${mb()}/rules/${rule.id}/test`, { email_id: run.emailId }).body).toMatchObject({ matched: true, triggerMatched: true });
 	});
 });
 
