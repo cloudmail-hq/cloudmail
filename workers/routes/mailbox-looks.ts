@@ -97,13 +97,13 @@ mailboxLookRoutes.put("/:mailboxId/look/image", requireCapability("manageSetting
 mailboxLookRoutes.get("/:mailboxId/look/image", async (c) => {
 	const mailboxId = c.req.param("mailboxId")!.toLowerCase();
 	const { image } = (await lookRpc(c.env)?.getLook(mailboxId)) ?? { image: null };
-	if (!image) return c.body(null, 404);
+	if (!image) return c.json({ error: "No picture" }, 404);
 	// Kept by the browser but asked for each time, so someone who lost access to
 	// the mailbox, or signed out, does not go on seeing it.
 	const headers = { ETag: `"${image.version}"`, "Cache-Control": "private, no-cache" };
 	if (c.req.header("If-None-Match")?.includes(image.version)) return new Response(null, { status: 304, headers });
 	const object = await c.env.BUCKET.get(lookImageKey(mailboxId, image.version));
-	if (!object) return c.body(null, 404);
+	if (!object) return c.json({ error: "No picture" }, 404);
 	return new Response(object.body, {
 		headers: { ...headers, "Content-Type": image.type, "X-Content-Type-Options": "nosniff" },
 	});

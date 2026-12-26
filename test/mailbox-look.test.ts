@@ -5,6 +5,7 @@ import { EMPTY_LOOK, firstGraphemes, mergeLook, sniffLookImage } from "../shared
 import { AuthStore, type AuthSql } from "../workers/auth/store-core";
 import { MailboxLookStore } from "../workers/lib/mailbox-look-store";
 import { forgetLook } from "../workers/lib/mailbox-looks";
+import { purgeMailbox } from "../workers/lib/mailbox-purge";
 import { DomainStore } from "../workers/lib/domain-store";
 import { placePicture } from "~/lib/mailbox-image";
 import { filterGroups, groupMailboxes, mailboxName } from "~/lib/mailbox-groups";
@@ -243,6 +244,17 @@ describe("/api/v1/mailboxes/:id/look", () => {
 		});
 		expect((await call(ADMIN, "PUT", `${look}/image`, { content: b64(PNG) })).status).toBe(500);
 		expect(pictures()).toEqual([]);
+	});
+
+	it("stops a mailbox delete before any mail is gone when the look can't be removed", async () => {
+		vi.spyOn(s.looks, "deleteLook").mockImplementation(() => {
+			throw new Error("storage down");
+		});
+		const purge = vi.fn(async () => []);
+		const broken = { ...(env() as object), MAILBOX: { idFromName: (n: string) => n, get: () => ({ purge }) } } as never;
+		await expect(purgeMailbox(broken, BOX)).rejects.toThrow("storage down");
+		expect(purge).not.toHaveBeenCalled();
+		expect(objects.has(`mailboxes/${BOX}.json`)).toBe(true);
 	});
 
 	it("forgets a deleted mailbox's look", async () => {

@@ -37,6 +37,10 @@ async function deleteInBatches(bucket: R2Bucket, keys: string[]): Promise<void> 
  * actor, before calling {@link purgeMailboxAuditLog}.
  */
 export async function purgeMailbox(env: Env, mailboxId: string): Promise<void> {
+	// Its picture and internal name. Not caught: they are found by address alone,
+	// so a re-created address would get them back. First, so a failure stops the
+	// delete before any mail is gone and a retry finds everything as it was.
+	await forgetLook(env, mailboxId);
 	const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailboxId));
 	const attachmentKeys = await (stub as unknown as { purge: () => Promise<string[]> }).purge();
 	await forgetMailboxRouting(env, mailboxId);
@@ -88,11 +92,6 @@ export async function purgeMailbox(env: Env, mailboxId: string): Promise<void> {
 	} catch (e) {
 		console.error(`Failed to clean up webhooks for ${mailboxId}:`, (e as Error).message);
 	}
-
-	// Its picture and internal name. Not caught: they are found by address alone,
-	// so a re-created address would get them back, and the delete can be retried
-	// while the settings object below still exists.
-	await forgetLook(env, mailboxId);
 
 	await env.BUCKET.delete(`mailboxes/${mailboxId}.json`);
 	// This isolate stops admitting reads now; others within MAILBOX_EXISTS_TTL_MS.
