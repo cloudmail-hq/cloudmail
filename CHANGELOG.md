@@ -67,6 +67,8 @@ a change to what a licence covers.
 
 ### Fixed
 
+- **Settings when your account can't be loaded** now says so and offers a
+  **Try again** button instead of leaving the loading skeleton on screen.
 - **All inboxes and the unread total left out mailboxes after the first 20.** The
   total now counts every mailbox. All inboxes shows up to 60 at once, and still
   says when some are left out.
