@@ -18,6 +18,8 @@ export default defineConfig({
 	resolve: {
 		alias: {
 			"~": fileURLToPath(new URL("./app", import.meta.url)),
+			// The app imports some shared modules by this name (`baseUrl` in tsconfig).
+			shared: fileURLToPath(new URL("./shared", import.meta.url)),
 		},
 	},
 	test: {

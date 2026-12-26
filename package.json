@@ -6,8 +6,8 @@
 	"license": "SEE LICENSE IN LICENSE",
 	"type": "module",
 	"engines": {
-		"//": "node:sqlite, used by test/threading.test.ts, is only built in from 22.5.",
-		"node": ">=22.5"
+		"//": "wrangler, which deploys the app, needs 22.19.",
+		"node": ">=22.19"
 	},
 	"cloudflare": {
 		"label": "cloudmail",
@@ -147,13 +147,13 @@
 		}
 	},
 	"devDependencies": {
-		"@cloudflare/vite-plugin": "^1.0.12",
+		"@cloudflare/vite-plugin": "^1.72.4",
 		"@cloudflare/workers-types": "^4.20251128.0",
 		"@react-router/dev": "^7.18.8",
 		"@tailwindcss/vite": "^4.1.4",
 		"@types/dompurify": "^3.0.5",
 		"@types/markdown-it": "^14.1.2",
-		"@types/node": "^20.19.37",
+		"@types/node": "^22.20.8",
 		"@types/react": "^19.1.2",
 		"@types/react-dom": "^19.1.2",
 		"jsdom": "^26.1.0",
@@ -161,7 +161,7 @@
 		"typescript": "^5.8.3",
 		"vite": "^6.4.6",
 		"vite-tsconfig-paths": "^5.1.4",
-		"vitest": "3.2.6",
-		"wrangler": "^4.74.0"
+		"vitest": "5.1.2",
+		"wrangler": "^4.177.0"
 	}
 }

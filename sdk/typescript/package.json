@@ -69,8 +69,8 @@
 	"devDependencies": {
 		"@types/node": "22.20.5",
 		"openapi-typescript": "7.13.0",
-		"tsx": "4.21.0",
+		"tsx": "4.23.16",
 		"typescript": "5.9.3",
-		"vitest": "3.2.6"
+		"vitest": "5.1.2"
 	}
 }

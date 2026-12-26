@@ -37,6 +37,13 @@ a change to what a licence covers.
   refused key could go unnoticed for days, because most features kept working on
   Workers AI.
 
+### Changed
+
+- The tools that build and deploy the app are updated to versions without known
+  security problems (wrangler, the Cloudflare plugin for Vite, the test tools).
+  None of them runs in the deployed app. If you deploy from your own computer, you
+  need Node.js 22.19 or newer; Cloudflare's builds and the update workflow have it.
+
 ### Fixed
 
 - **Edit on a message that waits for approval** could replace the whole app with

@@ -26,7 +26,7 @@ doesn't count for the licence.
 
 ## Run it on your computer
 
-You need Node 22.5 or newer, on macOS or Linux (on Windows, use WSL). You don't
+You need Node 22.19 or newer, on macOS or Linux (on Windows, use WSL). You don't
 need a Cloudflare account or a licence key: a development build skips the
 licence check.
 
