@@ -57,6 +57,7 @@ import AgentInboxesSettings from "~/components/settings/AgentInboxesSettings";
 import AiProvidersSettings from "~/components/settings/AiProvidersSettings";
 import {
   SaveStatus,
+  SECONDARY_BUTTON_CLASS,
   SettingRow,
   SettingRows,
   SettingsCard,
@@ -98,7 +99,7 @@ export default function AppSettingsPage() {
   // Admin-only sections stay hidden until the identity resolves, rather than
   // flashing controls the user may turn out not to have.
   const isAdmin = user?.role === "admin";
-  const { data: me } = useCurrentUser();
+  const { data: me, isError: meError, refetch: refetchMe } = useCurrentUser();
   const passwordMode = me?.authMode === "password";
   const managesSomeMailbox =
     me?.capabilities === null ||
@@ -190,7 +191,21 @@ export default function AppSettingsPage() {
 
   return (
     <DashboardLayout>
-      {ready && current ? (
+      {!ready && meError ? (
+        <div role="alert" className="mx-auto flex w-full max-w-[1120px] flex-col items-start gap-3 px-4 py-12 md:px-8">
+          <div>
+            <h2 className="text-lg font-semibold text-text-primary">Couldn't load your account</h2>
+            <p className="mt-1 text-sm text-text-secondary">Check your connection and try again.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void refetchMe()}
+            className={SECONDARY_BUTTON_CLASS}
+          >
+            Try again
+          </button>
+        </div>
+      ) : ready && current ? (
         <SettingsLayout
           basePath="/settings"
           active={current.id}
