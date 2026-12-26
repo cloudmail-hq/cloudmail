@@ -33,6 +33,16 @@ a change to what a licence covers.
 - The library that checks requests and settings (zod) is updated to version 4.
   Lists that are too long take much less memory to refuse. Nothing you send or
   store has to change.
+- **Changing a message that waits for approval** no longer fails when the AI
+  check of its text doesn't answer. It waits at most 10 seconds. The new text is
+  then saved as written, and the Approvals page says that it was not checked. The
+  API and MCP say so with `edit_unchecked`. A program, such as an API token with
+  `approvals:manage`, can no longer approve such a message: a signed-in person
+  has to. A message that would go out without approval is still refused when the
+  check doesn't answer.
+- The log no longer reports dropped `message.received` events as an error when
+  nothing listens for them. It now warns when events wait longer than an hour
+  although a webhook or the event stream is on.
 
 ## 1.35.0 - 2026-12-26
 

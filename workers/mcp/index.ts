@@ -1890,6 +1890,9 @@ export class EmailMCP extends McpAgent<Env> {
 					revision: outcome.approval.revision,
 					recipients: outcome.approval.recipients,
 					subject: outcome.approval.subject,
+					...((outcome.approval.payload as { batch?: { editUnchecked?: true } }).batch?.editUnchecked
+						? { edit_unchecked: true, note: "The draft check gave no answer in time, so the text was saved as you wrote it and the user is told that it was not checked. Read it once more yourself: it must hold only the message, no notes about the drafting." }
+						: {}),
 					message: "Revised. The same item in Pending approval now shows this version; the user still has to approve it. Tell the user; do not send another copy.",
 				});
 			},

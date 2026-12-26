@@ -541,6 +541,7 @@ function makeMailbox(opts: { webhooks: boolean; events: boolean }) {
 		calls,
 		settle,
 		db,
+		hooks,
 		getAlarm: () => alarm,
 		setRegistryGate: (g: AutomationGate | null) => void (registryGate = g),
 	};
@@ -610,6 +611,85 @@ describe("MailboxDO with the automation gate", () => {
 		expect(box.calls.getGate).toBe(1);
 		expect(box.calls.enqueue).toBe(1);
 		expect(box.calls.publish).toBe(1);
+	});
+
+	describe("events that wait too long", () => {
+		const DAY = 24 * HOUR;
+		const lines = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((c) => String(c[0])).filter((line) => /message\.received events/.test(line));
+		const watch = () => ({
+			errors: vi.spyOn(console, "error").mockImplementation(() => {}),
+			warnings: vi.spyOn(console, "warn").mockImplementation(() => {}),
+		});
+		const waiting = (box: ReturnType<typeof makeMailbox>) => Number((box.db.prepare("SELECT COUNT(*) AS n FROM webhook_outbox").get() as { n: number }).n);
+
+		it("nobody listens: they go after three days without a line", async () => {
+			const { errors, warnings } = watch();
+			vi.useFakeTimers({ toFake: ["Date"], now: T0 });
+			const box = makeMailbox({ webhooks: true, events: true });
+			await box.mailbox.applyAutomationGate(gate({ epoch: 1, streamUntil: 0 }));
+			await box.mailbox.createEmail("inbox", email("e1") as never, [], inboundFor(1));
+			vi.setSystemTime(T0 + 2 * HOUR);
+			await box.mailbox.alarm();
+			expect(waiting(box)).toBe(1);
+			vi.setSystemTime(T0 + 3 * DAY + MIN);
+			await box.mailbox.alarm();
+			await box.settle();
+			expect(waiting(box)).toBe(0);
+			expect([...lines(errors), ...lines(warnings)]).toEqual([]);
+		});
+
+		it("somebody listens and refuses them: a warning after an hour, once an hour, and an error when they go", async () => {
+			const { errors, warnings } = watch();
+			vi.useFakeTimers({ toFake: ["Date"], now: T0 });
+			const box = makeMailbox({ webhooks: true, events: false });
+			box.hooks.enqueue = async () => {
+				throw new Error("not now");
+			};
+			await box.mailbox.applyAutomationGate(gate({ epoch: 1, webhookTypes: ["message.received"] }));
+			await box.mailbox.createEmail("inbox", email("e1") as never, [], inboundFor(1));
+			vi.setSystemTime(T0 + 59 * MIN);
+			await box.mailbox.alarm();
+			await box.settle();
+			expect(lines(warnings)).toEqual([]);
+			for (const at of [61 * MIN, 76 * MIN, 91 * MIN]) {
+				vi.setSystemTime(T0 + at);
+				await box.mailbox.alarm();
+				await box.settle();
+			}
+			expect(lines(warnings)).toEqual([expect.stringMatching(/1 waiting, the oldest for 61 min, although something listens/)]);
+			vi.setSystemTime(T0 + 3 * DAY + MIN);
+			await box.mailbox.alarm();
+			await box.settle();
+			expect(lines(errors)).toEqual([expect.stringMatching(/dropped 1 message\.received events/)]);
+		});
+
+		it("a hand-over that never answers is named", async () => {
+			const { warnings } = watch();
+			vi.useFakeTimers({ toFake: ["Date"], now: T0 });
+			const box = makeMailbox({ webhooks: true, events: false });
+			box.hooks.enqueue = () => new Promise(() => {});
+			await box.mailbox.applyAutomationGate(gate({ epoch: 1, webhookTypes: ["message.received"] }));
+			await box.mailbox.createEmail("inbox", email("e1") as never, [], inboundFor(1));
+			await box.mailbox.forwardInboundEvent("e1");
+			await new Promise((r) => setTimeout(r, 5));
+			vi.setSystemTime(T0 + 2 * HOUR);
+			await box.mailbox.forwardInboundEvent("e1");
+			await new Promise((r) => setTimeout(r, 5));
+			expect(lines(warnings)).toEqual([expect.stringMatching(/a hand-over has not answered for 120 min/)]);
+		});
+
+		it("a listener that has just started has nothing overdue", async () => {
+			const { errors, warnings } = watch();
+			vi.useFakeTimers({ toFake: ["Date"], now: T0 });
+			const box = makeMailbox({ webhooks: true, events: false });
+			await box.mailbox.applyAutomationGate(gate({ epoch: 1 }));
+			await box.mailbox.createEmail("inbox", email("e1") as never, [], inboundFor(1));
+			vi.setSystemTime(T0 + 5 * HOUR);
+			await box.mailbox.applyAutomationGate(gate({ epoch: 2, webhookTypes: ["message.received"], inboundSince: T0 + 5 * HOUR }));
+			await box.settle();
+			expect(waiting(box)).toBe(0);
+			expect([...lines(errors), ...lines(warnings)]).toEqual([]);
+		});
 	});
 
 	it("ignores a stale gate from the same registry", async () => {

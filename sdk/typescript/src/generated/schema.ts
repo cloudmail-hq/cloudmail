@@ -2595,7 +2595,7 @@ export interface paths {
         head?: never;
         /**
          * Edit a pending held message; the result replaces what will be sent
-         * @description Single-message approvals only. A new body passes the same verifier an agent's does, and the verified result is stored and returned, so the preview stays exactly what approve sends. Pass `revision` so an edit never lands on a version you have not seen. Same deciding rules as approve.
+         * @description Single-message approvals only. A new body passes the same draft check an agent's does, and the result is stored and returned, so the preview stays exactly what approve sends. If the check gives no answer within 10 seconds, the text is stored as written and `edit_unchecked` is true. Pass `revision` so an edit never lands on a version you have not seen. Same deciding rules as approve.
          */
         patch: operations["editSendApproval"];
         trace?: never;
@@ -2651,7 +2651,7 @@ export interface paths {
         put?: never;
         /**
          * Revise your own pending send in place
-         * @description For the credential that asked for the send (the same API token or OAuth app that got `pending_approval`): replace its recipients, subject or body. The same item is updated and its `revision` goes up; it stays pending and a person still approves it. Not a decision, so `approvals:manage` is not needed, and a different credential gets 403. The body passes the same verifier as a fresh send, and agent-inbox recipient limits apply. Single-message approvals only.
+         * @description For the credential that asked for the send (the same API token or OAuth app that got `pending_approval`): replace its recipients, subject or body. The same item is updated and its `revision` goes up; it stays pending and a person still approves it. Not a decision, so `approvals:manage` is not needed, and a different credential gets 403. The body passes the same draft check as a fresh send, and agent-inbox recipient limits apply. If the check gives no answer within 10 seconds, the text is stored as written and `edit_unchecked` is true. Single-message approvals only.
          */
         post: operations["reviseSendApproval"];
         delete?: never;
@@ -6029,6 +6029,8 @@ export interface components {
             } & {
                 [key: string]: unknown;
             })[];
+            /** @description true: the draft check gave no answer when the text was last changed, so it was stored as written. A signed-in person has to approve it; an API token gets 403 `person_required`. Saving the text again checks it again. */
+            edit_unchecked?: boolean;
             /** @description A pending single message can be edited with PATCH, or revised by its requester with POST …/revise. */
             editable?: boolean;
             /** @description 1 when stored, +1 per edit or revision. Pass it to approve so a newer version is never sent unseen. */

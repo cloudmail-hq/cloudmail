@@ -515,6 +515,18 @@ describe("verifyDraft", () => {
 		expect(result.error).toContain("522");
 	});
 
+	it("gives up after the caller's own limit, with the original body", async () => {
+		const body = "Happy to help with that. I will send the invoice tomorrow.";
+		const silent = routerOver({ run: () => new Promise(() => {}) });
+		const started = Date.now();
+		const result = await verifyDraft(silent, body, { timeoutMs: 30 });
+		expect(result).toMatchObject({ status: "unavailable", body, error: expect.stringContaining("30 ms") });
+		// Also when the time goes into finding the model, not into its answer.
+		const lost = { ...silent, resolve: () => new Promise<never>(() => {}) } as typeof silent;
+		expect(await verifyDraft(lost, body, { timeoutMs: 30 })).toMatchObject({ status: "unavailable", body });
+		expect(Date.now() - started).toBeLessThan(5000);
+	});
+
 	it("keeps the original when the model answers with nothing", async () => {
 		const body = "Happy to help with that. I will send the invoice tomorrow.";
 		const { ai } = aiReturning("   ");

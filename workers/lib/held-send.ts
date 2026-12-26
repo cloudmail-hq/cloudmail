@@ -105,6 +105,8 @@ export interface HeldBatch {
 	messages: ComposedMessage[];
 	/** What the preview says about this batch, beyond the messages themselves. */
 	note?: string;
+	/** The text was last changed while the draft check gave no answer. Shown to whoever decides. */
+	editUnchecked?: true;
 }
 
 /** What gets stored for a held sequence enrollment. */

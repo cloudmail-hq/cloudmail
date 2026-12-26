@@ -238,6 +238,10 @@ describe("inbound outbox", () => {
 		expect(expireOutbox(ctx, T0 + OUTBOX_MAX_AGE_MS)).toBe(0);
 		expect(expireOutbox(ctx, T0 + OUTBOX_MAX_AGE_MS + 1)).toBe(1);
 		expect(outboxSize(ctx)).toBe(0);
+		// Rows from before anybody listened go as well, but are nobody's loss.
+		writeOutboxRow(ctx, "m1", inbound(ID1), T0);
+		expect(expireOutbox(ctx, T0 + OUTBOX_MAX_AGE_MS + 1, T0 + 1)).toBe(0);
+		expect(outboxSize(ctx)).toBe(0);
 
 		expect(outboxRetryDelayMs(0)).toBe(MIN);
 		expect(outboxRetryDelayMs(1)).toBe(MIN);
