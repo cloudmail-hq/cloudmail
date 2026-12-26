@@ -96,7 +96,7 @@ import {
 } from "../../shared/rules";
 import { requestForwardConfirmation } from "../lib/forward-notice";
 import { MAX_FOLLOWUP_SECONDS } from "../../shared/followups";
-import { UNIFIED_MAILBOX_CAP } from "../../shared/products";
+import { UNIFIED_CURSOR_MAX, UNIFIED_MAILBOX_CAP } from "../../shared/products";
 import { MARKDOWN_MAX_CHARS } from "../../shared/markdown-email";
 import { listProducts } from "../lib/products";
 import { InvalidCursorError, listUnified, mailboxesForProducts } from "../lib/unified-inbox";
@@ -1002,7 +1002,7 @@ export class EmailMCP extends McpAgent<Env> {
 				starred: z.boolean().optional().describe("Only starred messages"),
 				limit: limitParam(20),
 				page: pageParam,
-				cursor: z.string().max(4000).optional().describe('Only with mailboxId "*": next_cursor from the previous call.'),
+				cursor: z.string().max(UNIFIED_CURSOR_MAX).optional().describe('Only with mailboxId "*": next_cursor from the previous call.'),
 				product: z.array(z.string()).max(20).optional().describe('Only with mailboxId "*": product ids or slugs from list_products to narrow to.'),
 			},
 			ANNOTATIONS.readOnly,

@@ -115,7 +115,7 @@ export default function MailboxSwitcherList({
 				{pinned.length > 0 && (
 					<>
 						<p className="px-2 pb-1 pt-1.5 text-xs font-medium text-text-tertiary">Pinned</p>
-						{pinned.map((m) => item(m, groups.length > 1 ? `${localPart(m.email)} · ${groupOf.get(m.id)?.title}` : localPart(m.email)))}
+						{pinned.map((m) => item(m, groups.length > 1 ? `${localPart(m.email)} · ${groupOf.get(m.id)?.label}` : localPart(m.email)))}
 					</>
 				)}
 				{results.map((group) => (

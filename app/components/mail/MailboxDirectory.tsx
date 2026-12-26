@@ -130,7 +130,7 @@ export default function MailboxDirectory({ mailboxes, isAdmin }: { mailboxes: Ma
 											on ? "bg-accent text-accent-foreground" : "bg-bg-muted text-text-secondary hover:text-text-primary",
 										)}
 									>
-										{g?.title ?? "All"}
+										{g?.label ?? "All"}
 									</button>
 								);
 							})}
@@ -163,7 +163,7 @@ export default function MailboxDirectory({ mailboxes, isAdmin }: { mailboxes: Ma
 				<section aria-label="Pinned" className="mb-6">
 					<h2 className="mb-1 text-[15px] font-semibold text-text-primary sm:mb-2">Pinned</h2>
 					<ul className={GRID}>
-						{pinned.map((box) => tile(box, groups.length > 1 ? groupOf.get(box.id)?.title : undefined))}
+						{pinned.map((box) => tile(box, groups.length > 1 ? groupOf.get(box.id)?.label : undefined))}
 					</ul>
 				</section>
 			)}
@@ -172,7 +172,7 @@ export default function MailboxDirectory({ mailboxes, isAdmin }: { mailboxes: Ma
 				// A search or a chosen domain asks to see what matches, folded or not.
 				const foldable = groups.length > 1 && !search && !only;
 				const open = !foldable || !folded.page.includes(group.domain);
-				const unread = unreadIn(visibleMailboxes(group.mailboxes, hiddenMailboxIds), unreadByMailbox);
+				const unread = unreadIn(group.mailboxes.filter((m) => shown.includes(m)), unreadByMailbox);
 				const heading = (
 					<>
 						<DomainPicture group={group} />

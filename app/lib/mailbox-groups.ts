@@ -32,6 +32,8 @@ export interface MailboxGroup<T extends MailboxLike = MailboxLike> {
 	domain: string;
 	/** The product's name, else one made from the domain. */
 	title: string;
+	/** `title`, or the domain when two groups share a title. For places that show only one of them. */
+	label: string;
 	/** Hex. No two groups share one while the palette lasts, unless an admin chose it. */
 	color: string;
 	logoUrl: string | null;
@@ -83,18 +85,19 @@ export function groupMailboxes<T extends MailboxLike>(
 		else byDomain.set(domain, [box]);
 	}
 
+	// Without aliases: a product that claims one address of a domain must not
+	// rename all of it.
+	const owners = products.map((p) => ({ ...p, aliases: [] }));
 	const found = [...byDomain.entries()]
 		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 		.map(([domain, boxes]) => ({
 			domain,
 			boxes,
-			// By the domain itself, not a mailbox: an alias claimed by another
-			// product must not rename the whole domain.
-			product: resolveProduct(products, `x@${domain}`),
+			product: resolveProduct(owners, `x@${domain}`),
 		}));
 
 	const used = new Set(found.flatMap((g) => (g.product?.accentColor ? [g.product.accentColor.toUpperCase()] : [])));
-	return found
+	const groups = found
 		.map(({ domain, boxes, product }) => {
 			let color = badgeColor({ id: product?.id ?? domain, accentColor: product?.accentColor });
 			if (!product?.accentColor) {
@@ -110,6 +113,10 @@ export function groupMailboxes<T extends MailboxLike>(
 			};
 		})
 		.sort((a, b) => a.title.localeCompare(b.title) || a.domain.localeCompare(b.domain));
+	return groups.map((g) => ({
+		...g,
+		label: groups.some((other) => other.domain !== g.domain && other.title === g.title) ? g.domain : g.title,
+	}));
 }
 
 /**

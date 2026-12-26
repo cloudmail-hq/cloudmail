@@ -364,6 +364,9 @@ export function badgeLabel(name: string, max = 16): string {
  */
 export const UNIFIED_MAILBOX_CAP = 60;
 
+/** Longest cursor accepted where it isn't in a URL (MCP). Room for the cap with addresses of any length. */
+export const UNIFIED_CURSOR_MAX = 32_000;
+
 /** One mailbox's resume point: the last (date, id) it contributed. */
 export interface HighWaterMark {
 	date: string;

@@ -116,7 +116,7 @@ export default function MailAccountsPane({ active }: { active: "all" | "manage" 
 					<p className="px-2.5 pb-1 pt-3 text-xs font-medium text-text-tertiary">Pinned</p>
 					{/* With the domain's name: a pin has no heading above it to say which "support" it is. */}
 					<ul className="space-y-0.5">
-						{pinned.map((m) => row(m, groups.length > 1 ? `${localPart(m.email)} · ${groupOf.get(m.id)?.title}` : localPart(m.email)))}
+						{pinned.map((m) => row(m, groups.length > 1 ? `${localPart(m.email)} · ${groupOf.get(m.id)?.label}` : localPart(m.email)))}
 					</ul>
 				</>
 			)}

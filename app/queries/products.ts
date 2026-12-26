@@ -19,15 +19,31 @@ const UNREAD_BATCH = 40;
  * One request covers `UNIFIED_MAILBOX_CAP` mailboxes and names the rest in
  * `truncated`; those are asked for by name. Without that the total silently
  * left out every mailbox past the cap.
+ *
+ * A mailbox that didn't answer keeps its count from the last time, in
+ * `previous`, and has no entry when there was none: one failure must not
+ * empty every badge, and the next poll asks again.
  */
 export async function collectUnread(
-	fetchPage: (params: Record<string, string>) => Promise<{ unreadByMailbox: Record<string, number>; truncated: string[] }>,
+	fetchPage: (
+		params: Record<string, string>,
+	) => Promise<{ unreadByMailbox: Record<string, number>; truncated: string[]; degraded: string[] }>,
+	previous: Record<string, number> = {},
 ): Promise<Record<string, number>> {
 	const first = await fetchPage({});
 	const batches: string[][] = [];
 	for (let i = 0; i < first.truncated.length; i += UNREAD_BATCH) batches.push(first.truncated.slice(i, i + UNREAD_BATCH));
-	const rest = await Promise.all(batches.map((b) => fetchPage({ mailboxes: b.join(",") })));
-	return Object.assign({}, first.unreadByMailbox, ...rest.map((r) => r.unreadByMailbox));
+	const rest = await Promise.allSettled(batches.map((b) => fetchPage({ mailboxes: b.join(",") })));
+	const counts = { ...first.unreadByMailbox };
+	const unanswered = [...first.degraded];
+	rest.forEach((r, i) => {
+		if (r.status === "fulfilled") {
+			Object.assign(counts, r.value.unreadByMailbox);
+			unanswered.push(...r.value.degraded);
+		} else unanswered.push(...batches[i]);
+	});
+	for (const m of unanswered) if (previous[m] !== undefined) counts[m] ??= previous[m];
+	return counts;
 }
 
 /**
@@ -37,10 +53,14 @@ export async function collectUnread(
  * Polled, and refreshed whenever the unified list is invalidated.
  */
 export function useInboxUnread(enabled = true) {
+	const qc = useQueryClient();
 	return useQuery({
 		queryKey: productKeys.inboxUnread,
 		queryFn: ({ signal }) =>
-			collectUnread((params) => productsApi.unifiedInbox({ folder: "inbox", limit: "1", ...params }, { signal })),
+			collectUnread(
+				(params) => productsApi.unifiedInbox({ folder: "inbox", limit: "1", ...params }, { signal }),
+				qc.getQueryData<Record<string, number>>(productKeys.inboxUnread),
+			),
 		enabled,
 		staleTime: 20_000,
 		refetchInterval: 60_000,

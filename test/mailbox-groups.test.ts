@@ -17,8 +17,13 @@ describe("groupMailboxes", () => {
 	});
 
 	it("does not name a domain after a product that only claims one of its addresses", () => {
-		const other = { ...product("other", ["else.example"]), aliases: ["hello@acme.example"] };
+		const other = { ...product("other", ["else.example"]), aliases: ["hello@acme.example", "x@acme.example"] };
 		expect(groupMailboxes(boxes, [other]).find((g) => g.domain === "acme.example")?.title).toBe("Acme");
+	});
+
+	it("labels groups that share a title by their domain", () => {
+		const shared = product("p", ["acme.example", "zeta.example"], { displayName: "Acme" });
+		expect(groupMailboxes(boxes, [shared]).map((g) => g.label)).toEqual(["acme.example", "zeta.example", "Beta"]);
 	});
 
 	it("keeps an accent the admin chose and gives the other domains different colours", () => {
@@ -95,14 +100,23 @@ describe("collectUnread", () => {
 			return {
 				unreadByMailbox: Object.fromEntries(asked.slice(0, 60).map((m) => [m, 1])),
 				truncated: asked.slice(60),
+				degraded: [],
 			};
 		});
 		expect(Object.keys(await collectUnread(fetchPage))).toHaveLength(150);
 		expect(fetchPage).toHaveBeenCalledTimes(4);
 	});
 
+	it("keeps the counts it got, and the last known ones, when a follow-up fails", async () => {
+		const fetchPage = async (p: Record<string, string>) => {
+			if (p.mailboxes) throw new Error("offline");
+			return { unreadByMailbox: { a: 1 }, truncated: ["c", "d"], degraded: ["b"] };
+		};
+		expect(await collectUnread(fetchPage, { a: 9, b: 4, c: 5, gone: 7 })).toEqual({ a: 1, b: 4, c: 5 });
+	});
+
 	it("makes one request when nothing was left out", async () => {
-		const fetchPage = vi.fn(async () => ({ unreadByMailbox: { a: 2 }, truncated: [] }));
+		const fetchPage = vi.fn(async () => ({ unreadByMailbox: { a: 2 }, truncated: [], degraded: [] }));
 		expect(await collectUnread(fetchPage)).toEqual({ a: 2 });
 		expect(fetchPage).toHaveBeenCalledTimes(1);
 	});
