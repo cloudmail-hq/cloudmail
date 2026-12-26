@@ -920,6 +920,17 @@ const MIGRATIONS: AuthMigration[] = [
 			last_attempt_at INTEGER NOT NULL
 		)`,
 	] },
+	/**
+	 * Each mailbox's picture and internal name (`workers/lib/mailbox-look-store.ts`).
+	 * A mailbox nobody changed has no row. Append-only.
+	 */
+	{ name: "0035_mailbox_looks", statements: [
+		`CREATE TABLE IF NOT EXISTS mailbox_looks (
+			mailbox TEXT PRIMARY KEY,
+			look TEXT NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
+	] },
 ];
 
 /** `meta` key for the deployment's security policy (JSON). See `SecurityPolicy`. */

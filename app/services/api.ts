@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Cloudflare, Inc. Licensed under the Apache License 2.0 (LICENSES/Apache-2.0.txt).
 // This file has been modified. This file as a whole is licensed under the Fair Core License (LICENSE).
 
+import type { MailboxLook, MailboxLookPatch } from "shared/mailbox-look";
 import type { UsageBudget, UsageBudgetPatch, UsageResponse } from "../../shared/usage";
 import type {
 	BlockedSender,
@@ -1058,6 +1059,13 @@ const api = {
 			`/api/v1/mailboxes/${mailboxId}`,
 			{ settings },
 		),
+
+	/** Change a mailbox's picture and internal name. See `shared/mailbox-look.ts`. */
+	updateMailboxLook: (mailboxId: string, patch: MailboxLookPatch) =>
+		put<{ look: MailboxLook | null }>(`/api/v1/mailboxes/${encodeURIComponent(mailboxId)}/look`, patch),
+	/** `content` is the picture in base64. */
+	putMailboxLookImage: (mailboxId: string, content: string) =>
+		put<{ look: MailboxLook | null }>(`/api/v1/mailboxes/${encodeURIComponent(mailboxId)}/look/image`, { content }),
 
 	// Forward addresses: where this mailbox may forward mail. Each one confirms
 	// from its own inbox first; POST answers 202 while it waits.

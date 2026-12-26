@@ -10,6 +10,7 @@
  *     tokens, passwords, two-factor, licence) are readable and refuse writes.
  */
 
+import { EMPTY_LOOK, isDefaultLook, mergeLook } from "../../shared/mailbox-look";
 import { ADAPTERS, listedAdapterTypes } from "../../shared/adapters";
 import { inboxTabs } from "../../shared/ai-triage";
 import { APP_VERSION } from "../../shared/app-version";
@@ -327,6 +328,18 @@ export class DemoBackend {
 		});
 
 		switch (a) {
+			case "look": {
+				if (read) return refuse(READ_ONLY);
+				if (b === "image") {
+					box.mailbox.look = { ...EMPTY_LOOK, ...box.mailbox.look, kind: "image", imageUrl: `data:image/webp;base64,${body.content}` };
+					return ok({ look: box.mailbox.look });
+				}
+				const merged = mergeLook({ ...EMPTY_LOOK, ...box.mailbox.look }, body);
+				if (!merged.ok) return { status: 400, body: { error: merged.error } };
+				const imageUrl = merged.look.kind === "image" ? (box.mailbox.look?.imageUrl ?? null) : null;
+				box.mailbox.look = isDefaultLook(merged.look) ? null : { ...merged.look, imageUrl };
+				return ok({ look: box.mailbox.look });
+			}
 			case "calendars":
 			case "events":
 			case "contacts":

@@ -19,6 +19,7 @@ import { listAuditKeysForMailbox } from "./audit";
 import { revokeMailboxFromGrants } from "./authz";
 import { forgetMailboxExists } from "./mailbox-exists";
 import { forgetMailboxRouting } from "../routes/domains";
+import { forgetLook } from "./mailbox-looks";
 import { listAllKeys } from "./r2";
 import { webhookStub } from "./webhooks";
 
@@ -86,6 +87,13 @@ export async function purgeMailbox(env: Env, mailboxId: string): Promise<void> {
 		}
 	} catch (e) {
 		console.error(`Failed to clean up webhooks for ${mailboxId}:`, (e as Error).message);
+	}
+
+	// Its picture and internal name: a re-created address starts without them.
+	try {
+		await forgetLook(env, mailboxId);
+	} catch (e) {
+		console.error(`Failed to remove the picture of ${mailboxId}:`, (e as Error).message);
 	}
 
 	await env.BUCKET.delete(`mailboxes/${mailboxId}.json`);

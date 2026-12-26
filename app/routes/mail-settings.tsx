@@ -30,6 +30,7 @@ import RulesSettings from "~/components/settings/RulesSettings";
 import TriageSettings from "~/components/settings/TriageSettings";
 import MailboxDelegates from "~/components/settings/MailboxDelegates";
 import MailboxAccessLog from "~/components/settings/MailboxAccessLog";
+import MailboxLookRow from "~/components/settings/MailboxLookRow";
 import MailboxAliases from "~/components/settings/MailboxAliases";
 import ForwardAddresses, { forwardRequestNotice } from "~/components/settings/ForwardAddresses";
 import TrackingSettingsSection from "~/components/settings/TrackingSettings";
@@ -357,6 +358,7 @@ export default function MailSettingsRoute() {
 						inputClassName="cursor-default bg-bg-subtle text-text-secondary"
 					/>
 				</div>
+				<MailboxLookRow mailboxId={mailboxId} />
 			</SettingsCard>
 
 			{/*

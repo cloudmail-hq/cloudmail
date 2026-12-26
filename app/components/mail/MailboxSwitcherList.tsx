@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 import MailboxPicture, { DomainPicture } from "~/components/mail/MailboxPicture";
 import { DropdownMenuItem } from "~/components/ui/dropdown-menu";
 import { pinnedMailboxes, useMailboxListStore } from "~/hooks/useMailboxListStore";
-import { filterGroups, groupMailboxes, localPart, MAILBOX_SEARCH_FROM, unreadIn } from "~/lib/mailbox-groups";
+import { filterGroups, groupMailboxes, MAILBOX_SEARCH_FROM, mailboxName, unreadIn } from "~/lib/mailbox-groups";
 import { useInboxUnread, useProducts } from "~/queries/products";
 import type { Mailbox } from "~/types";
 
@@ -78,11 +78,11 @@ export default function MailboxSwitcherList({
 				key={m.id}
 				className="cursor-pointer"
 				title={m.email}
-				aria-label={unread > 0 ? `${m.email}, ${unread} unread` : m.email}
+				aria-label={[m.look?.name, m.email, unread > 0 && `${unread} unread`].filter(Boolean).join(", ")}
 				aria-current={m.id === currentId ? "true" : undefined}
 				onClick={() => open(m.id)}
 			>
-				<MailboxPicture email={m.email} color={groupOf.get(m.id)?.color ?? "#4F46E5"} size="sm" />
+				<MailboxPicture mailbox={m} color={groupOf.get(m.id)?.color ?? "#4F46E5"} size="sm" />
 				<span className={m.id === currentId ? "min-w-0 flex-1 truncate font-semibold" : "min-w-0 flex-1 truncate"}>{label}</span>
 				{unread > 0 && (
 					<span className="shrink-0 text-xs font-semibold tabular-nums text-text-secondary">{unread > 999 ? "999+" : unread}</span>
@@ -115,16 +115,16 @@ export default function MailboxSwitcherList({
 				{pinned.length > 0 && (
 					<>
 						<p className="px-2 pb-1 pt-1.5 text-xs font-medium text-text-tertiary">Pinned</p>
-						{pinned.map((m) => item(m, groups.length > 1 ? `${localPart(m.email)} · ${groupOf.get(m.id)?.label}` : localPart(m.email)))}
+						{pinned.map((m) => item(m, groups.length > 1 ? `${mailboxName(m)} · ${groupOf.get(m.id)?.label}` : mailboxName(m)))}
 					</>
 				)}
 				{results.map((group) => (
 					<div key={group.domain} role="group" aria-label={group.domain}>
 						<p title={group.domain} className="flex items-center gap-2 px-2 pb-1 pt-2 text-xs font-medium text-text-secondary">
 							<DomainPicture group={group} className="h-4 w-4 rounded-[5px] text-[10px]" />
-							<span className="truncate">{group.title}</span>
+							<span className="truncate">{group.label}</span>
 						</p>
-						{group.mailboxes.map((m) => item(m, localPart(m.email)))}
+						{group.mailboxes.map((m) => item(m, mailboxName(m)))}
 					</div>
 				))}
 				{results.length === 0 && <p className="px-2 py-3 text-sm text-text-secondary">No mailbox matches.</p>}

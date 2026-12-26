@@ -791,6 +791,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mailboxes/{mailboxId}/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a mailbox's picture and internal name
+         * @description Shown inside the app to everyone with the mailbox, never to recipients. Omitted fields are unchanged. Any kind here removes an uploaded picture; to set one, upload it. look is null when nothing is chosen.
+         */
+        put: operations["updateMailboxLook"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mailboxes/{mailboxId}/look/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A mailbox's uploaded picture */
+        get: operations["getMailboxLookImage"];
+        /**
+         * Upload a mailbox's picture, base64
+         * @description PNG, JPEG or WebP, up to 256 KB. Square works best.
+         */
+        put: operations["putMailboxLookImage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mailboxes/{mailboxId}/state": {
         parameters: {
             query?: never;
@@ -5470,7 +5511,25 @@ export interface components {
             email: string;
             name: string;
             domain?: string;
+            look?: components["schemas"]["MailboxLook"] | null;
             settings?: components["schemas"]["MailboxSettings"];
+        };
+        MailboxLook: {
+            /** @description Internal name. Never sent; the From name is settings.fromName. */
+            name: string | null;
+            /**
+             * @description auto: an icon chosen from the address.
+             * @enum {string}
+             */
+            kind: "auto" | "icon" | "text" | "image";
+            /** @enum {string|null} */
+            icon: "support" | "hello" | "ops" | "tech" | "team" | "people" | "billing" | "sales" | "marketing" | "security" | "legal" | "updates" | "test" | "bot" | "shop" | "mail" | "star" | "heart" | "home" | "globe" | "rocket" | "camera" | "book" | "calendar" | "truck" | "gift" | "music" | "code" | "phone" | "flag" | "lightbulb" | "graduation" | null;
+            /** @description One or two letters, or an emoji. */
+            text: string | null;
+            /** @description Hex. Null: the domain's colour. */
+            color: string | null;
+            /** @description Path of the uploaded picture; needs access to the mailbox. */
+            imageUrl: string | null;
         };
         /** @description Resolved mailbox settings. */
         MailboxSettings: {
@@ -8614,6 +8673,112 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateMailboxLook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Mailbox address, e.g. support@example.com (URL-encoded). */
+                mailboxId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string | null;
+                    /** @enum {string} */
+                    kind?: "auto" | "icon" | "text";
+                    /** @enum {string|null} */
+                    icon?: "support" | "hello" | "ops" | "tech" | "team" | "people" | "billing" | "sales" | "marketing" | "security" | "legal" | "updates" | "test" | "bot" | "shop" | "mail" | "star" | "heart" | "home" | "globe" | "rocket" | "camera" | "book" | "calendar" | "truck" | "gift" | "music" | "code" | "phone" | "flag" | "lightbulb" | "graduation" | null;
+                    /** @description One or two letters, or an emoji. */
+                    text?: string | null;
+                    color?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        look: components["schemas"]["MailboxLook"] | null;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMailboxLookImage: {
+        parameters: {
+            query?: {
+                /** @description Version, from imageUrl. Lets the response be cached. */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Mailbox address, e.g. support@example.com (URL-encoded). */
+                mailboxId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    putMailboxLookImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Mailbox address, e.g. support@example.com (URL-encoded). */
+                mailboxId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    content: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        look: components["schemas"]["MailboxLook"] | null;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

@@ -662,6 +662,18 @@ class MailboxesResource(_Resource):
         """exportMailbox: every message as mbox. Pass a binary file as `dest` to stream it."""
         return self._client._download(f"{_mb(mailbox)}/export", dest=dest)
 
+    def update_look(self, mailbox: str, **fields: Any) -> Dict[str, Any]:
+        """updateMailboxLook: the picture and internal name shown in the app. None clears a field."""
+        return dict(self._client._json("PUT", f"{_mb(mailbox)}/look", json=fields) or {})
+
+    def put_look_image(self, mailbox: str, *, content: str) -> Dict[str, Any]:
+        """putMailboxLookImage: `content` is a PNG, JPEG or WebP picture in base64."""
+        return dict(self._client._json("PUT", f"{_mb(mailbox)}/look/image", json={"content": content}) or {})
+
+    def look_image(self, mailbox: str, *, dest: Optional[Any] = None) -> Optional[bytes]:
+        """getMailboxLookImage: the uploaded picture (or streamed into `dest`)."""
+        return self._client._download(f"{_mb(mailbox)}/look/image", dest=dest)
+
     def storage(self, mailbox: str) -> Dict[str, Any]:
         """getMailboxStorage: what the mailbox stores, and how close its database is to the limit."""
         return dict(self._client._json("GET", f"{_mb(mailbox)}/storage") or {})

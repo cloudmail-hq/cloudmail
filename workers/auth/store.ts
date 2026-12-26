@@ -58,9 +58,11 @@ import { DeploymentOriginStore } from "../lib/deployment-origin-store";
 import { DeliveryReconcileCursorStore, type DeliveryReconcileCursor } from "../lib/delivery-reconcile-cursor-store";
 import { LicenceStore, type LicenceRecord } from "../lib/licence-store";
 import type { CfDnsChange } from "../../shared/cf-setup";
+import { MailboxLookStore, type LookWriteResult, type StoredLook } from "../lib/mailbox-look-store";
 import { ProductStore, type ProductInput, type ProductWriteResult } from "../lib/product-store";
 import { PushStore, type PushSubscriptionRecord, type PushTarget } from "../lib/push-store";
 import type { PushPrefs, PushPrefsPatch, ThrottleDecision } from "../../shared/push-policy";
+import type { MailboxLookPatch } from "../../shared/mailbox-look";
 import type { Product } from "../../shared/products";
 import type {
 	AcceptInviteResult,
@@ -98,6 +100,8 @@ export class AuthDO extends DurableObject<Env> implements AuthStoreApi, Suppress
 	// Same database; the domain tables are created by AuthStore's migrations.
 	private domains!: DomainStore;
 	private products!: ProductStore;
+	// Mailbox pictures and internal names; table from migration 0035.
+	private looks!: MailboxLookStore;
 	// Spam-rate circuit breaker; table created by AuthStore's 0012 migration.
 	private health!: SendingHealthStore;
 	// Usage tab counters and budget; tables from 0019_ai_usage_and_budget.
@@ -124,6 +128,7 @@ export class AuthDO extends DurableObject<Env> implements AuthStoreApi, Suppress
 		ctx.blockConcurrencyWhile(async () => {
 			this.store = new AuthStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
 			this.domains = new DomainStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
+			this.looks = new MailboxLookStore(ctx.storage.sql);
 			this.products = new ProductStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
 			this.health = new SendingHealthStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
 			this.usage = new UsageStore(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
@@ -1021,6 +1026,28 @@ export class AuthDO extends DurableObject<Env> implements AuthStoreApi, Suppress
 
 	async setProductLogo(idOrSlug: string, mimeType: string | null, now: number): Promise<Product | null> {
 		return this.products.setProductLogo(idOrSlug, mimeType, now);
+	}
+
+	// Mailbox pictures and internal names. See workers/lib/mailbox-look-store.ts.
+
+	async listLooks(): Promise<Record<string, StoredLook>> {
+		return this.looks.listLooks();
+	}
+
+	async getLook(mailbox: string): Promise<StoredLook> {
+		return this.looks.getLook(mailbox);
+	}
+
+	async updateLook(mailbox: string, patch: MailboxLookPatch, now: number): Promise<LookWriteResult> {
+		return this.looks.updateLook(mailbox, patch, now);
+	}
+
+	async setLookImage(mailbox: string, image: { type: string; version: string }, now: number): Promise<LookWriteResult & { ok: true }> {
+		return this.looks.setLookImage(mailbox, image, now);
+	}
+
+	async deleteLook(mailbox: string): Promise<void> {
+		this.looks.deleteLook(mailbox);
 	}
 
 	// Suppression list. See workers/lib/suppressions.ts.

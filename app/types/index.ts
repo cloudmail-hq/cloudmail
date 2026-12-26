@@ -13,6 +13,7 @@
  * stored blob before returning it — `parseStoredMailboxSettings` fills in
  * defaults — so no component has to decide what an absent `autoDraft` means.
  */
+import type { MailboxLook } from "shared/mailbox-look";
 import type {
 	MailboxSettings,
 	SignatureSettings,
@@ -29,6 +30,8 @@ export interface Mailbox {
 	name: string;
 	/** Domain this mailbox belongs to */
 	domain?: string;
+	/** Picture and internal name, on the mailbox list. Null when nobody chose one. */
+	look?: MailboxLook | null;
 	settings?: MailboxSettings;
 }
 

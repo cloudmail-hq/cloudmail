@@ -6,6 +6,9 @@ import api from "~/services/api";
 import type { Mailbox } from "~/types";
 import { buildAutoDraftSettings } from "../../shared/auto-draft";
 import type { MailboxSettingsPatch } from "../../shared/mailbox-settings";
+import type { MailboxLookPatch } from "../../shared/mailbox-look";
+import { useCurrentUser } from "./people";
+import { fileToBase64 } from "~/lib/utils";
 import { queryKeys } from "./keys";
 
 export function useMailboxes(domain?: string) {
@@ -126,6 +129,31 @@ export function useUpdateMailbox() {
 			qc.invalidateQueries({ queryKey: queryKeys.forwardAddresses.list(mailboxId) });
 		},
 	});
+}
+
+/** Save a mailbox's picture and internal name, uploading a new picture when there is one. */
+export function useSaveMailboxLook() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async ({ mailboxId, patch, picture }: { mailboxId: string; patch: MailboxLookPatch; picture: Blob | null }) => {
+			const saved = await api.updateMailboxLook(mailboxId, patch);
+			return picture ? api.putMailboxLookImage(mailboxId, await fileToBase64(picture)) : saved;
+		},
+		// Settled, not success: the name may be saved when the picture was refused.
+		onSettled: () => qc.invalidateQueries({ queryKey: queryKeys.mailboxes.all }),
+	});
+}
+
+/** Whether the viewer may change a mailbox's settings, for hiding what the API would refuse. */
+export function useCanManageMailbox(): (mailboxId: string) => boolean {
+	const { data: me } = useCurrentUser();
+	return (mailboxId) => {
+		if (!me) return false;
+		if (me.capabilities === null) return true;
+		return (me.capabilities ?? []).some(
+			(entry) => entry.mailboxId.toLowerCase() === mailboxId.toLowerCase() && entry.capabilities.includes("manageSettings"),
+		);
+	};
 }
 
 export function useDeleteMailbox() {
