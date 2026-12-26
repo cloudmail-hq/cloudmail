@@ -11,13 +11,16 @@ import { mailboxName } from "~/lib/mailbox-groups";
  * another product than the mailbox's own.
  */
 export default function MailboxTag({
+	mailboxId,
 	found,
 	product,
 }: {
+	/** Shown when the mailbox list has not loaded. */
+	mailboxId: string;
 	found: PicturedMailbox | undefined;
 	product: { id: string; name: string; accentColor?: string | null } | null;
 }) {
-	if (!found) return product ? <ProductBadge product={product} /> : null;
+	if (!found) return <span className="min-w-0 truncate text-xs text-text-secondary">{mailboxId}</span>;
 	const { mailbox, group } = found;
 	return (
 		<>
@@ -32,7 +35,7 @@ export default function MailboxTag({
 				</span>
 				<span className="sr-only">in {mailbox.email}</span>
 			</span>
-			{product && product.name !== group.title && <ProductBadge product={product} className="max-sm:hidden" />}
+			{product && product.id !== group.productId && <ProductBadge product={product} className="max-sm:hidden" />}
 		</>
 	);
 }

@@ -137,7 +137,7 @@ export default function AllInboxesSearchPage() {
 													<span className={cn("truncate text-sm", unread ? "font-semibold text-text-primary" : "text-text-secondary")}>
 														{senderDisplayName(row.sender ?? "", row.sender_name)}
 													</span>
-													<MailboxTag found={pictured(row.mailboxId)} product={product} />
+													<MailboxTag mailboxId={row.mailboxId} found={pictured(row.mailboxId)} product={product} />
 													<span className="ml-auto shrink-0 text-xs text-text-tertiary">{formatListDate(row.date ?? "")}</span>
 												</span>
 												<span className={cn("block truncate text-[13px] text-text-primary", unread && "font-semibold")}>

@@ -267,7 +267,7 @@ export default function AllInboxesPage() {
 															{row.thread_count}
 														</span>
 													)}
-													<MailboxTag found={pictured(row.mailboxId)} product={row.product} />
+													<MailboxTag mailboxId={row.mailboxId} found={pictured(row.mailboxId)} product={row.product} />
 													<span className="ml-auto shrink-0 text-xs text-text-tertiary">{formatListDate(row.date)}</span>
 												</span>
 												<span className={cn("block truncate text-[13px]", unreadRow ? "font-semibold text-text-primary" : "text-text-primary")}>

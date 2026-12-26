@@ -39,6 +39,7 @@ export interface MailboxGroup<T extends MailboxLike = MailboxLike> {
 	/** Hex. No two groups share one while the palette lasts, unless an admin chose it. */
 	color: string;
 	logoUrl: string | null;
+	productId: string | null;
 	mailboxes: T[];
 }
 
@@ -116,6 +117,7 @@ export function groupMailboxes<T extends MailboxLike>(
 				title: product?.displayName?.trim() || product?.name || defaultProductName(domain),
 				color,
 				logoUrl: product?.logoUrl ?? null,
+				productId: product?.id ?? null,
 				mailboxes: boxes,
 			};
 		})
@@ -124,6 +126,20 @@ export function groupMailboxes<T extends MailboxLike>(
 		...g,
 		label: groups.some((other) => other.domain !== g.domain && other.title === g.title) ? g.domain : g.title,
 	}));
+}
+
+/**
+ * The groups of some of the mailboxes, looking as they do in `all`.
+ *
+ * Colours are shared out over the domains in a list, so grouping a filtered
+ * list by itself could give a domain another colour than it has elsewhere.
+ */
+export function pickGroups<T extends MailboxLike>(all: readonly MailboxGroup<T>[], some: readonly T[]): MailboxGroup<T>[] {
+	const wanted = new Set(some.map((m) => m.id));
+	return all.flatMap((group) => {
+		const mailboxes = group.mailboxes.filter((m) => wanted.has(m.id));
+		return mailboxes.length ? [{ ...group, mailboxes }] : [];
+	});
 }
 
 /**

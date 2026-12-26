@@ -7,11 +7,12 @@ import MailboxTile from "~/components/mail/MailboxTile";
 import { pinnedMailboxes, useMailboxListStore } from "~/hooks/useMailboxListStore";
 import { useMailboxVisibilityStore } from "~/hooks/useMailboxVisibilityStore";
 import { confirmAction } from "~/lib/confirm";
-import { filterGroups, groupMailboxes, MAILBOX_SEARCH_FROM, unreadIn } from "~/lib/mailbox-groups";
+import { useMailboxGroups } from "~/hooks/useMailboxPictures";
+import { filterGroups, MAILBOX_SEARCH_FROM, unreadIn } from "~/lib/mailbox-groups";
 import { canHideMailbox, isMailboxHidden, visibleMailboxes } from "~/lib/mailbox-visibility";
 import { cn } from "~/lib/utils";
 import { useCanManageMailbox, useDeleteMailbox } from "~/queries/mailboxes";
-import { useInboxUnread, useProducts } from "~/queries/products";
+import { useInboxUnread } from "~/queries/products";
 import type { Mailbox } from "~/types";
 
 const GRID = "divide-y divide-border sm:grid sm:grid-cols-2 sm:gap-2 sm:divide-y-0 lg:grid-cols-3 xl:grid-cols-4";
@@ -25,7 +26,6 @@ export default function MailboxDirectory({ mailboxes, isAdmin }: { mailboxes: Ma
 	const navigate = useNavigate();
 	const { hiddenMailboxIds, toggle, showAll } = useMailboxVisibilityStore();
 	const { pinnedIds, folded, togglePin, toggleFold } = useMailboxListStore();
-	const { data: products } = useProducts();
 	const { data: unreadByMailbox } = useInboxUnread();
 	const deleteMailbox = useDeleteMailbox();
 	const [query, setQuery] = useState("");
@@ -34,7 +34,7 @@ export default function MailboxDirectory({ mailboxes, isAdmin }: { mailboxes: Ma
 	const canManage = useCanManageMailbox();
 	const edited = mailboxes.find((m) => m.id === editing);
 
-	const groups = useMemo(() => groupMailboxes(mailboxes, products), [mailboxes, products]);
+	const groups = useMailboxGroups(mailboxes);
 	const groupOf = useMemo(
 		() => new Map(groups.flatMap((g) => g.mailboxes.map((m) => [m.id, g] as const))),
 		[groups],

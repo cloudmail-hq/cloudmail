@@ -4,8 +4,9 @@ import { useNavigate } from "react-router";
 import MailboxPicture, { DomainPicture } from "~/components/mail/MailboxPicture";
 import { DropdownMenuItem } from "~/components/ui/dropdown-menu";
 import { pinnedMailboxes, useMailboxListStore } from "~/hooks/useMailboxListStore";
-import { filterGroups, groupMailboxes, MAILBOX_SEARCH_FROM, mailboxName, unreadIn } from "~/lib/mailbox-groups";
-import { useInboxUnread, useProducts } from "~/queries/products";
+import { useMailboxGroups } from "~/hooks/useMailboxPictures";
+import { filterGroups, MAILBOX_SEARCH_FROM, mailboxName, unreadIn } from "~/lib/mailbox-groups";
+import { useInboxUnread } from "~/queries/products";
 import type { Mailbox } from "~/types";
 
 /**
@@ -22,7 +23,6 @@ export default function MailboxSwitcherList({
 	onNavigate?: () => void;
 }) {
 	const navigate = useNavigate();
-	const { data: products } = useProducts();
 	const { data: unreadByMailbox } = useInboxUnread();
 	const pinnedIds = useMailboxListStore((s) => s.pinnedIds);
 	const [query, setQuery] = useState("");
@@ -30,7 +30,7 @@ export default function MailboxSwitcherList({
 	const input = useRef<HTMLInputElement>(null);
 
 	const searchable = mailboxes.length >= MAILBOX_SEARCH_FROM;
-	const groups = groupMailboxes(mailboxes, products);
+	const groups = useMailboxGroups(mailboxes);
 	const groupOf = new Map(groups.flatMap((g) => g.mailboxes.map((m) => [m.id, g] as const)));
 	const results = filterGroups(groups, query);
 	const pinned = query.trim() ? [] : pinnedMailboxes(mailboxes, pinnedIds);
