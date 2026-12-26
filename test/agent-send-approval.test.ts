@@ -764,6 +764,22 @@ describe("editHeld", () => {
 		expect(m.text).toBeUndefined();
 	});
 
+	it("keeps the mark of an unchecked text until a new text was checked", async () => {
+		const { env } = makeEnv({}, deliveryStub);
+		const id = await holdOne(env);
+		const mark = () => (approvals.getApproval(ctx, id)!.payload as { batch: { editUnchecked?: true } }).batch.editUnchecked;
+		const unanswered: EditVerifier = async (html) => ({ ok: true, html, unchecked: true });
+		const checked: EditVerifier = async (html) => ({ ok: true, html });
+		expect(mark()).toBeUndefined();
+		await editHeld({ env, mailboxId: MB, id, edits: { html: "<p>One</p>" }, verify: unanswered });
+		expect(mark()).toBe(true);
+		// Another subject is not another text.
+		await editHeld({ env, mailboxId: MB, id, edits: { subject: "Two" }, verify: checked });
+		expect(mark()).toBe(true);
+		await editHeld({ env, mailboxId: MB, id, edits: { html: "<p>Three</p>" }, verify: checked });
+		expect(mark()).toBeUndefined();
+	});
+
 	it("a verifier refusal changes nothing", async () => {
 		const { env } = makeEnv({}, deliveryStub);
 		const id = await holdOne(env);

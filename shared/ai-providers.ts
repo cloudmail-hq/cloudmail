@@ -105,7 +105,7 @@ export const CatalogModelSchema = z
 				embed: CapSchema.default(unknownCap),
 			})
 			.strict()
-			.default({}),
+			.prefault({}),
 		embeddingDims: z.number().int().positive().nullable().optional(),
 		lifecycle: z.enum(["active", "deprecated", "retired"]).optional(),
 		/** USD per million tokens, only when the gateway publishes prices. */
@@ -163,6 +163,18 @@ export const AiProviderOptionsSchema = z
 	})
 	.strict();
 
+/** What a client may send: without the defaults, so that a patch doesn't reset what it doesn't name. */
+export const AiProviderOptionsPatchSchema = z
+	.object({
+		structuredOutputs: AiProviderOptionsSchema.shape.structuredOutputs.removeDefault(),
+		includeUsage: AiProviderOptionsSchema.shape.includeUsage.removeDefault(),
+		timeoutScale: AiProviderOptionsSchema.shape.timeoutScale.removeDefault(),
+		allowCustomPorts: AiProviderOptionsSchema.shape.allowCustomPorts.removeDefault(),
+		litellmInfo: AiProviderOptionsSchema.shape.litellmInfo.removeDefault(),
+	})
+	.partial()
+	.strict();
+
 export const AiProviderSchema = z
 	.object({
 		id: z.string().regex(PROVIDER_ID).refine((id) => id !== WORKERS_AI_PROVIDER_ID, "reserved id"),
@@ -174,9 +186,9 @@ export const AiProviderSchema = z
 		tokenEnc: z.string().nullable().default(null),
 		tokenHint: z.string().max(8).nullable().default(null),
 		headers: z.array(HeaderSchema).max(8).default([]),
-		options: AiProviderOptionsSchema.default({}),
+		options: AiProviderOptionsSchema.prefault({}),
 		enabled: z.boolean().default(true),
-		catalogue: CatalogueSchema.default({}),
+		catalogue: CatalogueSchema.prefault({}),
 		customModels: z.array(CatalogModelSchema).max(50).default([]),
 		createdAt: z.string().max(40).optional(),
 		updatedAt: z.string().max(40).optional(),
@@ -251,8 +263,8 @@ export const AiProvidersFileSchema = z
 	.object({
 		version: z.literal(1).default(1),
 		providers: z.array(AiProviderSchema).max(10).default([]),
-		routing: AiRoutingSchema.default({}),
-		workersAi: WorkersAiSettingsSchema.default({}),
+		routing: AiRoutingSchema.prefault({}),
+		workersAi: WorkersAiSettingsSchema.prefault({}),
 	})
 	.strict();
 export type AiProvidersFile = z.infer<typeof AiProvidersFileSchema>;

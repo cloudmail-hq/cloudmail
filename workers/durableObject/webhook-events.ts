@@ -329,12 +329,23 @@ export function clearOutbox(ctx: DurableObjectState): void {
  */
 export const OUTBOX_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 
-/** Delete rows past {@link OUTBOX_MAX_AGE_MS}. Returns how many went. */
-export function expireOutbox(ctx: DurableObjectState, now: number): number {
+/** Delete rows past {@link OUTBOX_MAX_AGE_MS}. Returns how many went that were recorded from `since` on. */
+export function expireOutbox(ctx: DurableObjectState, now: number, since = 0): number {
 	const rows = ctx.storage.sql
-		.exec(`DELETE FROM webhook_outbox WHERE created_at < ?1 RETURNING id`, now - OUTBOX_MAX_AGE_MS)
-		.toArray();
-	return rows.length;
+		.exec(`DELETE FROM webhook_outbox WHERE created_at < ?1 RETURNING created_at`, now - OUTBOX_MAX_AGE_MS)
+		.toArray() as { created_at: number }[];
+	return rows.filter((row) => Number(row.created_at) >= since).length;
+}
+
+/** A row that something listens for is normally gone within seconds; after this long, say so. */
+export const OUTBOX_LATE_MS = 60 * 60_000;
+
+/** Rows recorded from `since` on that have waited longer than {@link OUTBOX_LATE_MS}, and the oldest one's time. */
+export function lateOutbox(ctx: DurableObjectState, now: number, since: number): { count: number; oldest: number } | null {
+	const row = ctx.storage.sql
+		.exec(`SELECT COUNT(*) AS n, MIN(created_at) AS at FROM webhook_outbox WHERE created_at >= ?1 AND created_at < ?2`, since, now - OUTBOX_LATE_MS)
+		.toArray()[0] as { n: number; at: number | null } | undefined;
+	return row?.at == null ? null : { count: Number(row.n), oldest: Number(row.at) };
 }
 
 /** How long to wait before retrying after `failures` failed flushes in a row (1-based). */

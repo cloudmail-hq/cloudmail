@@ -305,6 +305,12 @@ export function present(a: ApprovalRecord, at: PresentContext) {
 		 */
 		tracking_added_at_send: payload.enrollment ? true : messages.length === 0 || messages.some((m) => m.track !== false),
 		editable: a.status === "pending" && (payload.batch?.messages.length ?? 0) === 1,
+		/**
+		 * The latest text was stored without an answer from the draft check, which
+		 * looks for an assistant's own notes in the message. Whoever decides should
+		 * read it with that in mind.
+		 */
+		edit_unchecked: payload.batch?.editUnchecked === true,
 		/** 1 when stored, +1 per edit. Pass it to approve so a newer version is not sent unseen. */
 		revision: a.revision,
 		revised_at: a.revisedAt ? new Date(a.revisedAt).toISOString() : null,
@@ -486,6 +492,16 @@ async function loadRow(c: AppContext): Promise<ApprovalRecord | null> {
 	return (await c.var.mailboxStub.getSendApproval(c.req.param("id") ?? "")) as ApprovalRecord | null;
 }
 
+/** A program may decide in a person's place, but then the draft check is the only reader there is. */
+const UNCHECKED_NEEDS_PERSON =
+	"The draft check gave no answer when this text was last changed, so a signed-in person has to approve it in the app. Or save the text again, so that it is checked.";
+
+/** Named by what is allowed: a new way of signing in is not a person until it is added here. */
+function bySignedInPerson(c: AppContext): boolean {
+	const method = c.var.authMethod ?? c.var.principal.credential?.method ?? "access";
+	return method === "session" || method === "access" || method === "dev";
+}
+
 /** Enroll a held enrollment exactly as it was previewed. */
 export const enrollHeld: EnrollExecutor = async (env, enrollment) => {
 	const result = await sequences.enrollPerson(env.BUCKET, {
@@ -561,6 +577,11 @@ approvalRoutes.post(`${BASE}/:id/approve`, requireAnyCapability([...SEND]), asyn
 	if (!row) return c.json({ error: "Approval not found" }, 404);
 	const refused = await decisionRefusal(c, row);
 	if (refused) return refused;
+	// Nobody has read this text and the draft check hasn't either.
+	const person = bySignedInPerson(c);
+	if (!person && (row.payload as { batch?: HeldBatch }).batch?.editUnchecked === true) {
+		return c.json({ error: UNCHECKED_NEEDS_PERSON, code: "person_required" }, 403);
+	}
 	const body = ApproveBody.parse((await c.req.json().catch(() => null)) ?? {});
 	const approving = approveHeld({
 		env: c.env,
@@ -570,7 +591,8 @@ approvalRoutes.post(`${BASE}/:id/approve`, requireAnyCapability([...SEND]), asyn
 		enroll: enrollHeld,
 		deps: { releasedBy: { principal: c.var.principal, via: "rest" } },
 		waitUntil: waitUntilOf(c),
-		expectedRevision: body.revision ?? null,
+		// The version just looked at, so an unchecked edit can't slip in behind it.
+		expectedRevision: body.revision ?? (person ? null : row.revision),
 	});
 	// To its end also when the browser goes away: cut off in the middle, nobody
 	// would learn whether the message went out.

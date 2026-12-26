@@ -88,6 +88,7 @@ import type { TriagePresetKey } from "../../shared/ai-triage";
 import {
 	OUTBOX_BACKSTOP_MS,
 	OUTBOX_GRACE_MS,
+	OUTBOX_LATE_MS,
 	OUTBOX_LOCKED_RECHECK_MS,
 	OUTBOX_RETRY_KEY,
 	CURSOR_KEY as WEBHOOK_CURSOR_KEY,
@@ -97,6 +98,7 @@ import {
 	flushLedgerToWebhooks,
 	emailSummaryFor,
 	flushOutbox,
+	lateOutbox,
 	outboxNextAt,
 	outboxRetryDelayMs,
 	outboxSize,
@@ -110,6 +112,7 @@ import {
 	gateSupersedes,
 	hooksWantInbound,
 	hooksWantLedger,
+	inboundWantedSince,
 	parseGate,
 	streamOn,
 	wantsInbound,
@@ -529,6 +532,8 @@ export class MailboxDO extends DurableObject<Env> {
 			if (outboxSize(this.ctx) > 0) clearOutbox(this.ctx);
 			return;
 		}
+		// First, because the run below may be the very thing that is stuck.
+		this.ctx.waitUntil(this.#warnOfLateEvents().catch((e) => console.error("late events: check failed:", (e as Error).message)));
 		for (const id of emailIds) this.outboxForced.add(id);
 		if (this.webhookFlushRunning) {
 			this.webhookFlushAgain = true;
@@ -595,6 +600,7 @@ export class MailboxDO extends DurableObject<Env> {
 				this.webhookFlushRunning = null;
 			}
 		};
+		this.#flushStartedAt = Date.now();
 		this.webhookFlushRunning = run();
 		this.ctx.waitUntil(this.webhookFlushRunning);
 	}
@@ -630,6 +636,31 @@ export class MailboxDO extends DurableObject<Env> {
 		const next = outboxNextAt(this.ctx);
 		if (next !== null) await summaries.armAlarmAt(this.ctx, next);
 		return true;
+	}
+
+	#lateEventsCheckedAt = 0;
+	#flushStartedAt = 0;
+
+	/**
+	 * Say so when `message.received` events wait although something listens. A
+	 * refused hand-over is logged where it happens; a locked licence and a
+	 * hand-over that never answers are not. At most one line an hour.
+	 */
+	async #warnOfLateEvents(): Promise<void> {
+		const now = Date.now();
+		if (now - this.#lateEventsCheckedAt < OUTBOX_LATE_MS) return;
+		const since = inboundWantedSince(await this.#automationGate(), now);
+		if (since === null) return;
+		const late = lateOutbox(this.ctx, now, since);
+		if (!late) return;
+		this.#lateEventsCheckedAt = now;
+		const running = this.webhookFlushRunning && this.#flushStartedAt < now - 60_000;
+		const why = running
+			? `a hand-over has not answered for ${Math.round((now - this.#flushStartedAt) / 60_000)} min`
+			: (await backgroundLocked(this.env))
+				? "the licence is locked"
+				: "the hand-over did not succeed so far";
+		console.warn(`message.received events: ${late.count} waiting, the oldest for ${Math.round((now - late.oldest) / 60_000)} min, although something listens: ${why}`);
 	}
 
 	/** Count failed flushes in a row and arm the alarm to retry, or reset the count. */
@@ -3986,7 +4017,10 @@ export class MailboxDO extends DurableObject<Env> {
 		// forwards inbound events the handler did not, and retries a failed
 		// hand-off; the flush arms the alarm again if rows are left.
 		try {
-			const expired = expireOutbox(this.ctx, Date.now());
+			const now = Date.now();
+			// With nothing listening, the rows only waited for a listener that never
+			// came: letting them go is the plan, not an error.
+			const expired = expireOutbox(this.ctx, now, inboundWantedSince(await this.#automationGate(), now) ?? Number.POSITIVE_INFINITY);
 			if (expired > 0) console.error(`alarm: dropped ${expired} message.received events older than 3 days`);
 		} catch (e) {
 			console.error("alarm: outbox expiry failed:", (e as Error).message);

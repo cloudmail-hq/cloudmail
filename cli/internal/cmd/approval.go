@@ -277,9 +277,13 @@ sent.`),
 			if err != nil {
 				return err
 			}
+			summary := fmt.Sprintf("revised %s (now revision %d); still waiting for approval", out.Approval.ID, out.Approval.Revision)
+			if out.Approval.EditUnchecked {
+				summary += ". The draft check gave no answer in time, so the text was saved as written and the approver is told that it was not checked"
+			}
 			return a.emitMutation(output.Result{
 				Data:      out,
-				Summary:   fmt.Sprintf("revised %s (now revision %d); still waiting for approval", out.Approval.ID, out.Approval.Revision),
+				Summary:   summary,
 				Untrusted: []string{"approval"},
 			})
 		},

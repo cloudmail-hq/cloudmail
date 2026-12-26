@@ -93,6 +93,17 @@ export function wantsInbound(gate: AutomationGate, now: number): boolean {
 	return hooksWantInbound(gate) || streamOn(gate, now);
 }
 
+/**
+ * From when on inbound events have somebody waiting for them: 0 for always (or
+ * no gate yet, which means the same), null when nothing listens. Older events
+ * predate the listener and are never sent to it.
+ */
+export function inboundWantedSince(gate: AutomationGate | null, now: number): number | null {
+	if (!gate) return 0;
+	if (!wantsInbound(gate, now)) return null;
+	return gate.inboundSince > 0 ? gate.inboundSince - GATE_SINCE_GRACE_MS : 0;
+}
+
 function finite(value: unknown): number | null {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }

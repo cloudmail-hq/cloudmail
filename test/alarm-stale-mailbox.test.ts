@@ -887,6 +887,36 @@ describe("a repeat of a request finds what became of its message", () => {
 	});
 });
 
+describe("a person's answer about an unconfirmed message", () => {
+	/** One unconfirmed message whose second try, from another screen, ended without an answer too: two attempts. */
+	const twice = async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		let answer: Send = () => Promise.reject(new Error("Network connection lost."));
+		const s = makeStorage({ send: (m) => answer(m) });
+		const mailbox = await s.start();
+		s.addScheduled("m1", START, "unconfirmed");
+		s.db.exec(`UPDATE scheduled_sends SET attempts = 1; UPDATE emails SET delivery_status = 'queued', folder_id = 'sent'`);
+		expect(await mailbox.sendUnconfirmedAgain("m1", 1)).toMatchObject({ status: "unconfirmed" });
+		expect(s.sent).toHaveLength(1);
+		answer = async () => ({ messageId: "<p2@example.com>" });
+		return { ...s, mailbox };
+	};
+
+	it("Send again from a screen drawn before the last try sends nothing; from the current one it sends once", async () => {
+		const s = await twice();
+		expect(await s.mailbox.sendUnconfirmedAgain("m1", 1)).toEqual({ status: "already", current: "unconfirmed" });
+		expect(s.sent).toHaveLength(1);
+		expect(await s.mailbox.sendUnconfirmedAgain("m1", 2)).toEqual({ status: "sent" });
+		expect(s.sent).toHaveLength(2);
+	});
+
+	it("It was sent from a screen drawn before the last try changes nothing", async () => {
+		const s = await twice();
+		expect(await s.mailbox.markUnconfirmedSent("m1", 1)).toEqual({ status: "already", current: "unconfirmed" });
+		expect(await s.mailbox.markUnconfirmedSent("m1", 2)).toEqual({ status: "sent" });
+	});
+});
+
 describe("a sequence that ended with an unclear step", () => {
 	it("stays stopped: after a restart, after \"It was sent\", and when the delivery history is thinned out", async () => {
 		const s = makeStorage();
