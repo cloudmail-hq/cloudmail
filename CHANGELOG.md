@@ -28,6 +28,8 @@ a change to what a licence covers.
 
 ## Unreleased
 
+## 1.35.0 - 2026-12-26
+
 ### Added
 
 - **The app says when your AI gateway fails, and why.** Settings → System status
