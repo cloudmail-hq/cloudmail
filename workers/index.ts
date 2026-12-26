@@ -377,9 +377,9 @@ const EnrollBody = z.object({
 	personEmail: z.string().email(),
 	personName: z.string().nullish(),
 	fromAddress: z.string().email(),
-	variables: z.record(z.string()).optional(),
+	variables: z.record(z.string(), z.string()).optional(),
 	skipSteps: z.number().int().array().optional(),
-	delayOverrides: z.record(z.number().min(0)).optional(),
+	delayOverrides: z.record(z.string(), z.number().min(0)).optional(),
 });
 
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;

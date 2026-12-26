@@ -77,7 +77,7 @@ export const PushPrefsSchema = z
 				timeZone: TimeZone.nullable().default(null),
 			})
 			.strict()
-			.default({}),
+			.prefault({}),
 	})
 	.strict();
 

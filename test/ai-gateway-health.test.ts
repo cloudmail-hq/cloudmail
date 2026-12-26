@@ -239,6 +239,13 @@ describe("System status", () => {
 });
 
 describe("AI providers page", () => {
+	it("changes only the option it is given, not the others back to their defaults", async () => {
+		await call(`/api/v1/ai/providers/${id}`, { method: "PATCH", body: { options: { includeUsage: false, structuredOutputs: "off" } } });
+		await call(`/api/v1/ai/providers/${id}`, { method: "PATCH", body: { options: { timeoutScale: 2 } } });
+		const stored = JSON.parse(h.bucket.store.get(AI_PROVIDERS_KEY)!.body).providers[0].options;
+		expect(stored).toMatchObject({ includeUsage: false, structuredOutputs: "off", timeoutScale: 2 });
+	});
+
 	it("gives the reason in every isolate, after the pause too, until a call succeeds", async () => {
 		net.setOverride(answer(401) as never);
 		await expect(useSummary()).rejects.toThrow();

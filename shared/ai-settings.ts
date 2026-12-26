@@ -57,8 +57,17 @@ export const AiConfigSchema = z
 export type AiConfig = z.infer<typeof AiConfigSchema>;
 
 /** A patch. `bulkOneLiners` is the old name for `bulkSummaries`, still accepted. */
-export const AiConfigPatchSchema = AiConfigSchema.partial()
-	.extend({ bulkOneLiners: z.boolean().optional() })
+export const AiConfigPatchSchema = z
+	.object({
+		// Without the defaults: a patch must not reset what it doesn't name.
+		summaries: AiConfigSchema.shape.summaries.removeDefault(),
+		bulkSummaries: AiConfigSchema.shape.bulkSummaries.removeDefault(),
+		dailyCapPerMailbox: AiConfigSchema.shape.dailyCapPerMailbox.removeDefault(),
+		semantic: AiConfigSchema.shape.semantic.removeDefault(),
+		embedDailyCapPerMailbox: AiConfigSchema.shape.embedDailyCapPerMailbox.removeDefault(),
+		bulkOneLiners: z.boolean(),
+	})
+	.partial()
 	.strict()
 	.transform(({ bulkOneLiners, ...rest }) =>
 		rest.bulkSummaries === undefined && bulkOneLiners !== undefined ? { ...rest, bulkSummaries: bulkOneLiners } : rest,
@@ -123,7 +132,7 @@ export const AssistantPrefsSchema = z
 				email: z.boolean().default(false),
 			})
 			.strict()
-			.default({}),
+			.prefault({}),
 	})
 	.strict();
 
