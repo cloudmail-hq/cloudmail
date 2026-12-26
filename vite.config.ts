@@ -33,6 +33,10 @@ const productionBuildOnly = (): Plugin => {
 };
 
 export default defineConfig({
+  // The Cloudflare plugin makes source maps when a Worker has logs switched on.
+  // For this one they take more than the 2 GB of memory that Node gets on
+  // GitHub's machine for private repositories, and the build there ends.
+  build: { sourcemap: false },
   plugins: [
     productionBuildOnly(),
     cloudflare({ viteEnvironment: { name: "ssr" } }),

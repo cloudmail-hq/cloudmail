@@ -130,6 +130,20 @@ describe("System status", () => {
 		expect((await card()).breaker.failure).toBeNull();
 	});
 
+	it("leaves a pause alone that a real call started while it was asking", async () => {
+		let release = () => {};
+		const held = new Promise<void>((r) => (release = r));
+		net.setOverride((async () => (await held, answer(500)())) as never);
+		const looking = status();
+		await vi.waitFor(() => expect(net.calls).toHaveLength(2));
+		net.setOverride(answer(401) as never);
+		await expect(useSummary()).rejects.toThrow();
+		release();
+		expect((await looking)!.ok).toBe(false);
+		aiBreaker.reset(); // another isolate
+		expect((await card()).breaker).toMatchObject({ state: "open", failure: { kind: "key-refused" } });
+	});
+
 	it("asks every model in use, however many there are", async () => {
 		// Seven more chat models, one for each feature that writes text.
 		const roles = ["agent_chat", "auto_draft", "nudge", "summary", "triage", "followup_classifier", "injection_scanner"];

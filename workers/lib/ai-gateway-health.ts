@@ -112,7 +112,13 @@ export async function gatewayStatus(env: Env): Promise<GatewayStatus | null> {
 	const flags = r2BreakerFlags(env.BUCKET, provider.updatedAt);
 	/** For the AI providers page, unless real calls have left a reason already. `openUntil: 0` pauses nothing. */
 	const note = async (failure: GatewayFailure) => {
-		if (!health.failure) await flags?.write(provider.id, { openUntil: 0, failure }).catch(() => {});
+		if (!flags) return;
+		try {
+			// Read again: a real call may have paused the gateway while the test calls ran.
+			if (!(await flags.read(provider.id))) await flags.write(provider.id, { openUntil: 0, failure });
+		} catch {
+			// Advisory only.
+		}
 	};
 	if (health.state === "open") return failing([health.failure ?? { kind: "error", status: null, model: null, at: Date.now() }], true);
 
