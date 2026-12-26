@@ -100,7 +100,7 @@ A product is the identity a group of domains and aliases sends as. Every domain 
 
 A From address resolves to its product by alias first, then domain, then parent domain (`mail.acme.com` uses `acme.com`'s product). The unsubscribe page (`/u/:token`) uses the sending product's name, accent and logo. Templates can use `{{product_name}}`, `{{product_accent}}` and `{{product_logo_url}}`. `/api/v1/analytics/overview` accepts `product=<id|slug>` and filters to that product's domains.
 
-**All inboxes** (`/mail/all/inbox`, on the dashboard and in ⌘K) lists conversations across every mailbox you can read, newest first. Each row has a product badge, and chips filter by product. Read, star and archive go to the owning mailbox, and opening a row goes to that mailbox's reader. One request fans out to at most 20 mailboxes; the rest are named in `truncated` (filter by product to reach them). It is also available as `GET /api/v1/inbox` (cursor-paged), MCP `list_emails` with `mailboxId: "*"`, and `cloudmail mail list --all`. MCP `list_products` lists products.
+**All inboxes** (`/mail/all/inbox`, on the dashboard and in ⌘K) lists conversations across every mailbox you can read, newest first. Each row has a product badge, and chips filter by product. Read, star and archive go to the owning mailbox, and opening a row goes to that mailbox's reader. One request fans out to at most 60 mailboxes; the rest are named in `truncated` (filter by product to reach them). It is also available as `GET /api/v1/inbox` (cursor-paged), MCP `list_emails` with `mailboxId: "*"`, and `cloudmail mail list --all`. MCP `list_products` lists products.
 
 ## Configuration
 

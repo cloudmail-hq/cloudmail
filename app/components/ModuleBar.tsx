@@ -113,13 +113,14 @@ export interface ModulePaneLink {
 export function ModulePane({
 	title,
 	navLabel,
-	links,
+	links = [],
 	header,
 	footer,
+	children,
 }: {
 	title: string;
 	navLabel: string;
-	links: ModulePaneLink[];
+	links?: ModulePaneLink[];
 	/**
 	 * Replaces the title row. Mail's panes use it so the account card and
 	 * Compose sit in the same place whether a mailbox is open or not; the title
@@ -127,6 +128,8 @@ export function ModulePane({
 	 */
 	header?: React.ReactNode;
 	footer?: React.ReactNode;
+	/** More rows after `links`, in the same scrolling area (`ModulePaneRow`). */
+	children?: React.ReactNode;
 }) {
 	return (
 		<nav
@@ -151,47 +154,68 @@ export function ModulePane({
 			  header (Mail's) lines its rows up with the card and Compose above,
 			  10px in; its labels are mailbox addresses, which truncate anyway.
 			*/}
-			<ul className={cn("min-h-0 flex-1 space-y-0.5 overflow-y-auto pb-4", header ? "px-2.5" : "px-1.5")}>
-				{links.map((link, i) => {
-					const Icon = link.icon;
-					return (
+			<div className={cn("min-h-0 flex-1 overflow-y-auto pb-4", header ? "px-2.5" : "px-1.5")}>
+				<ul className="space-y-0.5">
+					{links.map((link, i) => (
 						<li key={link.id}>
 							{startsGroup(links, i) && (
 								<p className={cn("px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-text-tertiary", i > 0 ? "pt-4" : "pt-1")}>
 									{link.group}
 								</p>
 							)}
-							<Link
-								to={link.to}
-								preventScrollReset={false}
-								aria-current={link.active ? "page" : undefined}
-								className={cn(
-									// Like Mail's folder links (`RailLink`): the icon is in the
-									// same place, the label starts 2px earlier and runs further,
-									// because these labels are longer.
-									"flex h-8 items-center gap-2.5 rounded-[6px] pr-1 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-									// With a header the row starts 4px further in, so the icon
-									// stays where a mailbox's folder icons are.
-									header ? "pl-2.5" : "pl-3",
-									link.active
-										? "bg-accent-subtle font-semibold text-accent-subtle-fg"
-										: "text-text-secondary hover:bg-bg-muted hover:text-text-primary",
-								)}
-							>
-								{Icon && <Icon size={15} className="shrink-0" aria-hidden />}
-								<span className="min-w-0 flex-1 truncate">{link.label}</span>
-								{!!link.count && link.count > 0 && (
-									<span className="shrink-0 text-xs font-semibold tabular-nums">
-										{link.count > 999 ? "999+" : link.count}
-									</span>
-								)}
-							</Link>
+							{/* With a header the row starts 4px further in, so the icon stays where a mailbox's folder icons are. */}
+							<ModulePaneRow link={link} className={header ? "pl-2.5" : "pl-3"} />
 						</li>
-					);
-				})}
-			</ul>
+					))}
+				</ul>
+				{children}
+			</div>
 			{footer && <div className="shrink-0 border-t border-border px-2.5 py-1.5">{footer}</div>}
 		</nav>
+	);
+}
+
+/**
+ * One link in a pane. Like Mail's folder links (`RailLink`): the icon is in the
+ * same place, the label starts 2px earlier and runs further, because these
+ * labels are longer.
+ */
+export function ModulePaneRow({
+	link,
+	picture,
+	title,
+	className,
+}: {
+	link: Omit<ModulePaneLink, "id" | "group">;
+	/** Drawn in the icon's place. */
+	picture?: React.ReactNode;
+	/** The full text, when `label` is a short form of it. */
+	title?: string;
+	className?: string;
+}) {
+	const Icon = link.icon;
+	return (
+		<Link
+			to={link.to}
+			title={title}
+			preventScrollReset={false}
+			aria-current={link.active ? "page" : undefined}
+			className={cn(
+				"flex h-8 items-center gap-2.5 rounded-[6px] pr-1 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+				link.active
+					? "bg-accent-subtle font-semibold text-accent-subtle-fg"
+					: "text-text-secondary hover:bg-bg-muted hover:text-text-primary",
+				className,
+			)}
+		>
+			{picture ?? (Icon && <Icon size={15} className="shrink-0" aria-hidden />)}
+			<span className="min-w-0 flex-1 truncate">{link.label}</span>
+			{!!link.count && link.count > 0 && (
+				<span className="shrink-0 text-xs font-semibold tabular-nums">
+					{link.count > 999 ? "999+" : link.count}
+				</span>
+			)}
+		</Link>
 	);
 }
 

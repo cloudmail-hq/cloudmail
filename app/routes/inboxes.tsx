@@ -11,33 +11,21 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { isManageRequest } from "~/lib/app-nav";
 import { useDashboardUser } from "~/queries/people";
 import { useQuery } from "@tanstack/react-query";
-import { Eye, EyeOff, Inbox, Layers, Mail, MoreHorizontal, Plus, Trash2 } from "lucide-react";
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuSeparator,
-	DropdownMenuTrigger,
-} from "~/components/ui/dropdown-menu";
+import { Inbox, Layers, Mail, Plus } from "lucide-react";
+import MailboxDirectory from "~/components/mail/MailboxDirectory";
 import MailAccountsPane from "~/components/mail/MailAccountsPane";
 import OnboardingBanner from "~/components/onboarding/OnboardingBanner";
 import DashboardLayout from "~/components/DashboardLayout";
 import { errorMessage, showToast } from "~/lib/toast";
-import { confirmAction } from "~/lib/confirm";
 import { queryKeys } from "~/queries/keys";
 import {
 	useCreateMailbox,
-	useDeleteMailbox,
 	useMailboxes,
 } from "~/queries/mailboxes";
 import api from "~/services/api";
 import { useZoneStore } from "~/hooks/useZoneStore";
 import { useMailboxVisibilityStore } from "~/hooks/useMailboxVisibilityStore";
-import {
-	canHideMailbox,
-	isMailboxHidden,
-	visibleMailboxes,
-} from "~/lib/mailbox-visibility";
+import { visibleMailboxes } from "~/lib/mailbox-visibility";
 import { PageContainer, PageHeader } from "~/components/ui/page";
 
 /**
@@ -58,75 +46,18 @@ export function meta() {
 	];
 }
 
-/**
- * Unread count for one mailbox.
- *
- * A chooser listing addresses and nothing else gives no reason to pick one, so
- * each row carries its inbox unread count. Its own component, and its own query,
- * because the counts live in per-mailbox Durable Objects with no endpoint that
- * aggregates them — one request per row is the shape the data actually has.
- * `/state` is two single-row reads, which is what makes that acceptable.
- */
-function MailboxUnreadBadge({ mailboxId }: { mailboxId: string }) {
-	const { data } = useQuery({
-		queryKey: ["mailbox-state", mailboxId],
-		queryFn: () => api.getMailboxState(mailboxId),
-		// Cheap, but not so cheap it should refetch on every focus change while
-		// the user reads down a list of a dozen mailboxes.
-		staleTime: 30_000,
-	});
-
-	// From the same request as the unread count: sends in this mailbox whose
-	// outcome is not known and that nobody has dealt with yet.
-	const unconfirmed = data?.sendsUnconfirmed ?? 0;
-	const failed = data?.sendsFailed ?? 0;
-	if (!data?.inboxUnread && !unconfirmed && !failed) return null;
-
-	return (
-		<>
-			{failed > 0 && (
-				<span
-					title="These couldn't be sent. Open the mailbox to see why."
-					className="shrink-0 rounded-full border border-destructive/40 bg-destructive/5 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-destructive"
-				>
-					{failed > 99 ? "99+" : failed}
-					<span> not sent</span>
-				</span>
-			)}
-			{unconfirmed > 0 && (
-				<span
-					title="We don't know if these were sent. Open the mailbox to decide."
-					className="shrink-0 rounded-full border border-warning-border bg-warning-bg px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-warning-text"
-				>
-					{unconfirmed > 99 ? "99+" : unconfirmed}
-					<span> not confirmed</span>
-				</span>
-			)}
-			{!!data?.inboxUnread && (
-				<span className="shrink-0 rounded-full bg-accent-subtle px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-accent-subtle-fg">
-					{data.inboxUnread > 99 ? "99+" : data.inboxUnread}
-					<span className="sr-only"> unread</span>
-				</span>
-			)}
-		</>
-	);
-}
-
-/** Rows in the shape of the real ones, so the list does not jump when it fills. */
+/** Tiles in the shape of the real ones, so the page does not jump when it fills. */
 function MailboxListSkeleton() {
 	return (
 		<ul
 			aria-busy="true"
 			aria-label="Loading mailboxes"
-			className="divide-y divide-border overflow-hidden rounded-[8px] border border-border bg-card"
+			className="sm:grid sm:grid-cols-2 sm:gap-2 lg:grid-cols-3 xl:grid-cols-4"
 		>
-			{Array.from({ length: 3 }, (_, i) => (
-				<li key={i} className="flex items-center gap-3 px-4 py-3">
-					<span className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-bg-muted" />
-					<span className="min-w-0 flex-1 space-y-2">
-						<span className="block h-3 w-1/3 animate-pulse rounded bg-bg-muted" />
-						<span className="block h-2.5 w-1/2 animate-pulse rounded bg-bg-muted/70" />
-					</span>
+			{Array.from({ length: 8 }, (_, i) => (
+				<li key={i} className="flex items-center gap-3 py-2.5 sm:rounded-[10px] sm:border sm:border-border sm:bg-card sm:p-2.5">
+					<span className="h-11 w-11 shrink-0 animate-pulse rounded-[12px] bg-bg-muted" />
+					<span className="h-3 w-1/2 animate-pulse rounded bg-bg-muted" />
 				</li>
 			))}
 		</ul>
@@ -135,9 +66,8 @@ function MailboxListSkeleton() {
 
 export default function InboxesRoute() {
 	const navigate = useNavigate();
-	const { selectedZone, setZones } = useZoneStore();
-	const { hiddenMailboxIds, toggle, showAll, prune } =
-		useMailboxVisibilityStore();
+	const { selectedZone, setSelectedZone, setZones } = useZoneStore();
+	const { hiddenMailboxIds, prune } = useMailboxVisibilityStore();
 
 	const {
 		data: mailboxes = [],
@@ -148,7 +78,6 @@ export default function InboxesRoute() {
 	} = useMailboxes(selectedZone?.domain);
 	const createMailbox = useCreateMailbox();
 	const isAdmin = useDashboardUser()?.role === "admin";
-	const deleteMailbox = useDeleteMailbox();
 
 	const { data: config } = useQuery({
 		queryKey: queryKeys.config,
@@ -257,7 +186,6 @@ export default function InboxesRoute() {
 		() => visibleMailboxes(mailboxes, hiddenMailboxIds),
 		[mailboxes, hiddenMailboxIds],
 	);
-	const hiddenCount = mailboxes.length - shown.length;
 
 	// One mailbox is not a choice: go straight to it. Keyed on what is actually
 	// on screen, so hiding all but one skips this page the way having only one
@@ -300,7 +228,7 @@ export default function InboxesRoute() {
 			<div className="flex w-full">
 				<MailAccountsPane active="manage" />
 				<div className="min-w-0 flex-1">
-			<PageContainer narrow>
+			<PageContainer>
 				{/*
 				  The shared page header, as on Templates, Analytics and Settings, so
 				  the strip under the top bar has one shape. "People view" is gone: the
@@ -358,6 +286,20 @@ export default function InboxesRoute() {
 
 				{/* The empty state below carries guided setup itself; one pointer is enough. */}
 				{!(isFetched && mailboxes.length === 0) && <OnboardingBanner />}
+
+				{/* The account menu's domain filter narrows this list too, and is easy to forget. */}
+				{selectedZone && zones.length > 1 && (
+					<div className="mb-4 flex items-center justify-between gap-3">
+						<p className="min-w-0 truncate text-xs text-text-tertiary">Showing only {selectedZone.domain}.</p>
+						<button
+							type="button"
+							onClick={() => setSelectedZone(null)}
+							className="shrink-0 rounded-[6px] border border-border bg-card px-2 py-1 text-[11px] font-medium text-text-secondary hover:bg-bg-muted"
+						>
+							Show all domains
+						</button>
+					</div>
+				)}
 
 				{showCreate && (
 					<form
@@ -532,163 +474,7 @@ export default function InboxesRoute() {
 						</div>
 					</div>
 				) : (
-					<>
-						{/*
-						  Which mailboxes the dashboard shows. The eye switch is a display
-						  preference and nothing else: hiding one stops it appearing in
-						  this list and in the switcher, and does not touch delivery,
-						  forwarding or the mailbox itself. Mail keeps arriving.
-						*/}
-						<div className="mb-2 flex items-center justify-between gap-3">
-							<p className="text-xs text-text-tertiary">
-								{hiddenCount > 0 ? (
-									`Showing ${shown.length} of ${mailboxes.length} mailboxes.`
-								) : (
-									<>
-										<span className="touch:hidden">Use the eye on a row to hide that mailbox from the dashboard.</span>
-										<span className="hidden touch:inline">Use the menu on a row to hide that mailbox from the dashboard.</span>
-									</>
-								)}
-							</p>
-							{hiddenCount > 0 && (
-								<button
-									type="button"
-									onClick={showAll}
-									className="shrink-0 rounded-[6px] border border-border bg-card px-2 py-1 text-[11px] font-medium text-text-secondary hover:bg-bg-muted"
-								>
-									Show all
-								</button>
-							)}
-						</div>
-						<ul className="divide-y divide-border overflow-hidden rounded-[8px] border border-border bg-card">
-							{mailboxes.map((box) => {
-								const hidden = isMailboxHidden(hiddenMailboxIds, box.id);
-								const canHide = canHideMailbox(hiddenMailboxIds, mailboxes, box.id);
-								const confirmDelete = async () => {
-									const ok = await confirmAction({
-										title: `Delete ${box.email}?`,
-										description: "Every message, draft and attachment in it is removed. This cannot be undone.",
-										confirmLabel: "Delete mailbox",
-									});
-									if (ok) deleteMailbox.mutate(box.id);
-								};
-								return (
-									<li key={box.id}>
-										<div
-											className={`group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-bg-subtle ${
-												hidden ? "opacity-55" : ""
-											}`}
-										>
-											<span
-												className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-subtle text-accent-subtle-fg"
-												aria-hidden
-											>
-												<Mail size={15} />
-											</span>
-											<button
-												type="button"
-												onClick={() =>
-													navigate(`/mail/${encodeURIComponent(box.id)}/inbox`)
-												}
-												className="min-w-0 flex-1 text-left"
-											>
-												{(() => {
-													// The address only once: as the title when there is no
-													// display name, as the subtitle when there is.
-													const display = (box.settings?.fromName || box.name || "").trim();
-													const named =
-														display !== "" &&
-														display.toLowerCase() !== box.email.toLowerCase();
-													return (
-														<>
-															<span className="block truncate text-sm font-semibold text-text-primary touch:whitespace-normal touch:[overflow-wrap:anywhere]">
-																{named ? display : box.email}
-															</span>
-															{named && (
-																<span className="block truncate text-xs text-text-secondary touch:whitespace-normal touch:[overflow-wrap:anywhere]">
-																	{box.email}
-																</span>
-															)}
-														</>
-													);
-												})()}
-											</button>
-											<MailboxUnreadBadge mailboxId={box.id} />
-											{/*
-											  Dashboard visibility as an eye switch, not a checkbox: a
-											  checkbox in a list row reads as bulk-select.
-											*/}
-											<button
-												type="button"
-												role="switch"
-												aria-checked={!hidden}
-												disabled={!canHide}
-												onClick={() => toggle(mailboxes, box.id)}
-												aria-label={`Show ${box.email} on the dashboard`}
-												title={
-													!canHide
-														? "At least one mailbox has to stay visible."
-														: hidden
-															? "Hidden from the dashboard. Click to show."
-															: "Shown on the dashboard. Click to hide."
-												}
-												className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-text-tertiary transition-colors hover:bg-bg-muted hover:text-text-primary disabled:opacity-40 touch:hidden"
-											>
-												{hidden ? <EyeOff size={15} aria-hidden /> : <Eye size={15} aria-hidden />}
-											</button>
-											<button
-												type="button"
-												onClick={confirmDelete}
-												aria-label={`Delete ${box.email}`}
-												className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-text-tertiary opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100 touch:hidden"
-											>
-												<Trash2 size={14} aria-hidden />
-											</button>
-											{/*
-											  Touch: one menu instead of two 44px buttons. With both
-											  in the row a 390px phone cut "support@example.com"
-											  short, and Delete sat one tap from the address.
-											*/}
-											<DropdownMenu>
-												<DropdownMenuTrigger asChild>
-													<button
-														type="button"
-														aria-label={`Actions for ${box.email}`}
-														className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-[6px] text-text-tertiary hover:bg-bg-muted hover:text-text-primary touch:inline-flex"
-													>
-														<MoreHorizontal size={16} aria-hidden />
-													</button>
-												</DropdownMenuTrigger>
-												<DropdownMenuContent align="end" className="w-56">
-													<DropdownMenuItem
-														disabled={!canHide}
-														onClick={() => toggle(mailboxes, box.id)}
-														className="cursor-pointer"
-													>
-														{hidden ? <Eye className="h-4 w-4" aria-hidden /> : <EyeOff className="h-4 w-4" aria-hidden />}
-														{hidden ? "Show on the dashboard" : "Hide from the dashboard"}
-													</DropdownMenuItem>
-													{!canHide ? (
-														<p className="px-2 pb-1.5 text-xs text-text-tertiary">
-															At least one mailbox has to stay visible.
-														</p>
-													) : null}
-													<DropdownMenuSeparator />
-													<DropdownMenuItem
-														onClick={confirmDelete}
-														className="cursor-pointer text-destructive focus:text-destructive"
-													>
-														<Trash2 className="h-4 w-4" aria-hidden />
-														Delete mailbox
-													</DropdownMenuItem>
-												</DropdownMenuContent>
-											</DropdownMenu>
-										</div>
-									</li>
-								);
-							})}
-						</ul>
-					</>
+					<MailboxDirectory mailboxes={mailboxes} isAdmin={isAdmin} />
 				)}
 			</PageContainer>
 				</div>

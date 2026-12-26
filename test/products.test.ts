@@ -12,6 +12,7 @@ import { Hono } from "hono";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	MAILBOX_SIGNATURE_TAG,
+	UNIFIED_CURSOR_MAX,
 	UNIFIED_MAILBOX_CAP,
 	badgeLabel,
 	decodeUnifiedCursor,
@@ -673,6 +674,20 @@ describe("/api/v1/inbox and /api/v1/products", () => {
 			"hello@beta.io/h2",
 		]);
 		expect((await as(ADMIN)("/api/v1/inbox?cursor=garbage!!")).status).toBe(400);
+	});
+
+	it("keeps a cursor for every mailbox within the limits of MCP and of a URL", () => {
+		const cursorFor = (addressLength: number) =>
+			encodeUnifiedCursor(
+				Object.fromEntries(
+					Array.from({ length: UNIFIED_MAILBOX_CAP }, (_, i) => [
+						`${String(i).padStart(addressLength - 9, "m")}@acme.com`,
+						{ date: "2026-10-01T00:00:00.000Z", id: "0".repeat(36) },
+					]),
+				),
+			).length;
+		expect(cursorFor(254)).toBeLessThan(UNIFIED_CURSOR_MAX);
+		expect(cursorFor(60)).toBeLessThan(15_000);
 	});
 
 	it(`caps the fan-out at ${UNIFIED_MAILBOX_CAP} mailboxes and reports the rest`, async () => {
