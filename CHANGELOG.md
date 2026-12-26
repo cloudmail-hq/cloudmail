@@ -28,6 +28,8 @@ a change to what a licence covers.
 
 ## Unreleased
 
+## 1.34.1 - 2026-12-25
+
 ### Changed
 
 - Requests to sign in, and others that work without signing in, are refused when
