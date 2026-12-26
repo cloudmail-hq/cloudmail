@@ -78,7 +78,7 @@ export const PreferencesSchema = z
 				playSound: z.boolean().default(false),
 			})
 			.strict()
-			.default({}),
+			.prefault({}),
 		display: z
 			.object({
 				density: z.enum(DENSITIES).default("cozy"),
@@ -103,7 +103,7 @@ export const PreferencesSchema = z
 				cleanTrackingLinks: z.boolean().default(true),
 			})
 			.strict()
-			.default({}),
+			.prefault({}),
 		sending: z
 			.object({
 				/**
@@ -124,7 +124,7 @@ export const PreferencesSchema = z
 					.default(DEFAULT_UNDO_SEND_SECONDS),
 			})
 			.strict()
-			.default({}),
+			.prefault({}),
 		/** Epoch seconds of the last change. Server-owned. */
 		updatedAt: z.number().int().nonnegative().default(0),
 	})
@@ -201,7 +201,7 @@ const StoredPreferencesSchema = z.object({
 			onlyImportant: z.boolean().catch(false).default(false),
 			playSound: z.boolean().catch(false).default(false),
 		})
-		.default({})
+		.prefault({})
 		// The fallback is a fully populated group, not `{}`: a group-level `catch`
 		// returns the literal as-is without re-running the field defaults inside
 		// it, so `{}` here would hand every consumer `undefined` toggles — the one
@@ -218,7 +218,7 @@ const StoredPreferencesSchema = z.object({
 				.default("right"),
 			cleanTrackingLinks: z.boolean().catch(true).default(true),
 		})
-		.default({})
+		.prefault({})
 		.catch({
 			density: "cozy",
 			hideSignaturesInChat: false,
@@ -243,7 +243,7 @@ const StoredPreferencesSchema = z.object({
 				.catch(DEFAULT_UNDO_SEND_SECONDS)
 				.default(DEFAULT_UNDO_SEND_SECONDS),
 		})
-		.default({})
+		.prefault({})
 		// A fully populated fallback for the same reason as the groups above: a
 		// group-level `catch` returns the literal without re-running field defaults.
 		.catch({

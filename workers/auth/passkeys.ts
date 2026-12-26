@@ -121,7 +121,7 @@ const credentialBase = {
 	id: b64url.min(1),
 	rawId: b64url.min(1),
 	type: z.literal("public-key"),
-	clientExtensionResults: z.record(z.unknown()).default({}),
+	clientExtensionResults: z.record(z.string(), z.unknown()).default({}),
 	authenticatorAttachment: z.enum(["platform", "cross-platform"]).optional(),
 };
 

@@ -84,9 +84,9 @@ export const AttachmentPayloadSchema = z.object({
 	 * A refusal is a 400 naming the file, because the person composing can fix it
 	 * and needs to know which attachment to remove.
 	 */
-	filename: z.string().refine((name) => !isBlockedAttachment(name), (name) => ({
-		message: blockedAttachmentMessage([name]),
-	})),
+	filename: z.string().refine((name) => !isBlockedAttachment(name), {
+		error: (issue) => blockedAttachmentMessage([String(issue.input)]),
+	}),
 	type: z.string(),
 	disposition: z.enum(["attachment", "inline"]),
 	contentId: z.string().optional(),

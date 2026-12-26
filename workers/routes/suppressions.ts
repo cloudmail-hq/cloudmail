@@ -196,13 +196,13 @@ const TemplateSendBody = z.object({
 		.array(
 			z.object({
 				email: z.string().email(),
-				variables: z.record(z.string()).optional(),
+				variables: z.record(z.string(), z.string()).optional(),
 			}),
 		)
 		.min(1)
 		.max(50),
 	/** Merged under each recipient's own variables. */
-	variables: z.record(z.string()).optional(),
+	variables: z.record(z.string(), z.string()).optional(),
 	/** `false`: send these untracked, whatever the mailbox setting. */
 	track: z.boolean().optional(),
 });

@@ -28,6 +28,12 @@ a change to what a licence covers.
 
 ## Unreleased
 
+### Changed
+
+- The library that checks requests and settings (zod) is updated to version 4.
+  Lists that are too long take much less memory to refuse. Nothing you send or
+  store has to change.
+
 ## 1.35.0 - 2026-12-26
 
 ### Added

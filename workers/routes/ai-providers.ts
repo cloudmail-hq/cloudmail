@@ -32,6 +32,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import {
 	AI_ROLES,
+	AiProviderOptionsPatchSchema,
 	AiProviderOptionsSchema,
 	AuthSchema,
 	MODEL_ID,
@@ -236,7 +237,7 @@ const ProviderCreate = z
 		auth: AuthSchema,
 		token: z.string().max(8192).optional(),
 		headers: z.array(HeaderInput).max(8).optional(),
-		options: AiProviderOptionsSchema.partial().optional(),
+		options: AiProviderOptionsPatchSchema.optional(),
 		/** Optional; generated from the label otherwise. */
 		id: z.string().regex(PROVIDER_ID).optional(),
 	})

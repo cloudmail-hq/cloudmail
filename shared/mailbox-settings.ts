@@ -421,10 +421,12 @@ const StoredMailboxSettingsSchema = z
 			.catch(""),
 		// Absent on every blob written before the setting existed, which must
 		// read as the safe default (`approve`), never as `auto`.
+		// `optional`: a missing field is read by its own transform. Without it the whole
+		// group would fall back, and a "drafts only" mailbox would become "approve".
 		agentSend: z
 			.object({
-				mode: z.unknown().transform((v) => (isAgentSendMode(v) ? v : DEFAULT_AGENT_SEND_MODE)),
-				allowlist: z.unknown().transform(normalizeAllowlist),
+				mode: z.unknown().optional().transform((v) => (isAgentSendMode(v) ? v : DEFAULT_AGENT_SEND_MODE)),
+				allowlist: z.unknown().optional().transform(normalizeAllowlist),
 			})
 			.catch(() => ({ mode: DEFAULT_AGENT_SEND_MODE, allowlist: [] })),
 	})
