@@ -28,6 +28,8 @@ a change to what a licence covers.
 
 ## Unreleased
 
+## 1.36.0 - 2026-12-27
+
 ### Added
 
 - **Mailboxes are grouped by domain.** The Mailboxes page shows a section for each
