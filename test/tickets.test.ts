@@ -595,6 +595,19 @@ async function makeTickets(
 	return { object, make, db, state, ghOpts, pauses, github, linear, script, sent, tickets, jobs, dueNow, creates, searches, alarm: () => alarm, calls, subrequests, resetCalls, listed };
 }
 
+/** The object dies during the create: GitHub makes the issue, and the answer never comes. Returns once the request is out. */
+async function dieDuringCreate(c: Awaited<ReturnType<typeof makeTickets>>) {
+	await new Promise<void>((sent, failed) => {
+		c.script.push((_req, _body, fallback) => {
+			void fallback();
+			sent();
+			return new Promise<Response>(() => {});
+		});
+		// The pass can only end if it never sent the create.
+		void c.object.alarm().then(() => failed(new Error("The pass ended without sending the create")), failed);
+	});
+}
+
 describe("one conversation, one ticket", () => {
 	it("opens an issue for a new message and adds replies as comments", async () => {
 		const c = await makeTickets();
@@ -736,13 +749,7 @@ describe("review fixes", () => {
 	it("searches before a manual retry when the object died mid-create and every search failed", async () => {
 		const c = await makeTickets();
 		await c.object.enqueueTicket([ev()]);
-		// The object dies during the create (GitHub made the issue).
-		c.script.push((_req, _body, fallback) => {
-			void fallback();
-			return new Promise<Response>(() => {});
-		});
-		void c.object.alarm();
-		await new Promise((r) => setTimeout(r, 20));
+		await dieDuringCreate(c);
 		expect(c.tickets()[0]).toMatchObject({ state: "creating", maybe_created: 1 });
 		// Revived, it searches; every search fails until the attempts run out.
 		const revived = c.make();
@@ -1319,13 +1326,7 @@ describe("no duplicates on GitHub", () => {
 	it("resumes at the search after a crash right after the state was written", async () => {
 		const c = await makeTickets();
 		await c.object.enqueueTicket([ev()]);
-		// The object dies during the create: the request never answers.
-		c.script.push((_req, _body, fallback) => {
-			void fallback();
-			return new Promise<Response>(() => {});
-		});
-		void c.object.alarm();
-		await new Promise((r) => setTimeout(r, 20));
+		await dieDuringCreate(c);
 		expect(c.tickets()[0]!.state).toBe("creating");
 		// A new instance on the same storage, once the claim has run out.
 		const revived = c.make();
