@@ -1099,5 +1099,23 @@ class DomainsResource(_Base):
         message to the provider's test address."""
         return self._send("POST", f"/api/v1/domains/{_seg(domain_id)}/sending/test", _clean(fields))
 
+    def update_look(self, domain_id: str, **fields: Any) -> Json:
+        """updateDomainLook: the domain's own icon and colour, shown on its mailboxes in the app.
+        A product's logo or accent wins. None clears a field."""
+        return self._send("PUT", f"/api/v1/domains/{_seg(domain_id)}/look", _clean(fields))
+
+    def put_look_image(self, domain_id: str, *, content: str) -> Json:
+        """putDomainLookImage: `content` is a PNG, JPEG, WebP or GIF picture in base64, up to 256 KB."""
+        return self._send("PUT", f"/api/v1/domains/{_seg(domain_id)}/look/image", {"content": content})
+
+    def fetch_favicon(self, domain_id: str) -> Json:
+        """fetchDomainFavicon: fetch the site's favicon (its own HTML first, then Google's
+        favicon service) and use it as the domain's picture. 404 when none is found."""
+        return self._send("POST", f"/api/v1/domains/{_seg(domain_id)}/look/favicon")
+
+    def look_image(self, domain_id: str, *, dest: Optional[IO[bytes]] = None) -> Optional[bytes]:
+        """getDomainLookImage: the uploaded picture or favicon (or streamed into `dest`)."""
+        return self._download(f"/api/v1/domains/{_seg(domain_id)}/look/image", dest=dest)
+
 
 __all__: List[str] = [name for name in dir() if name.endswith("Resource")]
