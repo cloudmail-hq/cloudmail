@@ -10,7 +10,7 @@
  * Pure functions, so the rules have tests without a render.
  */
 
-import type { MailboxIcon } from "shared/mailbox-look";
+import type { MailboxIcon, MailboxLook } from "shared/mailbox-look";
 import { badgeColor, defaultProductName, domainOfAddress, resolveProduct, type ProductLike } from "shared/products";
 
 /** From this many mailboxes on, lists get a search box and the page its domain buttons. */
@@ -40,6 +40,9 @@ export interface MailboxGroup<T extends MailboxLike = MailboxLike> {
 	color: string;
 	logoUrl: string | null;
 	productId: string | null;
+	/** The domain's own icon and picture, when neither it nor its product set a logo. */
+	domainIcon: MailboxIcon | null;
+	domainImageUrl: string | null;
 	mailboxes: T[];
 }
 
@@ -74,16 +77,24 @@ function freeColor(wanted: string, used: ReadonlySet<string>): string {
 	return colors.find((c) => !hueTaken(c)) ?? colors.find((c) => !used.has(c)) ?? wanted;
 }
 
+/** What a domain may set about itself (Settings → Domains, or the Mailboxes page). */
+export interface DomainLookLike {
+	hostname: string;
+	look?: MailboxLook | null;
+}
+
 /**
  * One group per domain, sorted by title; mailboxes keep the order they came in.
  *
- * An accent chosen in Settings → Products always wins. Without one, the colour
- * is the badge colour of the product, moved to a free one when another domain
- * already has that hue: colour is there to tell domains apart.
+ * A product's choices always win: an accent set in Settings → Products, then
+ * the domain's own colour, then a free one from the palette. The same for the
+ * picture: the product's logo, then the domain's uploaded picture or favicon,
+ * then its icon, then a letter.
  */
 export function groupMailboxes<T extends MailboxLike>(
 	mailboxes: readonly T[],
 	products: readonly GroupProduct[] = [],
+	domainLooks: readonly DomainLookLike[] = [],
 ): MailboxGroup<T>[] {
 	const byDomain = new Map<string, T[]>();
 	for (const box of mailboxes) {
@@ -92,6 +103,7 @@ export function groupMailboxes<T extends MailboxLike>(
 		if (list) list.push(box);
 		else byDomain.set(domain, [box]);
 	}
+	const lookOf = new Map(domainLooks.map((d) => [d.hostname.toLowerCase(), d.look ?? null]));
 
 	// Without aliases: a product that claims one address of a domain must not
 	// rename all of it.
@@ -102,13 +114,17 @@ export function groupMailboxes<T extends MailboxLike>(
 			domain,
 			boxes,
 			product: resolveProduct(owners, `x@${domain}`),
+			look: lookOf.get(domain) ?? null,
 		}));
 
-	const used = new Set(found.flatMap((g) => (g.product?.accentColor ? [g.product.accentColor.toUpperCase()] : [])));
+	const chosen = new Set(
+		found.flatMap((g) => (g.product?.accentColor || g.look?.color ? [(g.product?.accentColor ?? g.look?.color)!.toUpperCase()] : [])),
+	);
+	const used = new Set(chosen);
 	const groups = found
-		.map(({ domain, boxes, product }) => {
-			let color = badgeColor({ id: product?.id ?? domain, accentColor: product?.accentColor });
-			if (!product?.accentColor) {
+		.map(({ domain, boxes, product, look }) => {
+			let color = badgeColor({ id: product?.id ?? domain, accentColor: product?.accentColor ?? look?.color });
+			if (!product?.accentColor && !look?.color) {
 				color = freeColor(color, used);
 				used.add(color);
 			}
@@ -118,6 +134,8 @@ export function groupMailboxes<T extends MailboxLike>(
 				color,
 				logoUrl: product?.logoUrl ?? null,
 				productId: product?.id ?? null,
+				domainIcon: look?.kind === "icon" ? look.icon : null,
+				domainImageUrl: look?.kind === "image" ? look.imageUrl : null,
 				mailboxes: boxes,
 			};
 		})

@@ -73,7 +73,7 @@ mailboxLookRoutes.put("/:mailboxId/look/image", requireCapability("manageSetting
 	}
 	if (bytes.byteLength > LOOK_IMAGE_MAX_BYTES) return c.json({ error: "The picture is over 256 KB." }, 400);
 	const type = sniffLookImage(bytes);
-	if (!type) return c.json({ error: "Use a PNG, JPEG or WebP picture." }, 400);
+	if (!type) return c.json({ error: "Use a PNG, JPEG, WebP or GIF picture." }, 400);
 
 	const version = crypto.randomUUID();
 	// The bytes first: a look must never name a picture that isn't there.

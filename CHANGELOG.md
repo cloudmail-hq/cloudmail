@@ -28,6 +28,16 @@ a change to what a licence covers.
 
 ## Unreleased
 
+### Added
+
+- **Give each site its own icon and colour.** The ⋯ menu on a domain's section of
+  the Mailboxes page ("Site icon and colour") sets an icon and colour, an uploaded
+  picture, or the site's favicon, fetched from its own pages with Google's favicon
+  service as a fallback. The heading shows it instead of a bare letter. A logo or
+  accent set in Settings → Products still wins.
+- **GIF pictures for mailboxes and sites.** A small GIF is kept as it is, so an
+  animated logo stays animated.
+
 ## 1.36.0 - 2026-12-27
 
 ### Added

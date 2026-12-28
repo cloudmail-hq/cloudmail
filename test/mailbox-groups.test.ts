@@ -46,6 +46,29 @@ describe("groupMailboxes", () => {
 		const many = Array.from({ length: 30 }, (_, i) => box(`a@d${i}.example`));
 		expect(groupMailboxes(many).every((g) => /^#[0-9a-f]{6}$/i.test(g.color))).toBe(true);
 	});
+
+	it("lets a domain's own colour and icon fill in what its product doesn't set", () => {
+		const look = (kind: string, extra: object = {}) => ({ hostname: "zeta.example", look: { name: null, kind, icon: "globe", text: null, color: "#0f766e", imageUrl: null, ...extra } });
+		const byDomain = (groups: ReturnType<typeof groupMailboxes>) => groups.find((g) => g.domain === "zeta.example")!;
+		const zeta = byDomain(groupMailboxes(boxes, [], [look("icon")]));
+		expect(zeta).toMatchObject({ color: "#0f766e", domainIcon: "globe", domainImageUrl: null });
+		// A product's accent still wins over the domain's colour.
+		const withProduct = byDomain(groupMailboxes(boxes, [product("p", ["zeta.example"], { accentColor: "#be185d" })], [look("icon")]));
+		expect(withProduct.color).toBe("#be185d");
+		expect(withProduct.domainIcon).toBe("globe");
+		// An uploaded picture rides along; a product's logo wins over it.
+		const withImage = byDomain(groupMailboxes(boxes, [], [look("image", { imageUrl: "/api/v1/domains/zeta.example/look/image?v=1" })]));
+		expect(withImage.domainImageUrl).toBe("/api/v1/domains/zeta.example/look/image?v=1");
+		const both = byDomain(groupMailboxes(boxes, [product("p", ["zeta.example"], { logoUrl: "/p/prd_1/logo?v=2" })], [look("image", { imageUrl: "/x" })]));
+		expect(both.logoUrl).toBe("/p/prd_1/logo?v=2");
+	});
+
+	it("counts a domain's colour as taken, like a product's accent", () => {
+		const many = Array.from({ length: 8 }, (_, i) => box(`support@d${i}.example`));
+		const groups = groupMailboxes(many, [], [{ hostname: "d3.example", look: { name: null, kind: "auto", icon: null, text: null, color: "#c2410c", imageUrl: null } }]);
+		expect(groups.find((g) => g.domain === "d3.example")?.color).toBe("#c2410c");
+		expect(new Set(groups.map((g) => g.color.toUpperCase())).size).toBe(8);
+	});
 });
 
 describe("pickGroups", () => {

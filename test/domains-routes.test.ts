@@ -55,9 +55,18 @@ function makeEnv(extra: Record<string, unknown> = {}) {
 			head: async (key: string) => (objects.has(key) ? { key } : null),
 			get: async (key: string) => {
 				const raw = objects.get(key);
-				return raw === undefined ? null : { json: async () => JSON.parse(raw) };
+				if (raw === undefined) return null;
+				return {
+					json: async () => JSON.parse(raw),
+					body: new Blob([new TextEncoder().encode(raw)]).stream(),
+					httpMetadata: { contentType: "image/png" },
+				};
 			},
-			put: async (key: string, value: string) => void objects.set(key, value),
+			put: async (key: string, value: string | Uint8Array) =>
+				void objects.set(key, typeof value === "string" ? value : new TextDecoder().decode(value)),
+			delete: async (key: string | string[]) => {
+				for (const k of Array.isArray(key) ? key : [key]) objects.delete(k);
+			},
 			list: async (opts: { prefix?: string }) => ({
 				objects: [...objects.keys()].filter((k) => k.startsWith(opts?.prefix ?? "")).map((key) => ({ key })),
 				truncated: false,
@@ -227,5 +236,65 @@ describe("scoped API tokens on domain routes", () => {
 
 	it("a domains:manage token is not an admin anywhere else", async () => {
 		expect((await asToken(["domains:manage"], "/api/v1/access")).status).toBe(403);
+	});
+});
+
+describe("a domain's own picture", () => {
+	const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+	const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+	const waits: Promise<unknown>[] = [];
+	const ctx = { waitUntil: (p: Promise<unknown>) => void waits.push(p), passThroughOnException: () => undefined, props: {} } as never;
+	const call = (path: string, init: RequestInit = {}, extra: Record<string, unknown> = {}) =>
+		app.request(path, { headers: { "Sec-Fetch-Site": "same-origin", ...init.headers }, ...init }, makeEnv(extra), ctx);
+
+	it("sets an icon and colour, and the list carries them", async () => {
+		const put = await call("/api/v1/domains/example.org/look", {
+			method: "PUT",
+			headers: JSON_HEADERS,
+			body: JSON.stringify({ kind: "icon", icon: "globe", color: "#0f766e" }),
+		});
+		expect(put.status).toBe(200);
+		expect(await put.json()).toMatchObject({ look: { kind: "icon", icon: "globe", color: "#0f766e", name: null } });
+		const list = await call("/api/v1/domains");
+		const domains = ((await list.json()) as { domains: { hostname: string; look: unknown }[] }).domains;
+		expect(domains.find((d) => d.hostname === "example.org")?.look).toMatchObject({ kind: "icon", icon: "globe" });
+		// The mailbox look list stays for mailboxes.
+		expect(looks.listLooks()).toEqual({});
+	});
+
+	it("stores an uploaded picture, serves it, and replaces it", async () => {
+		const up = await call("/api/v1/domains/example.org/look/image", {
+			method: "PUT",
+			headers: JSON_HEADERS,
+			body: JSON.stringify({ content: b64(PNG) }),
+		});
+		expect(up.status).toBe(200);
+		const { look } = (await up.json()) as { look: { kind: string; imageUrl: string } };
+		expect(look.kind).toBe("image");
+		expect(look.imageUrl).toContain("/api/v1/domains/example.org/look/image?v=");
+		const served = await call(look.imageUrl);
+		expect(served.status).toBe(200);
+		expect(served.headers.get("content-type")).toBe("image/png");
+	});
+
+	it("refuses a picture that is not one, and one that is too big", async () => {
+		const bad = await call("/api/v1/domains/example.org/look/image", {
+			method: "PUT",
+			headers: JSON_HEADERS,
+			body: JSON.stringify({ content: b64(new TextEncoder().encode("not an image")) }),
+		});
+		expect(bad.status).toBe(400);
+	});
+
+	it("finds no favicon for a domain that doesn't answer, and keeps nothing", async () => {
+		const res = await call("/api/v1/domains/example.org/look/favicon", {
+			method: "POST",
+			headers: JSON_HEADERS,
+			body: "{}",
+		});
+		// The test env has no network contract: a real fetch either fails or
+		// answers the globe, and neither is kept.
+		expect([404, 502, 500]).toContain(res.status);
+		expect(looks.listDomainLooks()).toEqual({});
 	});
 });

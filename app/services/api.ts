@@ -784,6 +784,8 @@ export interface Domain {
 	id: string;
 	hostname: string;
 	displayName: string;
+	/** The domain's own icon, colour and picture; fills in what its product doesn't set. */
+	look: MailboxLook | null;
 	zoneId: string | null;
 	status: DomainStatus;
 	/** ready | unconfigured | misconfigured | unlocked | manual | null */
@@ -1126,6 +1128,13 @@ const api = {
 	// Per-domain sending provider. The secret access key is write-only.
 	getDomainSending: (id: string, opts?: { signal?: AbortSignal }) =>
 		get<DomainSendingView>(`/api/v1/domains/${encodeURIComponent(id)}/sending`, { signal: opts?.signal }),
+	// The domain's own icon, colour and picture (Settings → Domains, or the ⋯ menu on the Mailboxes page).
+	setDomainLook: (id: string, patch: MailboxLookPatch) =>
+		put<{ look: MailboxLook | null }>(`/api/v1/domains/${encodeURIComponent(id)}/look`, patch),
+	uploadDomainLookImage: (id: string, content: string) =>
+		put<{ look: MailboxLook | null }>(`/api/v1/domains/${encodeURIComponent(id)}/look/image`, { content }),
+	fetchDomainFavicon: (id: string) =>
+		post<{ look: MailboxLook | null }>(`/api/v1/domains/${encodeURIComponent(id)}/look/favicon`, {}),
 	setDomainSending: (id: string, input: DomainSendingInput) =>
 		put<DomainSendingView & { blockedReason?: string | null }>(`/api/v1/domains/${encodeURIComponent(id)}/sending`, input),
 	resetDomainSending: (id: string) =>

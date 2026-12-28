@@ -2,19 +2,19 @@ import { useState } from "react";
 import MailboxLookDialog from "~/components/mail/MailboxLookDialog";
 import MailboxPicture from "~/components/mail/MailboxPicture";
 import { SECONDARY_BUTTON_CLASS } from "~/components/settings/settings-ui";
-import { groupMailboxes, mailboxName } from "~/lib/mailbox-groups";
+import { useMailboxGroups } from "~/hooks/useMailboxPictures";
+import { mailboxName } from "~/lib/mailbox-groups";
 import { useCanManageMailbox, useMailboxes } from "~/queries/mailboxes";
-import { useProducts } from "~/queries/products";
 
 /** The mailbox's picture and internal name on its settings page. Saves by itself. */
 export default function MailboxLookRow({ mailboxId }: { mailboxId: string }) {
 	const [open, setOpen] = useState(false);
 	const { data: mailboxes = [] } = useMailboxes();
-	const { data: products } = useProducts();
 	const canManage = useCanManageMailbox();
 	const mailbox = mailboxes.find((m) => m.id.toLowerCase() === mailboxId.toLowerCase());
+	const groups = useMailboxGroups(mailbox ? [mailbox] : []);
 	if (!mailbox) return null;
-	const color = groupMailboxes(mailboxes, products).find((g) => g.mailboxes.includes(mailbox))?.color ?? "#4F46E5";
+	const color = groups.find((g) => g.mailboxes.includes(mailbox))?.color ?? "#4F46E5";
 	return (
 		<div className="mt-4 flex items-center gap-3">
 			<MailboxPicture mailbox={mailbox} color={color} />

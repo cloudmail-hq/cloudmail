@@ -141,36 +141,47 @@ export default function MailboxPicture({
 	);
 }
 
-/** The picture for a domain: its product's logo, else a letter on its colour. */
+/**
+ * The picture for a domain: its product's logo, else its own uploaded picture
+ * or favicon, else its chosen icon, else a letter on its colour.
+ *
+ * The letter is always there underneath, so a picture that is slow or missing
+ * never leaves a hole.
+ */
 export function DomainPicture({
 	group,
 	className,
 }: {
-	group: Pick<MailboxGroup, "title" | "color" | "logoUrl">;
+	group: Pick<MailboxGroup, "title" | "color" | "logoUrl"> & Partial<Pick<MailboxGroup, "domainIcon" | "domainImageUrl">>;
 	className?: string;
 }) {
 	const [failed, setFailed] = useState<string | null>(null);
-	const box = cn("flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-[8px] text-sm font-bold", className);
-	if (group.logoUrl && failed !== group.logoUrl) {
-		return (
-			<span aria-hidden className={cn(box, "bg-white ring-1 ring-border")}>
-				<img
-					src={group.logoUrl}
-					alt=""
-					draggable={false}
-					onError={() => setFailed(group.logoUrl)}
-					className="h-full w-full object-contain"
-				/>
-			</span>
-		);
-	}
+	const box = cn("relative flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-[8px] text-sm font-bold", className);
+	const src = group.logoUrl ?? group.domainImageUrl ?? null;
+	const Icon = !src && group.domainIcon ? MAILBOX_ICON_SET[group.domainIcon].icon : null;
 	return (
 		<span
 			aria-hidden
 			style={{ "--pic": group.color } as CSSProperties}
-			className={cn(box, "bg-[color-mix(in_srgb,var(--pic)_70%,black)] uppercase text-white")}
+			className={cn(
+				box,
+				// An uploaded picture or logo sits on white: logos are often
+				// see-through and drawn for a light page. An icon or letter is drawn
+				// on the domain's colour.
+				src && failed !== src ? "bg-white ring-1 ring-border" : "bg-[color-mix(in_srgb,var(--pic)_70%,black)] uppercase text-white",
+			)}
 		>
-			{group.title[0] ?? "?"}
+			{Icon ? <Icon className="h-[55%] w-[55%]" strokeWidth={2.2} /> : (group.title[0] ?? "?")}
+			{src && failed !== src && (
+				<img
+					src={src}
+					alt=""
+					draggable={false}
+					decoding="async"
+					onError={() => setFailed(src)}
+					className="absolute inset-0 h-full w-full bg-white object-contain"
+				/>
+			)}
 		</span>
 	);
 }

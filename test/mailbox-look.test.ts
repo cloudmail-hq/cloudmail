@@ -2,6 +2,8 @@ import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_LOOK, firstGraphemes, mergeLook, sniffLookImage } from "../shared/mailbox-look";
+import { extractIcons, googleFaviconUrl, sniffFavicon } from "../shared/favicon";
+import { findFavicon } from "../workers/routes/domains";
 import { AuthStore, type AuthSql } from "../workers/auth/store-core";
 import { MailboxLookStore } from "../workers/lib/mailbox-look-store";
 import { forgetLook } from "../workers/lib/mailbox-looks";
@@ -107,6 +109,17 @@ describe("MailboxLookStore", () => {
 		expect(Object.keys(looks.listLooks())).toEqual(["a@x.example"]);
 		looks.updateLook("a@x.example", { kind: "auto" }, 2);
 		expect((db.prepare("SELECT COUNT(*) AS n FROM mailbox_looks").get() as any).n).toBe(0);
+	});
+
+	it("keeps a domain's look apart from its mailboxes'", () => {
+		const { looks } = stores();
+		looks.updateLook("domain:acme.example", { kind: "icon", icon: "globe" }, 1);
+		looks.updateLook("support@acme.example", { kind: "text", text: "S" }, 2);
+		expect(Object.keys(looks.listDomainLooks())).toEqual(["domain:acme.example"]);
+		expect(Object.keys(looks.listLooks())).toEqual(["support@acme.example"]);
+		// Deleting the mailbox leaves the domain's look alone, and vice versa.
+		looks.deleteLook("support@acme.example");
+		expect(Object.keys(looks.listDomainLooks())).toEqual(["domain:acme.example"]);
 	});
 
 	it("reads what it can of a damaged row or one from a newer version", () => {
@@ -264,3 +277,71 @@ describe("/api/v1/mailboxes/:id/look", () => {
 		expect(s.looks.listLooks()).toEqual({});
 	});
 });
+
+describe("favicons", () => {
+	const fetcher = (map: Record<string, { status: number; type?: string; body: string | Uint8Array }>) =>
+		(async (url: string | URL | Request) => {
+			const hit = map[String(url)];
+			if (!hit) return new Response("nope", { status: 404 });
+			return new Response(typeof hit.body === "string" ? hit.body : hit.body.slice(), {
+				status: hit.status,
+				headers: hit.type ? { "content-type": hit.type } : {},
+			});
+		}) as typeof fetch;
+
+	it("reads the icons a page declares, biggest first, raster before svg", () => {
+		const html = `<html><head>
+			<link rel="icon" type="image/svg+xml" href="/icon.svg">
+			<link rel="icon" sizes="32x32" href="/favicon-32.png">
+			<link rel="apple-touch-icon" sizes="180x180" href="/apple.png">
+			<link rel="mask-icon" href="/mask.svg">
+			<link rel="stylesheet" href="/style.css">
+		</head></html>`;
+		const icons = extractIcons(html, "https://acme.example/app/");
+		expect(icons[0].href).toBe("https://acme.example/apple.png");
+		expect(icons.map((i) => i.href)).toContain("https://acme.example/favicon-32.png");
+		// The stylesheet and anything scriptable are not icons.
+		expect(icons.some((i) => i.href.includes("style.css"))).toBe(false);
+	});
+
+	it("prefers the site's own declared picture over Google's copy", async () => {
+		const html = `<link rel="icon" sizes="32x32" href="/favicon-32.png">`;
+		const f = fetcher({
+			"https://acme.example/": { status: 200, type: "text/html", body: html },
+			"https://acme.example/favicon-32.png": { status: 200, type: "image/png", body: PNG },
+		});
+		const found = await findFavicon("acme.example", f);
+		expect(found?.type).toBe("image/png");
+	});
+
+	it("never fetches an icon a page points at another host", async () => {
+		const seen: string[] = [];
+		const f = (async (url: string | URL | Request) => {
+			seen.push(String(url));
+			if (String(url) === "https://acme.example/") {
+				return new Response(`<link rel="icon" href="https://evil.example/track.png">`, {
+					status: 200,
+					headers: { "content-type": "text/html" },
+				});
+			}
+			return new Response("nope", { status: 404 });
+		}) as typeof fetch;
+		expect(await findFavicon("acme.example", f)).toBeNull();
+		expect(seen).not.toContain("https://evil.example/track.png");
+	});
+
+	it("asks Google when the site doesn't answer, and keeps a real picture", async () => {
+		const f = fetcher({
+			[googleFaviconUrl("acme.example")]: { status: 200, type: "image/png", body: PNG },
+		});
+		const found = await findFavicon("acme.example", f);
+		expect(found?.type).toBe("image/png");
+	});
+
+	it("keeps a GIF as a GIF, and sniffs one from bytes", () => {
+		const gif = Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0]);
+		expect(sniffFavicon(gif)).toBe("image/gif");
+		expect(sniffLookImage(gif)).toBe("image/gif");
+	});
+});
+

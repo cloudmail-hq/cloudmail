@@ -1,9 +1,16 @@
-import { ChevronDown, Search, X } from "lucide-react";
+import { ChevronDown, MoreHorizontal, Palette, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
+import DomainLookDialog from "~/components/mail/DomainLookDialog";
 import { DomainPicture } from "~/components/mail/MailboxPicture";
 import MailboxLookDialog from "~/components/mail/MailboxLookDialog";
 import MailboxTile from "~/components/mail/MailboxTile";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
 import { pinnedMailboxes, useMailboxListStore } from "~/hooks/useMailboxListStore";
 import { useMailboxVisibilityStore } from "~/hooks/useMailboxVisibilityStore";
 import { confirmAction } from "~/lib/confirm";
@@ -11,6 +18,7 @@ import { useMailboxGroups } from "~/hooks/useMailboxPictures";
 import { filterGroups, MAILBOX_SEARCH_FROM, unreadIn } from "~/lib/mailbox-groups";
 import { canHideMailbox, isMailboxHidden, visibleMailboxes } from "~/lib/mailbox-visibility";
 import { cn } from "~/lib/utils";
+import { useDomains } from "~/queries/domains";
 import { useCanManageMailbox, useDeleteMailbox } from "~/queries/mailboxes";
 import { useInboxUnread } from "~/queries/products";
 import type { Mailbox } from "~/types";
@@ -31,10 +39,18 @@ export default function MailboxDirectory({ mailboxes, isAdmin }: { mailboxes: Ma
 	const [query, setQuery] = useState("");
 	const [domain, setDomain] = useState<string | null>(null);
 	const [editing, setEditing] = useState<string | null>(null);
+	const [editingSite, setEditingSite] = useState<string | null>(null);
 	const canManage = useCanManageMailbox();
 	const edited = mailboxes.find((m) => m.id === editing);
 
 	const groups = useMailboxGroups(mailboxes);
+	// The domains list is admin-only; for everyone else the menus stay hidden.
+	const { data: domainData } = useDomains({ enabled: isAdmin });
+	const domainOf = useMemo(
+		() => new Map((domainData?.domains ?? []).map((d) => [d.hostname, d] as const)),
+		[domainData],
+	);
+	const editedSite = editingSite ? groups.find((g) => g.domain === editingSite) : undefined;
 	const groupOf = useMemo(
 		() => new Map(groups.flatMap((g) => g.mailboxes.map((m) => [m.id, g] as const))),
 		[groups],
@@ -193,21 +209,42 @@ export default function MailboxDirectory({ mailboxes, isAdmin }: { mailboxes: Ma
 				);
 				return (
 					<section key={group.domain} aria-label={group.domain} className="mb-6">
-						<h2 className="mb-1 sm:mb-2">
-							{foldable ? (
-								<button
-									type="button"
-									onClick={() => toggleFold("page", group.domain)}
-									aria-expanded={open}
-									className="flex min-h-9 w-full items-center gap-2.5 rounded-[8px] text-left outline-none focus-visible:ring-2 focus-visible:ring-ring touch:min-h-11"
-								>
-									{heading}
-									<ChevronDown size={16} className={cn("shrink-0 text-text-tertiary", !open && "-rotate-90")} aria-hidden />
-								</button>
-							) : (
-								<span className="flex min-h-9 items-center gap-2.5">{heading}</span>
+						<div className="mb-1 flex items-center gap-1 sm:mb-2">
+							<h2 className="min-w-0 flex-1">
+								{foldable ? (
+									<button
+										type="button"
+										onClick={() => toggleFold("page", group.domain)}
+										aria-expanded={open}
+										className="flex min-h-9 w-full items-center gap-2.5 rounded-[8px] text-left outline-none focus-visible:ring-2 focus-visible:ring-ring touch:min-h-11"
+									>
+										{heading}
+										<ChevronDown size={16} className={cn("shrink-0 text-text-tertiary", !open && "-rotate-90")} aria-hidden />
+									</button>
+								) : (
+									<span className="flex min-h-9 items-center gap-2.5">{heading}</span>
+								)}
+							</h2>
+							{isAdmin && domainOf.has(group.domain) && (
+								<DropdownMenu>
+									<DropdownMenuTrigger asChild>
+										<button
+											type="button"
+											aria-label={`Actions for ${group.domain}`}
+											className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-text-tertiary hover:bg-bg-muted hover:text-text-primary touch:h-11 touch:w-11"
+										>
+											<MoreHorizontal size={16} aria-hidden />
+										</button>
+									</DropdownMenuTrigger>
+									<DropdownMenuContent align="end" className="w-52">
+										<DropdownMenuItem onClick={() => setEditingSite(group.domain)} className="cursor-pointer">
+											<Palette aria-hidden />
+											Site icon and colour
+										</DropdownMenuItem>
+									</DropdownMenuContent>
+								</DropdownMenu>
 							)}
-						</h2>
+						</div>
 						{open && <ul className={GRID}>{group.mailboxes.map((box) => tile(box))}</ul>}
 					</section>
 				);
@@ -219,6 +256,16 @@ export default function MailboxDirectory({ mailboxes, isAdmin }: { mailboxes: Ma
 					mailbox={edited}
 					color={groupOf.get(edited.id)?.color ?? "#4F46E5"}
 					onClose={() => setEditing(null)}
+				/>
+			)}
+
+			{editedSite && domainOf.has(editedSite.domain) && (
+				<DomainLookDialog
+					key={editedSite.domain}
+					group={editedSite}
+					domainId={editedSite.domain}
+					look={domainOf.get(editedSite.domain)!.look}
+					onClose={() => setEditingSite(null)}
 				/>
 			)}
 

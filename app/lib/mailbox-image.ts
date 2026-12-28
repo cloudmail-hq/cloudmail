@@ -22,9 +22,11 @@ const encode = (canvas: HTMLCanvasElement, type: string, quality?: number) =>
  * Make a chosen file into the small square picture that is uploaded.
  *
  * Drawing it again also drops what the file carried besides the picture, such
- * as where a photo was taken.
+ * as where a photo was taken. A small GIF is kept as it is instead: drawing it
+ * would freeze the animation and pick a frame at random.
  */
 export async function squarePicture(file: Blob, fit: PictureFit): Promise<Blob> {
+	if (file.type === "image/gif" && file.size > 0 && file.size <= LOOK_IMAGE_MAX_BYTES) return file;
 	const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
 	try {
 		const canvas = document.createElement("canvas");

@@ -14,6 +14,7 @@ export interface LookRpc {
 	updateLook(mailbox: string, patch: MailboxLookPatch, now: number): Promise<LookWriteResult>;
 	setLookImage(mailbox: string, image: { type: string; version: string }, now: number): Promise<LookWriteResult & { ok: true }>;
 	deleteLook(mailbox: string): Promise<void>;
+	listDomainLooks(): Promise<Record<string, StoredLook>>;
 }
 
 export function lookRpc(env: Env): LookRpc | null {
@@ -56,6 +57,19 @@ export async function allLooks(env: Env): Promise<Record<string, StoredLook>> {
 	}
 }
 
+/**
+ * Every domain look, keyed by `domain:<hostname>`, or none: a missing one
+ * must never stop the domain list from loading.
+ */
+export async function allDomainLooks(env: Env): Promise<Record<string, StoredLook>> {
+	try {
+		return (await lookRpc(env)?.listDomainLooks()) ?? {};
+	} catch (e) {
+		console.error("Domain looks unavailable:", (e as Error).message);
+		return {};
+	}
+}
+
 /** Remove a deleted mailbox's look, so a re-created address starts fresh. */
 export async function forgetLook(env: Env, mailbox: string): Promise<void> {
 	await lookRpc(env)?.deleteLook(mailbox);
@@ -74,4 +88,30 @@ export async function deleteReplaced(env: Env, mailbox: string, version: string 
 	} catch (e) {
 		console.error("Old mailbox picture kept:", (e as Error).message);
 	}
+}
+
+// ── domain looks ────────────────────────────────────────────────────────────
+
+/**
+ * A domain's own picture and colour, stored in the same table as the looks of
+ * its mailboxes under the key `domain:<hostname>`. It fills in where a product
+ * sets no logo or accent; a product's choice always wins.
+ */
+export const domainLookKey = (hostname: string) => `domain:${hostname.toLowerCase()}`;
+
+export const isDomainLookKey = (key: string) => key.startsWith("domain:");
+
+/** What clients see for a domain, or null when nothing was chosen. */
+export function publicDomainLook(hostname: string, look: StoredLook | undefined): MailboxLook | null {
+	if (!look || (look.kind === "auto" && !look.name && !look.color)) return null;
+	const { image, ...rest } = look;
+	return {
+		...rest,
+		// A domain has no internal name: that field is a mailbox's.
+		name: null,
+		imageUrl:
+			look.kind === "image" && image
+				? `/api/v1/domains/${encodeURIComponent(hostname.toLowerCase())}/look/image?v=${encodeURIComponent(image.version)}`
+				: null,
+	};
 }

@@ -1034,6 +1034,10 @@ export class AuthDO extends DurableObject<Env> implements AuthStoreApi, Suppress
 		return this.looks.listLooks();
 	}
 
+	async listDomainLooks(): Promise<Record<string, StoredLook>> {
+		return this.looks.listDomainLooks();
+	}
+
 	async getLook(mailbox: string): Promise<StoredLook> {
 		return this.looks.getLook(mailbox);
 	}

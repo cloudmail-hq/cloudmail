@@ -60,7 +60,17 @@ export class MailboxLookStore {
 
 	listLooks(): Record<string, StoredLook> {
 		const out: Record<string, StoredLook> = {};
-		for (const row of this.sql.exec(`SELECT mailbox, look FROM mailbox_looks`).toArray() as any[]) {
+		// Domain looks share the table under `domain:<hostname>`; this list is
+		// joined with the mailbox list, so it must carry mailboxes only.
+		for (const row of this.sql.exec(`SELECT mailbox, look FROM mailbox_looks WHERE mailbox NOT LIKE 'domain:%'`).toArray() as any[]) {
+			out[String(row.mailbox)] = parse(row.look);
+		}
+		return out;
+	}
+
+	listDomainLooks(): Record<string, StoredLook> {
+		const out: Record<string, StoredLook> = {};
+		for (const row of this.sql.exec(`SELECT mailbox, look FROM mailbox_looks WHERE mailbox LIKE 'domain:%'`).toArray() as any[]) {
 			out[String(row.mailbox)] = parse(row.look);
 		}
 		return out;
