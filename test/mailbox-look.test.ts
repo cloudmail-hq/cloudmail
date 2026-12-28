@@ -338,6 +338,41 @@ describe("favicons", () => {
 		expect(found?.type).toBe("image/png");
 	});
 
+	it("follows Google's redirect to its image host, and no other host", async () => {
+		const seen: string[] = [];
+		const f = (async (url: string | URL | Request) => {
+			seen.push(String(url));
+			const u = String(url);
+			if (u === googleFaviconUrl("acme.example")) {
+				return new Response(null, { status: 301, headers: { location: "https://t3.gstatic.com/faviconV2?url=http://acme.example&size=128" } });
+			}
+			if (u.startsWith("https://t3.gstatic.com/")) return new Response(PNG, { status: 200, headers: { "content-type": "image/png" } });
+			return new Response("nope", { status: 404 });
+		}) as typeof fetch;
+		const found = await findFavicon("acme.example", f);
+		expect(found?.type).toBe("image/png");
+		// A redirect to anywhere else is not followed.
+		const withLocation = (async (url: string | URL | Request) => {
+			if (String(url) === googleFaviconUrl("acme.example")) {
+				return new Response(null, { status: 301, headers: { location: "https://evil.example/track.png" } });
+			}
+			return new Response("nope", { status: 404 });
+		}) as typeof fetch;
+		expect(await findFavicon("acme.example", withLocation)).toBeNull();
+		expect(seen.every((u) => u.includes("google.com") || u.includes("gstatic.com") || u.includes("acme.example"))).toBe(true);
+	});
+
+	it("never looks a private name up, outside or in", async () => {
+		const seen: string[] = [];
+		const f = (async (url: string | URL | Request) => {
+			seen.push(String(url));
+			return new Response("nope", { status: 404 });
+		}) as typeof fetch;
+		expect(await findFavicon("mail.internal", f)).toBeNull();
+		expect(await findFavicon("192.168.1.1", f)).toBeNull();
+		expect(seen).toEqual([]);
+	});
+
 	it("keeps a GIF as a GIF, and sniffs one from bytes", () => {
 		const gif = Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0]);
 		expect(sniffFavicon(gif)).toBe("image/gif");

@@ -438,14 +438,38 @@ domainsRoutes.get("/:id/look/image", async (c) => {
 /** 256 KB is plenty for an icon and keeps a hostile answer from costing much. */
 const MAX_FAVICON_BYTES = 256 * 1024;
 
-/** One bounded fetch, no redirects followed. Exported for tests. */
-export async function fetchBytes(url: string, accept: string, maxBytes: number, fetcher: typeof fetch = fetch) {
+/**
+ * One bounded fetch. Redirects are followed only to a host `allowHost`
+ * accepts (the caller pins each source to its own hosts — Google's service
+ * answers with a redirect to its image host, gstatic). Exported for tests.
+ */
+export async function fetchBytes(
+	url: string,
+	accept: string,
+	maxBytes: number,
+	fetcher: typeof fetch = fetch,
+	allowHost: (hostname: string) => boolean = () => false,
+	hops = 0,
+): Promise<{ bytes: Uint8Array; type: string } | { error: string }> {
 	const res = await fetcher(url, {
 		redirect: "manual",
 		headers: { Accept: accept, "User-Agent": "cloudmail-favicon/1.0" },
 		signal: AbortSignal.timeout(8_000),
 	});
-	if (!res.ok) return { error: `answered ${res.status}` as string };
+	if (res.status >= 300 && res.status < 400 && hops < 3) {
+		const location = res.headers.get("location");
+		if (location) {
+			try {
+				const next = new URL(location, url);
+				if ((next.protocol === "https:" || next.protocol === "http:") && allowHost(next.hostname.toLowerCase())) {
+					return fetchBytes(next.toString(), accept, maxBytes, fetcher, allowHost, hops + 1);
+				}
+			} catch {
+				// A Location that doesn't parse is as good as none.
+			}
+		}
+	}
+	if (!res.ok) return { error: `answered ${res.status}` };
 	const type = (res.headers.get("content-type") ?? "").toLowerCase();
 	const reader = res.body?.getReader();
 	const chunks: Uint8Array[] = [];
@@ -457,7 +481,7 @@ export async function fetchBytes(url: string, accept: string, maxBytes: number, 
 			size += value.byteLength;
 			if (size > maxBytes) {
 				await reader.cancel();
-				return { error: "too large" as string };
+				return { error: "too large" };
 			}
 			chunks.push(value);
 		}
@@ -483,7 +507,8 @@ export async function findFavicon(
 	// A private name is nobody's site: no homepage to read, and the fallback
 	// would tell an outside service the name exists.
 	if (isPrivateHost(hostname)) return null;
-	const home = await fetchBytes(`https://${hostname}/`, "text/html", 256 * 1024, fetcher).catch(
+	const ownHost = (h: string) => h === hostname;
+	const home = await fetchBytes(`https://${hostname}/`, "text/html", 256 * 1024, fetcher, ownHost).catch(
 		(e) => ({ error: (e as Error).message }) as const,
 	);
 	if (!("error" in home) && home.type.includes("text/html")) {
@@ -513,13 +538,15 @@ export async function findFavicon(
 			// Never a host the page names: the fetch could then reach anything.
 			if (url.hostname.toLowerCase() !== hostname || isPrivateHost(url.hostname)) continue;
 			if (url.protocol !== "https:" && url.protocol !== "http:") continue;
-			const got = await fetchBytes(url.toString(), "image/*", MAX_FAVICON_BYTES, fetcher).catch(() => null);
+			const got = await fetchBytes(url.toString(), "image/*", MAX_FAVICON_BYTES, fetcher, ownHost).catch(() => null);
 			if (!got || "error" in got) continue;
 			const type = sniffFavicon(got.bytes);
 			if (type) return { bytes: got.bytes, type };
 		}
 	}
-	const got = await fetchBytes(googleFaviconUrl(hostname), "image/png", MAX_FAVICON_BYTES, fetcher).catch(() => null);
+	// Google's service answers with a redirect to its image host (gstatic).
+	const googleHost = (h: string) => h === "www.google.com" || h.endsWith(".gstatic.com");
+	const got = await fetchBytes(googleFaviconUrl(hostname), "image/png", MAX_FAVICON_BYTES, fetcher, googleHost).catch(() => null);
 	if (!got || "error" in got) return null;
 	if (sniffFavicon(got.bytes) !== "image/png" || isGenericGlobe(got.bytes)) return null;
 	return { bytes: got.bytes, type: "image/png" };
