@@ -359,7 +359,8 @@ describe("favicons", () => {
 			return new Response("nope", { status: 404 });
 		}) as typeof fetch;
 		expect(await findFavicon("acme.example", withLocation)).toBeNull();
-		expect(seen.every((u) => u.includes("google.com") || u.includes("gstatic.com") || u.includes("acme.example"))).toBe(true);
+		const hostOf = (u: string) => new URL(u).hostname;
+		expect(seen.every((u) => ["www.google.com", "t3.gstatic.com", "acme.example"].includes(hostOf(u)))).toBe(true);
 	});
 
 	it("never looks a private name up, outside or in", async () => {
