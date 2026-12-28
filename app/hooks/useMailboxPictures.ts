@@ -1,20 +1,25 @@
 import { useMemo } from "react";
 import { badgeColor } from "shared/products";
-import { groupMailboxes, pickGroups, type MailboxGroup } from "~/lib/mailbox-groups";
-import { useDomains } from "~/queries/domains";
+import { groupMailboxes, pickGroups, type DomainLookLike, type MailboxGroup } from "~/lib/mailbox-groups";
 import { useMailboxes } from "~/queries/mailboxes";
 import { useProducts } from "~/queries/products";
-import { useDashboardUser } from "~/queries/people";
 import type { Mailbox } from "~/types";
 
 /**
- * The domain looks this caller may see. The domains list is admin-only, so for
- * everyone else a domain shows its product's logo and colour, or a letter.
+ * The domain looks this caller may see. They ride on the mailbox list
+ * (`domainLook` on each mailbox), which everyone with a mailbox can read —
+ * the domains list is admin-only.
  */
-function useDomainLooks() {
-	const isAdmin = useDashboardUser()?.role === "admin";
-	const { data } = useDomains({ enabled: isAdmin });
-	return data?.domains ?? [];
+function useDomainLooks(): DomainLookLike[] {
+	const { data: mailboxes } = useMailboxes();
+	return useMemo(() => {
+		const byDomain = new Map<string, DomainLookLike>();
+		for (const m of mailboxes ?? []) {
+			const hostname = m.domain ?? m.email.split("@")[1] ?? "";
+			if (hostname && !byDomain.has(hostname)) byDomain.set(hostname, { hostname, look: m.domainLook ?? null });
+		}
+		return [...byDomain.values()];
+	}, [mailboxes]);
 }
 
 /** Every mailbox by domain, whatever domain is chosen, so one has the same colour everywhere. */

@@ -32,6 +32,8 @@ export interface Mailbox {
 	domain?: string;
 	/** Picture and internal name, on the mailbox list. Null when nobody chose one. */
 	look?: MailboxLook | null;
+	/** The domain's own icon, colour and picture, on the mailbox list. Null when none. */
+	domainLook?: MailboxLook | null;
 	settings?: MailboxSettings;
 }
 

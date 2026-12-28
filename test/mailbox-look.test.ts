@@ -380,3 +380,34 @@ describe("favicons", () => {
 	});
 });
 
+
+describe("a domain's look on the mailbox list", () => {
+	it("rides on every mailbox of the domain, for anyone who can see them", async () => {
+		const s = stores();
+		s.looks.updateLook("domain:acme.com", { kind: "icon", icon: "globe", color: "#0369A1" }, 1);
+		s.looks.updateLook("support@acme.com", { kind: "text", text: "S" }, 2);
+		const rpc = new Proxy({}, { get: (_t, name: string) => async (...args: unknown[]) => (s.looks as any)[name](...args) });
+		const env = {
+			AUTH_MODE: "access",
+			DOMAINS: "acme.com",
+			EMAIL_ADDRESSES: [],
+			AUTH_STORE: { idFromName: () => "global", get: () => rpc },
+			BUCKET: {
+				head: async () => ({ key: "x" }),
+				get: async () => null,
+				list: async (o: { prefix?: string }) => ({
+					objects: ["mailboxes/support@acme.com.json", "mailboxes/sales@acme.com.json"]
+						.filter((k) => k.startsWith(o?.prefix ?? ""))
+						.map((key) => ({ key })),
+					truncated: false,
+				}),
+			},
+			MAILBOX: { idFromName: (n: string) => n, get: () => ({}) },
+		} as never;
+		const res = await app.request("/api/v1/mailboxes", {}, env);
+		const rows = (await res.json()) as { id: string; look: unknown; domainLook: unknown }[];
+		const domain = { name: null, kind: "icon", icon: "globe", text: null, color: "#0369A1", imageUrl: null };
+		expect(rows.find((m) => m.id === "support@acme.com")).toMatchObject({ domainLook: domain });
+		expect(rows.find((m) => m.id === "sales@acme.com")).toMatchObject({ look: null, domainLook: domain });
+	});
+});
