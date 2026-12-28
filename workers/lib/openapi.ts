@@ -6042,6 +6042,7 @@ const routes: RouteDef[] = [
 		operationId: "getDomainLookImage",
 		tag: "Domains",
 		summary: "A domain's uploaded picture or favicon",
+		capability: ["read"],
 		query: [q("v", str(), "Version, from imageUrl. Lets the response be cached.")],
 		responses: { 200: binary("image/*", "The picture") },
 		errors: [404],

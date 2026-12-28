@@ -136,9 +136,22 @@ export function useTestDomainSending() {
 	});
 }
 
+/**
+ * A domain's look rides on the mailbox list (`domainLook` on each mailbox),
+ * so changing one must refetch the mailboxes too, not only the domains.
+ */
+function useInvalidateDomainLook() {
+	const invalidate = useInvalidateDomains();
+	const qc = useQueryClient();
+	return (id: string) => {
+		invalidate(id);
+		qc.invalidateQueries({ queryKey: queryKeys.mailboxes.all });
+	};
+}
+
 /** A domain's own icon, colour and picture. It fills in what the domain's product doesn't set. */
 export function useSetDomainLook() {
-	const invalidate = useInvalidateDomains();
+	const invalidate = useInvalidateDomainLook();
 	return useMutation({
 		mutationFn: ({ id, patch }: { id: string; patch: MailboxLookPatch }) => api.setDomainLook(id, patch),
 		onSuccess: (_data, { id }) => invalidate(id),
@@ -146,7 +159,7 @@ export function useSetDomainLook() {
 }
 
 export function useUploadDomainLookImage() {
-	const invalidate = useInvalidateDomains();
+	const invalidate = useInvalidateDomainLook();
 	return useMutation({
 		mutationFn: ({ id, content }: { id: string; content: string }) => api.uploadDomainLookImage(id, content),
 		onSuccess: (_data, { id }) => invalidate(id),
@@ -154,7 +167,7 @@ export function useUploadDomainLookImage() {
 }
 
 export function useFetchDomainFavicon() {
-	const invalidate = useInvalidateDomains();
+	const invalidate = useInvalidateDomainLook();
 	return useMutation({
 		mutationFn: (id: string) => api.fetchDomainFavicon(id),
 		onSuccess: (_data, id) => invalidate(id),

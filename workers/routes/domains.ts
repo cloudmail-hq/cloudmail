@@ -16,6 +16,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { Env } from "../types";
 import { recordAuditDeferred, auditActorRole } from "../lib/audit";
+import { canDo, visibleMailboxes } from "../lib/authz";
 import { cloudflareClient, resolveCloudflareToken, resolveWorkerScriptName } from "../lib/cf-connection";
 import { auditDomain, expectedRecords, manualSteps } from "../lib/dns-audit";
 import { provisionDomain } from "../lib/domain-provision";
@@ -419,9 +420,23 @@ domainsRoutes.put("/:id/look/image", requireDomainAdmin, async (c) => {
 	return c.json({ look: publicDomainLook(d.hostname, look) });
 });
 
-domainsRoutes.get("/:id/look/image", async (c) => {
+/**
+ * The domain's picture, for anyone who can read one of its mailboxes. The look
+ * rides on the mailbox list, so a member sees the URL; refusing them the bytes
+ * would draw a letter over the picture the admin chose. Mounted separately
+ * from `domainsRoutes`, whose every route needs `domains:manage`.
+ */
+export const domainLookRoutes = new Hono<MailboxContext>();
+
+domainLookRoutes.get("/:id/look/image", async (c) => {
 	const d = await resolve(c.env, c.req.param("id"));
 	if (!d) return c.json({ error: "Domain not found" }, 404);
+	const principal = c.var.principal;
+	const mailboxes = (await listMailboxes(c.env.BUCKET)).map((m) => m.email);
+	const readable = visibleMailboxes(principal, mailboxes, (a) => a).some(
+		(a) => domainOfAddress(a) === d.hostname && canDo(principal, a, "read"),
+	);
+	if (!readable) return c.json({ error: "Domain not found" }, 404);
 	const { image } = (await lookRpc(c.env)?.getLook(domainLookKey(d.hostname))) ?? { image: null };
 	if (!image) return c.json({ error: "No picture" }, 404);
 	// Kept by the browser but asked for each time: someone who lost access does

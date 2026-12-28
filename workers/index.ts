@@ -227,6 +227,7 @@ import { routeInbound, routeTargets } from "./lib/inbound-routing";
 import { groupRoutes } from "./routes/groups";
 import {
 	aliasRoutes,
+	domainLookRoutes,
 	domainsRoutes,
 	loadStoredDomains,
 	aliasOwnerOf,
@@ -697,7 +698,9 @@ app.use("/api/v1/ai/providers", requireAiAdmin, requireAiPerson);
 // Idempotency-Key on instance-level creates (keys in AuthDO). See ./lib/idempotency.ts.
 mountIdempotency(app, INSTANCE_IDEMPOTENT_ROUTES);
 
-// Domain management and mailbox aliases. See workers/routes/domains.ts.
+// A domain's picture is for anyone with one of its mailboxes; the rest of
+// domain management needs `domains:manage`. See workers/routes/domains.ts.
+app.route("/api/v1/domains", domainLookRoutes);
 app.route("/api/v1/domains", domainsRoutes);
 app.route("/api/v1/mailboxes", aliasRoutes);
 // A mailbox's picture and internal name. See workers/routes/mailbox-looks.ts.

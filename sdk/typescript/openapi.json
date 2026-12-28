@@ -18804,7 +18804,10 @@
 						"$ref": "#/components/responses/NotFound"
 					}
 				},
-				"x-token-scope": "domains:manage"
+				"x-token-scope": "mail:read",
+				"x-mailbox-capability": [
+					"read"
+				]
 			}
 		},
 		"/api/v1/domains/{id}/look/favicon": {

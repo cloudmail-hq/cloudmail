@@ -338,4 +338,31 @@ describe("a domain's own picture", () => {
 		expect(del.status).toBe(200);
 		expect(Object.keys(looks.listDomainLooks())).toEqual(["domain:example.org"]);
 	});
+
+	it("serves the picture to a token scoped to a mailbox on the domain, not only admins", async () => {
+		// Upload as the unenforced admin.
+		await call("/api/v1/domains/example.org/look/image", {
+			method: "PUT",
+			headers: JSON_HEADERS,
+			body: JSON.stringify({ content: b64(PNG) }),
+		});
+		const asToken = async (scopes: string[] | null, mailboxes: string[] | null, path: string) => {
+			const { Hono } = await import("hono");
+			const outer = new Hono();
+			outer.use("*", async (c, next) => {
+				(c as any).set("authMethod", "token");
+				(c as any).set("authToken", {
+					id: "tok", userId: "u", name: "t", createdAt: 0, lastUsedAt: null, lastUsedIp: null,
+					expiresAt: null, scopes, mailboxes, parentId: null,
+				});
+				return next();
+			});
+			outer.route("/", app as never);
+			return outer.request(path, {}, makeEnv());
+		};
+		// A token that can read bob@example.org fetches the picture; one scoped
+		// to another mailbox gets 404, like every other non-admin.
+		expect((await asToken(["mail:read"], ["bob@example.org"], "/api/v1/domains/example.org/look/image")).status).toBe(200);
+		expect((await asToken(["mail:read"], ["other@producta.com"], "/api/v1/domains/example.org/look/image")).status).toBe(404);
+	});
 });
