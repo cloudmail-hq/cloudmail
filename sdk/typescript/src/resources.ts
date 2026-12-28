@@ -975,4 +975,20 @@ export class DomainsResource extends Resource {
 	testSending(id: string, input: RequestBody<"testDomainSending"> = {}) {
 		return this.call("testDomainSending", { params: { id }, body: input });
 	}
+	/** The domain's own icon and colour, shown on its mailboxes inside the app. */
+	updateLook(id: string, input: RequestBody<"updateDomainLook">) {
+		return this.call("updateDomainLook", { params: { id }, body: input });
+	}
+	/** Upload the domain's picture (base64 PNG, JPEG, WebP or GIF, up to 256 KB). */
+	putLookImage(id: string, input: RequestBody<"putDomainLookImage">) {
+		return this.call("putDomainLookImage", { params: { id }, body: input });
+	}
+	/** Fetch the site's favicon and use it as the domain's picture. */
+	fetchFavicon(id: string) {
+		return this.call("fetchDomainFavicon", { params: { id } });
+	}
+	/** The uploaded picture or favicon (unread `Response`). */
+	lookImage(id: string, version?: string) {
+		return this.download("getDomainLookImage", { params: { id }, ...(version ? { query: { v: version } } : {}) });
+	}
 }
