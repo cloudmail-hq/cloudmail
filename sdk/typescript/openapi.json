@@ -18550,6 +18550,321 @@
 				"x-token-scope": "domains:manage"
 			}
 		},
+		"/api/v1/domains/{id}/look": {
+			"put": {
+				"operationId": "updateDomainLook",
+				"tags": [
+					"Domains"
+				],
+				"summary": "Change a domain's icon and colour (admin)",
+				"description": "How the domain's mailboxes are headed inside the app. A logo or accent set on the domain's product always wins. Omitted fields are unchanged; any kind here removes an uploaded picture.",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"kind": {
+										"type": "string",
+										"enum": [
+											"auto",
+											"icon"
+										]
+									},
+									"icon": {
+										"type": [
+											"string",
+											"null"
+										],
+										"enum": [
+											"support",
+											"hello",
+											"ops",
+											"tech",
+											"team",
+											"people",
+											"billing",
+											"sales",
+											"marketing",
+											"security",
+											"legal",
+											"updates",
+											"test",
+											"bot",
+											"shop",
+											"mail",
+											"star",
+											"heart",
+											"home",
+											"globe",
+											"rocket",
+											"camera",
+											"book",
+											"calendar",
+											"truck",
+											"gift",
+											"music",
+											"code",
+											"phone",
+											"flag",
+											"lightbulb",
+											"graduation",
+											null
+										]
+									},
+									"color": {
+										"type": [
+											"string",
+											"null"
+										],
+										"pattern": "^#[0-9a-fA-F]{6}$"
+									}
+								}
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"look": {
+											"anyOf": [
+												{
+													"$ref": "#/components/schemas/MailboxLook"
+												},
+												{
+													"type": "null"
+												}
+											]
+										}
+									},
+									"required": [
+										"look"
+									]
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "domains:manage"
+			}
+		},
+		"/api/v1/domains/{id}/look/image": {
+			"put": {
+				"operationId": "putDomainLookImage",
+				"tags": [
+					"Domains"
+				],
+				"summary": "Upload a domain's picture, base64 (admin)",
+				"description": "PNG, JPEG, WebP or GIF, up to 256 KB. Square works best.",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"content": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"content"
+								]
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"look": {
+											"anyOf": [
+												{
+													"$ref": "#/components/schemas/MailboxLook"
+												},
+												{
+													"type": "null"
+												}
+											]
+										}
+									},
+									"required": [
+										"look"
+									]
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "domains:manage"
+			},
+			"get": {
+				"operationId": "getDomainLookImage",
+				"tags": [
+					"Domains"
+				],
+				"summary": "A domain's uploaded picture or favicon",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "v",
+						"in": "query",
+						"required": false,
+						"description": "Version, from imageUrl. Lets the response be cached.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The picture",
+						"content": {
+							"image/*": {
+								"schema": {
+									"type": "string",
+									"contentMediaType": "image/*"
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "domains:manage"
+			}
+		},
+		"/api/v1/domains/{id}/look/favicon": {
+			"post": {
+				"operationId": "fetchDomainFavicon",
+				"tags": [
+					"Domains"
+				],
+				"summary": "Fetch the site's favicon as the domain's picture (admin)",
+				"description": "The domain's own HTML is the first source; Google's favicon service is the fallback, and its generic globe for an unknown site is not kept. 404 when no favicon is found.",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"description": "Resource id.",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"look": {
+											"anyOf": [
+												{
+													"$ref": "#/components/schemas/MailboxLook"
+												},
+												{
+													"type": "null"
+												}
+											]
+										}
+									},
+									"required": [
+										"look"
+									]
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/Forbidden"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					}
+				},
+				"x-token-scope": "domains:manage"
+			}
+		},
 		"/api/v1/domains/{id}/verify": {
 			"post": {
 				"operationId": "verifyDomain",
@@ -23553,6 +23868,17 @@
 					},
 					"displayName": {
 						"type": "string"
+					},
+					"look": {
+						"anyOf": [
+							{
+								"$ref": "#/components/schemas/MailboxLook",
+								"description": "The domain's own icon, colour and picture; fills in what its product doesn't set."
+							},
+							{
+								"type": "null"
+							}
+						]
 					},
 					"zoneId": {
 						"type": [

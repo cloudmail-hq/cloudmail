@@ -3450,6 +3450,67 @@ export interface paths {
         patch: operations["updateDomain"];
         trace?: never;
     };
+    "/api/v1/domains/{id}/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a domain's icon and colour (admin)
+         * @description How the domain's mailboxes are headed inside the app. A logo or accent set on the domain's product always wins. Omitted fields are unchanged; any kind here removes an uploaded picture.
+         */
+        put: operations["updateDomainLook"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/domains/{id}/look/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A domain's uploaded picture or favicon */
+        get: operations["getDomainLookImage"];
+        /**
+         * Upload a domain's picture, base64 (admin)
+         * @description PNG, JPEG, WebP or GIF, up to 256 KB. Square works best.
+         */
+        put: operations["putDomainLookImage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/domains/{id}/look/favicon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch the site's favicon as the domain's picture (admin)
+         * @description The domain's own HTML is the first source; Google's favicon service is the fallback, and its generic globe for an unknown site is not kept. 404 when no favicon is found.
+         */
+        post: operations["fetchDomainFavicon"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/domains/{id}/verify": {
         parameters: {
             query?: never;
@@ -4426,6 +4487,7 @@ export interface components {
             /** @description Lower-case domain name. */
             hostname?: string;
             displayName?: string;
+            look?: components["schemas"]["MailboxLook"] | null;
             /** @description Cloudflare zone id (32 hex). */
             zoneId?: string | null;
             /** @enum {string} */
@@ -15245,6 +15307,137 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateDomainLook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    kind?: "auto" | "icon";
+                    /** @enum {string|null} */
+                    icon?: "support" | "hello" | "ops" | "tech" | "team" | "people" | "billing" | "sales" | "marketing" | "security" | "legal" | "updates" | "test" | "bot" | "shop" | "mail" | "star" | "heart" | "home" | "globe" | "rocket" | "camera" | "book" | "calendar" | "truck" | "gift" | "music" | "code" | "phone" | "flag" | "lightbulb" | "graduation" | null;
+                    color?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        look: components["schemas"]["MailboxLook"] | null;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getDomainLookImage: {
+        parameters: {
+            query?: {
+                /** @description Version, from imageUrl. Lets the response be cached. */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Resource id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    putDomainLookImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    content: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        look: components["schemas"]["MailboxLook"] | null;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    fetchDomainFavicon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        look: components["schemas"]["MailboxLook"] | null;
+                    };
+                };
+            };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
