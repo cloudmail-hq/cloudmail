@@ -1101,8 +1101,9 @@ class DomainsResource(_Base):
 
     def update_look(self, domain_id: str, **fields: Any) -> Json:
         """updateDomainLook: the domain's own icon and colour, shown on its mailboxes in the app.
-        A product's logo or accent wins. None clears a field."""
-        return self._send("PUT", f"/api/v1/domains/{_seg(domain_id)}/look", _clean(fields))
+        A product's logo or accent wins. Fields are sent as given: an explicit None clears
+        that field on the server, and a field left out is unchanged."""
+        return self._send("PUT", f"/api/v1/domains/{_seg(domain_id)}/look", fields)
 
     def put_look_image(self, domain_id: str, *, content: str) -> Json:
         """putDomainLookImage: `content` is a PNG, JPEG, WebP or GIF picture in base64, up to 256 KB."""

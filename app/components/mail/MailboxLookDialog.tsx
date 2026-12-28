@@ -246,7 +246,8 @@ export default function MailboxLookDialog({
 									{preparing ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <ImageUp size={14} aria-hidden />}
 									{imageUrl ? "Choose another" : "Choose a picture"}
 								</button>
-								{file && (
+								{/* A GIF is kept as it is, so there is no cut to choose. */}
+								{file && file.type !== "image/gif" && (
 									<button
 										type="button"
 										onClick={() => {

@@ -480,11 +480,16 @@ export async function findFavicon(
 	hostname: string,
 	fetcher: typeof fetch = fetch,
 ): Promise<{ bytes: Uint8Array; type: string } | null> {
+	// A private name is nobody's site: no homepage to read, and the fallback
+	// would tell an outside service the name exists.
+	if (isPrivateHost(hostname)) return null;
 	const home = await fetchBytes(`https://${hostname}/`, "text/html", 256 * 1024, fetcher).catch(
 		(e) => ({ error: (e as Error).message }) as const,
 	);
 	if (!("error" in home) && home.type.includes("text/html")) {
-		const candidates = extractIcons(new TextDecoder().decode(home.bytes), `https://${hostname}/`);
+		// A page can declare the same icon many times; the budget has to reach
+		// the fallback too, so the first few distinct candidates are enough.
+		const candidates = [...new Map(extractIcons(new TextDecoder().decode(home.bytes), `https://${hostname}/`).map((i) => [i.href, i])).values()].slice(0, 5);
 		for (const candidate of candidates) {
 			if (candidate.href.startsWith("data:")) {
 				const comma = candidate.href.indexOf(",");
@@ -595,6 +600,16 @@ domainsRoutes.delete("/:id", async (c) => {
 	}
 	await domainRpc(c.env).deleteDomain(d.id);
 	invalidateStoredDomains(c.env);
+	// Its picture and colour too: re-adding the hostname must not bring back
+	// the previous owner's choices. The look goes first, its picture after;
+	// a failure there leaves bytes, not a look that names nothing.
+	const key = domainLookKey(d.hostname);
+	const rpc = lookRpc(c.env);
+	if (rpc) {
+		const look = await rpc.getLook(key).catch(() => null);
+		await rpc.deleteLook(key);
+		if (look?.image) c.executionCtx.waitUntil(deleteReplaced(c.env, key, look.image.version));
+	}
 	await audit(c, d.hostname, "delete");
 	return c.json({ ok: true });
 });

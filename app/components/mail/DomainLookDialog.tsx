@@ -124,16 +124,20 @@ export default function DomainLookDialog({
 		e.preventDefault();
 		setError(null);
 		try {
-			if (kind === "image" && picture) {
-				const buf = new Uint8Array(await picture.blob.arrayBuffer());
-				const content = btoa([...buf].map((b) => String.fromCharCode(b)).join(""));
-				await upload.mutateAsync({ id: domainId, content });
+			if (kind === "image") {
+				// A new file uploads; the kept picture stays by leaving kind out —
+				// naming "auto" here would end it.
+				if (picture) {
+					const buf = new Uint8Array(await picture.blob.arrayBuffer());
+					const content = btoa([...buf].map((b) => String.fromCharCode(b)).join(""));
+					await upload.mutateAsync({ id: domainId, content });
+				}
 				// The colour goes with it: one click, both saved.
 				await save.mutateAsync({ id: domainId, patch: { color: own } });
 			} else {
 				await save.mutateAsync({
 					id: domainId,
-					patch: { kind: kind === "image" ? "auto" : kind, icon: kind === "icon" ? icon : null, color: own },
+					patch: { kind, icon: kind === "icon" ? icon : null, color: own },
 				});
 			}
 			onClose();
@@ -243,7 +247,8 @@ export default function DomainLookDialog({
 									{fetchFavicon.isPending ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Globe size={14} aria-hidden />}
 									Use the site's favicon
 								</button>
-								{file && (
+								{/* A GIF is kept as it is, so there is no cut to choose. */}
+								{file && file.type !== "image/gif" && (
 									<button
 										type="button"
 										onClick={() => {
@@ -262,6 +267,21 @@ export default function DomainLookDialog({
 
 					{kind !== "image" && (
 						<div role="group" aria-label="Colour" className="flex flex-wrap items-center gap-2">
+							{/* Auto: back to the product's accent or a free palette colour. */}
+							<button
+								type="button"
+								aria-label="Automatic colour"
+								title="Automatic colour"
+								aria-pressed={own === null}
+								onClick={() => setOwn(null)}
+								style={{ backgroundColor: group.color } as CSSProperties}
+								className={cn(
+									"touch-exempt flex h-7 w-7 items-center justify-center rounded-full ring-offset-2 ring-offset-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet touch:h-9 touch:w-9",
+									own === null && "ring-2 ring-text-primary",
+								)}
+							>
+								<span className="text-[11px] font-bold text-white">A</span>
+							</button>
 							{COLORS.map(([hex, label]) => (
 								<button
 									key={hex}

@@ -8,7 +8,7 @@
  */
 
 import { DatabaseSync } from "node:sqlite";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../workers/index";
 import { AuthStore, type AuthSql } from "../workers/auth/store-core";
 import { DomainStore } from "../workers/lib/domain-store";
@@ -286,15 +286,56 @@ describe("a domain's own picture", () => {
 		expect(bad.status).toBe(400);
 	});
 
-	it("finds no favicon for a domain that doesn't answer, and keeps nothing", async () => {
+	it("finds no favicon when every source fails, and keeps nothing", async () => {
+		// No live fetches: every answer is a failure, so the route must say 404.
+		vi.stubGlobal("fetch", async () => new Response("nope", { status: 404 }));
 		const res = await call("/api/v1/domains/example.org/look/favicon", {
 			method: "POST",
 			headers: JSON_HEADERS,
 			body: "{}",
 		});
-		// The test env has no network contract: a real fetch either fails or
-		// answers the globe, and neither is kept.
-		expect([404, 502, 500]).toContain(res.status);
+		expect(res.status).toBe(404);
 		expect(looks.listDomainLooks()).toEqual({});
+		vi.unstubAllGlobals();
+	});
+
+	it("stores the favicon the site's own HTML declares", async () => {
+		const html = `<html><head><link rel="icon" sizes="32x32" href="/favicon-32.png"></head></html>`;
+		vi.stubGlobal("fetch", async (url: string | URL | Request) => {
+			const u = String(url);
+			if (u === "https://example.org/") return new Response(html, { status: 200, headers: { "content-type": "text/html" } });
+			if (u === "https://example.org/favicon-32.png") return new Response(PNG, { status: 200, headers: { "content-type": "image/png" } });
+			return new Response("nope", { status: 404 });
+		});
+		const res = await call("/api/v1/domains/example.org/look/favicon", {
+			method: "POST",
+			headers: JSON_HEADERS,
+			body: "{}",
+		});
+		expect(res.status).toBe(200);
+		const { look } = (await res.json()) as { look: { kind: string; imageUrl: string } };
+		expect(look.kind).toBe("image");
+		const served = await call(look.imageUrl);
+		expect(served.status).toBe(200);
+		vi.unstubAllGlobals();
+	});
+
+	it("deletes a domain's look with the domain", async () => {
+		await call("/api/v1/domains/example.org/look", {
+			method: "PUT",
+			headers: JSON_HEADERS,
+			body: JSON.stringify({ kind: "icon", icon: "globe", color: "#0f766e" }),
+		});
+		expect(Object.keys(looks.listDomainLooks())).toEqual(["domain:example.org"]);
+		// env domains can't be deleted through the API, so use a runtime one.
+		store.createDomain({ hostname: "runtime.example", now: 1 });
+		await call("/api/v1/domains/runtime.example/look", {
+			method: "PUT",
+			headers: JSON_HEADERS,
+			body: JSON.stringify({ kind: "icon", icon: "star", color: null }),
+		});
+		const del = await call("/api/v1/domains/runtime.example", { method: "DELETE" });
+		expect(del.status).toBe(200);
+		expect(Object.keys(looks.listDomainLooks())).toEqual(["domain:example.org"]);
 	});
 });
